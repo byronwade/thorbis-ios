@@ -669,8 +669,8 @@ struct RootView: View {
         ]
     }
 
-    /// The drawer's ink capsule: New job when this person may book one (a long press lists the
-    /// other creates); otherwise the create menu, or nothing.
+    /// The drawer's New circle offers the create actions available to this person.
+    /// When none are available, the drawer does not show the circle.
     private var drawerCreate: PaperCreateAction? {
         let choices = createChoices
         guard !choices.isEmpty else { return nil }
