@@ -84,9 +84,10 @@ at the top of `docs/design/ios-golden-rules.md`. Later passes must follow these:
   Cream sheet (C-Nav.dc.html): the drawer sits on the canvas; 18pt business name + search circle;
   `PlacesList` rows (18pt mark in the place's quiet hue, filled when here, 15pt word, a tabular
   count at the trailing edge, the selected place on `Theme.fill`), 12pt section headings, Recent
-  records as plain words; the list fades at its bottom edge. `DrawerDot` (brand) marks unread Inbox
-  only, plus saved work needing the person on the gear. Bottom: the ink New job commit (radius 10)
-  and the Settings circle (its menu: businesses, saved work, Add a business, Settings, Edit menu).
+  records as plain words; the list fades at its bottom edge. The header's 44pt **New** circle
+  opens the available create actions or starts an action directly. The footer shows
+  the signed-in person's name and role with a gear; the whole row opens **Settings** and carries
+  the saved-work dot when attention is needed.
   The iPad sidebar uses the same `PlacesList` (On this iPad). New also stays in the root header's
   blue + (`PaperHeader(showsCreate: true)`). UI tests:
   `drawer-menu`, then `drawer-<id>` rows (`openDrawer()` / `openFromDrawer(_:)`, which scrolls to
