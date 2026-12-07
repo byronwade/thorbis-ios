@@ -70,7 +70,7 @@ struct JobServiceAddressesSection: View {
                             .padding(.horizontal, 16)
                     }
                 }
-                // Access facts are shown once, in "Before you go in" above (JobPropertyHistorySection).
+                // Access facts are shown once, in "Before you go in" above (JobAccessBanner).
             }
         }
     }
@@ -148,25 +148,5 @@ private struct JobServiceAddressRow: View {
         }
         .padding(.vertical, 6)
         .frame(minHeight: 56)
-    }
-}
-
-/// The customer an estimate or invoice is for, as a link to their profile. Staff screens only:
-/// customer mode never shows it, and without customer access it isn't offered.
-struct DocumentCustomerLink: View {
-    let customerID: String
-    @EnvironmentObject private var store: Store
-    @EnvironmentObject private var session: SessionController
-
-    var body: some View {
-        if session.can("customer.view", feature: "core_crm"),
-           let customer = store.customers.first(where: { $0.id == customerID }) {
-            NavigationLink(value: customer) {
-                PaperMenuRow(customer.name, symbol: "person", subtitle: "Customer")
-            }
-            .buttonStyle(RowPressStyle())
-            .accessibilityIdentifier("document-customer-link")
-            .accessibilityHint("Opens the customer's profile")
-        }
     }
 }

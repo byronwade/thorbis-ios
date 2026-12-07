@@ -373,25 +373,6 @@ private struct CustomerBookRow: View {
     }
 }
 
-/// Initials on a quiet fill (Paper 47): 12 Semibold in the secondary ink, 32pt circle.
-private struct CustomerInitials: View {
-    let name: String
-
-    var body: some View {
-        Text(Self.initials(name))
-            .font(Theme.font(11, weight: .semibold)).foregroundStyle(Theme.subtle)
-            .frame(width: 32, height: 32)
-            .background(Theme.quietFill, in: Circle())
-            .dynamicTypeSize(...DynamicTypeSize.large)
-            .accessibilityHidden(true)
-    }
-
-    static func initials(_ name: String) -> String {
-        let words = name.split(whereSeparator: { $0 == " " || $0 == "-" }).filter { $0.first?.isLetter == true }
-        return words.prefix(2).compactMap { $0.first.map(String.init) }.joined().uppercased()
-    }
-}
-
 /// Paper 48N's hub rows, each a page about the customer.
 private enum CustomerHubPart: String, Hashable, Identifiable {
     case jobs, estimates, comms, property, equipment, membership, money, notes
@@ -2408,31 +2389,6 @@ struct CustomerDetailView: View {
         } catch is CancellationError {} catch {
             guard loadGeneration == requestGeneration else { return }
             self.error = error.localizedDescription
-        }
-    }
-}
-
-private struct CustomerContactIcon: View {
-    @Environment(\.openURL) private var openURL
-    @Environment(\.inboxEmail) private var inboxEmail
-    let value: String
-    let isPhone: Bool
-    let emailContext: String
-    var size: CGFloat = 30
-    private var url: URL? {
-        let address = isPhone ? value.filter { $0.isNumber || $0 == "+" } : value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        guard !address.isEmpty else { return nil }
-        return URL(string: (isPhone ? "tel:" : "mailto:") + address)
-    }
-    var body: some View {
-        if let url {
-            Button {
-                if isPhone { openURL(url) } else { inboxEmail(url, context: emailContext) }
-            } label: {
-                Image(systemName: isPhone ? "phone" : "envelope").font(Theme.font(size == 46 ? 17 : 13)).foregroundStyle(Theme.foreground)
-                    .frame(width: size, height: size).background(size == 46 ? Theme.card : Theme.fill, in: RoundedRectangle(cornerRadius: size == 46 ? 12 : 15, style: .continuous))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("\(isPhone ? "Call" : "Email") \(value)")
         }
     }
 }
