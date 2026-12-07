@@ -275,6 +275,14 @@ final class JobEstimateHandoffUITests: XCTestCase {
         // undocumented and nothing in the app sets it. The app's DEBUG probe logs which launches had
         // it, so one run compares the two halves. No test's steps, waits or assertions differ
         // between the halves.
+        // Second run, fixed before it: run 45652961195 was inconclusive by the rule of 14f79784 (the
+        // half without the variable had 4 first reads of 5 s or more; the rule needs 6), so the next
+        // run is read by the same rule. If that run is inconclusive for the same reason, the two runs
+        // are read together. Confirmed: over both runs the half without the variable has 6 or more
+        // first reads of 5 s or more, the half with it has at most 1 and none of 8 s or more, and in
+        // each run the median with it is at least 20% under the median without it. Refuted: over both
+        // runs the half without it has 6 or more such reads and the other half's share of them is at
+        // least half as large. Anything else is not decided, and this line and the probe come out.
         if Self.buildsLayoutsOnTheCallingThread(name) { app.launchEnvironment["AG_ASYNC_LAYOUTS"] = "0" }
         app.launch()
         return app
