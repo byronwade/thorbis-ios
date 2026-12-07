@@ -35,8 +35,6 @@ jobs:
         run: python3 -m unittest scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
-      - name: Test the push daemon step
-        run: python3 -m unittest scripts.tests.test_ci_apsd_off
 
   # One job used to build, run 1,500 unit tests and then 450 UI tests in a row. The UI tests
   # alone need more than two hours on one runner, so that job hit its time limit on every run
@@ -186,12 +184,6 @@ jobs:
           simulator_id=$(scripts/ci-simulator-id.sh)
           xcrun simctl bootstatus "$simulator_id" -b
           booted=$SECONDS
-          # For one run, the simulator's push daemon is stopped before the app is installed on the
-          # shards of the plan in scripts/ci-apsd-off.sh (phone2 phone3 phone6 ipad1), and left alone on
-          # the others (BYR-1896). One line says which, and whether the stop took. It bounds itself to
-          # about 140 s and always exits 0, so it cannot fail this step.
-          scripts/ci-apsd-off.sh "$simulator_id" "${{ runner.temp }}/cpu-load" "phone${{ matrix.shard }}" \
-            || echo "::warning::Stopping the push daemon exited $?; the tests run as planned"
           app=$(find "${{ runner.temp }}/ThorbisBuild/Products" -maxdepth 2 -name 'Thorbis.app' | head -n 1)
           if [[ -z "$app" ]]; then
             echo "::warning::The build carries no Thorbis.app to install ahead of the tests"
@@ -342,12 +334,6 @@ jobs:
           simulator_id=$(scripts/ci-simulator-id.sh iPad)
           xcrun simctl bootstatus "$simulator_id" -b
           booted=$SECONDS
-          # For one run, the simulator's push daemon is stopped before the app is installed on the
-          # shards of the plan in scripts/ci-apsd-off.sh (phone2 phone3 phone6 ipad1), and left alone on
-          # the others (BYR-1896). One line says which, and whether the stop took. It bounds itself to
-          # about 140 s and always exits 0, so it cannot fail this step.
-          scripts/ci-apsd-off.sh "$simulator_id" "${{ runner.temp }}/cpu-load" "ipad${{ matrix.shard }}" \
-            || echo "::warning::Stopping the push daemon exited $?; the tests run as planned"
           app=$(find "${{ runner.temp }}/ThorbisBuild/Products" -maxdepth 2 -name 'Thorbis.app' | head -n 1)
           if [[ -z "$app" ]]; then
             echo "::warning::The build carries no Thorbis.app to install ahead of the tests"

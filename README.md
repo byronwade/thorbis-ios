@@ -77,19 +77,6 @@ Every such run is a warning on the job and is listed in its summary with the rea
 evidence is uploaded as `ios-ui-test-reruns-<shard>`, or `ios-ipad-ui-test-reruns-<shard>` for
 the iPad shards (BYR-1835). A failure without that evidence is never run again.
 
-For one run, four UI shards stop the simulator's push daemon right after boot, before the app is
-installed, and four are left alone (BYR-1896): phone 2, phone 3, phone 6 and iPad 1 stop it
-(`launchctl bootout system/com.apple.apsd` in the simulator); phone 1, phone 4, phone 5 and iPad 2
-run nothing in the simulator for it. The plan is in `scripts/ci-apsd-off.sh`. Each shard writes one
-line: `SETTING apsd-off: applied yes|no|not known (<reason>)` on a stopped shard, or
-`SETTING apsd-off: left alone (shard <name>; plan: stopped on phone2 phone3 phone6 ipad1)`. The
-line goes to `treatment.txt` beside the CPU load record, whose table repeats it in its budget block,
-to the job log and to the step summary. Read plan and applied from that `budget treatment` line of
-`cpu-load-table.txt`, or from the job log, never from the table's `BUDGET 2` line: it keeps
-`plan=- applied=-`, because the reader only parses the first experiment's lines. It never fails the
-job. The push after that run either makes the stop permanent on every UI shard or removes it and
-the plan.
-
 Every UI shard, passing or failing, also uploads `ios-ui-cpu-load-<shard>` (`ios-ipad-ui-cpu-load-<shard>`
 on the iPad) for BYR-1841: `cpu-load.txt` notes once a second the host's load and the CPU time used
 so far by the app (a new pid each launch), the test runner, xcodebuild and the simulator's busiest
