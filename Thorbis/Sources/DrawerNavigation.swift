@@ -315,32 +315,6 @@ enum DrawerPanel {
     static func scrim(dark: Bool) -> Double { dark ? 0.5 : 0.28 }
 }
 
-/// The card's outline: a rounded rectangle grown past the view's frame by the safe areas, so the
-/// card's rounded top and bottom sit at the screen's edges rather than under the status bar.
-struct DrawerCardShape: InsettableShape {
-    var radius: CGFloat
-    var top: CGFloat
-    var bottom: CGFloat
-    var inset: CGFloat = 0
-
-    var animatableData: CGFloat {
-        get { radius }
-        set { radius = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let grown = CGRect(x: rect.minX + inset, y: rect.minY - top + inset,
-                           width: rect.width - inset * 2, height: rect.height + top + bottom - inset * 2)
-        return RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: grown)
-    }
-
-    func inset(by amount: CGFloat) -> DrawerCardShape {
-        var shape = self
-        shape.inset += amount
-        return shape
-    }
-}
-
 /// Where the drawer stands: shut, open, or following a finger.
 struct DrawerMotion {
     /// About 80% of the screen (Claude and ChatGPT leave a fifth of the card showing); full width

@@ -745,39 +745,6 @@ struct RimmedButtonLabel: View {
     }
 }
 
-/// A row of numbers on the canvas, no cards (C-Today: "4 stops left · $1,240 to collect · 1 running
-/// late"). The number in tabular figures, its word under it. Stacks at accessibility sizes.
-struct NumbersRow: View {
-    struct Item: Identifiable {
-        let value: String
-        let label: String
-        var tint: Color = Theme.foreground
-        var spoken: String
-        var id: String { label }
-    }
-    let items: [Item]
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                                                  : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-        layout {
-            ForEach(items) { item in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.value).font(Theme.monoFont(22, weight: .medium)).tracking(-0.3)
-                        .foregroundStyle(item.tint)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    Text(item.label).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: typeSize.isAccessibilitySize ? nil : .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(item.spoken)
-            }
-        }
-    }
-}
-
 /// The quiet map strip: a drawn street grid (no tiles, no network) with the stop's pin, and a drive
 /// pill ("18 min · 6.2 mi") when the drive time is known. A reserved aspect so cards never jump.
 struct MapStrip: View {
@@ -830,46 +797,6 @@ struct MapStrip: View {
         guard let minutes else { return nil }
         guard let miles else { return "\(minutes) min drive" }
         return "\(minutes) min · \(miles.formatted(.number.precision(.fractionLength(1)))) mi"
-    }
-}
-
-/// A cluster row (C-Job "At this address", "Money"): the key in the marker grey, the value on the
-/// trailing edge; values in tabular figures where they are numbers. Space, not a card.
-struct ClusterRow: View {
-    let key: String
-    let value: String
-    var mono = false
-    var strong = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                                  : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        layout {
-            Text(key).font(Theme.font(14, weight: strong ? .medium : .regular))
-                .foregroundStyle(strong ? Theme.foreground : Theme.muted)
-            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
-            Text(value)
-                .font(mono ? Theme.monoFont(15, weight: strong ? .medium : .regular) : Theme.font(14, weight: strong ? .medium : .regular))
-                .foregroundStyle(Theme.foreground)
-                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A cluster's heading: 16 Medium, generous space above (C-Job `.h`).
-struct ClusterHeading: View {
-    let title: String
-    var body: some View {
-        Text(title).font(Theme.font(16, weight: .medium))
-            .foregroundStyle(Theme.foreground)
-            .padding(.top, 8).padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 

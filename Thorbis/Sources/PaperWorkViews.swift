@@ -1,18 +1,6 @@
 import SwiftUI
 import UIKit
 
-func statusIcon(_ status: String) -> (String, Color) {
-    switch status {
-    case "completed": ("checkmark.circle.fill", Theme.success)
-    case "in_progress", "arrived": ("circle.lefthalf.filled", Theme.warning)
-    case "paused": ("pause.circle", Theme.warning)
-    case "en_route": ("arrow.right.circle", Theme.brandText)
-    case "dispatched": ("circle.dashed", Theme.brandText)
-    case "canceled": ("xmark.circle", Theme.muted)
-    default: ("circle", Theme.muted)
-    }
-}
-
 /// How a job is shared in words: what, who and when, never an internal ID.
 enum JobShareText {
     static func text(title: String, customer: String, scheduledFor: String?) -> String {
