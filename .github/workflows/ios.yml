@@ -33,6 +33,8 @@ jobs:
           python3 scripts/ui_test_shards.py --tablet --shards 2 --check
       - name: Test the guard, the shard planner, the cancelled-tap rule and the CPU load record
         run: python3 -m unittest scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
+      - name: Test the keyboard warm-up
+        run: python3 -m unittest scripts.tests.test_ci_keyboard_warm
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
 
@@ -187,10 +189,16 @@ jobs:
           app=$(find "${{ runner.temp }}/ThorbisBuild/Products" -maxdepth 2 -name 'Thorbis.app' | head -n 1)
           if [[ -z "$app" ]]; then
             echo "::warning::The build carries no Thorbis.app to install ahead of the tests"
+            # Every shard writes the keyboard warm-up's line (BYR-1843), here that nothing was run.
+            scripts/ci-keyboard-warm.sh "$simulator_id" "${{ runner.temp }}/cpu-load" skip "the build carries no app" \
+              || echo "::warning::The keyboard warm-up exited $?; the tests run as planned"
             exit 0
           fi
           if ! xcrun simctl install "$simulator_id" "$app"; then
             echo "::warning::The app could not be installed ahead of the tests"
+            # Every shard writes the keyboard warm-up's line (BYR-1843), here that nothing was run.
+            scripts/ci-keyboard-warm.sh "$simulator_id" "${{ runner.temp }}/cpu-load" skip "the app could not be installed" \
+              || echo "::warning::The keyboard warm-up exited $?; the tests run as planned"
             exit 0
           fi
           # Nothing else bounds a simctl call that hangs, so each one runs under its own alarm.
@@ -223,6 +231,14 @@ jobs:
           echo "Ready for a quick launch: $ready after $((SECONDS - begun))s (load $(sysctl -n vm.loadavg))"
           echo "Busiest processes:"
           ps -Ao pcpu,comm -r | head -n 6 || true
+          # BYR-1843: the first keyboard on a fresh simulator starts the keyboard daemon (kbd) and
+          # its UI process (InputUI), which took up to 31 s to run on a loaded runner and made the
+          # first typed word of a test land past its wait. This launches the app once more on a
+          # screen that focuses a field by itself, so both should start here and not in a test; its
+          # line says whether they did and how long they took to be seen. It runs no test and never
+          # fails the step.
+          scripts/ci-keyboard-warm.sh "$simulator_id" "${{ runner.temp }}/cpu-load" \
+            || echo "::warning::The keyboard warm-up exited $?; the tests run as planned"
       - name: Run this shard's UI tests
         # BYR-1841, evidence and not a test: scripts/ci-run-ui-tests.sh records the app's CPU time and
         # the host's load once a second while the tests run (scripts/ci_cpu_load.py).
@@ -337,10 +353,16 @@ jobs:
           app=$(find "${{ runner.temp }}/ThorbisBuild/Products" -maxdepth 2 -name 'Thorbis.app' | head -n 1)
           if [[ -z "$app" ]]; then
             echo "::warning::The build carries no Thorbis.app to install ahead of the tests"
+            # Every shard writes the keyboard warm-up's line (BYR-1843), here that nothing was run.
+            scripts/ci-keyboard-warm.sh "$simulator_id" "${{ runner.temp }}/cpu-load" skip "the build carries no app" \
+              || echo "::warning::The keyboard warm-up exited $?; the tests run as planned"
             exit 0
           fi
           if ! xcrun simctl install "$simulator_id" "$app"; then
             echo "::warning::The app could not be installed ahead of the tests"
+            # Every shard writes the keyboard warm-up's line (BYR-1843), here that nothing was run.
+            scripts/ci-keyboard-warm.sh "$simulator_id" "${{ runner.temp }}/cpu-load" skip "the app could not be installed" \
+              || echo "::warning::The keyboard warm-up exited $?; the tests run as planned"
             exit 0
           fi
           # Nothing else bounds a simctl call that hangs, so each one runs under its own alarm.
@@ -373,6 +395,14 @@ jobs:
           echo "Ready for a quick launch: $ready after $((SECONDS - begun))s (load $(sysctl -n vm.loadavg))"
           echo "Busiest processes:"
           ps -Ao pcpu,comm -r | head -n 6 || true
+          # BYR-1843: the first keyboard on a fresh simulator starts the keyboard daemon (kbd) and
+          # its UI process (InputUI), which took up to 31 s to run on a loaded runner and made the
+          # first typed word of a test land past its wait. This launches the app once more on a
+          # screen that focuses a field by itself, so both should start here and not in a test; its
+          # line says whether they did and how long they took to be seen. It runs no test and never
+          # fails the step.
+          scripts/ci-keyboard-warm.sh "$simulator_id" "${{ runner.temp }}/cpu-load" \
+            || echo "::warning::The keyboard warm-up exited $?; the tests run as planned"
       - name: Run this shard's iPad UI tests
         # BYR-1841, evidence and not a test: scripts/ci-run-ui-tests.sh records the app's CPU time and
         # the host's load once a second while the tests run (scripts/ci_cpu_load.py).

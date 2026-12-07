@@ -77,6 +77,27 @@ Every such run is a warning on the job and is listed in its summary with the rea
 evidence is uploaded as `ios-ui-test-reruns-<shard>`, or `ios-ipad-ui-test-reruns-<shard>` for
 the iPad shards (BYR-1835). A failure without that evidence is never run again.
 
+The warm step of every UI shard ends with `scripts/ci-keyboard-warm.sh` (BYR-1843). On a fresh
+simulator the first keyboard starts the keyboard daemon (`kbd`) and its UI process (`InputUI`), and
+on a loaded runner both took up to 31 s to run, so the first typed word of the iPad search test
+landed past its 20 s wait three times. The script launches the app once more on the sign-up preview,
+which focuses a field by itself, so both should start before any test; the line says whether they
+did. It runs no test. It writes one line,
+`SETTING keyboard-warm: started yes|no|not known (kbd <s> s, InputUI <s> s; <reason>)`, to
+`treatment.txt` beside the CPU load record (its table repeats it), to the job log and to the step
+summary; the seconds are each process's age when first seen by name (spawn to first seen, not
+launchd's "running"). Output it cannot read gives "not known", never "yes". A "no" after a launch
+adds `kbd rows elsewhere <n>`, the kbd rows whose parent is not the simulator's launchd_sim; more
+than 0 means the script may have looked under the wrong parent. It never fails a job: every command
+has its own alarm, the script stops itself at 240 s, and it always exits 0. Judge it from the first
+run. A word's lateness is the job log's `t =` of the first step after the value wait minus the `t =`
+of its `Type` step. Keep it if "yes" shows on at least 7 shards, the iPad search test's word lands
+within 5 s, no shard's first typed word is over 10 s late and the warm step fails no job. Remove it
+if "no" with `kbd rows elsewhere 0` shows on 4 or more shards, the step fails or times out a job,
+or an iPad shard says "yes" and its first word is still over 20 s late. Lines that say "skipped" or
+"nothing was run" count as not decided. Otherwise it is not decided: one more run under the same
+rule, no third run.
+
 Every UI shard, passing or failing, also uploads `ios-ui-cpu-load-<shard>` (`ios-ipad-ui-cpu-load-<shard>`
 on the iPad) for BYR-1841: `cpu-load.txt` notes once a second the host's load and the CPU time used
 so far by the app (a new pid each launch), the test runner, xcodebuild and the simulator's busiest
