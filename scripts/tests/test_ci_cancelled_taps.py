@@ -405,6 +405,35 @@ class XCTWaiterWaitTests(unittest.TestCase):
                                  "39.81 Tear Down"])
 
 
+# Run 47869226316 (head 823b3724), phone shard 1: the simulator cancelled the tap on the owner
+# unlock button (backboardd logged "unknown digitizer" at 17:14:09.163, 69.823 s into the test that
+# started at 17:12:59.340), and the test failed in waitForOwnerAuthentication's predicate wait. The
+# helper now waits for the receipt to exist once its value holds the count: an existence wait, so
+# XCTest writes a "Waiting 10.0s for ... to exist" step. Its exact text for this query (an identifier
+# and then a value predicate among any descendants) is not known until CI runs it; the step below is a
+# stand-in. The rule checks only that the step after the tap starts with "Waiting ".
+OWNER = "ThorbisUITests/JobEstimateHandoffUITests/testDeniedUnlockOnSigningScreenKeepsLockThenHandBackForgetsTheSignature"
+
+
+class OwnerUnlockWaitTests(unittest.TestCase):
+    def test_the_wait_for_any_element_by_identifier_after_the_lost_unlock_tap_is_run_again(self):
+        began = "2026-12-07 17:12:59.340"
+        steps = [(69.26, 'Find the "customer-mode-owner-exit" Button'),
+                 (69.47, 'Tap "customer-mode-owner-exit" Button'),
+                 (71.18, 'Waiting 10.0s for "handoff-canonical-receipt" Any to exist'),
+                 (81.30, "Collecting debug information to assist test failure triage")]
+        test = {"name": OWNER, "began": [began], "took": 84.169, "steps_before_error": steps,
+                "first_error": "XCTAssertTrue failed - The owner authentication must be answered before the screen is read"}
+        lost = taps.local_seconds(began) + 69.823
+        found, reason = taps.lost_tap(test, [lost])
+        self.assertEqual(found, lost)
+        self.assertIn('cancelled the tap at t = 69.47s (Tap "customer-mode-owner-exit" Button)', reason)
+        self.assertIn("failed on the wait that came next", reason)
+        # The same answer as the accepted shape: a "Waiting" step for a Button found by identifier.
+        button = dict(test, steps_before_error=steps[:2] + [(71.18, 'Waiting 10.0s for "handoff-canonical-receipt" Button to exist')])
+        self.assertEqual(taps.lost_tap(button, [lost]), (found, reason))
+
+
 # The shape of the failure in run 45148171838, iPad shard 2 (app pid 15145, SpringBoard 1558): two
 # presses of ⌘K, each sent to the app as a bare 'k' before it had registered its key commands, the
 # registration 0.17 s after the second, and the wait that failed. Offsets are from the test's start.

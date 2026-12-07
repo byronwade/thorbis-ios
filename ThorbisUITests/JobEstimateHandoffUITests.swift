@@ -365,14 +365,23 @@ final class JobEstimateHandoffUITests: XCTestCase {
     }
     /// Waits until the sample owner authentication has answered `attempts` times. The sample counts an
     /// attempt in the same step that answers it, so a read after this one sees what that answer did.
+    /// The wait is an existence wait for the receipt once its value holds the count, so XCTest writes a
+    /// "Waiting 10.0s for ... to exist" step right after the tap: the step CI's re-run rule
+    /// (scripts/ci_cancelled_taps.py, BYR-1835) needs to see a tap the simulator cancelled. An
+    /// XCTWaiter predicate wait writes only "Checking" steps, which the rule passes over. The receipt
+    /// is JSON with sorted keys, so the count is always followed by "," and "registrationClientIDs";
+    /// matching the "," keeps 1 from matching 10. The predicate names the identifier again before the
+    /// value, so the substring test is never tried on another element's value, which need not be a
+    /// string. One read then checks the parsed count: the counter only rises, so that read fails only
+    /// where the old predicate (== attempts) would also have failed.
     private func waitForOwnerAuthentication(_ app: XCUIApplication, attempts: Int) {
         let ledger = app.descendants(matching: .any).matching(identifier: "handoff-canonical-receipt").firstMatch
-        let answered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard let data = (ledger.value as? String)?.data(using: .utf8),
-                  let proof = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-            return proof["ownerAuthenticationAttempts"] as? Int == attempts
-        }, object: ledger)
-        XCTAssertEqual(XCTWaiter.wait(for: [answered], timeout: 10), .completed, "The owner authentication must be answered before the screen is read")
+        let answered = app.descendants(matching: .any).matching(identifier: "handoff-canonical-receipt")
+            .matching(NSPredicate(format: "identifier == %@ AND value CONTAINS %@", "handoff-canonical-receipt", "\"ownerAuthenticationAttempts\":\(attempts),")).firstMatch
+        XCTAssertTrue(answered.waitForExistence(timeout: 10), "The owner authentication must be answered before the screen is read")
+        let proof = (ledger.value as? String)?.data(using: .utf8)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        XCTAssertEqual(proof?["ownerAuthenticationAttempts"] as? Int, attempts, "The owner authentication must be answered before the screen is read")
     }
     private func selectEstimate(_ app: XCUIApplication, _ element: XCUIElement) {
         visible(app, element)
