@@ -226,6 +226,9 @@ struct JobCustomerDocumentsView: View {
             JobEstimateHandoffPreview.shared.releaseHeldApproval(runStopped: handoff?.batch.map { $0.capture == nil } ?? false)
             #endif
         }) {
+            #if DEBUG
+            let _ = FirstOpenProbe.pushed()
+            #endif
             // The handoff guards itself: a changed session or access shows its own hand-back screen.
             if let handoff {
                 JobEstimateHandoffView(model: handoff, handBack: beginHandBack)

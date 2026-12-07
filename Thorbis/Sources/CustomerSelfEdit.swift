@@ -430,7 +430,7 @@ struct CustomerModeOwnerUnlockButton: View {
     @State private var busy = false
     var body: some View {
         #if DEBUG
-        let _ = FirstOpenProbe.count(.unlock)
+        let _ = FirstOpenProbe.count(.unlock) { Self._printChanges() }
         #endif
         Button {
             guard !busy, let unlock else { return }

@@ -231,7 +231,7 @@ struct JobEstimateHandoffView: View {
 
     var body: some View {
         #if DEBUG
-        let _ = FirstOpenProbe.count(.handoff)
+        let _ = FirstOpenProbe.count(.handoff) { Self._printChanges() }
         #endif
         Group {
             if model.isCurrent {
