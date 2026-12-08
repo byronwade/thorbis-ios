@@ -79,6 +79,109 @@ final class PlainMessageTests: XCTestCase {
         XCTAssertEqual(EmptyWords().plainMessage(), generic)
     }
 
+    // MARK: Every screen that shows localizedDescription (BYR-1943, at the source)
+
+    private struct NeedsAnID: Decodable { let id: String }
+
+    func testTheSharedWordsAreThePlainMessageWords() {
+        XCTAssertEqual(Problem.unreadableAnswerWords, unreadable)
+        XCTAssertEqual(Problem.noServerWords, noServer)
+    }
+
+    func testBothTitlesDescribeThemselvesInPlainWordsWithOrWithoutADetail() {
+        let details: [String?] = [nil, "", "The data couldn’t be read because it isn’t in the correct format.",
+                                  "https://app.thorbis.com", "Bad API URL 🙂"]
+        for detail in details {
+            for status in [nil, 200, 201] as [Int?] {
+                let unreadableProblem = Problem(title: "Invalid API response", status: status, detail: detail)
+                XCTAssertEqual(unreadableProblem.localizedDescription, unreadable, "detail \(detail ?? "nil")")
+                XCTAssertEqual(unreadableProblem.errorDescription, unreadable)
+                XCTAssertEqual(unreadableProblem.localizedDescription, unreadableProblem.plainMessage())
+                let addressProblem = Problem(title: "Bad API URL", status: status, detail: detail)
+                XCTAssertEqual(addressProblem.localizedDescription, noServer, "detail \(detail ?? "nil")")
+                XCTAssertEqual(addressProblem.errorDescription, noServer)
+                XCTAssertEqual(addressProblem.localizedDescription, addressProblem.plainMessage())
+                for words in [unreadableProblem.localizedDescription, addressProblem.localizedDescription] {
+                    XCTAssertFalse(words.contains("http"))
+                    XCTAssertFalse(words.contains("API"))
+                    XCTAssertFalse(words.contains("URL"))
+                    XCTAssertFalse(words.contains("correct format"))
+                    XCTAssertFalse(words.contains("couldn’t be read"))
+                }
+            }
+        }
+    }
+
+    func testOtherTitlesKeepTheirOwnDescription() {
+        XCTAssertEqual(Problem(title: "Conflict", status: 409, detail: "Already a member").localizedDescription, "Already a member")
+        XCTAssertEqual(Problem(title: "Invalid photo", status: nil, detail: "The photo metadata is not supported.").localizedDescription,
+                       "The photo metadata is not supported.")
+        XCTAssertEqual(Problem(title: "Old API version", status: 400, detail: nil).localizedDescription, "Old API version")
+        XCTAssertEqual(Problem(title: "invalid api response", status: 200, detail: "d").localizedDescription, "d")
+        XCTAssertEqual(Problem(title: nil, status: 418, detail: nil).localizedDescription, "Request failed (418)")
+    }
+
+    func testAnUnreadableAnswerSignedOutOrOfflineShowsNoDecoderText() {
+        XCTAssertEqual(Problem(title: "Invalid API response", status: 401, detail: nil).plainMessage(),
+                       "Your session expired. Sign in again.")
+        XCTAssertEqual(Problem(title: "Invalid API response", status: nil, detail: nil, transportFailure: true).plainMessage(),
+                       "No connection. Check your signal and try again.")
+    }
+
+    @MainActor
+    func testTheClientThrowsAnUnreadableAnswerWithNoDecoderSentence() async {
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, #"{"other":1}"#), .init(200, #"{"other":1}"#),
+                                                                    .init(200, #"{"other":1}"#)]),
+                               baseURL: "https://app.thorbis.com")
+        do {
+            let _: NeedsAnID = try await client.send("GET", "/v1/jobs", authed: false)
+            XCTFail("The answer has no id")
+        } catch {
+            let problem = error as? Problem
+            XCTAssertEqual(problem?.title, "Invalid API response")
+            XCTAssertEqual(problem?.status, 200)
+            XCTAssertNil(problem?.detail)
+            XCTAssertEqual(error.localizedDescription, unreadable)
+        }
+        do {
+            let _: NeedsAnID = try await client.sendPublic("GET", "/v1/jobs")
+            XCTFail("The answer has no id")
+        } catch {
+            XCTAssertEqual((error as? Problem)?.title, "Invalid API response")
+            XCTAssertEqual((error as? Problem)?.status, 200)
+            XCTAssertNil((error as? Problem)?.detail)
+            XCTAssertEqual(error.localizedDescription, unreadable)
+        }
+        do {
+            let _: NeedsAnID = try await client.sendPublic("POST", "/v1/jobs", body: ["decision": "approve"])
+            XCTFail("The answer has no id")
+        } catch {
+            let problem = error as? Problem
+            XCTAssertEqual(problem?.title, "Invalid API response")
+            XCTAssertEqual(problem?.status, 200)
+            XCTAssertNil(problem?.detail)
+            XCTAssertEqual(error.localizedDescription, unreadable)
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.last?.method, "POST", "The third call was the POST")
+        let sent = URLProtocolFixture.recorded.last?.body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+        XCTAssertEqual(sent, ["decision": "approve"], "The third call went out with its body")
+    }
+
+    @MainActor
+    func testTheClientThrowsABadAddressWithoutTheAddress() async {
+        let client = APIClient(session: URLProtocolFixture.session([]), baseURL: "https://example.com")
+        do {
+            let _: NeedsAnID = try await client.send("GET", "/v1/jobs", authed: false)
+            XCTFail("The address is not Thorbis")
+        } catch {
+            XCTAssertEqual((error as? Problem)?.title, "Bad API URL")
+            XCTAssertNil((error as? Problem)?.detail)
+            XCTAssertEqual(error.localizedDescription, noServer)
+            XCTAssertFalse(error.localizedDescription.contains("example.com"))
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 0, "Nothing is sent to a wrong address")
+    }
+
     // MARK: Unchanged
 
     func testAServersOwnDetailStillPassesThrough() {

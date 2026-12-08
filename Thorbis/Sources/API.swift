@@ -176,7 +176,18 @@ struct Problem: Codable, Error, LocalizedError {
     /// True only where this app got no HTTP answer at all: the API client's send and the storage
     /// upload. Never read from a response, so a server reply can never pass for no signal.
     var transportFailure = false
-    var errorDescription: String? { detail ?? title ?? "Request failed (\(status ?? 0))" }
+
+    /// Plain words for an answer this version cannot read (title "Invalid API response") and for a
+    /// bad server address (title "Bad API URL"). One copy, read by `errorDescription` and
+    /// `plainMessage`, so no screen shows a decoder sentence or the address (BYR-1943).
+    static let unreadableAnswerWords = "Thorbis sent something this version can’t read. Update the app, or try again in a minute."
+    static let noServerWords = "This version of Thorbis can’t find its server. Update the app, then try again."
+
+    var errorDescription: String? {
+        if title == "Invalid API response" { return Self.unreadableAnswerWords }
+        if title == "Bad API URL" { return Self.noServerWords }
+        return detail ?? title ?? "Request failed (\(status ?? 0))"
+    }
 
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
     func names(_ path: String) -> Bool {
@@ -509,19 +520,19 @@ final class APIClient: ObservableObject {
     private func decodeResponse<T: Decodable>(_ response: DataResponse) throws -> T {
         if response.data.isEmpty, let empty = try? JSONDecoder().decode(T.self, from: Data("{}".utf8)) { return empty }
         do { return try JSONDecoder().decode(T.self, from: response.data) }
-        catch { throw Problem(title: "Invalid API response", status: response.status, detail: error.localizedDescription) }
+        catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     func sendPublic<T: Decodable>(_ method: String, _ path: String) async throws -> T {
         let response = try await sendData(method, path, body: Optional<String>.none, authed: false, handleCookies: false)
         do { return try JSONDecoder().decode(T.self, from: response.data) }
-        catch { throw Problem(title: "Invalid API response", status: response.status, detail: error.localizedDescription) }
+        catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     func sendPublic<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B) async throws -> T {
         let response = try await sendData(method, path, body: body, authed: false, handleCookies: false)
         do { return try JSONDecoder().decode(T.self, from: response.data) }
-        catch { throw Problem(title: "Invalid API response", status: response.status, detail: error.localizedDescription) }
+        catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     /// Read a single authorized historical photo without materializing an unbounded response.
@@ -671,11 +682,11 @@ final class APIClient: ObservableObject {
     private func sendData<B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, accept: String = "application/json", handleCookies: Bool = true, requireFresh: Bool = false, raw: (data: Data, contentType: String)? = nil, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> DataResponse {
         let generation = requestGeneration
         guard var origin = Self.validatedOrigin(baseURL), path.hasPrefix("/"), !path.hasPrefix("//") else {
-            throw Problem(title: "Bad API URL", status: nil, detail: baseURL)
+            throw Problem(title: "Bad API URL", status: nil, detail: nil)
         }
         origin.path = ""
         guard let requestOrigin = origin.url?.absoluteString else {
-            throw Problem(title: "Bad API URL", status: nil, detail: baseURL)
+            throw Problem(title: "Bad API URL", status: nil, detail: nil)
         }
         origin.path = path
         let requestQueryItems = queryItems + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
@@ -683,7 +694,7 @@ final class APIClient: ObservableObject {
         // URLComponents leaves "+" as it is in a query value, and the API reads a bare "+" as a
         // space. Send it encoded, the way the web app does.
         origin.percentEncodedQuery = origin.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: baseURL) }
+        guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: nil) }
         let freshRead = requireFresh || (SavedCopies.liveOnly && method.uppercased() == "GET")
         var req = URLRequest(url: url, cachePolicy: freshRead ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
         if freshRead { req.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }

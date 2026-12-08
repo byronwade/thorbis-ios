@@ -69,12 +69,8 @@ extension Error {
         case .other:
             if let problem {
                 // These two titles are system text (an unreadable answer, a bad server address): plain words instead.
-                if problem.title == "Invalid API response" {
-                    return "Thorbis sent something this version can’t read. Update the app, or try again in a minute."
-                }
-                if problem.title == "Bad API URL" {
-                    return "This version of Thorbis can’t find its server. Update the app, then try again."
-                }
+                if problem.title == "Invalid API response" { return Problem.unreadableAnswerWords }
+                if problem.title == "Bad API URL" { return Problem.noServerWords }
                 if let detail = problem.detail, !detail.isEmpty { return detail }
                 if let title = problem.title, !title.isEmpty, !title.hasPrefix("HTTP ") { return title }
                 if problem.status == 404 { return "This was moved or deleted. Go back and refresh." }
