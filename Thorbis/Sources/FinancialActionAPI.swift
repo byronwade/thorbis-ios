@@ -334,6 +334,17 @@ private struct FinancialItems<T: Decodable>: Decodable {
     let nextCursor: String?
 }
 
+/// A refund reason is 3 to 2,000 code points after trimming, the way the server counts it
+/// (domains/payments/src/schemas.ts counts `Array.from(text).length`), so an emoji counts once.
+/// The refund request and the refund model (InvoicePaymentRefundModel) both use this one check.
+enum FieldRefundReason {
+    static let codePoints = 3...2_000
+
+    static func fits(_ reason: String) -> Bool {
+        codePoints.contains(reason.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)
+    }
+}
+
 struct FieldPaymentHistoryRead {
     let payments: [FieldPaymentRecord]
     let pages: [APIReadProvenance]
@@ -464,7 +475,7 @@ extension APIClient {
         struct Body: Encodable { let reason: String }
 
         let normalizedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (3...2_000).contains(normalizedReason.utf16.count) else {
+        guard FieldRefundReason.fits(normalizedReason) else {
             throw Problem(title: "Invalid refund reason", status: nil,
                           detail: "Enter a reason between 3 and 2,000 characters.")
         }
