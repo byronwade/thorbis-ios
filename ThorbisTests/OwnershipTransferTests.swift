@@ -6,6 +6,8 @@ final class OwnershipTransferTests: XCTestCase {
         XCTAssertEqual(OwnershipTransferRules.reason("  "), OwnershipTransferRules.defaultReason)
         XCTAssertEqual(OwnershipTransferRules.reason(" Selling the business "), "Selling the business")
         XCTAssertEqual(OwnershipTransferRules.reason(String(repeating: "a", count: 900)).count, 500)
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        XCTAssertEqual(OwnershipTransferRules.reason(String(repeating: family, count: 300)), String(repeating: family, count: 100))
     }
 
     func testRefusalsReadPlainly() {
