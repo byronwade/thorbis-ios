@@ -72,6 +72,34 @@ extension APIClient {
     }
 }
 
+/// The server's length rules for a role (domains/access-control/src/schemas.ts): it trims, then
+/// allows 80 code points in a name and 400 in a description. Checked before sending so a long
+/// name or description is said in plain words and nothing is sent. An empty name is not judged
+/// here; the callers keep their own words for that.
+enum RoleTextRules {
+    static let nameLimit = 80
+    static let descriptionLimit = 400
+
+    static func nameProblem(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ServerTextLength.fitsCodePoints(trimmed, limit: nameLimit) ? nil : "Keep the role name to 80 characters."
+    }
+
+    static func descriptionProblem(_ description: String) -> String? {
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ServerTextLength.fitsCodePoints(trimmed, limit: descriptionLimit) ? nil : descriptionWords
+    }
+
+    /// The editor's error line after the Rename card is confirmed: the description words go once
+    /// the description fits and stay while it is still too long; any other words are left alone.
+    static func errorAfterRename(_ current: String?, description: String) -> String? {
+        guard current == descriptionWords else { return current }
+        return descriptionProblem(description)
+    }
+
+    private static let descriptionWords = "Keep the description to 400 characters."
+}
+
 /// Everything a role can do, in plain words, grouped by what it touches. Each switch turns a
 /// permission on; "Whose" picks how far it reaches (their own jobs, their team, everything).
 struct RoleEditorView: View {
@@ -166,7 +194,10 @@ struct RoleEditorView: View {
         }
         .thorbisConfirm("Rename role", message: "Save changes to keep the new name.", isPresented: $renaming,
                         fields: [ThorbisConfirmField(label: "Role name", text: $name),
-                                 ThorbisConfirmField(label: "What this role is for", text: $summary)]) { nameProblem = nil }
+                                 ThorbisConfirmField(label: "What this role is for", text: $summary)]) {
+            nameProblem = nil
+            error = RoleTextRules.errorAfterRename(error, description: summary)
+        }
         .task { await load() }
     }
 
@@ -182,9 +213,17 @@ struct RoleEditorView: View {
     }
 
     /// Pressing Save with a blank name says what's missing under the title and opens Rename.
+    /// A name or description longer than the server allows is said the same way (the
+    /// description on the error line, as it has no line of its own) and nothing is sent.
     private func attemptSave() {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             nameProblem = "Name the role, like \u{201C}Lead technician.\u{201D}"
+            renaming = true
+        } else if let problem = RoleTextRules.nameProblem(name) {
+            nameProblem = problem
+            renaming = true
+        } else if let problem = RoleTextRules.descriptionProblem(summary) {
+            error = problem
             renaming = true
         } else {
             Task { await save() }
