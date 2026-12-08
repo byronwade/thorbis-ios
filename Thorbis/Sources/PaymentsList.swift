@@ -148,7 +148,7 @@ struct CompanyPaymentsView: View {
     private struct OpenedID: Identifiable, Hashable { let id: String }
 
     private func subtitle(_ payment: CompanyPayment) -> String {
-        let invoice = payment.invoiceID.isEmpty ? nil : "INV-\(payment.invoiceID.suffix(4).uppercased())"
+        let invoice = payment.invoiceID.isEmpty ? nil : "INV-\(RecordReference.tail(payment.invoiceID))"
         let when = JobFiltering.date(payment.recordedAt).map { date -> String in
             let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: date),
                                                        to: Calendar.current.startOfDay(for: .now)).day ?? 0

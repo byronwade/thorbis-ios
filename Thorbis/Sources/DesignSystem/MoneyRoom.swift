@@ -242,7 +242,7 @@ struct MoneyListRow: View {
         .accessibilityLabel([title, subtitle, word, amount].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
-    /// "INV-2209 · balance due" on one line when it fits; otherwise each part on its own line, so a
+    /// "INV-002209 · balance due" on one line when it fits; otherwise each part on its own line, so a
     /// "·" never ends a line (as JobRoomRow does for problem · customer).
     @ViewBuilder private func subtitleLines(_ subtitle: String, stacked: Bool) -> some View {
         let parts = subtitle.components(separatedBy: " \u{00B7} ")

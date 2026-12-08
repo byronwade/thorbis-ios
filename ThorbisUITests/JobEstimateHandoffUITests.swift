@@ -184,7 +184,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertTrue(details.waitForExistence(timeout: 10))
         visible(app, details)
         details.tap()
-        let more = app.buttons["Show more, Estimate EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 10))
         visible(app, more)
         more.tap()
@@ -229,7 +229,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         let mutation = app.buttons[control]
         XCTAssertTrue(mutation.waitForExistence(timeout: 45))
         mutation.tap()
-        let more = app.buttons["Show more, Estimate EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         visible(app, more)
         more.tap()
@@ -253,7 +253,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         toggleSampleControls(app)
         visible(app, details)
         details.tap()
-        let more = app.buttons["Show more, Estimate EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 45))
         visible(app, more)
         more.tap()
@@ -271,7 +271,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         selectEstimate(app, first)
         thorbisStableButton(app, "handoff-review-selected").tap()
         XCTAssertTrue(app.buttons["Continue to signatures"].waitForExistence(timeout: 10))
-        let more = app.buttons["Show more, Estimate 1, EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate 1, EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         visible(app, more)
         more.tap()
@@ -295,7 +295,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         toggleSampleControls(app)
         thorbisStableButton(app, "handoff-review-selected").tap()
         XCTAssertTrue(app.buttons["Continue to signatures"].waitForExistence(timeout: 10))
-        let more = app.buttons["Show more, Estimate 1, EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate 1, EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         visible(app, more)
         more.tap()
@@ -316,7 +316,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         toggleSampleControls(app)
         thorbisStableButton(app, "handoff-review-selected").tap()
         XCTAssertTrue(app.buttons["Continue to signatures"].waitForExistence(timeout: 10))
-        let more = app.buttons["Show more, Estimate 1, EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate 1, EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 5)); visible(app, more); more.tap()
         XCTAssertTrue(app.navigationBars["Description"].waitForExistence(timeout: 5))
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Description"])
@@ -333,7 +333,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         selectEstimate(app, first)
         let package = app.buttons["handoff-option-00000000-0000-4000-8000-000000008101-00000000-0000-4000-8000-000000008201"]
         XCTAssertTrue(package.waitForExistence(timeout: 5))
-        let selectionMore = app.buttons["Show more, Estimate 1, EST-8101, package 1"]
+        let selectionMore = app.buttons["Show more, Estimate 1, EST-008101, package 1"]
         XCTAssertTrue(selectionMore.waitForExistence(timeout: 5)); visible(app, selectionMore); selectionMore.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Final package detail: test all equipment and explain the finished work.")).firstMatch.waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
@@ -341,7 +341,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         package.tap()
         thorbisStableButton(app, "handoff-review-selected").tap()
         XCTAssertTrue(app.buttons["Continue to signatures"].waitForExistence(timeout: 10))
-        let more = app.buttons["Show more, Estimate 1, EST-8101, package 1"]
+        let more = app.buttons["Show more, Estimate 1, EST-008101, package 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         visible(app, more)
         more.tap()
@@ -362,11 +362,11 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 10)); selectEstimate(app, second)
         thorbisStableButton(app, "handoff-review-selected").tap()
         XCTAssertTrue(app.buttons["Continue to signatures"].waitForExistence(timeout: 10))
-        let firstMore = app.buttons["Show more, Estimate 1, EST-8101, item 1"]
+        let firstMore = app.buttons["Show more, Estimate 1, EST-008101, item 1"]
         XCTAssertTrue(firstMore.waitForExistence(timeout: 5)); visible(app, firstMore); firstMore.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Final sample detail: return the area to its original condition.")).firstMatch.waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
-        let secondMore = app.buttons["Show more, Estimate 2, EST-8102, item 1"]
+        let secondMore = app.buttons["Show more, Estimate 2, EST-008102, item 1"]
         XCTAssertTrue(secondMore.waitForExistence(timeout: 5)); visible(app, secondMore); secondMore.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Final second estimate detail: verify the separate work.")).firstMatch.waitForExistence(timeout: 5))
     }
@@ -379,7 +379,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 10)); selectEstimate(app, first)
         thorbisStableButton(app, "handoff-review-selected").tap()
         XCTAssertTrue(app.buttons["Continue to signatures"].waitForExistence(timeout: 10))
-        let more = app.buttons["Show more, Estimate 1, EST-8101, item 1"]
+        let more = app.buttons["Show more, Estimate 1, EST-008101, item 1"]
         XCTAssertTrue(more.waitForExistence(timeout: 5)); visible(app, more); more.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Final sample detail: return the area to its original condition.")).firstMatch.waitForExistence(timeout: 5))
     }
@@ -459,7 +459,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         for _ in 0..<8 { if app.buttons["Check approval"].isHittable { break }; app.swipeDown() }
         app.buttons["Check approval"].tap()
         XCTAssertTrue(app.buttons["Retry exact approval"].waitForExistence(timeout: 10)); app.buttons["Retry exact approval"].tap()
-        XCTAssertTrue(app.navigationBars["EST-8102"].waitForExistence(timeout: 10), "Retry resolves retained exact context, not the cleared current selection")
+        XCTAssertTrue(app.navigationBars["EST-008102"].waitForExistence(timeout: 10), "Retry resolves retained exact context, not the cleared current selection")
         let retry = app.buttons.matching(identifier: "Retry exact approval").allElementsBoundByIndex.filter { $0.isHittable }
         XCTAssertEqual(retry.count, 1); try XCTUnwrap(retry.first).tap()
         XCTAssertTrue(app.buttons["See approvals"].waitForExistence(timeout: 15)); app.buttons["See approvals"].tap()

@@ -23,7 +23,7 @@ struct GlanceGallery: View {
                                                                                    customer: "David Chen", status: "in_progress",
                                                                                    street: "27 Orchard Way")] + items.dropFirst(),
                                             signedOut: false, progress: .visit(2, of: 6))
-    private static let attributes = JobActivityAttributes(jobID: "1", jobNumber: "JOB-2214", title: "AC not cooling",
+    private static let attributes = JobActivityAttributes(jobID: "1", jobNumber: "JOB-002214", title: "AC not cooling",
                                                           customer: "Danielle Marlowe", address: "412 Birchwood Ln",
                                                           access: "Gate code · Dog on site",
                                                           scheduledFor: Calendar.current.date(bySettingHour: 10, minute: 30, second: 0, of: .now))

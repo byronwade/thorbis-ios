@@ -92,7 +92,7 @@ struct InvoiceLineEditorView: View {
                         actions: [ThorbisConfirmAction("Issue invoice", role: .destructive) { Task { await issue() } }])
         .sheet(isPresented: $showPriceBook, onDismiss: openAddedLine) { SheetSurface {
             PriceBookCartPicker(
-                destination: "INV-\(invoice.id.suffix(4).uppercased())",
+                destination: "INV-\(RecordReference.tail(invoice.id))",
                 canUsePriceBook: canUsePriceBook,
                 unavailableReason: invoice.currency == "USD" ? nil : "Catalog selection requires a USD invoice.",
                 searchIdentifier: "invoice-catalog-search",
@@ -398,7 +398,7 @@ struct InvoiceLineEditorView: View {
 
     private var invoiceEditorHeading: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("INV-\(invoice.id.suffix(4).uppercased())")
+            Text("INV-\(RecordReference.tail(invoice.id))")
                 .font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Theme.muted)
             HStack(spacing: 10) {
                 // Status is a word and a dot, as on the new estimate and the invoice's rows (was a

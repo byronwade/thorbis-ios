@@ -15,12 +15,12 @@ struct EstimatesView: View {
     @State private var showCreate = false
     /// iPad's toolbar already carries the one create +; the list doesn't add a second.
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// Title, customer or reference, so "EST-4F2A" or a customer's name finds it too.
+    /// Title, customer or reference, so "EST-004F2A" or a customer's name finds it too.
     private var visible: [EstimateRecord] {
         let query = search.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return records }
         return records.filter { record in
-            [record.title, store.customerName(record.customerId), "EST-\(record.id.suffix(4).uppercased())"]
+            [record.title, store.customerName(record.customerId), "EST-\(RecordReference.tail(record.id))"]
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         }
     }
@@ -45,7 +45,7 @@ struct EstimatesView: View {
                             EstimateDetailView(id: record.id).thorbisBackButton()
                         } label: {
                             MoneyListRow(title: store.customerName(record.customerId),
-                                         subtitle: "\(record.title) · EST-\(record.id.suffix(4).uppercased())",
+                                         subtitle: "\(record.title) · EST-\(RecordReference.tail(record.id))",
                                          status: DocumentStatus(estimateStatus: record.status),
                                          amount: paperLinesTotal(record.lines).map { money($0, currency: record.lines.first?.unitPrice.currency ?? "USD") })
                         }.buttonStyle(RowPressStyle())
@@ -176,8 +176,8 @@ struct EstimateDetailView: View {
         let job = jobID.flatMap { id in store.jobs.first(where: { $0.id == id }) }
         let options = record.options ?? []
         let total = options.isEmpty ? paperLinesTotal(record.lines) : nil
-        let reference = "EST-\(record.id.suffix(4).uppercased())"
-        EvidenceHeader(title: "Estimate \(record.id.suffix(4).uppercased())", status: status, subtitle: record.title,
+        let reference = "EST-\(RecordReference.tail(record.id))"
+        EvidenceHeader(title: "Estimate \(RecordReference.tail(record.id))", status: status, subtitle: record.title,
                        figureLabel: total == nil && !options.isEmpty ? "Options from" : "Total",
                        cents: total ?? options.map(\.totalAmount).min() ?? 0, currency: currency,
                        statusIdentifier: "estimate-chip-status")
@@ -440,7 +440,7 @@ struct InvoicesView: View {
                             let due = total.map { max(0, $0 - record.amountPaid) }
                             // MF-04: an unpaid invoice's row shows what's owed now, and says so.
                             MoneyListRow(title: store.customerName(record.customerId),
-                                         subtitle: "INV-\(record.id.suffix(4).uppercased())" + (record.status == "issued" ? " · balance due" : ""),
+                                         subtitle: "INV-\(RecordReference.tail(record.id))" + (record.status == "issued" ? " · balance due" : ""),
                                          status: DocumentStatus(invoice: record),
                                          amount: (record.status == "issued" ? due : total).map { money($0, currency: record.currency) })
                         }.buttonStyle(RowPressStyle())
@@ -764,7 +764,7 @@ struct InvoiceDetailView: View {
     }
 
     private func displayReference(_ invoice: InvoiceRecord) -> String {
-        invoiceReference ?? "INV-\(invoice.id.suffix(4).uppercased())"
+        invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
     }
 
     /// On a job, the invoice opens in that job's Customer view, with its payments and balance beside
@@ -1113,7 +1113,7 @@ func paperDocumentGroups<T>(_ records: [T], status: KeyPath<T, String>, order: [
 }
 
 /// Paper's document row, shaped like job and customer rows: the title over one muted line
-/// ("customer · EST-1A2B", reference in mono), the amount on the right. Lists grouped by
+/// ("customer · EST-001A2B", reference in mono), the amount on the right. Lists grouped by
 /// status pass `showsStatus: false`, since the group header already says it.
 struct PaperDocumentRow: View {
     enum Kind {

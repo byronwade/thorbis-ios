@@ -55,7 +55,7 @@ struct JobCustomerDocumentsView: View {
                             Text("Your job documents").font(Theme.customerFont(28, weight: .medium))
                                 .accessibilityAddTraits(.isHeader)
                             Text(jobTitle).font(Theme.customerFont(20)).fixedSize(horizontal: false, vertical: true)
-                            Text("JOB-\(scope.jobID.suffix(4).uppercased()) · \(customerName)")
+                            Text("JOB-\(RecordReference.tail(scope.jobID)) · \(customerName)")
                                 .font(Theme.customerFont(17)).foregroundStyle(Theme.muted)
                         }
                         if let error { CustomerProblemBanner(message: error, actionTitle: "Try again") { await refresh() } }
@@ -189,7 +189,7 @@ struct JobCustomerDocumentsView: View {
                     .disabled(openingID != nil || !estimates.freshIDs.contains(estimate.id))
                 }
                 ForEach(estimates.unavailableIDs, id: \.self) { id in
-                    JobDocumentRow(reference: "EST-\(id.suffix(4).uppercased())", title: "Estimate unavailable",
+                    JobDocumentRow(reference: "EST-\(RecordReference.tail(id))", title: "Estimate unavailable",
                                    status: "unavailable", amount: nil, fresh: false, customerFacing: true)
                         .accessibilityIdentifier("customer-estimate-unavailable-\(id)")
                 }
@@ -292,8 +292,8 @@ struct JobCustomerDocumentsView: View {
 
     private func reference(_ destination: CustomerJobPaper) -> String {
         switch destination {
-        case .estimate(let estimate): "EST-\(estimate.id.suffix(4).uppercased())"
-        case .invoice(let invoice, _): "INV-\(invoice.id.suffix(4).uppercased())"
+        case .estimate(let estimate): "EST-\(RecordReference.tail(estimate.id))"
+        case .invoice(let invoice, _): "INV-\(RecordReference.tail(invoice.id))"
         }
     }
 

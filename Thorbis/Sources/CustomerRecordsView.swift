@@ -317,7 +317,7 @@ struct CustomerMoneyRow: Identifiable {
         let total = options == 0 && !estimate.lines.isEmpty ? amounts?.total : nil
         return Self(id: estimate.id, kind: "estimate", route: .estimate(estimate.id),
                     title: estimate.title.isEmpty ? "Estimate" : estimate.title,
-                    reference: "EST-\(estimate.id.suffix(4).uppercased())",
+                    reference: "EST-\(RecordReference.tail(estimate.id))",
                     status: DocumentStatus(estimateStatus: estimate.status),
                     meta: options > 0 ? "\(options) option\(options == 1 ? "" : "s")" : nil,
                     amount: total.map { money($0, currency: "USD") },
@@ -342,7 +342,7 @@ struct CustomerMoneyRow: Identifiable {
         let paid = !isVoid && invoice.status != "draft" && amounts != nil && invoice.amountPaid > 0
             ? "Last known paid \(money(invoice.amountPaid, currency: invoice.currency))" : nil
         return Self(id: invoice.id, kind: "invoice", route: .invoice(invoice.id), title: "Invoice",
-                    reference: "INV-\(invoice.id.suffix(4).uppercased())", status: status, meta: paid,
+                    reference: "INV-\(RecordReference.tail(invoice.id))", status: status, meta: paid,
                     amount: total.map { money($0, currency: invoice.currency) },
                     amountNote: total != nil ? "Last known total" : nil)
     }

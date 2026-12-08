@@ -972,7 +972,7 @@ struct InvoicePaymentCollectionSheet: View {
     init(model: InvoicePaymentCollectionModel, invoice: InvoiceRecord, invoiceReference: String? = nil) {
         self.model = model
         self.invoice = invoice
-        self.invoiceReference = invoiceReference ?? "INV-\(invoice.id.suffix(4).uppercased())"
+        self.invoiceReference = invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
         let cents = model.pendingRequest?.amount.amount ?? min(model.collectableCents ?? 0, 1_000_000_000_000)
         _amountText = State(initialValue: paymentAmountText(cents))
         // MF-09: open on the way this phone last collected (cash, check or link); otherwise on

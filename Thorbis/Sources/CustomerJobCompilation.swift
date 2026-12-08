@@ -199,7 +199,7 @@ struct CustomerRecordAccess: Equatable, Sendable {
 /// The invoice name used on the customer record. The status alone collides when two invoices share it.
 enum CustomerRecordLabel {
     static func invoice(_ invoice: InvoiceRecord) -> String {
-        "INV-\(invoice.id.suffix(4).uppercased()) · \(invoice.status.statusLabel)"
+        "INV-\(RecordReference.tail(invoice.id)) · \(invoice.status.statusLabel)"
     }
 }
 

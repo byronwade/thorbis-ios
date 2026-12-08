@@ -64,7 +64,7 @@ final class CustomerDocumentBookMoneyUITests: XCTestCase {
         add(shot)
 
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2240"].tap()
+        app.buttons["INV-002240"].tap()
         XCTAssertTrue(app.staticTexts["Deposit invoice"].waitForExistence(timeout: 10))
         assertText("Paid in full", in: app)
         assertMoneyRow("Total", "$340.00", in: app)
@@ -76,10 +76,10 @@ final class CustomerDocumentBookMoneyUITests: XCTestCase {
         XCTAssertFalse(text("Refunded $50.00", in: app).exists)
         XCTAssertFalse(text("Received after refund $100.00", in: app).exists)
         XCTAssertFalse(text("Cash", in: app).exists)
-        XCTAssertFalse(text("INV-2241", in: app).exists)
+        XCTAssertFalse(text("INV-002241", in: app).exists)
 
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2209"].tap()
+        app.buttons["INV-002209"].tap()
         XCTAssertEqual(app.staticTexts["customer-document-position"].label, "4 of 4 documents")
         openHistory(in: app)
         assertText("Refunded $50.00", in: app)
@@ -90,14 +90,14 @@ final class CustomerDocumentBookMoneyUITests: XCTestCase {
         let app = openPrimary(extra: ["--paper-preview-job-documents-money", "--paper-preview-job-invoice-signed"])
         for _ in 0..<3 {
             app.buttons["Choose a job document"].tap()
-            app.buttons["INV-2240"].tap()
-            XCTAssertTrue(app.navigationBars["INV-2240"].waitForExistence(timeout: 10))
+            app.buttons["INV-002240"].tap()
+            XCTAssertTrue(app.navigationBars["INV-002240"].waitForExistence(timeout: 10))
             assertText("Deposit invoice", in: app)
             assertMoneyRow("Amount due", "$0.00", in: app)
             XCTAssertEqual(app.staticTexts["customer-document-position"].label, "3 of 4 documents")
             app.buttons["Choose a job document"].tap()
-            app.buttons["INV-2209"].tap()
-            XCTAssertTrue(app.navigationBars["INV-2209"].waitForExistence(timeout: 10))
+            app.buttons["INV-002209"].tap()
+            XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 10))
             assertText("Member discount", in: app)
             assertMoneyRow("Amount due", "$150.00", in: app)
             XCTAssertEqual(app.staticTexts["customer-document-position"].label, "4 of 4 documents")
@@ -118,8 +118,8 @@ final class CustomerDocumentBookMoneyUITests: XCTestCase {
     func testFailedPaymentHistoryCanRetryAndShowShortHistory() {
         let app = openPrimary(extra: ["--paper-preview-job-documents-money", "--paper-preview-job-history-fail-once", "--paper-preview-job-invoice-signed"])
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2240"].tap()
-        XCTAssertTrue(app.navigationBars["INV-2240"].waitForExistence(timeout: 10))
+        app.buttons["INV-002240"].tap()
+        XCTAssertTrue(app.navigationBars["INV-002240"].waitForExistence(timeout: 10))
         assertText("Payments couldn't be loaded", in: app)
         let retry = pages(app).buttons["Try again"]
         reveal(retry, in: app)
@@ -132,8 +132,8 @@ final class CustomerDocumentBookMoneyUITests: XCTestCase {
     func testCollapsedHistoryStaysCollapsedAfterRefresh() {
         let app = openPrimary(extra: ["--paper-preview-job-documents-money", "--paper-preview-job-history-mismatch-once", "--paper-preview-job-invoice-signed"])
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2240"].tap()
-        XCTAssertTrue(app.navigationBars["INV-2240"].waitForExistence(timeout: 10))
+        app.buttons["INV-002240"].tap()
+        XCTAssertTrue(app.navigationBars["INV-002240"].waitForExistence(timeout: 10))
         assertText("Payments are still updating", in: app)
         let history = app.buttons["customer-payment-history"]
         reveal(history, in: app)
@@ -171,7 +171,7 @@ final class CustomerDocumentBookMoneyUITests: XCTestCase {
 
     func testUnavailablePaymentHistoryDoesNotClaimPaidInFull() {
         let app = openPrimary(extra: ["--paper-preview-deposit-history-failure"])
-        app.buttons["Choose a job document"].tap(); app.buttons["INV-2240"].tap()
+        app.buttons["Choose a job document"].tap(); app.buttons["INV-002240"].tap()
         XCTAssertTrue(app.staticTexts["Deposit invoice"].waitForExistence(timeout: 10))
         assertText("Payments couldn't be loaded", in: app)
         assertText("No balance due", in: app)

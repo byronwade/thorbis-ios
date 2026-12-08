@@ -152,7 +152,7 @@ struct SavedWorkSnapshot: Equatable {
             }
             let title = jobs.first(where: { $0.id == jobID })?.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return .init(jobID: jobID, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Job"),
-                         shortReference: "JOB-" + String(jobID.suffix(4)).uppercased(),
+                         shortReference: "JOB-" + RecordReference.tail(jobID),
                          rows: rows.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date })
         }.sorted { lhs, rhs in
             let first = lhs.rows.first?.date ?? .distantFuture, second = rhs.rows.first?.date ?? .distantFuture

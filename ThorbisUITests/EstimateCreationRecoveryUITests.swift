@@ -260,6 +260,6 @@ final class EstimateCreationRecoveryUITests: XCTestCase {
         let detailCounts = app.staticTexts["estimate-recovery-detail-counts"]
         XCTAssertTrue(detailCounts.waitForExistence(timeout: 10), "The saved estimate detail must open")
         XCTAssertEqual(detailCounts.value as? String, expected)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "EST-8901")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "EST-008901")).firstMatch.waitForExistence(timeout: 10))
     }
 }

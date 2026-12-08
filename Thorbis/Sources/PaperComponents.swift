@@ -370,7 +370,7 @@ struct PaperTabs: View {
     }
 }
 
-/// The muted line above a page title. Only the reference ("JOB-2214") is mono so its digits
+/// The muted line above a page title. Only the reference ("JOB-002214") is mono so its digits
 /// line up; names and words read in the 13pt body face.
 struct PaperEyebrow: View {
     var reference: String? = nil

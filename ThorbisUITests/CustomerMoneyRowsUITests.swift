@@ -36,13 +36,13 @@ final class CustomerMoneyRowsUITests: XCTestCase {
         app.launch()
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(estimate.waitForExistence(timeout: 30))
-        XCTAssertTrue(estimate.label.contains("EST-2218"))
+        XCTAssertTrue(estimate.label.contains("EST-002218"))
         XCTAssertTrue(estimate.label.contains("Sent"))
         XCTAssertTrue(estimate.label.contains("option"))
         let invoice = app.buttons["customer-invoice-00000000-0000-4000-8000-000000002209"]
         for _ in 0..<8 where !invoice.exists { app.swipeUp() }
         XCTAssertTrue(invoice.waitForExistence(timeout: 10))
-        XCTAssertTrue(invoice.label.contains("INV-2209"))
+        XCTAssertTrue(invoice.label.contains("INV-002209"))
         XCTAssertTrue(invoice.label.contains("Last known: Unpaid"))
         XCTAssertTrue(invoice.label.contains("Last known total"))
         XCTAssertTrue(invoice.label.contains("340.00"))

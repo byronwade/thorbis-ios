@@ -290,10 +290,10 @@ struct JobCloseoutView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let place {
-                        PaperEyebrow(text: [place, job.map { store.customerName($0.customerId) }, "JOB-\(jobID.suffix(4).uppercased())"]
+                        PaperEyebrow(text: [place, job.map { store.customerName($0.customerId) }, "JOB-\(RecordReference.tail(jobID))"]
                             .compactMap { $0 }.joined(separator: " · "))
                     } else {
-                        PaperEyebrow(reference: "JOB-\(jobID.suffix(4).uppercased())", text: job.map { store.customerName($0.customerId) })
+                        PaperEyebrow(reference: "JOB-\(RecordReference.tail(jobID))", text: job.map { store.customerName($0.customerId) })
                     }
                     Text(isCompleted ? "Job complete" : "Wrap up this job")
                         .font(Theme.font(24, weight: .medium)).tracking(-0.36).accessibilityAddTraits(.isHeader)
@@ -377,7 +377,7 @@ struct JobCloseoutView: View {
                                     .font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.top, 8)
                                 ForEach(recordedInvoiceIDsToRefresh, id: \.self) { id in
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text("Invoice \(id.suffix(4).uppercased())").font(Theme.font(15, weight: .medium))
+                                        Text("Invoice \(RecordReference.tail(id))").font(Theme.font(15, weight: .medium))
                                         Text(id).font(Theme.monoFont(12)).textSelection(.enabled)
                                     }.frame(minHeight: 44, alignment: .leading)
                                 }

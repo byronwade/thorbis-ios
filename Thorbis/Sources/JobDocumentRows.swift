@@ -157,7 +157,7 @@ struct JobDocumentRow: View {
 
 extension JobDocumentRow {
     init(estimate: EstimateRecord, fresh: Bool, customerFacing: Bool = false) {
-        reference = "EST-\(estimate.id.suffix(4).uppercased())"
+        reference = "EST-\(RecordReference.tail(estimate.id))"
         title = estimate.title
         status = estimate.status
         // Whole alternatives are never added together or presented as add-ons.
@@ -177,7 +177,7 @@ extension JobDocumentRow {
     }
 
     init(invoice: InvoiceRecord, fresh: Bool, customerFacing: Bool = false, invoiceReference: String? = nil) {
-        reference = invoiceReference ?? "INV-\(invoice.id.suffix(4).uppercased())"
+        reference = invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
         title = invoice.origin == "estimate_deposit" ? "Deposit" : "Invoice"
         status = invoice.status
         amount = paperLinesTotal(invoice.lines).map { money($0, currency: invoice.currency) }

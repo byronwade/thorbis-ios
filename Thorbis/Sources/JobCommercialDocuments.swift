@@ -24,7 +24,7 @@ struct JobInvoicePaymentRoute: Identifiable {
               let model, let actual = model.invoice, actual.id == requestedID,
               scope.contains(actual), model.canRecordPayment else { return nil }
         return Self(invoice: actual, model: model, scope: scope, authorityToken: authorityToken,
-                    reference: reference ?? "INV-\(actual.id.suffix(4).uppercased())")
+                    reference: reference ?? "INV-\(RecordReference.tail(actual.id))")
     }
 }
 
@@ -33,7 +33,7 @@ enum JobInvoiceReferences {
     static func reference(for id: String, among ids: [String]) -> String {
         let key = id.uppercased()
         let others = Set(ids.map { $0.uppercased() }).subtracting([key])
-        var length = min(4, key.count)
+        var length = min(6, key.count)
         while length < key.count && others.contains(where: { $0.hasSuffix(String(key.suffix(length))) }) {
             length += 1
         }

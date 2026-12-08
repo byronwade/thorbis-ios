@@ -34,7 +34,7 @@ final class CustomerViewUITests: XCTestCase {
         XCTAssertTrue(invoice.waitForExistence(timeout: 10))
         reveal(invoice, in: app)
         invoice.tap()
-        XCTAssertTrue(app.navigationBars["INV-2209"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 10))
         capture(app, "Customer view invoice")
         back(app)
 
@@ -62,7 +62,7 @@ final class CustomerViewUITests: XCTestCase {
         let door = detailDoor(app)
         XCTAssertTrue(door.waitForExistence(timeout: 10)); door.tap()
         // Opened on this estimate inside the protected container, ready to decide.
-        XCTAssertTrue(app.navigationBars["EST-2218"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["EST-002218"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons.matching(identifier: "customer-mode-owner-exit").firstMatch.exists
                       || app.buttons["Technician: unlock to leave customer mode"].exists)
         capture(app, "Customer view estimate deep link")
@@ -84,7 +84,7 @@ final class CustomerViewUITests: XCTestCase {
         let door = app.buttons["Customer view"].firstMatch
         XCTAssertTrue(door.waitForExistence(timeout: 5))
         door.tap()
-        XCTAssertTrue(app.navigationBars["INV-2209"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 15))
         capture(app, "Customer view invoice deep link")
         ownerExit(app)
         XCTAssertTrue(app.buttons["Customer view, edit or open the PDF"].waitForExistence(timeout: 15))

@@ -233,7 +233,7 @@ struct NewEstimateView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 // The header says "New estimate"; the eyebrow names the job it's for.
-                if let jobID { PaperEyebrow(reference: "JOB-\(jobID.suffix(4).uppercased())") }
+                if let jobID { PaperEyebrow(reference: "JOB-\(RecordReference.tail(jobID))") }
                 // The label stays above the field; the placeholder is only an example.
                 Text("Title").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                     .padding(.top, 6).accessibilityHidden(true)
@@ -458,15 +458,15 @@ struct NewEstimateView: View {
                 requiresGroupDisclosure = groupResult == .missing && groupsMatter
                 guard creationScope == scope else { return }
                 if requiresManualReview {
-                    error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved, but its details differ from your submission. Ask your office to review it."
+                    error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved, but its details differ from your submission. Ask your office to review it."
                     return
                 }
                 if requiresGroupDisclosure {
-                    error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved without its item groups. Review this before continuing."
+                    error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved without its item groups. Review this before continuing."
                     return
                 }
                 if requiresLocationVerification {
-                    error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved with a different location. Retry to verify the job, or ask your office for help."
+                    error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved with a different location. Retry to verify the job, or ask your office for help."
                     return
                 }
             }
@@ -486,7 +486,7 @@ struct NewEstimateView: View {
                     }
                 } catch {
                     guard creationScope == scope else { return }
-                    self.error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved, but adding it to this job could not be confirmed. Retry or ask your office for help. Edit it after it is linked."
+                    self.error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved, but adding it to this job could not be confirmed. Retry or ask your office for help. Edit it after it is linked."
                     return
                 }
                 guard creationScope == scope else { return }

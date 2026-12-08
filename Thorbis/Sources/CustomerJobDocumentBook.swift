@@ -251,7 +251,7 @@ private struct CustomerEstimateBookPage: View {
                     if let error { CustomerProblemBanner(message: error, actionTitle: "Try again") { await load() } }
                     if estimate.status != "sent" || issued != nil {
                         if options.isEmpty {
-                            estimateLines(lines, currency: currency, descriptionContext: "EST-\(estimate.id.suffix(4).uppercased())")
+                            estimateLines(lines, currency: currency, descriptionContext: "EST-\(RecordReference.tail(estimate.id))")
                         } else {
                             if estimate.status == "approved" {
                                 Text("These are the quoted packages. The approved package selection isn't available here.")
@@ -260,9 +260,9 @@ private struct CustomerEstimateBookPage: View {
                             ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                                 Text(option.title).font(Theme.customerFont(type.heading, weight: .medium))
                                 if !option.description.isEmpty { ReadOnlyDocumentDescription(text: option.description, fontSize: type.body, access: readingAccess, customerFacing: true,
-                                                                                              accessibilityContext: "EST-\(estimate.id.suffix(4).uppercased()), package \(index + 1)") }
+                                                                                              accessibilityContext: "EST-\(RecordReference.tail(estimate.id)), package \(index + 1)") }
                                 estimateLines(option.lines, currency: option.currency,
-                                              descriptionContext: "EST-\(estimate.id.suffix(4).uppercased()), package \(index + 1)")
+                                              descriptionContext: "EST-\(RecordReference.tail(estimate.id)), package \(index + 1)")
                             }
                         }
                     }
@@ -359,7 +359,7 @@ private struct CustomerInvoiceBookPage: View {
                         }
                         CustomerIncludedLabel(type: type)
                     CustomerIncludedLines(lines: invoice.lines, type: type, rows: customerAmountRows(amounts, currency: invoice.currency, invoice: invoice.status != "void"), readingAccess: readingAccess,
-                                          descriptionContext: "INV-\(invoice.id.suffix(4).uppercased())")
+                                          descriptionContext: "INV-\(RecordReference.tail(invoice.id))")
                     } else {
                         Text("These amounts couldn't be verified. Hand the device back to your technician.").font(Theme.customerFont(type.body))
                     }

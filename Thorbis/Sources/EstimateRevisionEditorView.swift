@@ -248,7 +248,7 @@ struct EstimateRevisionEditorView: View {
 
     private var estimateHeading: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PaperEyebrow(reference: "EST-\(editor.estimate.id.suffix(4).uppercased())",
+            PaperEyebrow(reference: "EST-\(RecordReference.tail(editor.estimate.id))",
                          text: "Revision \(editor.estimate.currentRevisionNumber ?? 0) · \(editingDraft ? "Edit draft" : "New replacement draft")")
             TextField("Estimate title", text: $editor.title, prompt: .placeholder("Estimate title"), axis: .vertical)
                 .font(Theme.font(24, weight: .medium)).tracking(-0.36)

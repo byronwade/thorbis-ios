@@ -19,7 +19,7 @@ final class JobDocumentsUITests: XCTestCase {
         let title = app.staticTexts["invoice-detail-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 15))
         XCTAssertTrue(title.label.contains("2209"), title.label)
-        XCTAssertTrue(app.staticTexts["INV-2209"].exists)
+        XCTAssertTrue(app.staticTexts["INV-002209"].exists)
         app.navigationBars.buttons["Back"].firstMatch.tap()
         let count = app.staticTexts["preview-create-invoice-count"]
         XCTAssertTrue(count.waitForExistence(timeout: 10))
@@ -120,7 +120,7 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(invoice.waitForExistence(timeout: 10))
         app.scrollClearOfFoot(invoice)
         invoice.tap()
-        XCTAssertTrue(app.staticTexts["INV-2209"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["INV-002209"].waitForExistence(timeout: 5))
         app.navigationBars.buttons["Back"].firstMatch.tap()
         let estimates = app.buttons["job-money-jump-estimates"]
         for _ in 0..<8 where !estimates.isHittable { app.swipeDown() }
@@ -131,7 +131,7 @@ final class JobDocumentsUITests: XCTestCase {
         collect.tap()
         let collecting = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(collecting.waitForExistence(timeout: 5))
-        XCTAssertTrue(collecting.label.contains("INV-2209"), collecting.label)
+        XCTAssertTrue(collecting.label.contains("INV-002209"), collecting.label)
     }
 
     func testDirectCollectionOpensTheTappedJobInvoice() {
@@ -146,28 +146,28 @@ final class JobDocumentsUITests: XCTestCase {
         let second = app.buttons["job-invoice-collect-\(collisionID)"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         XCTAssertTrue(second.exists)
-        XCTAssertEqual(first.label, "Collect payment for invoice INV-02209")
-        XCTAssertEqual(second.label, "Collect payment for invoice INV-12209")
-        XCTAssertTrue(app.buttons["job-invoice-\(invoiceA)"].label.contains("INV-02209"))
-        XCTAssertTrue(app.buttons["job-invoice-\(collisionID)"].label.contains("INV-12209"))
+        XCTAssertEqual(first.label, "Collect payment for invoice INV-002209")
+        XCTAssertEqual(second.label, "Collect payment for invoice INV-012209")
+        XCTAssertTrue(app.buttons["job-invoice-\(invoiceA)"].label.contains("INV-002209"))
+        XCTAssertTrue(app.buttons["job-invoice-\(collisionID)"].label.contains("INV-012209"))
         let selected = app.staticTexts["job-collect-selected-invoice"]
         XCTAssertTrue(selected.waitForExistence(timeout: 10))
-        XCTAssertEqual(selected.label, "For INV-12209")
+        XCTAssertEqual(selected.label, "For INV-012209")
         app.scrollClearOfFoot(first)
         XCTAssertTrue(first.isHittable)
         capture(app, "Job invoices with direct payment")
         first.tap()
         let identity = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
-        XCTAssertTrue(identity.label.contains("INV-02209"), identity.label)
+        XCTAssertTrue(identity.label.contains("INV-002209"), identity.label)
         app.buttons["Close"].tap()
         XCTAssertTrue(second.waitForExistence(timeout: 10))
-        XCTAssertEqual(selected.label, "For INV-02209")
+        XCTAssertEqual(selected.label, "For INV-002209")
         app.scrollClearOfFoot(second)
         XCTAssertTrue(second.isHittable)
         second.tap()
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
-        XCTAssertTrue(identity.label.contains("INV-12209"), identity.label)
+        XCTAssertTrue(identity.label.contains("INV-012209"), identity.label)
         capture(app, "Collecting the second job invoice")
         app.buttons["Close"].tap()
         let detail = app.buttons["job-invoice-\(collisionID)"]
@@ -177,12 +177,12 @@ final class JobDocumentsUITests: XCTestCase {
         let title = app.staticTexts["invoice-detail-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertTrue(title.label.contains("12209"), title.label)
-        XCTAssertTrue(app.staticTexts["INV-12209"].exists)
+        XCTAssertTrue(app.staticTexts["INV-012209"].exists)
         let detailCollect = app.buttons["Collect payment"]
         XCTAssertTrue(detailCollect.waitForExistence(timeout: 10))
         detailCollect.tap()
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
-        XCTAssertTrue(identity.label.contains("INV-12209"), identity.label)
+        XCTAssertTrue(identity.label.contains("INV-012209"), identity.label)
         app.buttons["Close"].tap()
     }
 
@@ -217,8 +217,8 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(second.exists)
         XCTAssertTrue(first.label.contains("Awaiting approval"), "Sent work needs a clear next step")
         XCTAssertTrue(second.label.contains("Not sent yet"), "Drafts must not look sent")
-        XCTAssertTrue(first.label.contains("EST-2218"))
-        XCTAssertTrue(second.label.contains("EST-2238"))
+        XCTAssertTrue(first.label.contains("EST-002218"))
+        XCTAssertTrue(second.label.contains("EST-002238"))
         XCTAssertFalse(app.buttons["job-estimate-00000000-0000-4000-8000-000000002239"].exists, "Other jobs' estimates must not appear")
         // The $340 owed takes Money's bar; the estimates' Customer view stays beneath them, quieter.
         let collect = app.buttons["Collect payment"]
@@ -233,7 +233,7 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(first.isHittable)
         capture(app, "Job estimate cards")
         first.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "EST-2218")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "EST-002218")).firstMatch.waitForExistence(timeout: 10))
     }
 
     func testEstimateCardsKeepApprovedDeclinedAndUnknownAmountHonest() {
@@ -283,7 +283,7 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(second.frame.height, 44)
         capture(app, "Large text job estimates")
         second.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "EST-2238")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "EST-002238")).firstMatch.waitForExistence(timeout: 10))
         app.navigationBars.buttons["Back"].firstMatch.tap()
         let present = app.buttons["job-money-customer-view"]
         revealJobItem(present, in: app)
@@ -350,8 +350,8 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["job-invoice-\(invoiceB)"].exists)
         capture(app, "Every invoice for this job")
         deposit.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-2240")).firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-2241")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-002240")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-002241")).firstMatch.exists)
     }
 
     func testInvoiceItemsCanBeOpenedIndependentlyWithoutHidingInvoiceActions() {
@@ -381,7 +381,7 @@ final class JobDocumentsUITests: XCTestCase {
         let invoice = app.buttons["job-invoice-\(depositA)"]
         revealJobItem(invoice, in: app)
         invoice.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-2240")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-002240")).firstMatch.waitForExistence(timeout: 5))
     }
 
     func testLargestTextKeepsInvoiceItemsReachable() {
@@ -396,7 +396,7 @@ final class JobDocumentsUITests: XCTestCase {
         let items = app.buttons["job-invoice-items-\(invoiceA)"]
         revealJobItem(items, in: app)
         XCTAssertGreaterThanOrEqual(items.frame.height, 44)
-        XCTAssertTrue(items.label.contains("INV-2209"))
+        XCTAssertTrue(items.label.contains("INV-002209"))
         items.tap()
         let line = app.descendants(matching: .any)["job-invoice-line-\(invoiceA)-00000000-0000-4000-8000-000000009101"]
         XCTAssertTrue(line.waitForExistence(timeout: 5))
@@ -404,7 +404,7 @@ final class JobDocumentsUITests: XCTestCase {
         let invoice = app.buttons["job-invoice-\(depositA)"]
         revealJobItem(invoice, in: app)
         invoice.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-2240")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "INV-002240")).firstMatch.waitForExistence(timeout: 5))
     }
 
     func testPartlyVisibleInvoiceDisclosureDoesNotOpenPayment() {
@@ -468,16 +468,16 @@ final class JobDocumentsUITests: XCTestCase {
         let app = preview()
         handToCustomer(app)
         app.buttons["customer-estimate-\(addonA)"].tap()
-        XCTAssertTrue(app.navigationBars["EST-2238"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["EST-002238"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Water heater add-ons"].exists)
         XCTAssertFalse(app.buttons["Sign to approve"].exists)
         XCTAssertFalse(app.buttons["Send estimate"].exists)
         XCTAssertTrue(app.buttons["Technician: unlock to leave customer mode"].exists)
         // #170: the back control reads "Back" now, not the previous title.
-        app.navigationBars["EST-2238"].buttons["Back"].tap()
+        app.navigationBars["EST-002238"].buttons["Back"].tap()
         XCTAssertTrue(app.buttons["customer-estimate-\(estimateA)"].waitForExistence(timeout: 5))
         app.buttons["customer-estimate-\(estimateA)"].tap()
-        XCTAssertTrue(app.navigationBars["EST-2218"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["EST-002218"].waitForExistence(timeout: 5))
         capture(app, "Customer estimate review")
     }
 
@@ -501,7 +501,7 @@ final class JobDocumentsUITests: XCTestCase {
         let invoice = app.buttons["customer-invoice-\(invoiceA)"]
         reveal(invoice, in: app)
         invoice.tap()
-        XCTAssertTrue(app.navigationBars["INV-2209"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Technician: unlock to leave customer mode"].exists)
         let previous = app.buttons["Previous document"]
         let choose = app.buttons["Choose a job document"]
@@ -556,7 +556,7 @@ final class JobDocumentsUITests: XCTestCase {
         let pay = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pay $340.00")).firstMatch
         XCTAssertTrue(pay.waitForExistence(timeout: 5))
         pay.tap()
-        XCTAssertTrue(app.navigationBars["INV-2209"].exists)
+        XCTAssertTrue(app.navigationBars["INV-002209"].exists)
         XCTAssertFalse(app.buttons["received-payment-methods"].exists)
         XCTAssertTrue(pay.isEnabled)
     }
@@ -682,7 +682,7 @@ final class JobDocumentsSafetyUITests: XCTestCase {
         // Cream sheet: the invoice row can start under the pinned Collect payment commit.
         app.scrollClearOfFoot(first)
         first.tap()
-        XCTAssertTrue(app.staticTexts["INV-2209"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["INV-002209"].waitForExistence(timeout: 5))
         // Since #210 the drawer's menu circle sits beside Back on pushed screens, so take Back by name.
         app.navigationBars.buttons["Back"].firstMatch.tap()
         XCTAssertTrue(app.buttons["job-invoice-\(invoice)"].waitForExistence(timeout: 5))
@@ -690,12 +690,12 @@ final class JobDocumentsSafetyUITests: XCTestCase {
         XCTAssertTrue(collect.waitForExistence(timeout: 10))
         collect.tap()
         XCTAssertTrue(app.navigationBars["Collect payment"].waitForExistence(timeout: 5))
-        // Since #216 the collection leads with "INV-2209 · customer" over the amount, and the amount
+        // Since #216 the collection leads with "INV-002209 · customer" over the amount, and the amount
         // field only shows for a custom amount, so the invoice is read from that line.
         let collecting = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(collecting.waitForExistence(timeout: 5))
-        XCTAssertTrue(collecting.label.contains("INV-2209"), collecting.label)
-        XCTAssertFalse(collecting.label.contains("INV-2240"), collecting.label)
+        XCTAssertTrue(collecting.label.contains("INV-002209"), collecting.label)
+        XCTAssertFalse(collecting.label.contains("INV-002240"), collecting.label)
     }
 
     func testLegacyCustomerRefreshKeepsBothKnownJobInvoices() {
@@ -728,7 +728,7 @@ final class JobDocumentsSafetyUITests: XCTestCase {
         XCTAssertTrue(paper.waitForExistence(timeout: 10))
         paper.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "This invoice couldn't be verified")).firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["INV-2209"].exists)
+        XCTAssertFalse(app.staticTexts["INV-002209"].exists)
         XCTAssertFalse(app.buttons["Customer view"].exists)
         XCTAssertFalse(app.buttons["Show customer"].exists)
         XCTAssertFalse(app.buttons["Collect payment"].exists)

@@ -100,7 +100,7 @@ struct BillingSchedulesView: View {
                     ForEach(pair.1) { schedule in
                         NavigationLink(value: PaperRoute.billingSchedule(schedule.id)) {
                             MoneyListRow(title: store.customerName(schedule.customerId),
-                                         subtitle: "SOV-\(schedule.id.suffix(4).uppercased())\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
+                                         subtitle: "SOV-\(RecordReference.tail(schedule.id))\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
                                          status: schedule.status == "open" ? DocumentStatus(tone: .scheduled, word: "Open")
                                                                            : DocumentStatus(tone: .done, word: "Closed"),
                                          amount: money(schedule.total, currency: "USD"))
@@ -160,7 +160,7 @@ struct BillingScheduleDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let progress {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("SOV-\(progress.schedule.id.suffix(4).uppercased()) · \(store.customerName(progress.schedule.customerId))")
+                        Text("SOV-\(RecordReference.tail(progress.schedule.id)) · \(store.customerName(progress.schedule.customerId))")
                             .font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Theme.muted)
                         Text("Billing schedule").font(Theme.font(24, weight: .medium)).tracking(-0.36).accessibilityAddTraits(.isHeader)
                         StatusWord(text: progress.schedule.status == "open" ? "Open" : "Closed",

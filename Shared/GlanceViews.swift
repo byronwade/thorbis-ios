@@ -136,7 +136,7 @@ struct JobLockScreenView: View {
         .padding(16)
     }
 
-    /// "AC not cooling · Danielle Marlowe · JOB-2214", or the sync warning in its place.
+    /// "AC not cooling · Danielle Marlowe · JOB-002214", or the sync warning in its place.
     private var detailLine: String {
         if state.waitingToSync { return "\(attributes.jobNumber) · Waiting to sync" }
         return [attributes.subline, attributes.jobNumber].filter { !$0.isEmpty }.joined(separator: " · ")

@@ -345,7 +345,7 @@ final class JobOverviewUITests: XCTestCase {
 
     func testSingleEstimateOptionUsesSingularLabel() {
         let app = preview("job-estimates", working: true)
-        // The estimate row's line reads "EST-2218 · 1 option".
+        // The estimate row's line reads "EST-002218 · 1 option".
         let single = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "1 option")).firstMatch
         XCTAssertTrue(single.waitForExistence(timeout: 20))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "1 options")).firstMatch.exists)
@@ -419,7 +419,7 @@ final class JobOverviewUITests: XCTestCase {
         collect.tap()
         let invoice = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(invoice.waitForExistence(timeout: 10))
-        XCTAssertTrue(invoice.label.contains("INV-2209"), invoice.label)
+        XCTAssertTrue(invoice.label.contains("INV-002209"), invoice.label)
     }
 
     func testAccessibleTextKeepsContactActionsSeparateAndThePrimaryActionReadable() {

@@ -202,7 +202,7 @@ struct SearchTerms: Equatable {
             || (digits.count > number.count && digits.hasSuffix(number) && number.count >= 10)
     }
 
-    /// "JOB-2214", "job 2214" or "2214" for a record number.
+    /// "JOB-002214", "job 2214" or "2214" for a record number.
     func isReference(_ reference: String) -> Bool {
         let typed = text.uppercased().replacingOccurrences(of: " ", with: "-")
         if typed == reference.uppercased() { return true }
@@ -341,8 +341,8 @@ struct SearchResultsBuilder {
                          status: status, glyph: glyph, target: target)
     }
 
-    static func estimateRef(_ id: String) -> String { "EST-\(id.suffix(4).uppercased())" }
-    static func invoiceRef(_ id: String) -> String { "INV-\(id.suffix(4).uppercased())" }
+    static func estimateRef(_ id: String) -> String { "EST-\(RecordReference.tail(id))" }
+    static func invoiceRef(_ id: String) -> String { "INV-\(RecordReference.tail(id))" }
 
     // MARK: Local matches
 

@@ -67,7 +67,7 @@ struct NeedsAttentionView: View {
                         ForEach(rows) { item in
                             NavigationLink(value: PaperRoute.invoice(item.invoice.id)) {
                                 MoneyListRow(title: store.customerName(item.invoice.customerId),
-                                             subtitle: "INV-\(item.invoice.id.suffix(4).uppercased()) · \(since("Issued", item.invoice.issuedAt))",
+                                             subtitle: "INV-\(RecordReference.tail(item.invoice.id)) · \(since("Issued", item.invoice.issuedAt))",
                                              status: DocumentStatus(invoice: item.invoice),
                                              amount: money(item.balance, currency: item.invoice.currency))
                             }.buttonStyle(RowPressStyle())

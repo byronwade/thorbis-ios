@@ -179,7 +179,7 @@ struct MoneyOverviewView: View {
             ForEach(chasing.prefix(6), id: \.0.id) { invoice, due in
                 Button { openInvoice = OpenedInvoice(id: invoice.id) } label: {
                     MoneyListRow(title: store.customerName(invoice.customerId),
-                                 subtitle: "INV-\(invoice.id.suffix(4).uppercased()) \u{00B7} balance due",
+                                 subtitle: "INV-\(RecordReference.tail(invoice.id)) \u{00B7} balance due",
                                  status: DocumentStatus(invoice: invoice),
                                  amount: money(due, currency: invoice.currency))
                 }

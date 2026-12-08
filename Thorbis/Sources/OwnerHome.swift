@@ -694,7 +694,7 @@ struct OwnerHomeListView: View {
                             NavigationLink(value: PaperRoute.invoice(invoice.id)) {
                                 let total = paperLinesTotal(invoice.lines) ?? 0
                                 PaperListRow(title: store.customerName(invoice.customerId),
-                                             subtitle: "INV-\(invoice.id.suffix(4).uppercased()) · \(invoice.status == "paid" ? "Paid" : balance != nil ? "Unpaid" : "Sent")",
+                                             subtitle: "INV-\(RecordReference.tail(invoice.id)) · \(invoice.status == "paid" ? "Paid" : balance != nil ? "Unpaid" : "Sent")",
                                              amount: money(balance ?? total, currency: invoice.currency))
                             }.buttonStyle(RowPressStyle())
                         }

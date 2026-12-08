@@ -771,7 +771,7 @@ struct JobDetailView: View {
         return customerLocations.first { $0.id == locationID }?.coordinates
     }
 
-    /// "10:30 a.m. · Ramon M. · JOB-2214 · Member 15% off": when, who, the job number, membership.
+    /// "10:30 a.m. · Ramon M. · JOB-002214 · Member 15% off": when, who, the job number, membership.
     private func metaParts(_ job: JobRecord) -> [String] {
         let arrived = isOnSite && outbox.pendingStatus(for: job.id) == nil ? JobFiltering.date(job.arrivedAt) : nil
         var parts: [String] = []
@@ -787,7 +787,7 @@ struct JobDetailView: View {
         } else {
             parts.append("Unassigned")
         }
-        parts.append("JOB-\(job.id.suffix(4).uppercased())")
+        parts.append("JOB-\(RecordReference.tail(job.id))")
         if let memberPricing, memberPricing.isMember {
             parts.append(memberPricing.discountPercent > 0 ? "Member \(memberPricing.discountPercent)% off" : "Member")
         }
@@ -1548,7 +1548,7 @@ struct JobDetailView: View {
                 ForEach(estimates) { estimate in
                     let options = estimate.options ?? []
                     let (word, tint) = estimateWord(estimate.status)
-                    moneyLine(options.isEmpty ? "Estimate EST-\(estimate.id.suffix(4).uppercased())" : "Estimate · \(options.count) \(options.count == 1 ? "option" : "options")",
+                    moneyLine(options.isEmpty ? "Estimate EST-\(RecordReference.tail(estimate.id))" : "Estimate · \(options.count) \(options.count == 1 ? "option" : "options")",
                               amount: options.isEmpty ? paperLinesTotal(estimate.lines).map { jobShortMoney($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") } : nil,
                               word: word, tint: tint)
                 }
@@ -1921,7 +1921,7 @@ struct JobDetailView: View {
                             .disabled(estimateRead?.freshIDs.contains(estimate.id) != true)
                         }
                         ForEach(unavailable, id: \.self) { id in
-                            JobDocumentRow(reference: "EST-\(id.suffix(4).uppercased())", title: "Estimate unavailable",
+                            JobDocumentRow(reference: "EST-\(RecordReference.tail(id))", title: "Estimate unavailable",
                                            status: "unavailable", amount: nil, fresh: false).asJobEstimateCard()
                                 // A container keeps the id on the card itself; without one it lands on each text.
                                 .accessibilityElement(children: .contain)
@@ -2771,7 +2771,7 @@ struct JobDetailView: View {
             job = loadedJob
             // Record before the follow-up requests below, while the identity is known to match.
             RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
-                                      subtitle: "JOB-\(loadedJob.id.suffix(4).uppercased()) · \(store.customerName(loadedJob.customerId))")
+                                      subtitle: "JOB-\(RecordReference.tail(loadedJob.id)) · \(store.customerName(loadedJob.customerId))")
             let locationContext = customerContext(loadedJob)
             if locationContext == nil || locationsContext != locationContext {
                 locations = []

@@ -37,7 +37,7 @@ final class CustomerDocumentBookSigningUITests: XCTestCase {
         estimate.tap()
         XCTAssertTrue(app.buttons["Choose a job document"].waitForExistence(timeout: 10))
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2240"].tap()
+        app.buttons["INV-002240"].tap()
         XCTAssertTrue(app.staticTexts["Deposit invoice"].waitForExistence(timeout: 10))
         return app
     }

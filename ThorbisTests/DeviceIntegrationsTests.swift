@@ -35,13 +35,13 @@ final class DeviceIntegrationsTests: XCTestCase {
         XCTAssertEqual(draft.location, "12 Oak St, Austin TX")
         XCTAssertEqual(draft.start, JobFiltering.date("2026-10-30T15:00:00Z"))
         XCTAssertEqual(draft.end.timeIntervalSince(draft.start), 3600)
-        XCTAssertEqual(draft.notes, "Dana Ruiz\nJOB-AB12")
+        XCTAssertEqual(draft.notes, "Dana Ruiz\nJOB-00AB12")
     }
 
     func testNoSiteIsInferredWhenTheJobHasNoVerifiedLocation() throws {
         let unset = try XCTUnwrap(JobCalendarDraft.make(job: job(locationId: nil), customerName: nil, locations: [location("loc-1")]))
         XCTAssertNil(unset.location)
-        XCTAssertEqual(unset.notes, "JOB-AB12")
+        XCTAssertEqual(unset.notes, "JOB-00AB12")
         let foreign = try XCTUnwrap(JobCalendarDraft.make(job: job(), customerName: nil, locations: [location("loc-1", customer: "other")]))
         XCTAssertNil(foreign.location)
     }

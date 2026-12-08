@@ -56,7 +56,7 @@ struct JobLiveActivityWidget: Widget {
     }
 }
 
-#Preview("Lock Screen", as: .content, using: JobActivityAttributes(jobID: "1", jobNumber: "JOB-2214", title: "AC not cooling",
+#Preview("Lock Screen", as: .content, using: JobActivityAttributes(jobID: "1", jobNumber: "JOB-002214", title: "AC not cooling",
                                                                      customer: "Danielle Marlowe", address: "412 Birchwood Ln",
                                                                      access: "Gate code · Dog on site")) {
     JobLiveActivityWidget()
