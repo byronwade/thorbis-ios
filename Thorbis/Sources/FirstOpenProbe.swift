@@ -4,53 +4,31 @@ import Foundation
 import UIKit
 
 /// BYR-1841, DEBUG only: measures each opening of Customer view on its Estimates page. At three
-/// points of each opening it writes one NSLog line: CPU time of the main thread, of the process and
-/// of every other thread since the previous line, how many times six view bodies have run, and the
-/// footer height writes. On only under the Estimates UI tests' launch flag; otherwise every call
+/// points of each opening it writes one record, split into short NSLog lines (parts, some written
+/// twice; see Version 4 below): CPU time of the main thread, of the process and of every other
+/// thread since the previous record, how many times six view bodies have run, and the footer height
+/// writes. On only under the Estimates UI tests' launch flag; otherwise every call
 /// returns at once. It logs numbers, thread names and fixed labels only, never anything about a
 /// person, a company, a job or an estimate.
 /// Nothing here ships in Release: the whole file and every call site sit inside `#if DEBUG`.
 ///
-/// Version 3 (one CI run, an experiment, not a fix) appends: the gaps between handoff body runs
-/// from b to c, how often documents builds the pushed entry, KVO counts of the pushed page's and the
-/// navigation bar's layer bounds (attached from mark(.b), not from any view), and, for the first 20 handoff and unlock body runs of each opening, the input names SwiftUI's
-/// `_printChanges` reports. Only Swift property names and fixed labels reach the line.
+/// Version 4 (one CI run, an experiment, not a fix) keeps every count and time of version 3 and
+/// writes them as short, self-checking lines built by FirstOpenProbeFormat.swift: each at most 900
+/// bytes, naming its launch, record, part and copy, and ending with its own byte count, the parts the
+/// reading rule needs written twice. No probe NSLog runs on main: lines are built on main and written
+/// by a background queue, and an opening's b and c lines wait until its c. Two observers on the main
+/// run loop count passes, sleeps and the longest pass from b to c. Only Swift property names, thread
+/// names, type names, numbers and fixed labels reach a line.
 enum FirstOpenProbe {
-    /// The bodies counted. `count` is one integer increment per body run.
-    enum Counted: Int, CaseIterable {
-        case handoff, documents, owner, container, unlock, jobDetail
-        var label: String {
-            switch self {
-            case .handoff: "handoff"
-            case .documents: "documents"
-            case .owner: "owner"
-            case .container: "container"
-            case .unlock: "unlock"
-            case .jobDetail: "jobdetail"
-            }
-        }
-    }
-
-    /// a: just before `approving = true` (door opening or the Review estimates button);
-    /// b: the Estimates page's onAppear; c: the first turn of its keyed task.
-    enum Point: String {
-        case a = "a", aButton = "a-button", b = "b", c = "c"
-    }
-
-    /// What the layout hook saw (version 3). page: KVO notices of the bounds setter of the pushed
-    /// page's layer (the top view controller's view); bar: the same for the navigation bar's layer.
-    enum LayoutEvent: Int, CaseIterable {
-        case page, bar
-        var label: String {
-            switch self {
-            case .page: "page"
-            case .bar: "bar"
-            }
-        }
-    }
+    typealias Counted = FirstOpenFormat.Counted
+    typealias Point = FirstOpenFormat.Point
+    typealias LayoutEvent = FirstOpenFormat.LayoutEvent
+    typealias ThreadTime = FirstOpenFormat.ThreadTime
+    typealias HoldWindow = FirstOpenFormat.HoldWindow
 
     static let enabled = PaperPreview.isJobEstimateHandoff
-    /// Body runs per body per opening whose changed inputs are recorded.
+    /// Body runs per body per opening counted in chg_n. The count captures nothing: changed inputs
+    /// are captured, as tokens, only for runs inside the window (`count(_:changes:)`).
     static let changeCap = 20
 
     nonisolated(unsafe) private static var counts = [Int](repeating: 0, count: Counted.allCases.count)
@@ -80,23 +58,43 @@ enum FirstOpenProbe {
     nonisolated(unsafe) private static var sizeAtC = "-"
     /// This opening's recorded change runs, [handoff, unlock], at the latest b.
     nonisolated(unsafe) private static var changeRunsAtB = [0, 0]
-    /// This opening's recorded runs, [handoff, unlock], and one token per run.
+    /// This opening's body runs, [handoff, unlock], counted up to `changeCap` (chg_n).
     nonisolated(unsafe) private static var changeRuns = [0, 0]
-    nonisolated(unsafe) private static var changeTokens: [[String]] = [[], []]
+    // Version 4.
+    static let pid = Int(ProcessInfo.processInfo.processIdentifier)
+    nonisolated(unsafe) private static var seq = 0
+    nonisolated(unsafe) private static var legendSent = false
+    nonisolated(unsafe) private static var nthB = 0
+    nonisolated(unsafe) private static var nthC = 0
+    nonisolated(unsafe) private static var held: [String] = []
+    nonisolated(unsafe) private static var heldLater: [String] = []
+    nonisolated(unsafe) private static var tokens = [FirstOpenFormat.TokenStats(body: .handoff), FirstOpenFormat.TokenStats(body: .unlock)]
+    nonisolated(unsafe) private static var budget = FirstOpenFormat.RunLoopBudget()
+    nonisolated(unsafe) private static var observersTried = false
+    nonisolated(unsafe) private static var observersOn = false
+    /// Body counts at the window's last handoff run (or at b): t_body is counts at c minus these.
+    nonisolated(unsafe) private static var countsAtRun = [Int](repeating: 0, count: Counted.allCases.count)
 
     static func count(_ body: Counted) {
         guard enabled else { return }
         record(body)
     }
 
-    /// Handoff and unlock: the count, plus, for the first `changeCap` runs of an opening, what
-    /// `changes` (the body's `Self._printChanges()`) writes to standard output, read back here.
+    /// Handoff and unlock: the count; chg_n, the runs of this opening since a, up to `changeCap`;
+    /// and, in the window, for the runs the capture schedule picks, what `changes` (the body's
+    /// `Self._printChanges()`) writes to standard output, read back here and coded as a token.
     static func count(_ body: Counted, changes: () -> Void) {
         guard enabled else { return }
         record(body)
-        guard opens > 0, let slot = changeSlot(body), changeRuns[slot] < changeCap else { return }
-        changeRuns[slot] += 1
-        changeTokens[slot].append(changeToken(captureStandardOutput(changes)))
+        guard opens > 0, let slot = changeSlot(body) else { return }
+        if changeRuns[slot] < changeCap { changeRuns[slot] += 1 }
+        guard window.open else { return }
+        let run = tokens[slot].seen()
+        guard tokens[slot].shouldCapture(run: run) else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        let coded = FirstOpenFormat.tokenCode(captureStandardOutput(changes), body: slot == 0 ? .handoff : .unlock)
+        tokens[slot].add(code: coded.code, unknown: coded.unknown, run: run,
+                         seconds: ProcessInfo.processInfo.systemUptime - start)
     }
 
     /// Documents' destination builder for the Estimates page ran (it is called inside documents' body).
@@ -130,10 +128,16 @@ enum FirstOpenProbe {
     }
 
     private static func record(_ body: Counted) {
+        if !legendSent { legendSent = true; sendLegend() }
         if anchorMs < 0 { anchorMs = milliseconds(ProcessInfo.processInfo.systemUptime) }
         counts[body.rawValue] &+= 1
         guard window.open else { return }
-        if body == .handoff { window.handoffRun(at: ProcessInfo.processInfo.systemUptime) }
+        if body == .handoff {
+            let up = ProcessInfo.processInfo.systemUptime
+            window.handoffRun(at: up)
+            budget.handoffRun(at: up)
+            countsAtRun = counts
+        }
         if body == .unlock { window.unlock &+= 1 }
         if body == .documents { window.documents &+= 1 }
     }
@@ -158,10 +162,11 @@ enum FirstOpenProbe {
         let uptime = ProcessInfo.processInfo.systemUptime
         let uptimeMs = milliseconds(uptime)
         if point == .a || point == .aButton {
+            // An earlier opening's b that never reached a c: its lines go first.
+            flushHeld()
             opens += 1
             footerOpenStart = footerWrites
             changeRuns = [0, 0]
-            changeTokens = [[], []]
             changeRunsAtB = [0, 0]
             window = HoldWindow()
             hookPage = 0
@@ -170,157 +175,119 @@ enum FirstOpenProbe {
             hookDepth = 0
             sizeAtB = "-"
             sizeAtC = "-"
+            nthB = 0
+            nthC = 0
         }
+        var closesWindow = false
         if point == .b {
             window.begin(at: uptime)
             changeRunsAtB = changeRuns
+            nthB += 1
+            tokens = [FirstOpenFormat.TokenStats(body: .handoff), FirstOpenFormat.TokenStats(body: .unlock)]
+            countsAtRun = counts
+            if !observersTried { observersTried = true; observersOn = addRunLoopObservers() }
+            budget = FirstOpenFormat.RunLoopBudget(start: uptime)
         }
-        if point == .c { window.end(at: uptime) }
+        if point == .c {
+            closesWindow = window.open
+            window.end(at: uptime)
+            if closesWindow { budget.finish(at: uptime) }
+            nthC += 1
+        }
         if point == .b || point == .c { layoutHook(point) }
         marks += 1
         let onMain = pthread_main_np() != 0
         if onMain { mainPort = pthread_mach_thread_np(pthread_self()) }
+        // c's CPU snapshot is taken before any line is built or sent.
         let threads = threadTimes()
         let processMs = processMilliseconds()
-        NSLog("%@", line(point: point, onMain: onMain, uptimeMs: uptimeMs, threads: threads, processMs: processMs)
-            + v3Fields(uptime: uptime))
+        holdRecord(point, closesWindow: closesWindow, uptime: uptime, uptimeMs: uptimeMs,
+                   onMain: onMain, threads: threads, processMs: processMs)
         previous = Dictionary(threads.map { ($0.port, $0) }, uniquingKeysWith: { first, _ in first })
         previousUpMs = uptimeMs
         previousMainMs = threads.first(where: { $0.port == mainPort && mainPort != 0 })?.ms ?? -1
         previousProcMs = processMs
+        // a and c send at once; b's lines wait for the c, so nothing is written between b and c.
+        if point != .b { flushHeld() }
     }
 
     // MARK: Line
 
-    struct ThreadTime {
-        let port: UInt32
-        let name: String
-        let ms: Int
+    private static func line(_ rec: String, nth: Int, part: Int, of parts: Int, kind: String,
+                             copy: Int = 1, of copies: Int = 1, _ body: String) -> String {
+        seq += 1
+        return FirstOpenFormat.frame(FirstOpenFormat.Header(
+            pid: pid, rec: rec, open: opens, nth: nth, mark: marks, seq: seq, part: part, parts: parts,
+            kind: kind, copy: copy, copies: copies, ag: FirstOpenFormat.agCode(asyncLayouts)), body)
     }
 
-    struct ThreadDelta {
-        let thread: ThreadTime
-        let ms: Int
+    private static func sendLegend() {
+        let body = FirstOpenFormat.legendBody
+        let first = line("legend", nth: 0, part: 1, of: 1, kind: "legend", copy: 1, of: 2, body)
+        let second = line("legend", nth: 0, part: 1, of: 1, kind: "legend", copy: 2, of: 2, body)
+        send(now: [first], later: [second])
     }
 
-    static func line(point: Point, onMain: Bool, uptimeMs: Int, threads: [ThreadTime], processMs: Int) -> String {
-        let mainMs = threads.first(where: { $0.port == mainPort && mainPort != 0 })?.ms ?? -1
-        // Deltas since the previous line for every live thread but main. A port seen at the previous
-        // line counts as the same thread only with the same name and no less CPU; otherwise it is new
-        // (a port name can be reused after a thread exits) and its whole CPU time is its delta.
-        var deltas: [ThreadDelta] = []
-        var fresh = 0
-        var matched = 0
-        for thread in threads {
-            let old = previous[thread.port]
-            let same = old.map { $0.name == thread.name && $0.ms <= thread.ms } ?? false
-            if same { matched += 1 }
-            if thread.port == mainPort && mainPort != 0 { continue }
-            if same, let old {
-                deltas.append(ThreadDelta(thread: thread, ms: thread.ms - old.ms))
-            } else {
-                fresh += 1
-                deltas.append(ThreadDelta(thread: thread, ms: thread.ms))
-            }
-        }
-        let gone = previous.count - matched
-        let ranked = deltas.sorted { $0.ms > $1.ms }
-        let top = ranked.prefix(8)
-        let topList = top.map { "\($0.thread.port)/\($0.thread.name)=\($0.ms):\($0.thread.ms)" }.joined(separator: ",")
-        let restMs = ranked.dropFirst(8).reduce(0) { $0 + $1.ms }
-        let restCount = max(0, ranked.count - 8)
-        let first = previous.isEmpty ? 1 : 0
-        let dUp = previousUpMs < 0 ? -1 : uptimeMs - previousUpMs
-        let dMain = previousMainMs < 0 || mainMs < 0 ? -1 : mainMs - previousMainMs
-        let dProc = previousProcMs < 0 || processMs < 0 ? -1 : processMs - previousProcMs
-        let bodies = Counted.allCases.map { "\($0.label):\(counts[$0.rawValue])" }.joined(separator: ",")
-        let openWrites = footerWrites - footerOpenStart
-        let firstValues = footerFirst.prefix(max(0, min(openWrites, footerFirst.count))).map(tenths).joined(separator: ",")
-        let sinceFirstBody = anchorMs < 0 ? -1 : uptimeMs - anchorMs
-        return "[first-open-probe] v=3 point=\(point.rawValue) open=\(opens) mark=\(marks) onmain=\(onMain ? 1 : 0)"
-            + " up_ms=\(uptimeMs) since_first_body_ms=\(sinceFirstBody) main_ms=\(mainMs) proc_ms=\(processMs)"
-            + " threads=\(threads.count) threads_ms=\(threads.reduce(0) { $0 + $1.ms })"
-            + " first_mark=\(first) d_up_ms=\(dUp) d_main_ms=\(dMain) d_proc_ms=\(dProc)"
-            + " d_top=\(topList.isEmpty ? "-" : topList) d_rest_ms=\(restMs) d_rest_n=\(restCount)"
-            + " d_new=\(fresh) d_gone=\(gone)"
-            + " body=\(bodies) footer_writes=\(footerWrites) footer_open_writes=\(openWrites)"
-            + " footer_first=\(firstValues.isEmpty ? "-" : firstValues)"
-            + " ag_async=\(asyncLayouts)"
+    private static func flushHeld() {
+        guard !held.isEmpty || !heldLater.isEmpty else { return }
+        send(now: held, later: heldLater)
+        held = []
+        heldLater = []
     }
 
-    /// Version 3 fields, appended after ag_async. w_ and gap_ fields cover the latest b to the c after
-    /// it (to this line while no c has come); the others are totals since launch or this opening.
-    static func v3Fields(uptime: Double) -> String {
-        let layoutTotals = LayoutEvent.allCases.map { "\($0.label):\(layouts[$0.rawValue])" }.joined(separator: ",")
-        return window.fields(now: uptime)
-            + " pushed=\(pushedBuilds) lay=\(layoutTotals) lay_hook=page:\(hookPage),bar:\(hookBar) lay_vc=\(hookController)"
-            + " chg_n=handoff:\(changeRuns[0]),unlock:\(changeRuns[1])"
-            + " chg_h=\(changeTokens[0].isEmpty ? "-" : changeTokens[0].joined(separator: ","))"
-            + " chg_u=\(changeTokens[1].isEmpty ? "-" : changeTokens[1].joined(separator: ","))"
-            + " lay_depth=\(hookDepth) lay_size=b:\(sizeAtB),c:\(sizeAtC)"
-            + " chg_b=handoff:\(changeRunsAtB[0]),unlock:\(changeRunsAtB[1])"
-    }
-
-    /// From one b to the c after it: handoff run times, and counts that only grow while it is open.
-    struct HoldWindow {
-        var open = false
-        var startUp = -1.0
-        var endUp = -1.0
-        var lastRun = -1.0
-        var gaps = 0
-        var maxGapMs = -1
-        var sum50Ms = 0
-        var over50 = 0
-        var headMs = -1
-        var tailMs = -1
-        var handoff = 0
-        var unlock = 0
-        var pushed = 0
-        var documents = 0
-        var layouts = [Int](repeating: 0, count: LayoutEvent.allCases.count)
-
-        mutating func begin(at up: Double) {
-            self = HoldWindow()
-            open = true
-            startUp = up
+    /// Builds this mark's record and keeps it until it is sent: a and a-button 2 parts (cpu, top);
+    /// b, and a c while no window is open, 3 parts (cpu, top, win); a c that closes a window 8 parts,
+    /// cpu, win, rl, tl, hsum and usum twice (the second copies in `heldLater`).
+    private static func holdRecord(_ point: Point, closesWindow: Bool, uptime: Double, uptimeMs: Int,
+                                   onMain: Bool, threads: [ThreadTime], processMs: Int) {
+        let input = FirstOpenFormat.CpuInput(
+            onMain: onMain, uptimeMs: uptimeMs, threads: threads, mainPort: mainPort, previous: previous,
+            previousUpMs: previousUpMs, previousMainMs: previousMainMs, previousProcMs: previousProcMs,
+            processMs: processMs, counts: counts, footerWrites: footerWrites, footerOpenStart: footerOpenStart,
+            footerFirst: footerFirst, anchorMs: anchorMs, asyncLayouts: asyncLayouts,
+            pushedBuilds: pushedBuilds, layouts: layouts)
+        let (cpu, top) = FirstOpenFormat.cpuAndTop(input)
+        let rec = point.rawValue
+        if point == .a || point == .aButton {
+            held.append(line(rec, nth: 1, part: 1, of: 2, kind: "cpu", cpu))
+            held.append(line(rec, nth: 1, part: 2, of: 2, kind: "top", top))
+            return
         }
-
-        /// A gap is the time from one handoff body run to the next, rounded to ms. Over 50 means
-        /// more than 50 ms; such a gap counts whole in gap_sum50_ms.
-        mutating func handoffRun(at up: Double) {
-            guard open else { return }
-            handoff &+= 1
-            if lastRun >= 0 {
-                let gap = FirstOpenProbe.milliseconds(up - lastRun)
-                gaps += 1
-                maxGapMs = max(maxGapMs, gap)
-                if gap > 50 { sum50Ms += gap; over50 += 1 }
-            } else {
-                headMs = FirstOpenProbe.milliseconds(up - startUp)
-            }
-            lastRun = up
+        let nth = point == .b ? nthB : nthC
+        let win = FirstOpenFormat.winBody(
+            window: window, now: uptime, hookPage: hookPage, hookBar: hookBar, controller: hookController,
+            changeRuns: changeRuns, depth: hookDepth, sizeB: sizeAtB, sizeC: sizeAtC, changeRunsAtB: changeRunsAtB)
+        guard point == .c, closesWindow else {
+            held.append(line(rec, nth: nth, part: 1, of: 3, kind: "cpu", cpu))
+            held.append(line(rec, nth: nth, part: 2, of: 3, kind: "top", top))
+            held.append(line(rec, nth: nth, part: 3, of: 3, kind: "win", win))
+            return
         }
-
-        mutating func end(at up: Double) {
-            guard open else { return }
-            open = false
-            endUp = up
-            tailMs = lastRun >= 0 ? FirstOpenProbe.milliseconds(up - lastRun) : -1
+        let rl = FirstOpenFormat.rlBody(budget, on: observersOn, end: uptime)
+        let tl = FirstOpenFormat.tlBody(budget, on: observersOn, end: uptime,
+                                        tailRuns: zip(counts, countsAtRun).map { $0 &- $1 })
+        let order = FirstOpenFormat.seqBody(handoff: tokens[0], unlock: tokens[1])
+        let hsum = FirstOpenFormat.hsumBody(tokens[0])
+        let usum = FirstOpenFormat.usumBody(tokens[1], handoffUnknown: tokens[0].unknown)
+        let parts: [(kind: String, body: String, copies: Int)] = [
+            ("cpu", cpu, 2), ("top", top, 1), ("win", win, 2), ("rl", rl, 2),
+            ("tl", tl, 2), ("seq", order, 1), ("hsum", hsum, 2), ("usum", usum, 2),
+        ]
+        for (index, part) in parts.enumerated() {
+            held.append(line(rec, nth: nth, part: index + 1, of: parts.count, kind: part.kind,
+                             copy: 1, of: part.copies, part.body))
         }
-
-        func fields(now up: Double) -> String {
-            let span = startUp < 0 ? -1 : FirstOpenProbe.milliseconds((open ? up : endUp) - startUp)
-            let lay = LayoutEvent.allCases.map { "\($0.label):\(layouts[$0.rawValue])" }.joined(separator: ",")
-            return " gap_n=\(gaps) gap_max_ms=\(maxGapMs) gap_sum50_ms=\(sum50Ms) gap_n50=\(over50)"
-                + " gap_head_ms=\(headMs) gap_tail_ms=\(tailMs) w_open=\(open ? 1 : 0) w_ms=\(span)"
-                + " w_handoff=\(handoff) w_unlock=\(unlock) w_pushed=\(pushed) w_lay=\(lay) w_docs=\(documents)"
+        for (index, part) in parts.enumerated() where part.copies == 2 {
+            heldLater.append(line(rec, nth: nth, part: index + 1, of: parts.count, kind: part.kind,
+                                  copy: 2, of: 2, part.body))
         }
     }
 
     /// Runs `body` with file descriptor 1 pointed at a pipe and returns what it wrote, at most 4 KB.
     /// The write end does not block, so a full pipe drops output instead of stopping main. Standard
     /// output is flushed before and after, and restored before this returns. Anything another thread
-    /// writes to standard output in that moment is read here too; changeToken keeps only names.
+    /// writes to standard output in that moment is read here too; FirstOpenFormat.tokenCode turns the
+    /// text into legend letters and keeps only names it cannot code.
     static func captureStandardOutput(_ body: () -> Void) -> String {
         fflush(nil)
         var ends: [Int32] = [-1, -1]
@@ -350,27 +317,6 @@ enum FirstOpenProbe {
         return String(decoding: bytes.prefix(4096), as: UTF8.self)
     }
 
-    /// One run's token from `_printChanges` text such as "SomeView: @self, _detailsID changed.":
-    /// the names joined by "+", "unchanged", "none" when nothing was written, "?" for text of another
-    /// shape. The view's type name is dropped; a name with any character outside letters, digits,
-    /// "_" and "@", or longer than 40, becomes "?".
-    static func changeToken(_ text: String) -> String {
-        guard let line = text.split(separator: "\n").first(where: { $0.hasSuffix("changed.") }) else {
-            return text.isEmpty ? "none" : "?"
-        }
-        guard let colon = line.range(of: ": ") else { return "?" }
-        let rest = line[colon.upperBound...]
-        if rest == "unchanged." { return "unchanged" }
-        guard rest.hasSuffix(" changed.") else { return "?" }
-        let names = rest.dropLast(" changed.".count).split(separator: ",").map { name -> String in
-            let trimmed = name.trimmingCharacters(in: .whitespaces)
-            let safe = !trimmed.isEmpty && trimmed.count <= 40
-                && trimmed.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "@") }
-            return safe ? trimmed : "?"
-        }
-        return names.isEmpty ? "?" : names.joined(separator: "+")
-    }
-
     /// Read only, never set here: whether a test launched the app with AttributeGraph's async layout
     /// switch, so a later A/B run can be told apart in the same lines. Fixed values only.
     static let asyncLayouts: String = {
@@ -378,21 +324,10 @@ enum FirstOpenProbe {
         return value == "0" || value == "1" ? value : "other"
     }()
 
-    static func milliseconds(_ seconds: Double) -> Int { Int((seconds * 1000).rounded()) }
-
-    static func tenths(_ value: Double) -> String {
-        guard value.isFinite, abs(value) < 1_000_000 else { return "nan" }
-        let scaled = Int((abs(value) * 10).rounded())
-        return "\(value < 0 && scaled != 0 ? "-" : "")\(scaled / 10).\(scaled % 10)"
-    }
+    static func milliseconds(_ seconds: Double) -> Int { FirstOpenFormat.milliseconds(seconds) }
 
     /// Thread names are system labels; anything else is replaced so a line stays one greppable token.
-    static func clean(_ raw: [Int8], limit: Int = 32) -> String {
-        let bytes = raw.prefix { $0 != 0 }.prefix(limit).map { UInt8(bitPattern: $0) }
-        let text = String(decoding: bytes, as: UTF8.self)
-        let kept = text.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") ? $0 : "_" }
-        return kept.isEmpty ? "-" : String(kept)
-    }
+    static func clean(_ raw: [Int8], limit: Int = 32) -> String { FirstOpenFormat.clean(raw, limit: limit) }
 
     // MARK: CPU time
 
@@ -518,6 +453,49 @@ extension FirstOpenProbe {
             return navigation
         }
         return nil
+    }
+}
+
+// MARK: Run loop and writer (version 4)
+
+extension FirstOpenProbe {
+    /// Two observers on the main run loop, common modes, added once at the first b. Every CF name
+    /// of version 4 is inside this one function, so its fallback is one body (fallbacks-v4.md R1).
+    static func addRunLoopObservers() -> Bool {
+        guard pthread_main_np() != 0 else { return false }
+        let early = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.allActivities.rawValue,
+                                                       true, Int.min / 2) { _, activity in
+            if activity == .entry { FirstOpenProbe.runLoop(.entry) }
+            else if activity == .beforeTimers { FirstOpenProbe.runLoop(.beforeTimers) }
+            else if activity == .beforeSources { FirstOpenProbe.runLoop(.beforeSources) }
+            else if activity == .beforeWaiting { FirstOpenProbe.runLoop(.beforeWaitingFirst) }
+            else if activity == .afterWaiting { FirstOpenProbe.runLoop(.afterWaiting) }
+            else if activity == .exit { FirstOpenProbe.runLoop(.exit) }
+        }
+        let late = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue,
+                                                      true, Int.max / 2) { _, _ in
+            FirstOpenProbe.runLoop(.beforeWaitingLast)
+        }
+        guard let early, let late else { return false }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), early, CFRunLoopMode.commonModes)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), late, CFRunLoopMode.commonModes)
+        return true
+    }
+
+    /// One run-loop notice; counted only while the window is open.
+    static func runLoop(_ event: FirstOpenFormat.LoopEvent) {
+        guard window.open else { return }
+        budget.observe(event, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private static let writer = DispatchQueue(label: "first-open-probe.writer", qos: .userInitiated)
+
+    /// Writes finished lines off main: `first` now, `second` one second later (the second copies).
+    static func send(now first: [String], later second: [String]) {
+        if !first.isEmpty { writer.async { for text in first { NSLog("%@", text) } } }
+        if !second.isEmpty {
+            writer.asyncAfter(deadline: .now() + 1.0) { for text in second { NSLog("%@", text) } }
+        }
     }
 }
 #endif
