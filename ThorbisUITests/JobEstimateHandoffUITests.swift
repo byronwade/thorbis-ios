@@ -272,17 +272,14 @@ final class JobEstimateHandoffUITests: XCTestCase {
         // calling thread instead of a low-priority background queue. On a busy CI runner that queue
         // can starve while the main thread keeps redoing work that a ready layout would let it skip,
         // which is the suspected cause of the long first opening of Customer view. The variable is
-        // undocumented and nothing in the app sets it. The app's DEBUG probe logs which launches had
-        // it, so one run compares the two halves. No test's steps, waits or assertions differ
+        // undocumented and nothing in the app sets it. No test's steps, waits or assertions differ
         // between the halves.
-        // Second run, fixed before it: run 45652961195 was inconclusive by the rule of 14f79784 (the
-        // half without the variable had 4 first reads of 5 s or more; the rule needs 6), so the next
-        // run is read by the same rule. If that run is inconclusive for the same reason, the two runs
-        // are read together. Confirmed: over both runs the half without the variable has 6 or more
-        // first reads of 5 s or more, the half with it has at most 1 and none of 8 s or more, and in
-        // each run the median with it is at least 20% under the median without it. Refuted: over both
-        // runs the half without it has 6 or more such reads and the other half's share of them is at
-        // least half as large. Anything else is not decided, and this line and the probe come out.
+        // Result: confirmed by the rule of 14f79784 on run 47869226316 (0 of 35 first reads of 5 s
+        // or more with the variable, 11 of 30 without).
+        // The split stays as a CI setting while BYR-1841 is open. The app's DEBUG probe that tagged
+        // each launch with the variable had its two runs and was removed, so the app's log no longer
+        // says which half a launch was in: the half follows from the test's name alone (the function
+        // below).
         if Self.buildsLayoutsOnTheCallingThread(name) { app.launchEnvironment["AG_ASYNC_LAYOUTS"] = "0" }
         app.launch()
         return app
