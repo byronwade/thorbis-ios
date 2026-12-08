@@ -16,6 +16,25 @@ final class AccountScreensTests: XCTestCase {
         XCTAssertNil(ProfileEdit.nameProblem("Ramon"))
     }
 
+    func testProfileNameFollowsTheServersRule() {
+        XCTAssertEqual(ProfileEdit.nameProblem("Ana\nSilva"), "Type your name again on one line. Some characters in it cannot be used.")
+        XCTAssertEqual(ProfileEdit.nameProblem(String(repeating: "a", count: 101)), "Use 100 characters or fewer for your name.")
+        XCTAssertNil(ProfileEdit.nameProblem(String(repeating: "\u{1F642}", count: 100)))
+        XCTAssertEqual(Array(ProfileEdit.clean("\u{202B}Ana\u{202C}").unicodeScalars), Array("Ana".unicodeScalars))
+    }
+
+    func testProfileShowsTheServersNameRefusal() {
+        func refusal(_ problem: String?) -> Problem {
+            Problem(title: "INVALID_PERSON_NAME", status: 400, detail: "x", code: "INVALID_PERSON_NAME", refusedNameProblem: problem)
+        }
+        let refusedWords = "Type your name again on one line. Some characters in it cannot be used."
+        XCTAssertEqual(ProfileEdit.serverNameMessage(refusal("too_long")), "Use 100 characters or fewer for your name.")
+        XCTAssertEqual(ProfileEdit.serverNameMessage(refusal("something_new")), refusedWords)
+        XCTAssertEqual(ProfileEdit.serverNameMessage(refusal(nil)), refusedWords)
+        XCTAssertNil(ProfileEdit.serverNameMessage(Problem(title: "USER_ALREADY_EXISTS", status: 422, detail: "x")))
+        XCTAssertNil(ProfileEdit.serverNameMessage(CancellationError()))
+    }
+
     func testProfileChangesIgnoreSurroundingSpaces() {
         XCTAssertFalse(ProfileEdit.hasChanges(original: "Ramon", edited: " Ramon "))
         XCTAssertTrue(ProfileEdit.hasChanges(original: "Ramon", edited: "Ramon Mendez"))

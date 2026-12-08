@@ -254,6 +254,9 @@ struct JoinTeamFlow: View {
     @State private var step: Step = .loading
     @State private var busy = false
     @State private var problem: String?
+    /// A name the server's rule refuses, in the web's words; shown in the card under the name.
+    @State private var nameProblem: String?
+    @FocusState private var nameFocused: Bool
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
@@ -310,7 +313,12 @@ struct JoinTeamFlow: View {
             JoinHeading(title: "Join the team", message: "This is how the office and customers see you")
                 .padding(.top, 14)
             JoinCard {
-                JoinTextField(label: "Full name", text: $name, placeholder: "Your name", content: .name)
+                JoinTextField(label: "Full name", text: $name, placeholder: "Your name", content: .name, focus: $nameFocused)
+                    .onChange(of: name) { _, _ in nameProblem = nil }
+                if let nameProblem {
+                    FieldProblem(message: nameProblem)
+                        .padding(.horizontal, PaperCardMetrics.inset).padding(.bottom, 12)
+                }
                 WellDivider()
                 JoinTextField(label: "Email", text: $email, placeholder: "you@company.com", content: .emailAddress)
             }
@@ -478,6 +486,7 @@ struct JoinTeamFlow: View {
         HStack {
             PaperCircleButton(symbol: "chevron.left", label: "Back", size: 44, fill: Theme.card) {
                 problem = nil
+                nameProblem = nil
                 step = back
             }
             .disabled(busy)
@@ -648,15 +657,24 @@ struct JoinTeamFlow: View {
 
     private func createAccountAndContinue() async {
         guard !busy else { return }
+        // Two problems can show here (the name's in the card, the rest under the password), so a
+        // new press clears both first; otherwise an old one would stay beside the new one.
+        problem = nil
+        nameProblem = nil
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !fullName.isEmpty else { problem = "Add your name."; return }
+        let fullName = NameRule.tidy(name)
+        if let refused = NameRule.check(fullName, kind: .person) {
+            nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
+        }
         guard address.contains("@") else { problem = "Add the email the invitation was sent to."; return }
         guard !password.isEmpty else { problem = "Create a password."; return }
         busy = true
         defer { busy = false }
         problem = nil
-        await session.signUp(name: fullName, email: address, password: password)
+        if let refused = await session.signUp(name: fullName, email: address, password: password) {
+            // The server refused the name: say it under the name, not again under the password.
+            nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
+        }
         await afterAccount()
     }
 
@@ -1107,23 +1125,33 @@ private struct JoinTextField: View {
     @Binding var text: String
     let placeholder: String
     let content: UITextContentType
+    /// Lets the form move keyboard focus here (the name, after a name problem). Nil elsewhere.
+    var focus: FocusState<Bool>.Binding? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted).accessibilityHidden(true)
-            TextField(label, text: $text, prompt: .placeholder(placeholder))
-                .font(Theme.font(17, weight: .medium))
-                .foregroundStyle(Theme.foreground)
-                .textFieldStyle(.plain)
-                .textContentType(content)
-                .keyboardType(content == UITextContentType.name ? UIKeyboardType.default : UIKeyboardType.emailAddress)
-                .textInputAutocapitalization(content == UITextContentType.name ? TextInputAutocapitalization.words
-                                                                                : TextInputAutocapitalization.never)
-                .autocorrectionDisabled()
-                .accessibilityLabel(label)
+            if let focus {
+                field.focused(focus)
+            } else {
+                field
+            }
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+    }
+
+    private var field: some View {
+        TextField(label, text: $text, prompt: .placeholder(placeholder))
+            .font(Theme.font(17, weight: .medium))
+            .foregroundStyle(Theme.foreground)
+            .textFieldStyle(.plain)
+            .textContentType(content)
+            .keyboardType(content == UITextContentType.name ? UIKeyboardType.default : UIKeyboardType.emailAddress)
+            .textInputAutocapitalization(content == UITextContentType.name ? TextInputAutocapitalization.words
+                                                                            : TextInputAutocapitalization.never)
+            .autocorrectionDisabled()
+            .accessibilityLabel(label)
     }
 }
 

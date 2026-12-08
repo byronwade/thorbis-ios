@@ -21,6 +21,13 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-08-name-field-problems",
+            date: "2026-12-08",
+            highlights: [
+                .init(symbol: "person.crop.circle", title: "Names are checked before you save",
+                      detail: "If a name or company name can\u{2019}t be used, the reason now shows under the field before it\u{2019}s sent."),
+            ]),
+        ReleaseNote(
             id: "2026-11-25-follow-up-queue-problems",
             date: "2026-11-25",
             highlights: [

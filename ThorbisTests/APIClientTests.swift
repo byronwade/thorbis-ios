@@ -29,6 +29,53 @@ final class APIClientTests: XCTestCase {
     }
     #endif
 
+    private func refusal(from client: APIClient) async -> Problem? {
+        do {
+            let _: APIClient.EmptyResponse = try await client.send("POST", "/api/auth/update-user", body: ["name": "Ana"] as [String: String], authed: false)
+            return nil
+        } catch {
+            return error as? Problem
+        }
+    }
+
+    func testNameRefusalKeepsCodeAndProblem() async throws {
+        let client = APIClient(session: URLProtocolFixture.session([
+            .init(400, #"{"code":"INVALID_PERSON_NAME","message":"m","problem":"empty"}"#),
+            .init(400, #"{"code":"INVALID_PERSON_NAME","message":"m","problem":5}"#),
+            .init(400, #"{"code":"BAD_REQUEST","message":"This request could not be read."}"#),
+            .init(422, #"{"code":7,"message":"x"}"#),
+        ]), baseURL: "https://app.thorbis.com")
+
+        let namedReply = await refusal(from: client)
+        let named = try XCTUnwrap(namedReply)
+        XCTAssertEqual(named.code, "INVALID_PERSON_NAME")
+        XCTAssertEqual(named.refusedNameProblem, "empty")
+        XCTAssertEqual(named.title, "INVALID_PERSON_NAME")
+        XCTAssertEqual(named.detail, "m")
+        XCTAssertEqual(named.status, 400)
+
+        let oddProblemReply = await refusal(from: client)
+        let oddProblem = try XCTUnwrap(oddProblemReply)
+        XCTAssertEqual(oddProblem.code, "INVALID_PERSON_NAME")
+        XCTAssertNil(oddProblem.refusedNameProblem)
+        XCTAssertEqual(oddProblem.nameRefusal(.person), .refusedCharacter)
+        XCTAssertEqual(oddProblem.detail, "m")
+
+        let otherReply = await refusal(from: client)
+        let other = try XCTUnwrap(otherReply)
+        XCTAssertNil(other.code)
+        XCTAssertNil(other.refusedNameProblem)
+        XCTAssertEqual(other.title, "BAD_REQUEST")
+        XCTAssertEqual(other.detail, "This request could not be read.")
+
+        let unreadableReply = await refusal(from: client)
+        let unreadable = try XCTUnwrap(unreadableReply)
+        XCTAssertEqual(unreadable.title, "HTTP 422")
+        XCTAssertNil(unreadable.detail)
+        XCTAssertEqual(unreadable.status, 422)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 4)
+    }
+
     func testDefaultOriginUsesProduction() {
         let previous = UserDefaults.standard.object(forKey: "thorbis.apiBaseURL")
         defer {

@@ -1,0 +1,477 @@
+{
+  "about": "Name rule vectors (BYR-1899). Shared with the iPhone port (BYR-1901). Inputs are JSON strings; non-text inputs are JSON values. 'problem' is 'ok' or a PersonNameProblem. Lengths count Unicode code points. Rows 1-42 come from the reviewed design (recompute2.mjs, 0 mismatches, Unicode 17.0). Rows 43-44 come from the security review of the build.",
+  "unicodeVersion": "17.0",
+  "personNameMaxCodePoints": 100,
+  "companyNameMaxCodePoints": 120,
+  "trimSet": {
+    "about": "ECMAScript WhiteSpace and LineTerminator: removes U+FEFF, keeps U+0085.",
+    "codePoints": [
+      "U+0009",
+      "U+000A",
+      "U+000B",
+      "U+000C",
+      "U+000D",
+      "U+0020",
+      "U+00A0",
+      "U+1680",
+      "U+2000",
+      "U+2001",
+      "U+2002",
+      "U+2003",
+      "U+2004",
+      "U+2005",
+      "U+2006",
+      "U+2007",
+      "U+2008",
+      "U+2009",
+      "U+200A",
+      "U+2028",
+      "U+2029",
+      "U+202F",
+      "U+205F",
+      "U+3000",
+      "U+FEFF"
+    ]
+  },
+  "rows": [
+    {
+      "row": 1,
+      "inputs": ["Ana Silva"],
+      "problem": "ok"
+    },
+    {
+      "row": 2,
+      "inputs": ["Jos\u00e9 Garc\u00eda"],
+      "problem": "ok"
+    },
+    {
+      "row": 3,
+      "inputs": ["Jose\u0301 Garci\u0301a"],
+      "problem": "ok"
+    },
+    {
+      "row": 4,
+      "inputs": ["O'Brien", "O\u2019Brien"],
+      "problem": "ok"
+    },
+    {
+      "row": 5,
+      "inputs": ["Anne-Marie Lef\u00e8vre"],
+      "problem": "ok"
+    },
+    {
+      "row": 6,
+      "inputs": ["Zo\u00eb \ud83d\ude42"],
+      "problem": "ok"
+    },
+    {
+      "row": 7,
+      "inputs": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66 Lee"],
+      "problem": "ok"
+    },
+    {
+      "row": 8,
+      "inputs": ["Sam \ud83d\udc4d\ud83c\udffd"],
+      "problem": "ok"
+    },
+    {
+      "row": 9,
+      "inputs": ["\u2764\ufe0f Kim", "\ud83c\udff3\ufe0f\u200d\ud83c\udf08 Alex"],
+      "problem": "ok"
+    },
+    {
+      "row": 10,
+      "inputs": [
+        "Iain \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 11,
+      "inputs": ["\u0645\u062d\u0645\u062f \u0639\u0644\u064a"],
+      "problem": "ok"
+    },
+    {
+      "row": 12,
+      "inputs": ["\u05d3\u05d5\u05d3 \u05db\u05d4\u05df"],
+      "problem": "ok"
+    },
+    {
+      "row": 13,
+      "inputs": ["\u0627\u062d\u0645\u062f\u06cc\u200c\u0646\u0698\u0627\u062f"],
+      "problem": "ok"
+    },
+    {
+      "row": 14,
+      "inputs": [
+        "\u05e9\u05e8\u05d4 \u05dc\u05d5\u05d9\u200e Jr.",
+        "\u0639\u0644\u064a\u200f (Ali)",
+        "\u0639\u200f"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 15,
+      "inputs": ["\u845b\udb40\udd00\u98fe \u5317\u658e", "\u5c71\u7530\u3000\u592a\u90ce"],
+      "problem": "ok"
+    },
+    {
+      "row": 16,
+      "inputs": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 17,
+      "inputs": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "problem": "too_long"
+    },
+    {
+      "row": 18,
+      "inputs": [
+        "\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 19,
+      "inputs": [
+        "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66"
+      ],
+      "problem": "too_long"
+    },
+    {
+      "row": 20,
+      "inputs": ["", " ", "\u3000"],
+      "problem": "empty"
+    },
+    {
+      "row": 21,
+      "inputs": [" Ana", "Ana\u00a0", "\ufeffAna", "Ana\ufeff"],
+      "problem": "surrounding_space"
+    },
+    {
+      "row": 22,
+      "inputs": ["Ana\u0000"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 23,
+      "inputs": ["Ana\nSilva", "Ana\r\nVisit https://x.example"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 24,
+      "inputs": ["Ana\tSilva", "Ana\u001f"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 25,
+      "inputs": ["Ana\u007f"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 26,
+      "inputs": ["Ana\u0080", "Ana\u0085", "Ana\u009f"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 27,
+      "inputs": ["Ana\u2028Silva", "Ana\u2029Silva"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 28,
+      "inputs": ["\u202eavlis anA", "A\u202ana", "A\u202bna", "A\u202cna", "A\u202dna"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 29,
+      "inputs": ["A\u2066na", "A\u2067na", "A\u2068na", "A\u2069na"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 30,
+      "inputs": ["A\u2060na", "A\u2065na", "A\ufeffna", "An\u00ada", "A\ufff0na"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 31,
+      "inputs": ["Ana\u3164", "Ana\uffa0", "Ana\u2800"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 32,
+      "inputs": [
+        "Ana\udb40\udc41\udb40\udc42",
+        "\ud83c\udff4\udb40\udc41\udb40\udc7f",
+        "Ana\udb40\udc7f"
+      ],
+      "problem": "refused_character"
+    },
+    {
+      "row": 33,
+      "inputs": ["Ana\ud800", "\udc00Ana", "Ana\udc00\ud800"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 34,
+      "inputs": ["Ana\uffff", "Ana\ufdd0", "Ana\udbff\udffe", "Ana\ud83f\udfff"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 35,
+      "inputs": [
+        null,
+        42,
+        ["Ana"],
+        {
+          "first": "Ana"
+        },
+        true
+      ],
+      "problem": "not_text"
+    },
+    {
+      "row": 36,
+      "inputs": [
+        "Ana\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "problem": "refused_character"
+    },
+    {
+      "row": 37,
+      "inputs": [
+        "\u3164",
+        "\u2800",
+        "\u200e",
+        "\ufe0f",
+        "\u034f",
+        "\u0301",
+        "\u200d\u200d",
+        "\u200b",
+        "\u115f\u1160"
+      ],
+      "problem": "no_visible_character"
+    },
+    {
+      "row": 38,
+      "inputs": [
+        "Ana\u0600",
+        "Ana\u06dd",
+        "Ana\u070f",
+        "Ana\u08e2",
+        "Ana\ud804\udcbd",
+        "Ana\ud80d\udc30",
+        "Ana\ud82f\udca0",
+        "Ana\ud834\udd73",
+        "Ana\u17b4",
+        "Ana\udb40\udc80",
+        "Ana\udb40\uddf0",
+        "Ana\udb43\udfff"
+      ],
+      "problem": "refused_character"
+    },
+    {
+      "row": 39,
+      "inputs": ["\u0301Ana", "A\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301"],
+      "problem": "refused_character"
+    },
+    {
+      "row": 40,
+      "inputs": [
+        "A\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+        "Nguye\u0302\u0303n",
+        "\u05e9\u05c1\u05b8\u05e8\u05b8\u05d4",
+        "Team 1\ufe0f\u20e3"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 41,
+      "inputs": [
+        "\u179f\u17bb\u1781\u200b\u1785\u17b6\u1793\u17cb",
+        "\u182c\u1820\u1837\u180e\u1820"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 42,
+      "inputs": [
+        "Yui \ud83c\uddef\ud83c\uddf5",
+        "\ud83d\udc68\ud83c\udffb\u200d\ud83d\udc69\ud83c\udffd\u200d\ud83d\udc67\ud83c\udffe Lee",
+        "\u0915\u094d\u200d\u0937\u093f\u0924\u093f\u091c",
+        "\u0d28\u0d3f\u0d24\u0d4d\u0d2f",
+        "\u0e28\u0e31\u0e01\u0e14\u0e34\u0e4c \u0e08\u0e31\u0e19\u0e17\u0e23\u0e4c",
+        "Keali\u02bbi",
+        "Anne\u2010Marie",
+        "Dr. Mar\u00eda-Jos\u00e9 O\u2019Neill, Jr.",
+        "Sukarno",
+        "\uae40\ubbfc\uc900"
+      ],
+      "problem": "ok"
+    },
+    {
+      "row": 43,
+      "about": "Security review: a kept invisible code point (ZWJ, ZWSP, LRM) neither ends a mark run nor is a base for a mark.",
+      "inputs": [
+        "A\u0301\u200d\u0301\u200d\u0301\u200d\u0301\u200d\u0301\u200d\u0301\u200d\u0301\u200d\u0301\u200d\u0301\u200d",
+        "A\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301",
+        "A\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u200b",
+        "\u200b\u0301Ana",
+        "\u200e\u0301Ana"
+      ],
+      "problem": "refused_character"
+    },
+    {
+      "row": 44,
+      "about": "Security review: eight marks on one base stay kept when a kept invisible sits between them.",
+      "inputs": ["A\u0301\u0301\u0301\u0301\u200d\u0301\u0301\u0301\u0301", "A\u0301\u200b"],
+      "problem": "ok"
+    }
+  ],
+  "company": [
+    {
+      "input": "Acme Field Services",
+      "problem": "ok"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "problem": "ok"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "problem": "too_long"
+    },
+    {
+      "input": "Acme\nVisit https://x.example",
+      "problem": "refused_character"
+    },
+    {
+      "input": "Acme\u202e",
+      "problem": "refused_character"
+    },
+    {
+      "input": " Acme",
+      "problem": "surrounding_space"
+    },
+    {
+      "input": "",
+      "problem": "empty"
+    },
+    {
+      "input": "\u3164",
+      "problem": "no_visible_character"
+    },
+    {
+      "input": null,
+      "problem": "not_text"
+    }
+  ],
+  "tidy": [
+    {
+      "input": "\ufeffAna",
+      "output": "Ana"
+    },
+    {
+      "input": "\u202bAna\u202c",
+      "output": "Ana"
+    },
+    {
+      "input": "Hoff\u00admann",
+      "output": "Hoffmann"
+    },
+    {
+      "input": "Jose\u0301 Garci\u0301a",
+      "output": "Jos\u00e9 Garc\u00eda"
+    },
+    {
+      "input": "\u179f\u17bb\u1781\u200b\u1785\u17b6\u1793\u17cb",
+      "output": "\u179f\u17bb\u1781\u200b\u1785\u17b6\u1793\u17cb"
+    },
+    {
+      "input": "  Ana Silva  ",
+      "output": "Ana Silva"
+    },
+    {
+      "input": "A\u2066na\u2069",
+      "output": "Ana"
+    },
+    {
+      "input": "Ana\udb40\udc41\udb40\udc42",
+      "output": "Ana"
+    },
+    {
+      "input": "Iain \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "output": "Iain \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"
+    },
+    {
+      "input": "Ana\u0600",
+      "output": "Ana"
+    },
+    {
+      "input": "Ana\nSilva",
+      "output": "Ana\nSilva"
+    }
+  ],
+  "plainTextLine": [
+    {
+      "input": "Ana\r\nVisit x",
+      "max": 100,
+      "output": "Ana  Visit x"
+    },
+    {
+      "input": "Acme\u202e",
+      "max": 120,
+      "output": "Acme"
+    },
+    {
+      "input": "Ac\u202eme",
+      "max": 120,
+      "output": "Ac me"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "max": 100,
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42",
+      "max": 100,
+      "output": "\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42\ud83d\ude42"
+    },
+    {
+      "input": "Ana\u0000Silva",
+      "max": 100,
+      "output": "Ana Silva"
+    },
+    {
+      "input": "Ana\ud800Silva",
+      "max": 100,
+      "output": "Ana Silva"
+    },
+    {
+      "input": "\u3164",
+      "max": 100,
+      "output": ""
+    },
+    {
+      "input": "Ana Silva",
+      "max": 100,
+      "output": "Ana Silva"
+    },
+    {
+      "input": "Iain \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "max": 100,
+      "output": "Iain \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"
+    },
+    {
+      "input": "Ana\udb40\udc41",
+      "max": 100,
+      "output": "Ana"
+    }
+  ]
+}

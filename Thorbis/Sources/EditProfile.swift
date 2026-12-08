@@ -14,14 +14,21 @@ struct ProfileNameUpdate: Encodable {
 
 /// The words and checks Edit profile shows, kept apart from the view so they are unit-tested.
 enum ProfileEdit {
-    /// The name as it will be saved: no spaces at either end.
+    /// The name as it will be saved: tidied as the web tidies it (hidden marks out, no spaces at
+    /// either end, NFC), so the server checks exactly what this screen checked.
     static func clean(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
+        NameRule.tidy(name)
     }
 
-    /// Said under the field when Save is pressed with no name.
+    /// Said under the field when Save is pressed with a name the server's rule refuses
+    /// (NameRule.swift), in the web's words.
     static func nameProblem(_ name: String) -> String? {
-        clean(name).isEmpty ? "Add your name." : nil
+        NameRule.check(clean(name), kind: .person).map { NameRule.message($0, kind: .person) }
+    }
+
+    /// The web's words for the server's own name refusal, or nil for any other error.
+    static func serverNameMessage(_ error: Error) -> String? {
+        (error as? Problem)?.nameRefusal(.person).map { NameRule.message($0, kind: .person) }
     }
 
     static func hasChanges(original: String, edited: String) -> Bool {
@@ -67,6 +74,8 @@ struct EditProfileSheet: View {
     @State private var saving = false
     @State private var showErrors = false
     @State private var saveError: String?
+    /// The server's name refusal, in the web's words; shown under the field, never as a banner.
+    @State private var serverNameProblem: String?
     @State private var changingPassword = false
     @FocusState private var nameFocused: Bool
 
@@ -136,10 +145,13 @@ struct EditProfileSheet: View {
                     .submitLabel(.done)
                     .onSubmit { Task { await save() } }
                     .focused($nameFocused)
-                    .onChange(of: name) { _, _ in saveError = nil }
+                    .onChange(of: name) { _, _ in
+                        saveError = nil
+                        serverNameProblem = nil
+                    }
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier("edit-profile-name")
-                if showErrors, let problem = ProfileEdit.nameProblem(name) {
+                if let problem = (showErrors ? ProfileEdit.nameProblem(name) : nil) ?? serverNameProblem {
                     FieldProblem(message: problem)
                 }
             }
@@ -192,9 +204,13 @@ struct EditProfileSheet: View {
         nameFocused = false
         showErrors = true
         saveError = nil
-        guard ProfileEdit.nameProblem(name) == nil else { nameFocused = true; return }
+        serverNameProblem = nil
+        guard !ProfileEdit.clean(name).isEmpty else { nameFocused = true; return }
         let cleaned = ProfileEdit.clean(name)
+        // An unchanged name closes the sheet with no request, even a stored name the rule would
+        // now refuse: the server never sees it here.
         guard ProfileEdit.hasChanges(original: original, edited: cleaned) else { dismiss(); return }
+        guard ProfileEdit.nameProblem(name) == nil else { nameFocused = true; return }
         saving = true
         defer { saving = false }
         do {
@@ -206,7 +222,12 @@ struct EditProfileSheet: View {
         } catch is CancellationError {
             return
         } catch let problem as Problem {
-            saveError = ProfileEdit.saveMessage(status: problem.status, detail: problem.detail)
+            if let words = ProfileEdit.serverNameMessage(problem) {
+                serverNameProblem = words
+                nameFocused = true
+            } else {
+                saveError = ProfileEdit.saveMessage(status: problem.status, detail: problem.detail)
+            }
         } catch {
             saveError = ProfileEdit.saveMessage(status: nil, detail: nil)
         }
