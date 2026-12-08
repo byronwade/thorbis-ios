@@ -447,7 +447,7 @@ enum JobDocumentsLoader {
                 let response: APIRead<EstimateRecord>
                 do {
                     response = try await SavedCopies.$liveOnly.withValue(true) { try await api.fieldEstimateWithProvenance(id, saveIfCurrent: isCurrent) }
-                } catch let problem as Problem where problem.status == nil && problem.title == "Network error" {
+                } catch let problem as Problem where problem.isConnectivityFailure {
                     // A previously saved record may still be shown, but never authorizes a decision.
                     guard isCurrent(), !Task.isCancelled else { return }
                     response = try await api.fieldEstimateWithProvenance(id, saveIfCurrent: isCurrent)
@@ -556,7 +556,7 @@ enum JobDocumentsLoader {
                 links = try await SavedCopies.$liveOnly.withValue(true) {
                     try await api.fieldJobEstimateLinks(scope.jobID, isCurrent: isCurrent)
                 }
-            } catch let problem as Problem where problem.status == nil && problem.title == "Network error" {
+            } catch let problem as Problem where problem.isConnectivityFailure {
                 guard isCurrent(), !Task.isCancelled else { return nil }
                 // Offline membership is useful for reading but cannot authorize a complete set.
                 links = try await api.fieldJobEstimateLinks(scope.jobID, isCurrent: isCurrent)

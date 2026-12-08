@@ -28,7 +28,7 @@ struct JobDocumentRead<Record> {
         self.isComplete = isComplete; self.isLoadingMore = loadingMore; self.unavailableIDs = unavailableIDs
     }
 }
-struct Problem: Error { let status: Int?; let title: String?; init(status: Int?, title: String? = nil) { self.status = status; self.title = title } }
+struct Problem: Error { let status: Int?; let title: String?; init(status: Int?, title: String? = nil) { self.status = status; self.title = title }; var isConnectivityFailure: Bool { status == nil } }
 enum SavedCopies { @TaskLocal static var liveOnly = false }
 struct APIRead<Value> { let value: Value; let provenance: Provenance }
 struct Provenance { enum Source { case urlSession(cacheBypassed: Bool), savedCopy(Date) }; let source: Source }
