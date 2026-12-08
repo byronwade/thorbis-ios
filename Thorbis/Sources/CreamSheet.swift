@@ -188,12 +188,6 @@ struct DrawerSections: Equatable {
         return result + left
     }
 
-    /// Every row Paper lists for the role, before permissions: what Menu and start screen arranges.
-    static func paperRows(_ role: WorkRole) -> [Entry] {
-        let layout = paperLayout(role)
-        return layout.primary + layout.secondary
-    }
-
     private static func unique(_ items: [MenuItem]) -> [MenuItem] {
         items.reduce(into: [MenuItem]()) { if !$0.contains($1) { $0.append($1) } }
     }
