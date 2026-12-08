@@ -173,6 +173,9 @@ struct Problem: Codable, Error, LocalizedError {
     /// The body's `problem` of a name refusal (INVALID_PERSON_NAME / INVALID_COMPANY_NAME). Never set
     /// for any other answer.
     var refusedNameProblem: String? = nil
+    /// True only where this app got no HTTP answer at all: the API client's send and the storage
+    /// upload. Never read from a response, so a server reply can never pass for no signal.
+    var transportFailure = false
     var errorDescription: String? { detail ?? title ?? "Request failed (\(status ?? 0))" }
 
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
@@ -755,7 +758,7 @@ final class APIClient: ObservableObject {
                 ? (isGET ? "No connection. Check your signal and try again." : "This needs a connection. Try again when you have signal.")
                 : error.localizedDescription
             throw Problem(title: "Network error", status: nil, detail: detail,
-                          neverSent: (error as? URLError)?.code.neverLeavesThePhone == true)
+                          neverSent: (error as? URLError)?.code.neverLeavesThePhone == true, transportFailure: true)
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }

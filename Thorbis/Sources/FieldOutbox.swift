@@ -108,8 +108,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     let createdAt: Date
     let action: Action
     var state: State = .pending
-    /// Set when the command endpoint answered policy_superseded: the change is resent
-    /// through the REST route, which authorizes against current policy itself.
+    /// Set when the command endpoint answered policy_superseded, or refused a whole batch: the
+    /// change is resent through the REST route, which authorizes against current policy itself.
     var restOnly: Bool? = nil
     /// What the person saw when they made it, for Review ("Confirmed: Area cleaned up").
     var label: String? = nil
@@ -664,9 +664,34 @@ final class FieldOutbox: ObservableObject {
             persist()
             let answered = Set(result.outcomes.map(\.commandId))
             return batch.allSatisfy { answered.contains($0.id) } ? sent : nil
+        } catch let problem as Problem where Self.isRefusal(status: problem.status) {
+            // The server refused the whole batch before running any of it, so one bad entry would
+            // hold back the rest forever. Each REST route refuses only its own entry, with the
+            // server's words, so send these one by one there instead.
+            guard current() else { return nil }
+            for entry in batch {
+                guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { continue }
+                entries[index].restOnly = true
+                // An earlier batch holding this note may have reached the server before its answer
+                // was lost. The note route cannot spot a repeat, so it looks for the note first.
+                if case .note = entries[index].action {
+                    entries[index].attempted = true
+                    if entries[index].attemptedSince == nil { entries[index].attemptedSince = entries[index].createdAt }
+                }
+            }
+            persist()
+            return 0
         } catch {
-            return nil // No signal or a server error: everything stays queued.
+            return nil // No signal, a server error, 401, 408 or 429: everything stays queued.
         }
+    }
+
+    /// A server answer that refuses the change itself: any 4xx except 401 (the session ended),
+    /// 408 (the body did not arrive in time) and 429 (too many requests). Those, a server error
+    /// and no answer at all mean try again later.
+    nonisolated static func isRefusal(status: Int?) -> Bool {
+        guard let status else { return false }
+        return (400..<500).contains(status) && status != 401 && status != 408 && status != 429
     }
 
     private enum RESTResult { case sent, refused, stop }
@@ -763,8 +788,8 @@ final class FieldOutbox: ObservableObject {
         } catch {
             guard current() else { return .stop }
             if error.isConnectivityFailure { return .stop }
-            if let problem = error as? Problem, let status = problem.status, (400..<500).contains(status), status != 401, status != 429 {
-                let applied = status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
+            if let problem = error as? Problem, Self.isRefusal(status: problem.status) {
+                let applied = problem.status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
                 guard current() else { return .stop }
                 if applied {
                     finish(entry.id)
@@ -775,7 +800,7 @@ final class FieldOutbox: ObservableObject {
                 persist()
                 return .refused
             }
-            return .stop // 5xx, 401, rate limit or a storage hiccup: try again later.
+            return .stop // 5xx, 401, 408, rate limit or a storage hiccup: try again later.
         }
     }
 

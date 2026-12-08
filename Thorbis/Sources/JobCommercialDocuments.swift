@@ -204,7 +204,7 @@ final class JobDocumentCollections: ObservableObject {
                 do { response = try await SavedCopies.$liveOnly.withValue(true) {
                     try await api.fieldJobEstimateLinkPage(scope.jobID, cursor: cursor, isCurrent: current)
                 } }
-                catch let problem as Problem where problem.status == nil && problem.title == "Network error" {
+                catch let problem as Problem where problem.isConnectivityFailure {
                     response = try await api.fieldJobEstimateLinkPage(scope.jobID, cursor: cursor, isCurrent: current)
                 }
                 return .init(links: response.value.items, nextCursor: response.value.nextCursor,

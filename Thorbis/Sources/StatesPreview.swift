@@ -135,7 +135,7 @@ private struct ErrorStatesGallery: View {
                 ErrorBanner(message: "That email is already on another customer. Change it and save again.",
                             tint: Theme.destructive)
                 label("No signal")
-                ErrorBanner(error: Problem(title: "Network error", status: nil, detail: "No connection. Check your signal and try again."),
+                ErrorBanner(error: Problem(title: "Network error", status: nil, detail: "No connection. Check your signal and try again.", transportFailure: true),
                             retry: {})
                 label("Server trouble")
                 ErrorBanner(error: Problem(title: "HTTP 503", status: 503, detail: nil), retry: {})
@@ -179,7 +179,7 @@ private struct CustomerStatesGallery: View {
                 CustomerSkeleton(caption: "Opening your estimate…", lines: 2)
                 label("No signal while opening")
                 CustomerStateMessage(symbol: "wifi.slash", title: "We couldn’t open your estimate",
-                                     message: Problem(title: "Network error", status: nil, detail: nil)
+                                     message: Problem(title: "Network error", status: nil, detail: nil, transportFailure: true)
                                         .customerSentence(.openEstimate))
                 label("Changed under the customer")
                 CustomerStateMessage(symbol: "hand.raised", title: "Please hand the device back",

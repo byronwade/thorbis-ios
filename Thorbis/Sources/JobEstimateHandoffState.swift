@@ -476,7 +476,7 @@ final class JobEstimateHandoffModel: ObservableObject {
             let page: APIRead<JobEstimateLinkPage>
             do {
                 page = try await self.api.fieldJobEstimateLinkPage(self.scope.jobID, cursor: cursor, requireFresh: true, isCurrent: current)
-            } catch let problem as Problem where problem.status == nil && problem.title == "Network error" {
+            } catch let problem as Problem where problem.isConnectivityFailure {
                 // A scoped saved page is readable but cannot authorize a signature.
                 page = try await self.api.fieldJobEstimateLinkPage(self.scope.jobID, cursor: cursor, isCurrent: current)
             }

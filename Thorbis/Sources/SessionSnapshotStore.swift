@@ -83,9 +83,10 @@ extension URLError.Code {
 }
 
 extension Error {
-    /// True when the request never reached a server answer (no signal, DNS, timeout).
+    /// True when no HTTP answer arrived: no signal, DNS, a timeout, or a storage upload that dropped.
+    /// Any answer from a server, even one without a status, is not this.
     var isConnectivityFailure: Bool {
-        if let problem = self as? Problem { return problem.status == nil && problem.title == "Network error" }
+        if let problem = self as? Problem { return problem.status == nil && problem.transportFailure }
         if let urlError = self as? URLError { return urlError.code != .cancelled }
         return false
     }

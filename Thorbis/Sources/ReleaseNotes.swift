@@ -21,6 +21,18 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-08-no-signal-saved-work",
+            date: "2026-12-08",
+            highlights: [
+                .init(symbol: "wifi.slash", title: "Photos wait when the signal drops",
+                      detail: "If the signal drops while a photo is sending, it stays on this phone to send again instead of showing Failed."),
+                .init(symbol: "signature", title: "Invoice signatures wait for signal",
+                      detail: "If the signal drops as an invoice signature sends, it stays on this phone and goes with other waiting changes."),
+                .init(symbol: "tray.and.arrow.up", title: "One refused change won\u{2019}t hold the rest",
+                      detail: "If the server turns down a batch of waiting changes, each is sent alone, so only the bad one needs review."),
+            ],
+            fixes: 3),
+        ReleaseNote(
             id: "2026-12-08-name-field-problems",
             date: "2026-12-08",
             highlights: [

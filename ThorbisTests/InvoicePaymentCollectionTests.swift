@@ -557,6 +557,28 @@ final class InvoicePaymentCollectionTests: XCTestCase {
         XCTAssertNil(model.pendingRequest)
     }
 
+    func testATimeoutOrRateLimitKeepsThePaymentKeyForASafeRetry() async {
+        for status in [408, 429] {
+            let client = APIClient(session: URLProtocolFixture.session([
+                .init(200, invoice()), .init(200, #"{"items":[]}"#),
+                .init(status, #"{"title":"Try again","status":\#(status),"detail":"Try again shortly."}"#)
+            ]), baseURL: "https://app.thorbis.com")
+            let (intentStore, defaults, suite) = makeIntentStore()
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let model = InvoicePaymentCollectionModel(api: client, invoiceID: invoiceID,
+                                                      intentStore: intentStore,
+                                                      makeIdempotencyKey: { "kept-key-\(status)" })
+            await model.load()
+
+            let result = await model.record(amountCents: 2500, method: .card)
+            XCTAssertFalse(result)
+            // The server may not have taken it yet, so the retry must reuse the same key.
+            XCTAssertEqual(model.pendingRequest?.idempotencyKey, "kept-key-\(status)", "status \(status)")
+            XCTAssertEqual(intentStore.load(organizationID: "00000000-0000-4000-8000-000000000002", invoiceID: invoiceID)?.idempotencyKey,
+                           "kept-key-\(status)", "status \(status)")
+        }
+    }
+
     private func invoice(status: String = "issued", amountPaid: Int = 0) -> String {
         #"{"id":"\#(invoiceID)","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","createdByUserId":"00000000-0000-4000-8000-000000000004","origin":"job_completion","sourceOperationKey":"completion:test","locationId":null,"scheduleId":null,"sourceEstimateId":null,"sourceEstimateRevisionNumber":null,"manualPhysicalServiceEvidence":null,"status":"\#(status)","lines":[{"id":"00000000-0000-4000-8000-00000000000c","description":"Service visit","quantity":1,"unitPrice":{"amount":10000,"currency":"USD"}}],"linesRevision":3,"amountPaid":\#(amountPaid),"currency":"USD","issuedAt":"2026-10-26T12:00:00Z","paidAt":null,"voidedAt":null,"createdAt":"2026-10-26T11:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#
     }

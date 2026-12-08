@@ -281,7 +281,7 @@ final class JobChecklistServerTests: XCTestCase {
         XCTAssertEqual(problem(403, "job_checklists is not available", category: "feature_unavailable"), .featureOff)
         XCTAssertEqual(problem(403, "missing job.note"), .forbidden)
         XCTAssertEqual(problem(404, "checklist run not found"), .gone)
-        XCTAssertEqual(ChecklistProblem(Problem(title: "Network error", status: nil, detail: "This needs a connection.")), .offline)
+        XCTAssertEqual(ChecklistProblem(Problem(title: "Network error", status: nil, detail: "This needs a connection.", transportFailure: true)), .offline)
 
         let copy = template.copy
         XCTAssertEqual(ChecklistProblem.requiredMissing(["suction", "found"]).words(copy), "Still needed: Suction pressure, What you found.")

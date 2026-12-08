@@ -352,7 +352,9 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             return false
         } catch {
             if error.isConnectivityFailure, queueOffline(request) { return true }
-            if let problem = error as? Problem, let status = problem.status, (400..<500).contains(status) {
+            // A 408 or 429 means the server did not take it this time; keep the key so a retry
+            // cannot record it twice.
+            if RetryKey<Int>.isDefinite(error) {
                 pendingRequest = nil
                 if let organizationID = invoice?.organizationId {
                     intentStore.remove(organizationID: organizationID, invoiceID: invoiceID)

@@ -251,7 +251,7 @@ final class IntroInviteTests: XCTestCase {
         XCTAssertEqual(InvitationRefusal.from(Problem(title: "ORGANIZATION_MEMBERSHIP_LIMIT_REACHED", status: 403, detail: nil)), .teamFull)
         XCTAssertEqual(InvitationRefusal.from(Problem(title: "INVITATION_NOT_FOUND", status: 400, detail: nil)), .gone)
         XCTAssertEqual(InvitationRefusal.from(Problem(title: nil, status: 401, detail: nil)), .signedOut)
-        XCTAssertEqual(InvitationRefusal.from(Problem(title: "Network error", status: nil, detail: "No connection.")), .unreachable)
+        XCTAssertEqual(InvitationRefusal.from(Problem(title: "Network error", status: nil, detail: "No connection.", transportFailure: true)), .unreachable)
         XCTAssertEqual(InvitationRefusal.from(Problem(title: nil, status: 500, detail: nil)), .unreachable)
     }
 
