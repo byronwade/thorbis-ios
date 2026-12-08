@@ -1706,12 +1706,6 @@ struct JobDetailView: View {
         return job.status != "completed" && job.status != "canceled" ? "Not scheduled" : nil
     }
 
-    /// The note circle and, on site, the office's call circle, as 40pt card circles beside the chips.
-    @ViewBuilder private var captureCircles: some View {
-        if session.can("job.note", feature: "jobs") { noteCircle }
-        if onSiteWrapsUp { callCircle }
-    }
-
     /// The job's own place, when its service location is on file with a position.
     private func jobCoordinates(_ job: JobRecord) -> FieldCoordinates? {
         guard let locationID = job.locationId else { return nil }
@@ -2409,15 +2403,6 @@ struct JobDetailView: View {
             .contentShape(Circle())
     }
 
-    /// The note circle: opens Activity with the note field focused, ready to type or dictate.
-    private var noteCircle: some View {
-        Button { openNoteTool() } label: { PaperCircleLabel(symbol: "note.text", size: 40, fill: Theme.card) }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Add a note")
-            .accessibilityHint("Opens the note composer in Activity")
-            .accessibilityIdentifier("job-bar-note")
-    }
-
     /// The ink commit. On site it walks the wrap-up rows: with rows left it goes to the first one;
     /// at 0 it completes the job (one confirm), or opens the closeout screen when the server or this
     /// role can't complete yet. Otherwise it runs the next step.
@@ -2611,17 +2596,6 @@ struct JobDetailView: View {
         guard invoiceOffer == nil, let invoice = jobInvoiceForEstimates,
               let estimate = jobEstimates.first(where: { fresh.contains($0.id) && canAddToInvoice($0) }) else { return }
         invoiceOffer = EstimateInvoiceOffer(estimate: estimate, invoice: invoice, afterApproval: true)
-    }
-
-    /// Calls the office when the workspace has a business phone this role can read. The customer's
-    /// Call is already in the header's circles, so it isn't repeated here (BYR-1599: no office phone, no circle).
-    @ViewBuilder private var callCircle: some View {
-        if let url = officeContact?.callURL {
-            Button { openURL(url) } label: { PaperCircleLabel(symbol: "phone", size: 40, fill: Theme.card) }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Call the office")
-            .accessibilityIdentifier("job-onsite-call")
-        }
     }
 
     /// Paper 21 Job details: one card per section, 20 apart, in the order a tech needs them at the
@@ -4679,39 +4653,6 @@ struct JobDetailView: View {
                 noteFocused = true
             }
         }
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(Theme.font(17, weight: .medium))
-    }
-
-    private func detailRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Text(label).foregroundStyle(Theme.muted).frame(width: 95, alignment: .leading)
-            Text(value).foregroundStyle(Theme.foreground).frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        }
-        .font(Theme.font(13))
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func actionLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(Theme.brandText).frame(width: 20)
-            Text(title).font(Theme.font(15, weight: .medium))
-            Spacer()
-            PaperDisclosure()
-        }
-        .foregroundStyle(Theme.foreground)
-        .padding(15)
-        .contentShape(Rectangle())
-    }
-
-    private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { actionLabel(title, icon: icon) }
-            .buttonStyle(PressStyle())
-            .disabled(busy)
     }
 
     private func emptyCard(_ message: String) -> some View {
