@@ -33,7 +33,7 @@ enum ReleaseNotes {
                 .init(symbol: "text.cursor", title: "See when a name is too long",
                       detail: "A saved view or role name that\u{2019}s too long now says so before it\u{2019}s sent, instead of being cut or refused."),
             ],
-            fixes: 6),
+            fixes: 7),
         ReleaseNote(
             id: "2026-12-08-no-signal-saved-work",
             date: "2026-12-08",
