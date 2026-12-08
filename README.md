@@ -64,6 +64,14 @@ shape not on that list. Two such shapes are known: a labeled element of a tuple 
 is in parentheses (`(path) += ...`). Neither occurs in the app sources today. Refresh by hand: copy
 the web file, set `LIST_SHA256` and `LIST_WEB_COMMIT`.
 
+Hidden characters. `python3 scripts/hidden_characters.py --check` (guard job) fails on a raw
+invisible, bidi or format character in any tracked `.swift`, `.py` or `.sh` file, and prints the
+file, line, column, code point and class, never the text. The classes are the web gate's
+(`hidden-characters-check.mjs`) plus five invisible code points (U+034F, U+180B to U+180D, U+180F).
+Emoji joiners, variation selectors and tags must be escaped too. Data files (`.json`, `.md`, `.yml`,
+`.plist`, ...) are not read. Write an escape in Swift as `"\u{202E}"`; a byte order mark is allowed
+only as a file's first character.
+
 Shard weights. Each row of `scripts/ui_test_weights.tsv` says how many seconds a UI test class took
 in CI on one device, and how many tests it had then; the planner scales that to today's count.
 Rename or delete a row in the same change that renames or deletes its class: the guard fails on a

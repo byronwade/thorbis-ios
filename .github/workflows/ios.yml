@@ -41,6 +41,10 @@ jobs:
         run: python3 scripts/ios_routes.py --check
       - name: Test the route list check
         run: python3 -m unittest -v scripts.tests.test_ios_routes
+      - name: Check no source file holds a raw hidden character
+        run: python3 scripts/hidden_characters.py --check
+      - name: Test the hidden character check
+        run: python3 -m unittest -v scripts.tests.test_hidden_characters
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
 
