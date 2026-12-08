@@ -1,26 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct ThorbisLogoLockup: View {
-    var markSize: CGFloat = 30
-    var wordmarkSize: CGFloat = 16
-
-    var body: some View {
-        HStack(spacing: markSize * 0.3) {
-            Image("ThorbisMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: markSize, height: markSize)
-                .accessibilityHidden(true)
-            Text("Thorbis")
-                .font(Theme.font(wordmarkSize, weight: .medium))
-                .foregroundStyle(Theme.foreground)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Thorbis")
-    }
-}
-
 /// The place-root header (redesign 2026-10-31, after Linear): a 34pt semibold title with round circles
 /// at top right (filter, then + on roots that opt in), then one muted subtitle line. On a phone's
 /// place root a 44-tall top row leads with the drawer's menu circle (after the Claude and ChatGPT
@@ -37,9 +17,15 @@ struct PaperHeader: View {
     var filterActive = false
     /// Tab roots show the shell's + (New job / estimate / customer) beside the filter.
     var showsCreate = false
+    /// Paper 52 / 58 / 59: dashboards and money pages carry Search as the top-right circle (44pt
+    /// card circle, 20pt glyph). Opens the shell's Search; absent where the shell offers none.
+    var showsSearch = false
     /// A screen-specific identifier for the title (e.g. `schedule-title`), so tests find this place
     /// whatever its title reads ("Today", "This week", "Board").
     var titleIdentifier: String? = nil
+    /// Paper's 28 Bold title where a page is a column, not a place root (iPad T12E "Money").
+    /// Phone pages, pushed ones included (61A), keep the 34.
+    var compact = false
     @Environment(\.paperCreate) private var create
     @EnvironmentObject private var session: SessionController
     @Environment(\.paperShowMenu) private var openAccount
@@ -47,34 +33,52 @@ struct PaperHeader: View {
     /// Set by the phone shell on a place's root only, so pushed screens never offer the drawer.
     @Environment(\.paperDrawer) private var drawer
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.paperSearch) private var search
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var showsMenuButton: Bool { menuButtonSetting || drawer != nil }
+    /// Paper 87A / 77: a page without the header's own top row (the menu circle or Back sits in
+    /// the navigation bar) carries its circles at that bar's right, 44pt, never beside the title.
+    /// A wide iPad column has no bar of its own, so there they stay beside the title.
+    private var circlesInBar: Bool { !showsMenuButton && sizeClass != .regular }
+    private var hasCircles: Bool {
+        (showsSearch && search != nil) || (showsCreate && create != nil) || filter != nil || !(filterMenu ?? []).isEmpty
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // Paper 18 / 20: the 44pt circles 16 from the screen's edges; 14 under them the title
+        // (34/40 Bold, -0.025em) 20 in, then 2 and the subtitle (15/20 muted); 14 to what follows.
+        VStack(alignment: .leading, spacing: 0) {
             // The menu circle sits top left with the header's circles on the right of the same row.
             if showsMenuButton {
                 HStack(alignment: .center, spacing: 8) {
                     if let drawer {
                         DrawerMenuCircle(control: drawer)
                     } else {
-                        PaperCircleButton(symbol: "line.3.horizontal", label: "Menu", action: openAccount)
+                        Button(action: openAccount) { CreamCircleLabel(symbol: "line.3.horizontal", glyph: .menu) }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Menu")
                     }
                     Spacer(minLength: 0)
                     filterButton
+                    searchButton
                     createButton
                 }
                 .frame(minHeight: 44)
+                .padding(.horizontal, PaperCardMetrics.margin - Theme.gutter)
+                .padding(.bottom, PaperHeaderMetrics.titleTopUnderCircles)
             }
             HStack(alignment: .center, spacing: 8) {
                 Text(title)
-                    .font(Theme.font(34, weight: .medium)).tracking(-0.8)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .font(compact ? Theme.heading() : Theme.font(34, weight: .bold)).tracking(compact ? -0.56 : -0.85)
+                    // At accessibility sizes a long title wraps rather than shrinking.
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
                     .modifier(OptionalIdentifier(identifier: titleIdentifier))
                 Spacer(minLength: 0)
-                if !showsMenuButton {
+                if !showsMenuButton && !circlesInBar {
                     filterButton
+                    searchButton
                     createButton
                 }
             }
@@ -89,16 +93,42 @@ struct PaperHeader: View {
             }
             .font(Theme.font(15)).foregroundStyle(Theme.muted)
             .frame(minHeight: 20, alignment: .leading)
+            .padding(.top, 2)
         }
         .foregroundStyle(Theme.foreground)
-        .padding(.horizontal, Theme.gutter).padding(.top, showsMenuButton ? 2 : 12).padding(.bottom, 12)
+        // One title position app-wide: 60 under the status bar (`PaperHeaderMetrics`), whether the
+        // circles are this header's own row or the navigation bar's. A wide iPad column has no bar.
+        .padding(.horizontal, Theme.gutter)
+        .padding(.top, showsMenuButton ? 2 : (sizeClass == .regular ? 12 : PaperHeaderMetrics.titleTopUnderBar))
+        .padding(.bottom, 14)
+        .toolbar {
+            if circlesInBar && hasCircles {
+                ThorbisToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        filterButton
+                        searchButton
+                        createButton
+                    }
+                }
+            }
+        }
+    }
+
+    /// Paper 52 / 58 / 59: Search, the 44pt card circle with the 20pt glyph.
+    @ViewBuilder private var searchButton: some View {
+        if showsSearch, let search {
+            Button(action: search.run) { CreamCircleLabel(symbol: "magnifyingglass", glyph: .search) }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Search")
+                .accessibilityIdentifier("header-search")
+        }
     }
 
     /// The tab root's +. Several creates open the create menu; a long press lists them directly.
     @ViewBuilder private var createButton: some View {
         if showsCreate, let create {
             // One create button app-wide: the cream sheet's ink circle (Today, Board, Map and every list).
-            Button(action: create.run) { CreamCircleLabel(symbol: "plus", ink: true) }
+            Button(action: create.run) { CreamCircleLabel(symbol: "plus", ink: true, glyph: .plus) }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(create.label)
                 .contextMenu {
@@ -155,9 +185,17 @@ struct PaperCircleLabel: View {
     var bordered = false
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(Theme.foreground)
+        Group {
+            // Paper's own mark where it draws one (back, "…", share, call, message, filter): 20pt
+            // in a 44pt circle, scaled down with a smaller one.
+            if let glyph = PaperGlyph.chrome(symbol: symbol) {
+                PaperIcon(glyph, size: size >= 44 ? 20 : (size >= 40 ? 18 : 16))
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.foreground)
+            }
+        }
             .frame(width: size, height: size)
             .background(fill, in: Circle())
             .overlay { if bordered { Circle().strokeBorder(Theme.border.opacity(0.6), lineWidth: 1) } }
@@ -176,6 +214,8 @@ struct PaperTabs: View {
     /// Linear text tabs (redesign 2026-10-31): plain words on the ground, the chosen one on a light
     /// well pill, left-aligned under the large title. Used by Today; other screens keep the segments.
     var textTabs = false
+    /// The segment's type size: 14 on a place root (Paper 18 / 20), 13 on a record (Paper 21).
+    var labelSize: CGFloat = 14
     /// True while tabs remain past the trailing edge; the fade shows only then, so the
     /// last tab is never left dimmed once you've scrolled to it.
     @State private var moreTrailing = true
@@ -191,7 +231,8 @@ struct PaperTabs: View {
     /// tighter ones on a 402pt phone; a cut-off "Acti" reads as a bug. The tightest is only for
     /// callers that would otherwise wrap; each tab keeps its 44-point minimum and full label.
     private var candidates: [(padding: CGFloat, inset: CGFloat)] {
-        var all: [(padding: CGFloat, inset: CGFloat)] = [(12, Theme.gutter), (8, Theme.gutter), (6, Theme.gutter - 6)]
+        // Paper v2: the segment track sits 16 from the screen edges, like the cards.
+        var all: [(padding: CGFloat, inset: CGFloat)] = [(12, PaperCardMetrics.margin), (8, PaperCardMetrics.margin), (6, Theme.gutter - 6)]
         if wrapOverflow { all.append((3, Theme.gutter - 6)) }
         return all
     }
@@ -205,7 +246,7 @@ struct PaperTabs: View {
         return candidates.first { candidate in
             let tabs = options.reduce(CGFloat(0)) { $0 + max(44, (labelWidths[$1] ?? 0) + candidate.padding * 2) }
             // The segmented track adds 3 on each side.
-            return tabs + CGFloat(max(0, options.count - 1)) * 2 + 6 + candidate.inset * 2 <= available + 0.5
+            return tabs + 4 + candidate.inset * 2 <= available + 0.5
         }
     }
 
@@ -236,8 +277,8 @@ struct PaperTabs: View {
                 // track, the chosen segment raised as a white pill, every segment the same width.
                 // Segments are 44 tall (golden rule 13); the white pill is inset 3 inside them.
                 row(padding: fit.padding, tracked: true)
-                    .padding(.horizontal, 3)
-                    .background(Theme.fill, in: Capsule())
+                    .padding(3)
+                    .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.horizontal, fit.inset)
             } else if wrapOverflow {
                 FlowRow(spacing: 2, lineSpacing: 0) {
@@ -286,7 +327,6 @@ struct PaperTabs: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
         .background(alignment: .topLeading) { labelMeasurement }
-        .padding(.bottom, 4)
         .sensoryFeedback(.selection, trigger: selection)
     }
 
@@ -317,7 +357,7 @@ struct PaperTabs: View {
     private var labelMeasurement: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.self) { option in
-                Text(option).font(Theme.font(15, weight: .medium)).lineLimit(1).fixedSize()
+                Text(option).font(Theme.font(14, weight: .semibold)).lineLimit(1).fixedSize()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelWidths[option] = $0 }
             }
         }
@@ -327,7 +367,7 @@ struct PaperTabs: View {
     }
 
     private func row(padding: CGFloat, tracked: Bool = false) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: tracked ? 0 : 2) {
             ForEach(options, id: \.self) { option in
                 tab(option, padding: padding, tracked: tracked)
             }
@@ -343,18 +383,21 @@ struct PaperTabs: View {
                 // Fixed width so a long word ("All customers") may use its neighbours' padding rather
                 // than truncate; accessibility sizes, where a row of these widened the whole screen,
                 // never get here (they use `accessibleChooser`).
-                Text(option).font(Theme.font(15, weight: .medium)).lineLimit(1).fixedSize()
-                    .foregroundStyle(on ? Theme.foreground : Theme.muted)
+                // Paper v2 segment: 14 Semibold in ink when chosen, 14 Medium in the body grey
+                // otherwise; the chosen one on a raised pill (radius 9) inside the card track.
+                Text(option).font(Theme.font(labelSize, weight: on ? .semibold : .medium)).lineLimit(1).fixedSize()
+                    .foregroundStyle(on ? Theme.foreground : Theme.subtle)
                     .padding(.horizontal, padding)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    // Paper's 36-tall segment in a 40-tall track; the touch target reaches 44 (HIG-004).
+                    .frame(maxWidth: .infinity, minHeight: 36)
                     .background {
                         if on {
-                            Capsule().fill(Theme.selectedSegment).shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
-                                .padding(.vertical, 3)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.selectedSegment)
+                                .shadow(color: Theme.segmentShadow, radius: 2.5, y: 1)
                                 .matchedGeometryEffect(id: "pill", in: pill)
                         }
                     }
-                    .contentShape(Capsule())
+                    .contentShape(Rectangle().inset(by: -4))
             } else {
                 Text(option).font(Theme.font(15, weight: .medium)).lineLimit(1).fixedSize()
                     .foregroundStyle(on ? Theme.foreground : Theme.muted)
@@ -370,69 +413,22 @@ struct PaperTabs: View {
     }
 }
 
-/// The muted line above a page title. Only the reference ("JOB-2214") is mono so its digits
-/// line up; names and words read in the 13pt body face.
-struct PaperEyebrow: View {
-    var reference: String? = nil
-    var text: String? = nil
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        // At accessibility sizes the name goes under the reference instead of being cut to "Danielle…".
-        let stacked = typeSize.isAccessibilitySize && reference != nil && text != nil
-        let layout = stacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
-            if let reference { Text(reference).font(Theme.monoFont(12, weight: .medium)).fixedSize() }
-            if reference != nil, text != nil, !stacked { Text("·").font(Theme.font(13)) }
-            if let text { Text(text).font(Theme.font(13)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
-        }
-        .foregroundStyle(Theme.muted)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Sentence-case group header: 13/500 muted title, mono count (left out at zero, where the
-/// empty state below already says so), optional trailing action.
+/// A group's header in a list: the one section label (`PaperSectionLabel`), its count at the
+/// trailing edge, then an optional trailing action.
 struct PaperGroupHeader<Trailing: View>: View {
     let title: String
     var count: Int? = nil
     @ViewBuilder var trailing: Trailing
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // At accessibility sizes the trailing figure drops under the title instead of squeezing it.
-        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                               : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-        row {
-            // "Later today  3": the word, then the count beside it, as every list room reads.
-            PaperSection<EmptyView, EmptyView>.label(title, count: count)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
-        }
-        .foregroundStyle(Theme.muted)
-        .frame(minHeight: 32)
-        .accessibilityElement(children: .contain)
+        PaperSectionLabel(title: title, count: count, inset: 0) { trailing }
+            .accessibilityElement(children: .contain)
     }
 }
 
 extension PaperGroupHeader where Trailing == EmptyView {
     init(title: String, count: Int? = nil) {
         self.init(title: title, count: count) { EmptyView() }
-    }
-}
-
-/// Job status as a mark whose shape (not only colour) carries meaning, plus a spoken word.
-struct StatusRing: View {
-    let status: String
-    var size: CGFloat = 16
-
-    var body: some View {
-        let (symbol, color) = statusIcon(status)
-        Image(systemName: symbol)
-            .font(.system(size: size, weight: .regular))
-            .foregroundStyle(color)
-            .frame(width: size + 6, height: size + 6)
-            .accessibilityLabel(status.statusLabel)
     }
 }
 
@@ -481,7 +477,7 @@ struct PaperMenuRow<Trailing: View>: View {
     var tint: Color = Theme.foreground
     /// A softly tinted mark, so a long menu scans by color after the word.
     var tile: Color? = nil
-    /// Inside a card the mark sits in an `IconTile` well, like every other card row.
+    /// Inside a card the row takes the card's inset and a neutral mark, like every other card row.
     var filled = false
     @ViewBuilder var trailing: Trailing
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -538,24 +534,47 @@ struct PaperActionBar<Secondary: View>: View {
     var busy = false
     var disabled = false
     var disabledReason: String? = nil
-    var ground: Color = Theme.background
+    /// Paper 35C: one 13pt muted line centred above the pill, saying what the commit will do
+    /// ("Nudge texts Nikolai a friendly check-in.").
+    var hint: String? = nil
+    /// Kept for source compatibility; the bar's pill is always the ramp's commit (50 tall, 16
+    /// Semibold). Paper's main file has no taller brand pill outside Field mode.
+    var height: CGFloat = Theme.commitHeight
+    /// The bar's ground; nil is the page it is pinned to (`Theme.canvas`: the canvas on a route, the
+    /// panel inside a sheet), so the bar never shows as a band of another tone.
+    var ground: Color? = nil
     var identifier: String? = nil
     let action: () -> Void
     @ViewBuilder var secondary: Secondary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let hint, !hint.isEmpty {
+                Text(hint).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
             HStack(spacing: 8) {
                 Button(action: action) {
-                    HStack(spacing: 7) {
-                        if busy { ProgressView().tint(Theme.onInk) } else if let symbol { Image(systemName: symbol).font(.subheadline.weight(.medium)).accessibilityHidden(true) }
+                    HStack(spacing: 8) {
+                        if busy {
+                            ProgressView().tint(.white)
+                        } else if let symbol {
+                            // Paper's own mark where it draws one; the symbol otherwise.
+                            if let glyph = PaperGlyph.chrome(symbol: symbol) {
+                                PaperIcon(glyph, size: 16, color: .white)
+                            } else {
+                                Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).accessibilityHidden(true)
+                            }
+                        }
                         Text(title)
                     }
                     .inkCommit(enabled: !disabled)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(busy || disabled)
-                .accessibilityHint(disabled ? (disabledReason ?? "") : "")
+                .accessibilityHint(disabled ? (disabledReason ?? "") : (hint ?? ""))
                 .modifier(OptionalIdentifier(identifier: identifier))
                 secondary
             }
@@ -565,46 +584,78 @@ struct PaperActionBar<Secondary: View>: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, Theme.gutter).padding(.top, 10).padding(.bottom, 8)
-        .background(ground)
+        .paperActionBarGround(ground.map { AnyShapeStyle($0) } ?? AnyShapeStyle(Theme.canvas), top: hint == nil ? PaperActionBarMetrics.top : PaperActionBarMetrics.topUnderHint)
+    }
+}
+
+/// Where every pinned bottom bar stands (Paper 39 "Charge $340.00", 40 "Save draft / Send to
+/// customer", 97): 16 from the sides, 16 above the pill, 8 above the home indicator's room, on the
+/// page's ground with no hairline. Paper draws the pill 28 above the screen's edge with the home
+/// indicator under it; here the bar keeps inside the safe area so it clears the keyboard too.
+enum PaperActionBarMetrics {
+    static let top: CGFloat = 16
+    /// A hint line over the pill (Paper 35C / 35E) sits 12 under the content.
+    static let topUnderHint: CGFloat = 12
+    static let bottom: CGFloat = 8
+    /// Paper's fading bar (job detail "Wrap up job", 83 time clock "Clock out", 42A "New PO"):
+    /// 28 above the pill on a ground that fades in from clear to the page by 34%.
+    static let topOverFade: CGFloat = 28
+}
+
+extension View {
+    /// The one frame for a pinned bottom bar whose content is not `PaperActionBar`'s single commit
+    /// (two pills, a selection bar, a commit with a note): the same sides, top, bottom and ground.
+    ///
+    ///     .safeAreaInset(edge: .bottom, spacing: 0) { twoButtons.paperActionBarGround() }
+    /// `maxWidth` keeps the pill a readable width on an iPad; the ground still spans the screen.
+    func paperActionBarGround<Ground: ShapeStyle>(_ ground: Ground = Theme.canvas,
+                                                  top: CGFloat = PaperActionBarMetrics.top,
+                                                  maxWidth: CGFloat = .infinity) -> some View {
+        self.frame(maxWidth: .infinity)
+            .padding(.horizontal, PaperCardMetrics.margin)
+            .padding(.top, top).padding(.bottom, PaperActionBarMetrics.bottom)
+            .frame(maxWidth: maxWidth).frame(maxWidth: .infinity)
+            .background(ground)
+    }
+
+    /// The same bar where Paper lets the list scroll under it: 28 above the pill, the page fading in.
+    func paperActionBarFade(maxWidth: CGFloat = .infinity) -> some View {
+        self.frame(maxWidth: .infinity)
+            .padding(.horizontal, PaperCardMetrics.margin)
+            .padding(.top, PaperActionBarMetrics.topOverFade).padding(.bottom, PaperActionBarMetrics.bottom)
+            .frame(maxWidth: maxWidth).frame(maxWidth: .infinity)
+            .background(PaperCanvasFade().ignoresSafeArea(edges: .bottom).allowsHitTesting(false))
+    }
+}
+
+/// The fading bar's ground: clear at the top to the page's own ground by 34%, so the fade meets
+/// the canvas on a route and the panel inside a sheet.
+private struct PaperCanvasFade: View {
+    @Environment(\.thorbisSheetCanvas) private var inSheet
+    var body: some View {
+        let ground = inSheet ? Theme.surface : Theme.background
+        LinearGradient(stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground, location: 0.34)],
+                       startPoint: .top, endPoint: .bottom)
     }
 }
 
 extension PaperActionBar where Secondary == EmptyView {
     init(title: String, symbol: String? = nil, busy: Bool = false, disabled: Bool = false, disabledReason: String? = nil,
-         ground: Color = Theme.background, identifier: String? = nil, action: @escaping () -> Void) {
+         hint: String? = nil, height: CGFloat = Theme.commitHeight,
+         ground: Color? = nil, identifier: String? = nil, action: @escaping () -> Void) {
         self.init(title: title, symbol: symbol, busy: busy, disabled: disabled, disabledReason: disabledReason,
-                  ground: ground, identifier: identifier, action: action) { EmptyView() }
+                  hint: hint, height: height, ground: ground, identifier: identifier, action: action) { EmptyView() }
     }
 }
 
-/// The rimmed square that sits beside a commit, as tall as the commit.
+/// The round button that sits beside a commit, as tall as the commit: Paper's card circle (the job
+/// bar's call / message circles), not a rimmed square.
 struct PaperSquareButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17)).foregroundStyle(Theme.foreground)
-                .frame(width: Theme.commitHeight, height: Theme.commitHeight)
-                .panelBackground(cornerRadius: Theme.controlRadius)
-                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).stroke(Theme.border))
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(label)
-    }
-}
-
-struct PaperSearchField: View {
-    @Binding var text: String
-    var prompt: String = "Search"
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-            TextField(prompt, text: $text, prompt: .placeholder(prompt)).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel("Clear search") }
-        }.font(Theme.font(16)).padding(.leading, 12).frame(minHeight: 44).background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).stroke(Theme.border)).padding(.horizontal, Theme.gutter).padding(.bottom, 12)
+        PaperCircleButton(symbol: symbol, label: label, size: Theme.commitHeight, fill: Theme.card, action: action)
     }
 }
 
@@ -621,8 +672,9 @@ enum PaperChrome {
         }
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.titleTextAttributes = [.font: inter(17, .medium)]
-        appearance.largeTitleTextAttributes = [.font: inter(30, .medium)]
+        // Paper v2: 17 Semibold inline titles, 34 Bold large titles.
+        appearance.titleTextAttributes = [.font: inter(17, .semibold)]
+        appearance.largeTitleTextAttributes = [.font: inter(34, .bold), .kern: -0.85]
         let scrolled = UINavigationBarAppearance()
         scrolled.configureWithDefaultBackground()
         scrolled.titleTextAttributes = appearance.titleTextAttributes
@@ -652,6 +704,9 @@ struct PaperDrawerControl: @unchecked Sendable {
     var hasNews = false
     /// Saved-work words for VoiceOver ("2 saved items waiting to sync"), when any is on the phone.
     var status: String? = nil
+    /// False while the iPhone's bottom bar is on: its More is the door to the drawer, so the menu
+    /// circle draws nothing and the header row keeps its 44pt height (titles stay where they were).
+    var showsCircle = true
 }
 
 private struct PaperDrawerKey: EnvironmentKey {
@@ -711,7 +766,7 @@ struct OfflineBanner: View {
         guard let scope else { return nil }
         return .make(scope: scope, entries: outbox.entries, media: media.items, mediaErrors: media.errors,
                      unverifiedMediaIDs: media.unverifiedIDs, uploadingMediaID: media.uploadingID,
-                     commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning)
+                     commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning)
     }
     var body: some View {
         let waiting = outbox.waitingCount
@@ -721,53 +776,55 @@ struct OfflineBanner: View {
                     if let returnToReview { returnToReview() }
                     else { reviewScope = scope }
                 } label: {
-                    banner(symbol: state.attentionCount > 0 || state.hasListingWarning ? "exclamationmark.triangle" : (session.isOffline ? "wifi.slash" : "arrow.triangle.2.circlepath"),
-                           tint: state.attentionCount > 0 || state.hasListingWarning ? Theme.warning : Theme.muted,
-                           text: summary(state), trailing: state.totalCount == 0 ? String(localized: "Review") : (state.totalCount == 1 ? String(localized: "1 item") : String(localized: "\(state.totalCount) items")))
+                    banner(symbol: needsAttention(state) ? "exclamationmark.triangle" : (session.isOffline ? "icloud.slash" : "icloud"),
+                           tone: tone(state), text: summary(state), trailing: trailing(state))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Review saved work")
                 .accessibilityValue(summary(state) + ", " + String(localized: "\(state.totalCount) items listed"))
                 .accessibilityIdentifier("saved-work-summary")
             } else if session.isOffline {
-                banner(symbol: "wifi.slash", tint: Theme.warning,
-                       text: "Offline · showing \(store.cachedAt.map { "work saved " + $0.formatted(.relative(presentation: .named)) } ?? "your last copy")", trailing: nil)
+                banner(symbol: "icloud.slash", tone: .warning,
+                       text: "Offline — showing \(store.cachedAt.map { "work saved " + $0.formatted(.relative(presentation: .named)) } ?? "your last copy")", trailing: nil)
             }
         }
-        .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
+        .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 10)
         .sheet(item: $reviewScope) { value in SheetSurface { SavedWorkReviewView(scope: value) } }
         .onChange(of: reviewIsCurrent) { _, valid in if !valid { reviewScope = nil } }
         #if DEBUG
         .task { await PaperPreview.activateSavedWorkScenario(session: session) }
         #endif
     }
+    private enum Tone { case warning, success, quiet }
+    private func needsAttention(_ state: SavedWorkSnapshot) -> Bool { state.attentionCount > 0 || state.hasListingWarning }
+    /// Paper 73 draws offline and needs-review in the warning tone, 74 (sending) in the success tone.
+    private func tone(_ state: SavedWorkSnapshot) -> Tone {
+        if needsAttention(state) || session.isOffline { return .warning }
+        return state.isSending ? .success : .quiet
+    }
     private func summary(_ state: SavedWorkSnapshot) -> String {
         if state.hasListingWarning { return String(localized: "Saved work needs checking") }
         if state.attentionCount > 0 { return String(localized: "Saved work needs attention") }
-        if session.isOffline { return String(localized: "Offline · saved on this phone") }
-        return state.isSending ? String(localized: "Syncing saved work") : String(localized: "Saved on this phone")
+        if session.isOffline { return String(localized: "Offline — changes save on this phone") }
+        return state.isSending ? String(localized: "Back online — syncing changes…") : String(localized: "Saved on this phone")
     }
-    /// The calm strip (phase 4): the glyph in a small tinted circle, the state in semibold words and
-    /// the count as a quiet capsule, on the same rounded ground as `ErrorBanner`.
-    private func banner(symbol: String, tint: Color, text: String, trailing: String?) -> some View {
-        HStack(spacing: 10) {
-            BannerGlyph(symbol: symbol, tint: tint)
-            // At accessibility sizes the count reads under the words, which then keep the width.
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                                      : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                Text(text).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground).fixedSize(horizontal: false, vertical: true)
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                if let trailing {
-                    Text(trailing).font(Theme.font(13, weight: .medium)).monospacedDigit().foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Theme.selectedSegment, in: Capsule())
-                }
-            }
+    /// Paper 73 "3 queued", 74 "2 left"; a state that needs the person says how many items.
+    private func trailing(_ state: SavedWorkSnapshot) -> String {
+        if state.totalCount == 0 { return String(localized: "Review") }
+        if !needsAttention(state) {
+            if session.isOffline { return String(localized: "\(state.totalCount) queued") }
+            if state.isSending { return String(localized: "\(state.totalCount) left") }
         }
-        .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        return state.totalCount == 1 ? String(localized: "1 item") : String(localized: "\(state.totalCount) items")
+    }
+    /// Paper 73 / 74 strip: a tinted 14pt-radius ground, the cloud and the words in the tone's text
+    /// colour (14 Semibold), and the count in a 24pt pill of the same tone.
+    private func banner(symbol: String, tone: Tone, text: String, trailing: String?) -> some View {
+        // The shared strip (`PaperBannerStrip`): the same grammar as every error banner.
+        let shared: BannerTone = tone == .warning ? .warning : (tone == .success ? .success : .quiet)
+        return PaperBannerStrip(symbol: symbol, tone: shared, text: text) {
+            if let trailing { BannerPill(title: trailing, tone: shared) }
+        }
         .accessibilityElement(children: .combine)
     }
 }
@@ -779,73 +836,6 @@ struct WaitingToSyncLabel: View {
         Label(text, systemImage: "clock.arrow.circlepath")
             .font(Theme.font(13)).foregroundStyle(Theme.muted)
             .labelStyle(.titleAndIcon)
-    }
-}
-
-/// One row of the actions people reach for on a person or a place: call, text, email, drive.
-/// Used on the job and customer headers so the pattern is the same everywhere.
-struct PaperQuickActions: View {
-    var phone: String?
-    var email: String?
-    var directions: URL?
-    /// Who the number belongs to, for the Inbox conversation Text opens.
-    var name: String? = nil
-    @Environment(\.openURL) private var openURL
-    @Environment(\.inboxText) private var inboxText
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var dialable: String? {
-        phone.map { $0.filter { $0.isNumber || $0 == "+" } }.flatMap { $0.count >= 7 ? $0 : nil }
-    }
-
-    var body: some View {
-        let dialable = dialable
-        let mail = email.flatMap { $0.contains("@") ? URL(string: "mailto:\($0)") : nil }
-        if dialable != nil || mail != nil || directions != nil {
-            if dynamicTypeSize.isAccessibilitySize {
-                row(dialable: dialable, mail: mail, stacked: false, vertical: true)
-            } else {
-                // At standard sizes, use the compact row while every label fits.
-                ViewThatFits(in: .horizontal) {
-                    row(dialable: dialable, mail: mail, stacked: false)
-                    row(dialable: dialable, mail: mail, stacked: true)
-                }
-            }
-        }
-    }
-
-    private func row(dialable: String?, mail: URL?, stacked: Bool, vertical: Bool = false) -> some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            if let dialable, let call = URL(string: "tel:\(dialable)"), let text = URL(string: "sms:\(dialable)") {
-                action("Call", symbol: "phone", label: "Call", stacked: stacked) { openURL(call) }
-                action("Text", symbol: "message", label: "Text", stacked: stacked) { inboxText(text, name: name, openURL: openURL) }
-            }
-            if let mail { action("Email", symbol: "envelope", label: "Email", stacked: stacked) { openURL(mail) } }
-            if let directions { action("Directions", symbol: "arrow.triangle.turn.up.right.diamond", label: "Directions in Maps", stacked: stacked) { openURL(directions) } }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func action(_ title: String, symbol: String, label: String, stacked: Bool, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            // Glyph then word: the same reach as a tile, in less height.
-            let layout = stacked ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))
-            layout {
-                // A fixed glyph box keeps every word on one baseline, whatever the symbol's height.
-                Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
-                    .frame(width: 22, height: 20)
-                Text(title).font(Theme.font(stacked ? 13 : 15, weight: .medium)).foregroundStyle(Theme.foreground)
-                    .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
-            }
-            .padding(.horizontal, stacked ? 4 : 10)
-            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : (stacked ? 6 : 0))
-            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: dynamicTypeSize.isAccessibilitySize ? nil : .infinity)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(label)
     }
 }
 
@@ -896,56 +886,6 @@ struct FlowRow: Layout {
     }
 }
 
-
-/// One "more" control for an editable line (MA-12): keeps the description wide instead of
-/// three icon buttons beside it.
-struct LineItemActions: View {
-    let name: String
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    let moveUp: () -> Void
-    let moveDown: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        var items: [ThorbisMenuItem] = []
-        if canMoveUp { items.append(ThorbisMenuItem("Move up", icon: "arrow.up") { moveUp() }) }
-        if canMoveDown { items.append(ThorbisMenuItem("Move down", icon: "arrow.down") { moveDown() }) }
-        items.append(ThorbisMenuItem("Remove line", icon: "trash", role: .destructive) { remove() })
-        return ThorbisMenu(items: items,
-                           accessibilityLabel: "Actions for \(name.isEmpty ? "line item" : name)") {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.muted)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-    }
-}
-
-/// A number field on a line: a 44-tall well so the thumb can hit it, readable mono type.
-struct LineNumberField: View {
-    let label: String
-    let placeholder: String
-    @Binding var text: String
-    var prefix: String?
-    var decimal = false
-    var width: CGFloat = 64
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let prefix { Text(prefix).font(Theme.monoFont(15)).foregroundStyle(Theme.muted) }
-            TextField(placeholder, text: $text, prompt: .placeholder(placeholder))
-                .keyboardType(decimal ? .decimalPad : .numberPad)
-                .font(Theme.monoFont(15, weight: .medium))
-                .multilineTextAlignment(.trailing)
-                .accessibilityLabel(label)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: width, height: 44)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-    }
-}
 
 /// The keyboard's Done bar floats over the screen above the keyboard, outside the keyboard safe
 /// area, so a focused field or row could sit under it and swallow taps. While the keyboard is up,
@@ -1000,7 +940,7 @@ struct FloatingCreateButton: View {
         HStack {
             Spacer()
             Button(action: action) {
-                Label(title, systemImage: "plus").font(Theme.font(15, weight: .medium))
+                Label(title, systemImage: "plus").font(Theme.font(15, weight: .semibold))
                     .padding(.horizontal, 16).frame(minHeight: 44)
                     .background(Theme.card, in: Capsule()).overlay(Capsule().stroke(Theme.border))
                     .contentShape(Capsule())
@@ -1014,10 +954,8 @@ struct FloatingCreateButton: View {
 /// Row disclosure chevron: one size, weight and colour for every tappable row.
 struct PaperDisclosure: View {
     var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Theme.muted)
-            .accessibilityHidden(true)
+        // The one row chevron (PaperChevron, 16 muted) on every tappable row.
+        PaperChevron()
     }
 }
 
@@ -1039,8 +977,8 @@ extension PaperEmptyState {
 enum PaperCardMetrics {
     /// design.thorbis.com sheet radius.
     static let radius: CGFloat = Theme.cardRadius
-    /// Rows inside a card pad by this, so their text lines up with the card's edge.
-    static let inset: CGFloat = 14
+    /// Rows inside a card pad by this, so their text lines up with the card's edge (Paper v2: 16).
+    static let inset: CGFloat = 16
     /// The card's distance from the screen edge; group headers add 4 so they align with the gutter.
     static let margin: CGFloat = 16
     /// Breathing room above the first and below the last row, instead of a rule between rows.
@@ -1120,112 +1058,6 @@ private struct PaperCardSlot: ViewModifier {
             .background(ThorbisPanelStyle(), in: UnevenRoundedRectangle(topLeadingRadius: first ? r : 0, bottomLeadingRadius: last ? r : 0,
                                                                bottomTrailingRadius: last ? r : 0, topTrailingRadius: first ? r : 0,
                                                                style: .circular))
-    }
-}
-
-/// The card's 1px rim for one slice: sides always, the top arc on the first slice and the bottom
-/// arc on the last, so a stack of slices reads as one panel with no rule between rows.
-private struct PaperCardSliceRim: Shape {
-    let first: Bool
-    let last: Bool
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let box = rect.insetBy(dx: 0.5, dy: 0.5)
-        let r = min(radius, box.width / 2, box.height / 2)
-        var path = Path()
-        // Leading side, bottom to top (through the bottom arc when last).
-        if last {
-            path.move(to: CGPoint(x: box.midX, y: box.maxY))
-            path.addArc(tangent1End: CGPoint(x: box.minX, y: box.maxY), tangent2End: CGPoint(x: box.minX, y: box.minY), radius: r)
-        } else {
-            path.move(to: CGPoint(x: box.minX, y: rect.maxY))
-        }
-        if first {
-            path.addArc(tangent1End: CGPoint(x: box.minX, y: box.minY), tangent2End: CGPoint(x: box.maxX, y: box.minY), radius: r)
-            path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.minY), tangent2End: CGPoint(x: box.maxX, y: box.maxY), radius: r)
-        } else {
-            path.addLine(to: CGPoint(x: box.minX, y: rect.minY))
-            path.move(to: CGPoint(x: box.maxX, y: rect.minY))
-        }
-        if last {
-            path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.maxY), tangent2End: CGPoint(x: box.minX, y: box.maxY), radius: r)
-            path.addLine(to: CGPoint(x: box.midX, y: box.maxY))
-        } else {
-            path.addLine(to: CGPoint(x: box.maxX, y: rect.maxY))
-        }
-        return path
-    }
-}
-
-/// A group of rows on one card, built lazily row by row.
-struct PaperCardList<Data: RandomAccessCollection, Row: View>: View where Data.Element: Identifiable {
-    let data: Data
-    @ViewBuilder var row: (Data.Element) -> Row
-
-    var body: some View {
-        let items = Array(data)
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-            row(item).paperCardSlot(first: index == 0, last: index == items.count - 1)
-        }
-    }
-}
-
-/// A rounded square holding a symbol: the leading mark on a row, so rows scan by shape and colour.
-/// Decorative; the row's words carry the meaning.
-struct IconTile: View {
-    let symbol: String
-    var tint: Color = Theme.foreground
-    var fill: Color = Theme.fill
-    static let size: CGFloat = 36
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: Self.size, height: Self.size)
-            .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
-/// A job's status as a tinted tile. The status word is always in the row beside it.
-struct StatusTile: View {
-    let status: String
-    /// A step saved on the phone and waiting to sync.
-    var pending = false
-
-    var body: some View {
-        let (symbol, color) = statusIcon(status)
-        IconTile(symbol: pending ? "clock.arrow.circlepath" : symbol,
-                 tint: pending ? Theme.warning : color == Theme.muted ? Theme.foreground : color,
-                 fill: Self.surface(status, pending: pending))
-    }
-
-    static func surface(_ status: String, pending: Bool = false) -> Color {
-        if pending { return Theme.warningSurface }
-        switch status {
-        case "completed": return Theme.successSurface
-        case "in_progress", "arrived", "paused": return Theme.warningSurface
-        case "en_route", "dispatched": return Theme.brandSurface
-        default: return Theme.fill
-        }
-    }
-}
-
-/// A document's kind as a tile tinted by its status (approved green, waiting amber, void red).
-struct DocumentTile: View {
-    let symbol: String
-    let status: String
-
-    var body: some View {
-        let (tint, fill): (Color, Color) = switch status {
-        case "approved", "paid", "completed": (Theme.success, Theme.successSurface)
-        case "sent", "issued", "open": (Theme.warning, Theme.warningSurface)
-        case "declined", "void", "canceled": (Theme.destructive, Theme.destructiveSurface)
-        default: (Theme.foreground, Theme.fill)
-        }
-        IconTile(symbol: symbol, tint: tint, fill: fill)
     }
 }
 
@@ -1348,6 +1180,12 @@ extension StatusWord {
         self.init(text: status == "issued" ? "Unpaid" : status.statusLabel, tint: StatusWord.documentTone(status)?.hue)
     }
 
+    /// An invoice's word from the record, so a part-paid invoice reads "Partly paid" (the shared
+    /// money word table), with the same dot as `init(documentStatus:)`.
+    init(invoice: InvoiceRecord) {
+        self.init(text: DocumentStatus(invoice: invoice).word, tint: StatusWord.documentTone(invoice.status)?.hue)
+    }
+
     /// The `DocumentStatus` tone for a bare status word, estimate or invoice (staff screens). Nil
     /// for anything that isn't a document status (a search hit's "active"), which keeps no dot.
     static func documentTone(_ status: String) -> StatusTone? {
@@ -1426,7 +1264,7 @@ struct PaperListRow<Trailing: View>: View {
         layout {
             leadingView
             VStack(alignment: .leading, spacing: 2) {
-                PaperHighlight.text(title, words: highlight).font(Theme.font(16, weight: .medium))
+                PaperHighlight.text(title, words: highlight, size: 16).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(dimmed ? Theme.muted : Theme.foreground)
                     .lineLimit(stacked ? nil : titleLines)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1493,10 +1331,10 @@ struct PaperListRow<Trailing: View>: View {
     }
 }
 
-/// The matched part of a search row: a quiet fill behind it and full ink, never a second accent.
-/// Inter carries only 400 and 500 here, so weight cannot mark it.
+/// The matched part of a search row (Paper 76 Search: "18 Juniper Circle"): the brand text colour
+/// in Semibold, never a fill behind it. `size` is the row line's own size (16 title, 14 line).
 enum PaperHighlight {
-    static func text(_ string: String, words: [String]) -> Text {
+    static func text(_ string: String, words: [String], size: CGFloat = 14) -> Text {
         guard !words.isEmpty else { return Text(verbatim: string) }
         var attributed = AttributedString(string)
         for word in words where !word.isEmpty {
@@ -1507,8 +1345,8 @@ enum PaperHighlight {
                 let startsWord = range.lowerBound == attributed.startIndex
                     || !(attributed.characters[attributed.characters.index(before: range.lowerBound)].isLetter)
                 guard word.count > 2 || startsWord else { start = range.upperBound; continue }
-                attributed[range].backgroundColor = Theme.muted.opacity(0.22)
-                attributed[range].foregroundColor = Theme.foreground
+                attributed[range].foregroundColor = Theme.brandText
+                attributed[range].font = Theme.font(size, weight: .semibold)
                 start = range.upperBound
             }
         }
@@ -1544,92 +1382,82 @@ extension PaperListRow where Trailing == Text {
 
 /// One section: a 13/500 label (with " · count") above one white panel of rows.
 struct PaperSection<Content: View, Accessory: View>: View {
-    /// "By month  6": the label in 13 Medium and its count in 13 Regular, as one text that wraps whole.
+    /// "In progress  2": the label in 13 Semibold and its count in 13 Regular (Paper v2).
     static func label(_ title: String, count: Int?) -> Text {
-        let word = Text(title).font(Theme.font(13, weight: .medium))
+        let word = Text(title).font(Theme.font(13, weight: .semibold))
         guard let count, count > 0 else { return word }
         return word + Text("  \(count)").font(Theme.font(13)).monospacedDigit()
     }
 
     let title: String?
     var count: Int? = nil
+    /// Paper 52/54/58: a small chevron before the label ("⌄ Needs attention", "⌄ Money"). Pass the
+    /// screen's own flag and the label folds its card away and back; nil draws no chevron.
+    var collapsed: Binding<Bool>? = nil
     @ViewBuilder var content: Content
     @ViewBuilder var accessory: Accessory
 
     @Environment(\.paperGroupedWells) private var wells
 
+    private var isCollapsed: Bool { collapsed?.wrappedValue ?? false }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let title, wells {
-                SectionHeader(title: title, count: count) { accessory }.padding(.bottom, 2)
-            } else if let title {
-                // The list grammar's count ("By month  6"): the number beside the word, not after a dot.
-                // One text, so at large sizes the count wraps with the words instead of floating mid-label.
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Self.label(title, count: count)
-                        .foregroundStyle(Theme.muted)
-                        .accessibilityAddTraits(.isHeader)
+            if let title, let collapsed {
+                // The chevron and the label are one button; the count and the accessory stay their own.
+                HStack(alignment: .center, spacing: 8) {
+                    Button { withMotion { collapsed.wrappedValue.toggle() } } label: {
+                        HStack(alignment: .center, spacing: 6) {
+                            // Paper 58 "Needs your attention": the 12pt chevron, 1.5 stroke, muted.
+                            PaperIcon(.chevronDown, size: 12, color: Theme.muted)
+                                .rotationEffect(.degrees(collapsed.wrappedValue ? -90 : 0))
+                            Text(title).font(Theme.font(13, weight: .semibold))
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // 44pt to the finger, the label's own height to the eye.
+                        .padding(.vertical, 13).contentShape(Rectangle()).padding(.vertical, -13)
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityValue(collapsed.wrappedValue ? "Collapsed" : "Expanded")
+                    .accessibilityHint(collapsed.wrappedValue ? "Shows this section" : "Hides this section")
+                    if let count, count > 0 {
+                        Text("\(count)").font(Theme.font(13))
+                    }
                     accessory
                 }
-                .frame(minHeight: 28)
-                .padding(.horizontal, 4).padding(.bottom, 4)
+                .foregroundStyle(Theme.muted)
+                .frame(minHeight: 18)
+                .padding(.horizontal, 4).padding(.bottom, 8)
+            } else if let title {
+                // The one section label: 13/18 Semibold muted, count at the trailing edge, 8 above the card.
+                // Not combined: the accessory (Add contact, Add equipment) stays its own button.
+                PaperSectionLabel(title: title, count: count) { accessory }
             }
-            PaperCard { content }
+            if !isCollapsed { PaperCard { content } }
         }
     }
 }
 
 extension PaperSection where Accessory == EmptyView {
-    init(_ title: String?, count: Int? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: title, count: count, content: content) { EmptyView() }
-    }
-}
-
-/// A labelled quiet circle (Call, Text, Email, Directions): the 44pt field circle with its word under it.
-struct PaperLabeledCircle: View {
-    let symbol: String
-    let title: String
-    var accessibilityLabel: String? = nil
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Theme.foreground)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.fill, in: Circle())
-                    .overlay(Circle().strokeBorder(Theme.border.opacity(0.6), lineWidth: 1))
-                Text(title).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2).minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(accessibilityLabel ?? title)
+    init(_ title: String?, count: Int? = nil, collapsed: Binding<Bool>? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, count: count, collapsed: collapsed, content: content) { EmptyView() }
     }
 }
 
 // MARK: - Forms (design 2026-10-30): one column, the label above, the answer in a field well
 
-/// Sink (design.thorbis.com Depth): the field is a well one step darker than the panel, inset,
-/// with a 1px rim that follows the radius. Never a drop shadow. 48 tall, radius 10.
+/// Paper v2 field: a filled box, radius 14, 50 tall, no rim and no inset shade. On a screen it is
+/// the card on the canvas; inside a sheet (already the card) it is the field fill.
 struct FieldWell: ViewModifier {
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous)
         content
-            .padding(.horizontal, 12).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .background(Theme.field, in: shape)
-            // Inset: a faint shade along the top edge, inside the rim.
-            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.black.opacity(0.10), .clear],
-                                                       startPoint: .top, endPoint: .center), lineWidth: 1.5)
-                .blendMode(.multiply).allowsHitTesting(false))
-            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false))
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: PaperControl.fieldHeight, alignment: .leading)
+            .background(ThorbisPanelStyle(), in: shape)
     }
 }
 
@@ -1656,9 +1484,10 @@ struct PaperFormField<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(label).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
-                if let note { Text("· \(note)").font(Theme.font(13)).foregroundStyle(Theme.muted.opacity(0.8)) }
+                Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                if let note { Text("· \(note)").font(Theme.font(13)).foregroundStyle(Theme.muted) }
             }
+            .padding(.horizontal, 4)
             .accessibilityHidden(true)
             content
             if let error { FieldProblem(message: error) }
@@ -1667,43 +1496,21 @@ struct PaperFormField<Content: View>: View {
     }
 }
 
-/// A tappable choice in a field well: a neutral glyph, the value (muted while unset).
-struct PaperChoiceWell: View {
-    let text: String
-    var symbol: String? = nil
-    var isSet = true
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let symbol {
-                Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                    .frame(width: 20).accessibilityHidden(true)
-            }
-            Text(text).font(Theme.font(16, weight: isSet ? .medium : .regular))
-                .foregroundStyle(isSet ? Theme.foreground : Theme.muted)
-                .lineLimit(2)
-            Spacer(minLength: 0)
-        }
-        .fieldWell()
-        .contentShape(Rectangle())
-    }
-}
-
 extension Date {
     /// The app's one standalone time (design.thorbis.com "Time is 7:40"): hours and minutes always,
-    /// the period once, lowercase — "7:40 a.m.", "1:00 p.m." — or "13:00" on a 24-hour clock. The
-    /// same clock as Today's column (`clockTime`), so a screen never mixes "1 p.m." with "2:30".
+    /// the period as Paper prints it — "7:40 AM", "1:00 PM" — or "13:00" on a 24-hour clock. The
+    /// same clock as Today's column (`clockTime`), so a screen never mixes "1 PM" with "2:30".
     var tradeTime: String { clockTime }
 
     /// A date and time on one line, for stamps (captured, signed, saved, expires):
-    /// "Oct 31, 2026, 10:30 a.m.". The time is `tradeTime`, never the system's "10:30 AM".
+    /// "Oct 31, 2026, 10:30 AM". The time is `tradeTime`.
     func stampLabel(year: Bool = true) -> String {
         let day = year ? formatted(.dateTime.month(.abbreviated).day().year())
                        : formatted(.dateTime.month(.abbreviated).day())
         return "\(day), \(tradeTime)"
     }
 
-    /// "Thu, Oct 30, 9:00 a.m.": a weekday, the date and the time, for a booked visit.
+    /// "Thu, Oct 30, 9:00 AM": a weekday, the date and the time, for a booked visit.
     var weekdayStampLabel: String {
         "\(formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(tradeTime)"
     }

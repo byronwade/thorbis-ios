@@ -1,30 +1,5 @@
 import SwiftUI
 
-/// The job's customer as one link to their profile, with the account at a glance.
-struct JobCustomerSection: View {
-    let customer: Customer
-    let detail: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PaperGroupHeader(title: "Customer")
-            NavigationLink(value: customer) {
-                PaperMenuRow(customer.name, symbol: "person", subtitle: detail)
-            }
-            .buttonStyle(RowPressStyle())
-            .accessibilityIdentifier("job-customer-section")
-            .accessibilityHint("Opens the customer's profile")
-        }
-    }
-
-    /// "Residential · 3 jobs": the same job count the customer's profile shows.
-    static func detail(accountType: String?, jobCount: Int?) -> String? {
-        let parts = [accountType.map(\.statusLabel),
-                     jobCount.map { "\($0) \($0 == 1 ? "job" : "jobs")" }].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-}
-
 /// Every address on the customer's account. The job carries no service address, so no row is
 /// presented as the job site; each opens its own record and offers its own directions.
 struct JobServiceAddressesSection: View {
@@ -34,6 +9,9 @@ struct JobServiceAddressesSection: View {
     let failed: Bool
     /// The street the job's header already shows; a row doesn't say it again.
     var headerStreet: String? = nil
+    /// The customer record's own address when the job is shown there (JobFallbackAddress), so an
+    /// account with no saved addresses doesn't read as having none at all.
+    var accountAddress: String? = nil
     /// The place whose access facts "At this address" already lists; its row doesn't repeat them.
     var factsShownFor: String? = nil
     let retry: () async -> Void
@@ -42,17 +20,12 @@ struct JobServiceAddressesSection: View {
         VStack(alignment: .leading, spacing: 6) {
             JobPanelLabel(title: "Service addresses", count: places.isEmpty ? nil : "\(places.count)")
             if failed && places.isEmpty {
-                HStack(spacing: 8) {
-                    ListErrorRow(message: "Addresses didn't load.")
-                    Spacer(minLength: 8)
-                    Button("Try again") { Task { await retry() } }
-                        .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
-                        .frame(minHeight: 44)
-                }
+                ErrorBanner(message: "Addresses didn’t load.", retry: { await retry() }).flush()
             } else if !loaded {
                 SkeletonRows(count: 1, leading: false, inset: 0)
             } else if places.isEmpty {
-                Text("No addresses on file for this customer.")
+                Text(accountAddress.map { "Only the address on the customer\u{2019}s record, \($0). It isn\u{2019}t saved as a property." }
+                     ?? "No addresses on file for this customer.")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                     .frame(minHeight: 44, alignment: .leading)
                     .padding(.horizontal, 4)
@@ -72,7 +45,7 @@ struct JobServiceAddressesSection: View {
                             .padding(.horizontal, 16)
                     }
                 }
-                // Access facts are shown once, in "Before you go in" above (JobPropertyHistorySection).
+                // Access facts are shown once, in "Before you go in" above (JobAccessBanner).
             }
         }
     }
@@ -150,25 +123,5 @@ private struct JobServiceAddressRow: View {
         }
         .padding(.vertical, 6)
         .frame(minHeight: 56)
-    }
-}
-
-/// The customer an estimate or invoice is for, as a link to their profile. Staff screens only:
-/// customer mode never shows it, and without customer access it isn't offered.
-struct DocumentCustomerLink: View {
-    let customerID: String
-    @EnvironmentObject private var store: Store
-    @EnvironmentObject private var session: SessionController
-
-    var body: some View {
-        if session.can("customer.view", feature: "core_crm"),
-           let customer = store.customers.first(where: { $0.id == customerID }) {
-            NavigationLink(value: customer) {
-                PaperMenuRow(customer.name, symbol: "person", subtitle: "Customer")
-            }
-            .buttonStyle(RowPressStyle())
-            .accessibilityIdentifier("document-customer-link")
-            .accessibilityHint("Opens the customer's profile")
-        }
     }
 }

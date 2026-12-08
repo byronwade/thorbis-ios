@@ -29,6 +29,53 @@ final class APIClientTests: XCTestCase {
     }
     #endif
 
+    private func refusal(from client: APIClient) async -> Problem? {
+        do {
+            let _: APIClient.EmptyResponse = try await client.send("POST", "/api/auth/update-user", body: ["name": "Ana"] as [String: String], authed: false)
+            return nil
+        } catch {
+            return error as? Problem
+        }
+    }
+
+    func testNameRefusalKeepsCodeAndProblem() async throws {
+        let client = APIClient(session: URLProtocolFixture.session([
+            .init(400, #"{"code":"INVALID_PERSON_NAME","message":"m","problem":"empty"}"#),
+            .init(400, #"{"code":"INVALID_PERSON_NAME","message":"m","problem":5}"#),
+            .init(400, #"{"code":"BAD_REQUEST","message":"This request could not be read."}"#),
+            .init(422, #"{"code":7,"message":"x"}"#),
+        ]), baseURL: "https://app.thorbis.com")
+
+        let namedReply = await refusal(from: client)
+        let named = try XCTUnwrap(namedReply)
+        XCTAssertEqual(named.code, "INVALID_PERSON_NAME")
+        XCTAssertEqual(named.refusedNameProblem, "empty")
+        XCTAssertEqual(named.title, "INVALID_PERSON_NAME")
+        XCTAssertEqual(named.detail, "m")
+        XCTAssertEqual(named.status, 400)
+
+        let oddProblemReply = await refusal(from: client)
+        let oddProblem = try XCTUnwrap(oddProblemReply)
+        XCTAssertEqual(oddProblem.code, "INVALID_PERSON_NAME")
+        XCTAssertNil(oddProblem.refusedNameProblem)
+        XCTAssertEqual(oddProblem.nameRefusal(.person), .refusedCharacter)
+        XCTAssertEqual(oddProblem.detail, "m")
+
+        let otherReply = await refusal(from: client)
+        let other = try XCTUnwrap(otherReply)
+        XCTAssertNil(other.code)
+        XCTAssertNil(other.refusedNameProblem)
+        XCTAssertEqual(other.title, "BAD_REQUEST")
+        XCTAssertEqual(other.detail, "This request could not be read.")
+
+        let unreadableReply = await refusal(from: client)
+        let unreadable = try XCTUnwrap(unreadableReply)
+        XCTAssertEqual(unreadable.title, "HTTP 422")
+        XCTAssertNil(unreadable.detail)
+        XCTAssertEqual(unreadable.status, 422)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 4)
+    }
+
     func testDefaultOriginUsesProduction() {
         let previous = UserDefaults.standard.object(forKey: "thorbis.apiBaseURL")
         defer {
@@ -55,6 +102,17 @@ final class APIClientTests: XCTestCase {
             "https://app.thorbis.com/v1/jobs",
             "https://app.thorbis.com/v1/jobs?cursor=cursor%201",
         ])
+    }
+
+    func testAPlusSignInAQueryValueIsSentEncoded() async throws {
+        let session = URLProtocolFixture.session([.init(200, #"{"items":[],"nextCursor":null}"#)])
+        let client = APIClient(session: session, baseURL: "https://app.thorbis.com")
+
+        let _: Items<Job> = try await client.send("GET", "/v1/jobs", queryItems: [URLQueryItem(name: "q", value: "A+ Heating & Air")])
+
+        // The API reads a bare "+" in a query as a space, so it has to arrive as %2B.
+        XCTAssertEqual(URLProtocolFixture.recorded.first?.url?.absoluteString,
+                       "https://app.thorbis.com/v1/jobs?q=A%2B%20Heating%20%26%20Air")
     }
 
     func testCustomersFollowKeysetCursorAndIncludeEveryPage() async throws {
@@ -103,22 +161,6 @@ final class APIClientTests: XCTestCase {
             XCTAssertEqual(problem.title, "Pagination cursor loop")
         } catch { XCTFail("Unexpected error: \(error)") }
         XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
-    }
-
-    func testArrivedProgressIncludesManualEvidence() async throws {
-        let session = URLProtocolFixture.session([.init()])
-        let client = APIClient(session: session, baseURL: "https://app.thorbis.com")
-
-        try await client.progress("job-1", to: "arrived")
-
-        let request = try XCTUnwrap(URLProtocolFixture.recorded.first)
-        XCTAssertEqual(request.method, "POST")
-        XCTAssertEqual(request.url?.path, "/v1/jobs/job-1/progress")
-        XCTAssertEqual(request.header("content-type"), "application/json")
-        let body = try XCTUnwrap(request.body)
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertEqual(json["to"] as? String, "arrived")
-        XCTAssertEqual((json["arrival"] as? [String: String])?["method"], "manual")
     }
 
     func testHostileLoopbackLikeHostnameNeverReceivesRequest() async {
@@ -205,13 +247,33 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
     }
 
+    func testAPathSegmentIsOneUnreservedSegmentOrRefused() throws {
+        let id = "019f0000-0000-7000-8000-000000000011"
+        XCTAssertEqual(try APIClient.pathSegment(id), id)
+        XCTAssertEqual(try APIClient.pathSegment("estimate"), "estimate")
+        for bad in ["a/b", "%41", "..", ".", "", "a b", "a?b", "a#b", "é"] {
+            XCTAssertThrowsError(try APIClient.pathSegment(bad), bad)
+        }
+    }
+
+    func testASingleJobReadRefusesAnIDThatIsNotARecordID() async {
+        let client = APIClient(session: URLProtocolFixture.session([]), baseURL: "https://app.thorbis.com")
+        do {
+            _ = try await client.job("../organization")
+            XCTFail("A non-UUID id must not reach the network")
+        } catch let problem as Problem {
+            XCTAssertEqual(problem.title, "Invalid record ID")
+        } catch { XCTFail("Unexpected error: \(error)") }
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+    }
+
     func testInvalidatedSingleRequestCannotReturnStaleJob() async throws {
         let gate = URLProtocolFixture.Gate()
         let session = URLProtocolFixture.session([
-            .init(200, #"{"id":"j1","title":"Old","status":"scheduled"}"#, gate: gate),
+            .init(200, #"{"id":"00000000-0000-4000-8000-000000000001","title":"Old","status":"scheduled"}"#, gate: gate),
         ])
         let client = APIClient(session: session, baseURL: "https://app.thorbis.com")
-        let task = Task { try await client.job("j1") }
+        let task = Task { try await client.job("00000000-0000-4000-8000-000000000001") }
         try await waitForRequestCount(1)
 
         client.invalidateRequests()

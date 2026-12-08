@@ -209,6 +209,27 @@ final class PendingMediaStoreTests: XCTestCase {
         XCTAssertEqual(json["kind"] as? String, "document")
     }
 
+    func testMediaQueueWaitsWhenStorageUploadDrops() async throws {
+        let queue = store(); queue.bind(scope)
+        let first = media(), second = media(); try queue.save(first, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext)); try queue.save(second, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        let firstItem = try XCTUnwrap(queue.items.first)
+        // The registration is answered, then the signal drops while the bytes go to storage.
+        let network = URLProtocolFixture.session([.init(201, registration(firstItem)), URLProtocolFixture.offline])
+        await queue.drain(api: APIClient(session: network, baseURL: scope.origin), canUpload: { true }, storageSession: network)
+
+        XCTAssertEqual(queue.waitingForConnection, [firstItem.id])
+        XCTAssertEqual(MediaUploadState.of(firstItem, in: queue), .waiting)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2, "The rest wait for signal instead of each failing in turn")
+        XCTAssertEqual(queue.items.count, 2)
+        // The strip under the photos, worked out as the media screen does while the app still thinks it is online.
+        let waiting = queue.items
+        let failed = waiting.filter { if case .failed = MediaUploadState.of($0, in: queue) { true } else { false } }.count
+        let offline = waiting.contains { queue.waitingForConnection.contains($0.id) }
+        XCTAssertEqual(MediaQueue.line(waiting: waiting.map(\.id), sendingID: queue.uploadingID, failed: failed, offline: offline,
+                                       storageDown: waiting.contains { queue.waitingForStorage.contains($0.id) }),
+                       "They send by themselves when you\u{2019}re back online.")
+    }
+
     func testWorkspaceChangeDuringFirstUploadStopsSecondAndPreservesBoth() async throws {
         let queue = store(); queue.bind(scope)
         let first = media(), second = media(); try queue.save(first, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext)); try queue.save(second, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))

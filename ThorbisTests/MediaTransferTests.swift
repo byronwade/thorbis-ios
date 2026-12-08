@@ -38,6 +38,23 @@ final class MediaTransferTests: XCTestCase {
             XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
         }
     }
+    func testStorageUploadDropCountsAsNoSignal() async throws {
+        let session = URLProtocolFixture.session([.init(201, registration()), URLProtocolFixture.offline])
+        let transfer = MediaTransfer(api: APIClient(session: session, baseURL: "https://app.thorbis.com"), storageSession: session)
+        do {
+            _ = try await transfer.upload(jobID: jobID, clientAssetID: clientAssetID, kind: "photo", mime: "image/jpeg", originalFilename: "work.jpg", data: Data("hello".utf8))
+            XCTFail("Failed storage must never confirm")
+        } catch {
+            // The registration was answered, but the bytes never reached storage: no signal, so the
+            // photo or signature waits for one instead of being called failed.
+            XCTAssertTrue(error.isConnectivityFailure)
+            XCTAssertEqual(ProblemKind(error), .offline)
+            XCTAssertEqual(error.customerSentence(.sign), "Signing needs an internet connection. Try again when you have signal.")
+            let problem = try XCTUnwrap(error as? Problem)
+            XCTAssertEqual(problem.title, "Storage upload failed")
+            XCTAssertTrue(problem.transportFailure)
+        }
+    }
     func testStorageRecoveryExcludesRefusalUnsafeTargetsCollisionAndCancellation() {
         let failures: [Error] = [CancellationError(), Problem(title: "Unsafe storage URL", status: nil, detail: nil),
             Problem(title: "Client asset ID collision", status: nil, detail: nil), Problem(title: "Media not confirmed", status: nil, detail: nil)] + [400,401,403,409,422,429].map { Problem(title: "Storage upload failed", status: $0, detail: nil) }
@@ -132,6 +149,25 @@ final class MediaTransferTests: XCTestCase {
             catch { XCTFail("Unexpected error: \(error)") }
             XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
         }
+    }
+
+    func testSinglePUTRefusesASignInOrCookieHeaderFromTheServer() async {
+        for header in ["Authorization", "cookie", "Proxy-Authorization"] {
+            let answer = registration().replacingOccurrences(of: #""x-custom":"preserve""#, with: #""\#(header)":"x""#)
+            let session = URLProtocolFixture.session([.init(201, answer)])
+            let api = APIClient(session: session, baseURL: "https://app.thorbis.com")
+            let transfer = MediaTransfer(api: api, storageSession: session)
+            do {
+                _ = try await transfer.upload(jobID: jobID, clientAssetID: clientAssetID,
+                                              kind: "photo", mime: "image/jpeg", originalFilename: "work.jpg",
+                                              data: Data("hello".utf8))
+                XCTFail("Upload target with \(header) accepted")
+            } catch let problem as Problem {
+                XCTAssertEqual(problem.title, "Unsafe upload target")
+            } catch { XCTFail("Unexpected error: \(error)") }
+            XCTAssertEqual(URLProtocolFixture.recorded.count, 1, "Nothing is sent to storage")
+        }
+        XCTAssertNoThrow(try MediaTransfer.checkStorageHeaders(["content-type": "image/jpeg", "x-amz-checksum-sha256": "abc"]))
     }
 
     func testRejectsExpiredStorageTargetBeforePUT() async {

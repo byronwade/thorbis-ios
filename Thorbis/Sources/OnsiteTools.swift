@@ -40,19 +40,24 @@ enum JobNotePoster {
         guard !trimmed.isEmpty else { return .failed("There’s nothing to add yet.") }
         guard trimmed.utf16.count <= maxLength else { return .failed("This note is too long for one job note.") }
         guard canPost(session) else { return .failed("Your role can’t add notes to this job.") }
-        func queue() -> JobNotePostResult {
-            outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0) == nil
+        func queue(attemptedSince: Date?) -> JobNotePostResult {
+            outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0,
+                           attemptedSince: attemptedSince) == nil
                 ? .failed("This phone couldn’t keep the note. Try again.")
                 : .queued
         }
-        if session.isOffline { return queue() }
+        if session.isOffline { return queue(attemptedSince: nil) }
+        let started = Date()
         do {
             _ = try await api.addFieldNote(jobID, body: trimmed)
             return .saved
         } catch is CancellationError {
             return .failed("The note wasn’t sent. Try again.")
         } catch {
-            return error.isConnectivityFailure ? queue() : .failed(error.localizedDescription)
+            // A timeout or a dropped connection may have reached the server, so the replay looks for
+            // the note from `started` on first. A send that never left the phone is just resent.
+            guard error.isConnectivityFailure else { return .failed(error.localizedDescription) }
+            return queue(attemptedSince: error.neverReachedServer ? nil : started)
         }
     }
 }
@@ -134,26 +139,6 @@ struct OfficeContact: Equatable {
     @MainActor static func clearAll() { memory = [:] }
 }
 
-/// Two quiet circles, Call office and Text office, shown only when the workspace has a business
-/// phone this person can read. Drop it in a header or a toolkit row.
-struct OfficeContactActions: View {
-    var size: CGFloat = 36
-    @EnvironmentObject private var api: APIClient
-    @EnvironmentObject private var session: SessionController
-    @Environment(\.openURL) private var openURL
-    @State private var contact: OfficeContact?
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let contact, let call = contact.callURL, let text = contact.textURL {
-                PaperCircleButton(symbol: "phone", label: "Call the office, \(contact.phone)", size: size) { openURL(call) }
-                PaperCircleButton(symbol: "message", label: "Text the office, \(contact.phone)", size: size) { openURL(text) }
-            }
-        }
-        .task(id: session.activeOrganization?.id) { contact = await OfficeContact.load(api: api, session: session) }
-    }
-}
-
 #if DEBUG
 /// `--paper-preview-screen tool-scan | tool-checklist | tool-checklist-pick`: the on-site tools on
 /// fixed data. The scan shows the photo fallback (as in the simulator) with canned OCR lines.
@@ -179,11 +164,22 @@ struct OnsiteToolsPreview: View {
                 JobChecklistSheet(jobID: PaperPreview.jobID,
                                   previewRun: ChecklistRun(templateID: "hvac-service", done: ["thermostat", "filter", "pressure-suction", "amps"],
                                                            readings: ["pressure-suction": "118", "amps": "14.6"], photos: ["filter": 1])) {}
+            case "tool-checklist-server":
+                ServerChecklistPreviewHost()
             default:
                 JobChecklistSheet(jobID: PaperPreview.jobID) {}
             }
         }
         .task { if session.phase != .ready { await session.restore() } }
+    }
+}
+
+/// The server-kept checklist sheet on sample data (`--paper-preview-screen tool-checklist-server`).
+private struct ServerChecklistPreviewHost: View {
+    @State private var sample = ChecklistPreviewData.model()
+
+    var body: some View {
+        JobServerChecklistSheet(jobID: PaperPreview.jobID, model: sample.0, opening: sample.1, startsOnList: sample.1 == nil) {}
     }
 }
 #endif

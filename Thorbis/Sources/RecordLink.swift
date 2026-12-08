@@ -10,7 +10,10 @@ enum RecordLink: Hashable {
 
     init?(url: URL) {
         guard url.scheme == "thorbis", let host = url.host()?.lowercased(),
-              let id = url.pathComponents.dropFirst().first, UUID(uuidString: id) != nil else { return nil }
+              let given = url.pathComponents.dropFirst().first, UUID(uuidString: given) != nil else { return nil }
+        // The server writes ids in lower case and the screens match them as text, so a link typed
+        // in capitals is read in the server's spelling.
+        let id = given.lowercased()
         switch host {
         case "customer": self = .customer(id)
         case "estimate": self = .estimate(id)

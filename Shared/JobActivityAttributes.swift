@@ -31,6 +31,13 @@ struct JobActivityAttributes: ActivityAttributes {
     var subline: String {
         [address == nil ? nil : title, customer.isEmpty ? nil : customer].compactMap { $0 }.joined(separator: " · ")
     }
+
+    /// The Lock Screen card's title (Paper 94): the problem.
+    var cardTitle: String { title.isEmpty ? headline : title }
+    /// Under the card's title: "Danielle Marlowe · 412 Birchwood Ln".
+    var cardDetail: String {
+        [customer.isEmpty ? nil : customer, address].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 extension JobActivityAttributes.ContentState {
@@ -101,7 +108,7 @@ struct JobNextStep: Equatable {
     static func after(_ status: String) -> JobNextStep? {
         switch status {
         case "scheduled", "dispatched": JobNextStep(target: "en_route", title: "On my way", symbol: "car.fill")
-        case "en_route": JobNextStep(target: "arrived", title: "Arrive", symbol: "mappin.and.ellipse")
+        case "en_route": JobNextStep(target: "arrived", title: "I've arrived", symbol: "mappin.and.ellipse")
         case "arrived": JobNextStep(target: "in_progress", title: "Start work", symbol: "wrench.and.screwdriver.fill")
         default: nil
         }
@@ -114,9 +121,12 @@ enum JobActivityLink {
 
     static func url(jobID: String) -> URL? { URL(string: "thorbis://job/\(jobID)") }
 
+    /// A job id in the server's spelling (lower case), so a link typed in capitals still finds the
+    /// job; anything that is not an id (such as `next`) is left as it is.
     static func jobID(from url: URL) -> String? {
         guard url.scheme == "thorbis", url.host() == "job" else { return nil }
         let id = url.pathComponents.dropFirst().first ?? ""
-        return id.isEmpty ? nil : id
+        if id.isEmpty { return nil }
+        return UUID(uuidString: id) != nil ? id.lowercased() : id
     }
 }

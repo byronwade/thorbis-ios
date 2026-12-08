@@ -63,6 +63,52 @@ final class OnboardingTests: XCTestCase {
                        "That email already has an account. Log in instead, or reset the password.")
     }
 
+    func testRefusedSignUpNameComesBackWithItsProblem() async {
+        let session = controller([
+            .init(400, #"{"code":"INVALID_PERSON_NAME","message":"Remove the spaces at the start and end of your name.","problem":"surrounding_space"}"#),
+        ])
+
+        let problem = await session.signUp(name: "Dana ", email: "dana@example.invalid", password: "correct-horse")
+
+        XCTAssertEqual(problem, .surroundingSpace)
+        XCTAssertEqual(session.phase, .failed)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/api/auth/sign-up/email"])
+    }
+
+    func testOtherSignUpRefusalsReturnNoNameProblem() async {
+        let session = controller([
+            .init(422, #"{"code":"USER_ALREADY_EXISTS","message":"User already exists. Use another email."}"#),
+        ])
+
+        let problem = await session.signUp(name: "Dana", email: "dana@example.invalid", password: "correct-horse")
+
+        XCTAssertNil(problem)
+        XCTAssertEqual(session.phase, .failed)
+    }
+
+    func testRefusedCompanyNameKeepsItsProblem() async {
+        let session = controller([
+            .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid"}}"#),
+            .init(200, newAccountSession),
+            .init(200, "[]"),
+            .init(400, #"{"code":"INVALID_COMPANY_NAME","message":"Use 120 characters or fewer for the company name.","problem":"too_long"}"#),
+        ])
+        await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+        XCTAssertEqual(session.phase, .noWorkspace)
+
+        do {
+            try await session.createCompany(name: String(repeating: "a", count: 121))
+            XCTFail("Expected the company name refusal")
+        } catch let problem as Problem {
+            XCTAssertEqual(problem.nameRefusal(.company), .tooLong)
+            XCTAssertNil(problem.nameRefusal(.person))
+            XCTAssertEqual(problem.detail, "Use 120 characters or fewer for the company name.")
+            XCTAssertEqual(problem.status, 400)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
     func testCreateCompanyOpensItAndAsksForSetup() async throws {
         let session = controller([
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid"}}"#),
