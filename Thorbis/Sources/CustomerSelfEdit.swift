@@ -215,6 +215,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
     var newContactError: String? {
         guard hasNewContact else { return nil }
         if Self.clean(newContactName).isEmpty { return "Add a name for the new contact." }
+        if let problem = Self.contactLengthProblem(name: newContactName, phone: newContactPhone) { return problem }
         return Self.emailProblem(newContactEmail)
     }
 
@@ -222,6 +223,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
         var errors: [String: String] = [:]
         for contact in contacts {
             if Self.clean(contact.name).isEmpty { errors[contact.id] = "Add a name." }
+            else if let problem = Self.contactLengthProblem(name: contact.name, phone: contact.phone) { errors[contact.id] = problem }
             else if let problem = Self.emailProblem(contact.email) { errors[contact.id] = problem }
         }
         return errors
@@ -335,6 +337,16 @@ struct CustomerSelfEditDraft: Codable, Equatable {
         case .unchanged: []
         case .clear: ["\(label): removed \(before ?? "")"]
         case .value(let value): ["\(label): \(value)"]
+        }
+    }
+
+    /// customers.addContact and updateContact trim, then count UTF-16 units: name 200, phone 30. The
+    /// limits live on CustomerContactDraft; this screen has no role field.
+    private static func contactLengthProblem(name: String, phone: String) -> String? {
+        switch CustomerContactDraft(name: name, role: nil, email: nil, phone: phone).tooLongField {
+        case .name?: "Use 200 characters or fewer."
+        case .phone?: "Keep the phone number to 30 characters."
+        case .role?, nil: nil
         }
     }
 

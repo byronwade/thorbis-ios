@@ -314,6 +314,62 @@ final class CustomerSelfEditTests: XCTestCase {
         XCTAssertTrue(draft.isValid, "The server trims before it counts")
     }
 
+    /// customers.addContact and updateContact trim a contact's name and phone, then count UTF-16 units: 200 and 30.
+    func testANewContactsNameAndPhoneCountUTF16UnitsLikeTheServer() {
+        let grin = "\u{1F600}"
+        var draft = CustomerSelfEditDraft(record: record(), contacts: [], locations: [], smsConsent: nil)
+        draft.newContactName = String(repeating: "a", count: 200)
+        XCTAssertNil(draft.newContactError)
+        XCTAssertTrue(draft.isValid)
+        draft.newContactName = String(repeating: "a", count: 201)
+        XCTAssertEqual(draft.newContactError, "Use 200 characters or fewer.")
+        XCTAssertFalse(draft.isValid)
+        draft.newContactName = "a" + String(repeating: grin, count: 100)
+        XCTAssertEqual(draft.newContactError, "Use 200 characters or fewer.", "201 units")
+        XCTAssertFalse(draft.isValid)
+        draft.newContactName = " " + String(repeating: grin, count: 100) + " "
+        XCTAssertNil(draft.newContactError, "100 emoji are 200 units; the spaces around are not sent")
+
+        draft.newContactName = "Sam"
+        draft.newContactPhone = String(repeating: "5", count: 30)
+        XCTAssertNil(draft.newContactError)
+        XCTAssertTrue(draft.isValid)
+        draft.newContactPhone = String(repeating: "5", count: 31)
+        XCTAssertEqual(draft.newContactError, "Keep the phone number to 30 characters.")
+        XCTAssertFalse(draft.isValid)
+        draft.newContactPhone = "a" + String(repeating: grin, count: 15)
+        XCTAssertEqual(draft.newContactError, "Keep the phone number to 30 characters.", "31 units")
+        XCTAssertFalse(draft.isValid)
+        draft.newContactPhone = String(repeating: grin, count: 15)
+        XCTAssertNil(draft.newContactError, "15 emoji are 30 units")
+        XCTAssertTrue(draft.isValid)
+    }
+
+    func testAContactAlreadyThereChecksNameAndPhoneLengthLikeTheServer() {
+        let grin = "\u{1F600}"
+        var draft = CustomerSelfEditDraft(record: record(), contacts: [contact()], locations: [], smsConsent: nil)
+        draft.contacts[0].name = String(repeating: "a", count: 200)
+        XCTAssertNil(draft.contactErrors["c1"])
+        XCTAssertTrue(draft.isValid)
+        draft.contacts[0].name = String(repeating: "a", count: 201)
+        XCTAssertEqual(draft.contactErrors["c1"], "Use 200 characters or fewer.")
+        XCTAssertFalse(draft.isValid)
+        draft.contacts[0].name = String(repeating: grin, count: 101)
+        XCTAssertEqual(draft.contactErrors["c1"], "Use 200 characters or fewer.", "101 emoji are 202 units")
+        XCTAssertFalse(draft.isValid)
+
+        draft.contacts[0].name = "Sam"
+        draft.contacts[0].phone = String(repeating: "5", count: 30)
+        XCTAssertNil(draft.contactErrors["c1"])
+        XCTAssertTrue(draft.isValid)
+        draft.contacts[0].phone = String(repeating: "5", count: 31)
+        XCTAssertEqual(draft.contactErrors["c1"], "Keep the phone number to 30 characters.")
+        XCTAssertFalse(draft.isValid)
+        draft.contacts[0].phone = "  " + String(repeating: "5", count: 30) + "  "
+        XCTAssertNil(draft.contactErrors["c1"], "The spaces around are not sent")
+        XCTAssertTrue(draft.isValid)
+    }
+
     func testTextsChangeOnlyWhenTheAnswerMoves() {
         let consent = CustomerSmsConsent(decision: "grant", version: "v1", recordedAt: "2026-10-01T00:00:00Z")
         var draft = CustomerSelfEditDraft(record: record(), contacts: [], locations: [], smsConsent: consent)
