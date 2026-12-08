@@ -380,13 +380,19 @@ final class JobEstimateHandoffUITests: XCTestCase {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         XCTAssertEqual(proof?["ownerAuthenticationAttempts"] as? Int, attempts, "The owner authentication must be answered before the screen is read")
     }
+    /// Taps the estimate's select button and waits for its value to begin "Selected,". The wait is an
+    /// existence wait, so XCTest writes a "Waiting 10.0s for ... to exist" step right after the tap: the
+    /// step CI's re-run rule (scripts/ci_cancelled_taps.py, BYR-1835) needs to see a tap the simulator
+    /// cancelled. The identifier is read before the tap for the same reason, so no read comes between
+    /// them. In run 48097482496 a cancelled select tap failed a test, and the old predicate wait wrote
+    /// only "Checking" steps, which the rule could not judge.
     private func selectEstimate(_ app: XCUIApplication, _ element: XCUIElement) {
         visible(app, element)
-        thorbisStableButton(app, element.identifier).tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            (element.value as? String)?.hasPrefix("Selected,") == true
-        }, object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed, "Each real selection must stick before the next tap")
+        let id = element.identifier
+        thorbisStableButton(app, id).tap()
+        let selected = app.descendants(matching: .any).matching(identifier: id)
+            .matching(NSPredicate(format: "identifier == %@ AND value BEGINSWITH %@", id, "Selected,")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 10), "Each real selection must stick before the next tap")
     }
     private func revealPrecisely(_ element: XCUIElement, in app: XCUIApplication, scrollID: String) {
         let scroll = app.scrollViews[scrollID]

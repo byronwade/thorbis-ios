@@ -2829,5 +2829,54 @@ class LaunchTimeoutIsNeverATapOrAChordTests(unittest.TestCase):
                 self.assertEqual(reasons[-1], NOT_EVERY)
 
 
+# Run 48097482496 (head 90e80ce9), job "UI tests (2 of 4)": the simulator cancelled the tap on the second
+# estimate's select button (backboardd logged "unknown digitizer" at 16:44:15.027, 41.874 s into the test that
+# started at 16:43:33.153, its only such line in the job), and the test failed in selectEstimate's XCTWaiter
+# predicate wait, which wrote only "Checking `Expect predicate ...`" steps. The helper now waits for the button to
+# exist once its value begins "Selected,": an existence wait, so XCTest writes a "Waiting 10.0s for ... to exist"
+# step. Its text for this query (an identifier and then a value predicate among any descendants) is the one the
+# same job wrote for the owner check's receipt ('Waiting 10.0s for "handoff-canonical-receipt" Any to exist').
+# Its time is a stand-in: the old wait's first check came at 43.28 s, and a wait's first check comes about a
+# second after the wait begins, so the wait is put at 42.28 s.
+SELECT = "ThorbisUITests/JobEstimateHandoffUITests/testLeavingDuringARunSendsNothingAfterwards"
+SELECT_TAP = 'Tap "handoff-select-00000000-0000-4000-8000-000000008102" Button'
+SELECT_CHECK = ('Checking `Expect predicate `BLOCKPREDICATE(0x600000d49e30)` for object '
+                '"handoff-select-00000000-0000-4000-8000-000000008102" Button`')
+SELECT_ERROR = ('XCTAssertEqual failed: ("XCTWaiterResult(rawValue: 2)") is not equal to ("XCTWaiterResult(rawValue: 1)") '
+                '- Each real selection must stick before the next tap')
+# What the helper's assert writes now that the wait is an existence wait (a stand-in too: not yet seen in a run).
+SELECT_ERROR_NOW = "XCTAssertTrue failed - Each real selection must stick before the next tap"
+
+
+class SelectEstimateWaitTests(unittest.TestCase):
+    def select_case(self, after_tap, error=SELECT_ERROR):
+        began = "2026-12-08 16:43:33.153"
+        steps = [(41.60, "Find the Window (First Match)"), (41.61, SELECT_TAP)] + after_tap
+        test = {"name": SELECT, "began": [began], "took": 60.656, "steps_before_error": steps,
+                "first_error": error}
+        return test, taps.local_seconds(began) + 41.874
+
+    def test_the_existence_wait_after_the_lost_select_tap_is_run_again(self):
+        test, lost = self.select_case([(42.28, 'Waiting 10.0s for "handoff-select-00000000-0000-4000-8000-000000008102" '
+                                               'Any to exist')], error=SELECT_ERROR_NOW)
+        found, reason = taps.lost_tap(test, [lost])
+        self.assertEqual(found, lost)
+        self.assertIn(f"cancelled the tap at t = 41.61s ({SELECT_TAP})", reason)
+        self.assertIn("failed on the wait that came next", reason)
+
+    def test_the_predicate_wait_after_the_lost_select_tap_stands_as_it_did_in_that_run(self):
+        # That run's own record: seven checks of one predicate wait after the tap, the last two straight
+        # before the failure.
+        checks = [(offset, SELECT_CHECK) for offset in (43.28, 44.28, 45.23, 47.28, 48.28, 49.28, 51.24)]
+        test, lost = self.select_case(checks)
+        found, reason = taps.lost_tap(test, [lost])
+        self.assertIsNone(found)
+        self.assertIn("it did not fail on the wait right after a tap", reason)
+        self.assertEqual(reason, f"{SELECT}: it did not fail on the wait right after a tap (its last two steps: "
+                                 "'Checking `Expect predicate `BLOCKPREDICATE(0x600000d49e30)` for object \"handoff-', "
+                                 "'Checking `Expect predicate `BLOCKPREDICATE(0x600000d49e30)` for object \"handoff-'). "
+                                 "This failure stands.")
+
+
 if __name__ == "__main__":
     unittest.main()
