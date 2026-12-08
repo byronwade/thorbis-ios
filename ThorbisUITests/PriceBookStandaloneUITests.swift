@@ -312,7 +312,7 @@ final class PriceBookStandaloneUITests: XCTestCase {
         app.launch()
         let title = app.staticTexts["PEX copper crimp ring pack: 1-in."]
         XCTAssertTrue(title.waitForExistence(timeout: 30))
-        app.buttons["Change sample access shortly"].tap()
+        scheduleSampleAccessChange(in: app)
         title.tap()
         let details = app.staticTexts["PEX copper crimp ring pack: 1-in. Ten rings for matching-size PEX; tool calibration remains required."]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
@@ -322,6 +322,23 @@ final class PriceBookStandaloneUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Showing previously loaded items. Refresh to update."].exists)
     }
 
+    /// Taps "Change sample access shortly" until the app says the change is scheduled. With
+    /// `--paper-preview-pricebook-from-detail` the change waits for the open item, so a tap the
+    /// simulator cancelled leaves nothing on screen: the item stays open and the test would blame the
+    /// app. On 9dec164 (run 48058521430, shard 6) the item stayed open 15 s past the change while the
+    /// app sat idle, on a tree that passed whole in run 48038441368. The app ignores a second tap once
+    /// one is scheduled, so a retry never schedules two changes.
+    private func scheduleSampleAccessChange(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let change = app.buttons["Change sample access shortly"]
+        let scheduled = NSPredicate(format: "value == %@", "Scheduled")
+        for _ in 0..<2 {
+            change.tap()
+            let landed = XCTNSPredicateExpectation(predicate: scheduled, object: change)
+            if XCTWaiter.wait(for: [landed], timeout: 3) == .completed { return }
+        }
+        XCTFail("The sample access change was never scheduled", file: file, line: line)
+    }
+
     private func assertAuthorityChangeRetiresDetail(switchWorkspace: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "price-book", "--paper-preview-pricebook-long", "--paper-preview-pricebook-authority", "--paper-preview-pricebook-from-detail"]
@@ -329,7 +346,7 @@ final class PriceBookStandaloneUITests: XCTestCase {
         app.launch()
         let title = app.staticTexts["PEX copper crimp ring pack: 1-in."]
         XCTAssertTrue(title.waitForExistence(timeout: 30))
-        app.buttons["Change sample access shortly"].tap()
+        scheduleSampleAccessChange(in: app)
         title.tap()
         let details = app.staticTexts["PEX copper crimp ring pack: 1-in. Ten rings for matching-size PEX; tool calibration remains required."]
         XCTAssertTrue(details.waitForExistence(timeout: 5))

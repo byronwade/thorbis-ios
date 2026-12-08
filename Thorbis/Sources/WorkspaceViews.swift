@@ -191,6 +191,11 @@ struct WorkspacePriceBookView: View {
     @State private var localDetail: PriceBookLocalSelection?
     @State private var displayedScope: PriceBookLocalScope?
     @State private var requestEpoch = UUID()
+    #if DEBUG
+    /// Set when "Change sample access shortly" took its tap, so a test can tell a tap the simulator
+    /// cancelled (nothing scheduled) from a change that never retired the open item.
+    @State private var sampleAccessChangeScheduled = false
+    #endif
     /// pricebook.edit is the server's capability for Price Book changes; organization.settings.edit
     /// covers servers that predate it.
     private var canEdit: Bool {
@@ -369,6 +374,10 @@ struct WorkspacePriceBookView: View {
                     if ProcessInfo.processInfo.arguments.contains("--paper-preview-pricebook-authority") {
                         ThorbisToolbarItem(placement: .topBarTrailing) {
                             Button("Change sample access shortly") {
+                                // One change per launch: a second tap from a test that never saw the
+                                // first one land must not schedule another.
+                                guard !sampleAccessChangeScheduled else { return }
+                                sampleAccessChangeScheduled = true
                                 Task { @MainActor in
                                     if ProcessInfo.processInfo.arguments.contains("--paper-preview-pricebook-from-detail") {
                                         // Count from the open item, as CustomerJobDocumentBook does from an open
@@ -395,6 +404,7 @@ struct WorkspacePriceBookView: View {
                                     await session.revalidate()
                                 }
                             }
+                            .accessibilityValue(sampleAccessChangeScheduled ? "Scheduled" : "")
                         }
                     }
                 }
