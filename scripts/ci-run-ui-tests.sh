@@ -82,6 +82,11 @@ taps="$scratch/cancelled-taps.log"
 # anything the re-run rule reads. Unset, none of it runs.
 cpu_load=${THORBIS_CPU_LOAD:-}
 cpu_recorder=
+# After SIGTERM the recorder gets 20 waits of 0.1 s to write its stop line, then SIGKILL, so it
+# never holds the step. THORBIS_SETTING_RECORDER_WAITS (digits, tests only) sets that number, so a
+# test can see the stop line however slow its machine is. CI never sets it.
+recorder_waits=20
+if [[ "${THORBIS_SETTING_RECORDER_WAITS:-}" =~ ^[0-9]{1,6}$ ]]; then recorder_waits=$((10#$THORBIS_SETTING_RECORDER_WAITS)); fi
 if [[ -n "$cpu_load" ]] && mkdir -p "$cpu_load" 2>/dev/null; then
   python3 "$here/ci_cpu_load.py" record "$cpu_load/cpu-load.txt" </dev/null >/dev/null 2>&1 &
   cpu_recorder=$!
@@ -94,7 +99,7 @@ finish() {
   if [[ -n "$cpu_recorder" ]]; then
     local waited=0 file
     kill -TERM "$cpu_recorder" 2>/dev/null || true
-    while kill -0 "$cpu_recorder" 2>/dev/null && ((waited < 20)); do
+    while kill -0 "$cpu_recorder" 2>/dev/null && ((waited < recorder_waits)); do
       sleep 0.1
       waited=$((waited + 1))
     done

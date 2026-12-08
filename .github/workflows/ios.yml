@@ -20,7 +20,9 @@ jobs:
   controls-lint:
     name: Custom controls guard
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The script tests take about 2 minutes. Their hang guards wait up to 5 (10 in the cancel test),
+    # so a hang fails its own test by name instead of cancelling the job.
+    timeout-minutes: 15
     # Blocking: every screen is on the design system and the allowlist is empty, so any stock
     # SwiftUI control outside Thorbis/Sources/DesignSystem now fails the build.
     steps:
@@ -32,9 +34,9 @@ jobs:
           python3 scripts/ui_test_shards.py --shards 6 --check
           python3 scripts/ui_test_shards.py --tablet --shards 2 --check
       - name: Test the guard, the shard planner, the cancelled-tap rule and the CPU load record
-        run: python3 -m unittest scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
+        run: python3 -m unittest -v scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
       - name: Test the keyboard warm-up
-        run: python3 -m unittest scripts.tests.test_ci_keyboard_warm
+        run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
 

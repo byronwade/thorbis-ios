@@ -634,7 +634,7 @@ class KeyboardWarmTests(unittest.TestCase):
                 self.assertIn("THORBIS_CPU_LOAD: ${{ runner.temp }}/cpu-load\n", run_step)
         self.assertEqual(workflow.count(call), 2)
         self.assertEqual(workflow.count("scripts/ci-keyboard-warm.sh \""), 6)
-        self.assertIn("run: python3 -m unittest scripts.tests.test_ci_keyboard_warm\n", jobs["controls-lint"])
+        self.assertIn("run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm\n", jobs["controls-lint"])
 
     def test_a_change_to_the_script_runs_the_ipad_jobs(self):
         self.assertIn("    scripts/ci-keyboard-warm.sh) echo true; exit 0 ;;\n", SCOPE.read_text())

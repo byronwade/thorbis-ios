@@ -436,6 +436,89 @@ STAND_IN_SYSCTL = textwrap.dedent("""\
     """)
 
 
+# Ends only a recorder that never gets where a test waits for it to get: each use waits for an
+# event (a number of samples, a stop line), and this bound only stops a hang.
+HANG_GUARD = 300
+
+
+def samples_in(text):
+    return sum(1 for line in text.splitlines() if "\tsample\t" in line)
+
+
+def assert_ticks_add_up(test, text, interval, signalled):
+    """Samples and missed ticks together are the ticks of the time the recorder actually ran, at any
+    speed. A tick that comes while ps still runs is skipped by design, so a busy machine has fewer
+    samples and more missed ticks; the start (two sysctl calls) counts as missed ticks too.
+
+    Upper bound: the last tick counted lies before the stop line's `wall` (written with one decimal).
+    Lower bound: the last sample's time stamp lies before its tick was counted, and the start line
+    after the recorder's clock began (time stamps are cut to the millisecond). Without a sample, the
+    loop never ran and nothing was missed. A recorder stopped by a signal may have counted a sample
+    whose line it never wrote, or have written a sample line before it counted its tick; one stopped
+    by its time limit wrote and counted every one."""
+    lines = text.splitlines()
+    stop = lines[-1].split("\t")
+    samples = int(cpu.field(stop, "samples"))
+    missed = int(cpu.field(stop, "missed"))
+    wall = float(cpu.field(stop, "wall"))
+    written = [line for line in lines if "\tsample\t" in line]
+    test.assertIn(samples - len(written), (0, 1) if signalled else (0,), lines[-1])
+    if not written:
+        test.assertEqual(missed, 0, lines[-1])
+    else:
+        began = cpu.iso_seconds(lines[0].split("\t")[0])
+
+        def ticks_before(line):
+            return int(max(0.0, cpu.iso_seconds(line.split("\t")[0]) - began - 0.001) / interval - 1e-6) + 1
+        if not signalled:
+            least = ticks_before(written[-1])
+        elif samples > len(written):
+            # Signalled while it took the next sample: the last written sample's tick was counted.
+            least = ticks_before(written[-1]) + 1
+        elif len(written) >= 2:
+            # A signal can land after the last sample line was written and before its tick was
+            # counted. The tick of the sample before it was counted.
+            least = ticks_before(written[-2]) + 1
+        else:
+            least = 1
+        test.assertGreaterEqual(samples + missed, least, lines[-1])
+    test.assertLessEqual(samples + missed, int((wall + 0.05) / interval + 1e-6) + 1, lines[-1])
+    return samples, wall
+
+
+def record_until(test, out, env, enough, *args, limit=HANG_GUARD):
+    """Run the recorder until `enough(text)` holds for what it has written, then stop it with SIGTERM,
+    as the shard script does. Returns the record.
+
+    A test that needs a number of samples, ident calls or top lines waits for that number here
+    instead of running the recorder for a fixed time: the recorder runs at nice 10 and starts a
+    process for every sample, so on a busy machine a fixed time holds fewer samples (on one CPU
+    shared with 3 busy loops, 2 s held 1 sample and 14 s held fewer than 60). How fast the machine
+    is changes how long this takes, never what the record holds. `limit` only ends a recorder that
+    never gets there; the recorder's own time limit is left at its default (6000 s)."""
+    process = subprocess.Popen([sys.executable, str(SCRIPT), "record", str(out), *args], env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    test.addCleanup(lambda: process.poll() is None and process.kill())
+    deadline = time.monotonic() + limit
+    reached = False
+    while not reached and process.poll() is None and time.monotonic() < deadline:
+        reached = out.exists() and enough(out.read_text())
+        if not reached:
+            time.sleep(0.05)
+    process.send_signal(signal.SIGTERM)
+    # Samples written when the signal was sent. The recorder may finish the one it has begun, never more.
+    sent = samples_in(out.read_text()) if out.exists() else 0
+    stdout, stderr = process.communicate(timeout=60)
+    test.assertTrue(reached, f"the record did not get there in {limit} s:\n" + (out.read_text() if out.exists() else ""))
+    test.assertEqual(process.returncode, 0)
+    test.assertEqual(stdout + stderr, "")
+    text = out.read_text()
+    last = text.splitlines()[-1]
+    test.assertIn("why signal", last)
+    test.assertLessEqual(int(cpu.field(last.split("\t"), "samples")), sent + 1, last)
+    return text
+
+
 class RecorderTests(unittest.TestCase):
     """The recorder, run here with stand-ins for macOS's ps and sysctl first on PATH."""
 
@@ -465,6 +548,7 @@ class RecorderTests(unittest.TestCase):
         return [line.split("\t")[1] if not line.startswith("p\t") else "p" for line in self.out.read_text().splitlines()]
 
     def test_it_writes_samples_of_the_processes_of_interest_and_stops_at_its_limit(self):
+        # Its limit, by the clock: 2 s.
         began = time.time()
         result = self.record("--interval", "0.2", "--max-seconds", "2")
         self.assertEqual(result.returncode, 0)
@@ -473,13 +557,25 @@ class RecorderTests(unittest.TestCase):
         text = self.out.read_text()
         kinds = self.kinds()
         self.assertEqual(kinds[:3], ["start", "ncpu", "loadraw"])
-        # A tick that comes while ps still runs is skipped by design, so on a busy machine there are
-        # fewer samples; samples and missed ticks together always make up the 10 ticks of 2 s.
-        self.assertGreaterEqual(kinds.count("sample"), 2)
         self.assertEqual(kinds[-1], "stop")
         self.assertIn("why time limit", text.splitlines()[-1])
-        stop = text.splitlines()[-1]
-        self.assertGreaterEqual(int(cpu.field(stop.split("\t"), "samples")) + int(cpu.field(stop.split("\t"), "missed")), 9)
+        # It stops at its limit, checked at any speed: not before 2 s by its own clock, and no sample
+        # begins at or after 2 s (sample k begins at k - 1 ticks of 0.2 s or later), so at most 10.
+        samples, wall = assert_ticks_add_up(self, text, 0.2, signalled=False)
+        self.assertGreaterEqual(wall, 2.0)
+        self.assertLessEqual(samples, 10)
+        self.assertIn("\tsysctl 3 | 3 | 3", text)
+        # What the samples hold, from a record of a set number of samples: how many samples 2 s hold
+        # depends on how fast the machine is (1 on a busy one), so the rest is read from a run that
+        # is stopped once it has 3.
+        self.out.unlink()
+        (self.bin / "ps-calls.jsonl").unlink(missing_ok=True)
+        text = record_until(self, self.out, self.env(), lambda text: samples_in(text) >= 3, "--interval", "0.2")
+        assert_ticks_add_up(self, text, 0.2, signalled=True)
+        kinds = self.kinds()
+        self.assertEqual(kinds[:3], ["start", "ncpu", "loadraw"])
+        self.assertGreaterEqual(kinds.count("sample"), 2)
+        self.assertEqual(kinds[-1], "stop")
         self.assertIn("\tsysctl 3 | 3 | 3", text)
         self.assertIn("{ 3.10 2.95 2.20 }", text)
         p_lines = [line for line in text.splitlines() if line.startswith("p\t")]
@@ -497,9 +593,12 @@ class RecorderTests(unittest.TestCase):
         self.assertNotIn("THORBIS_TEST_SECRET", text)
 
     def test_busy_counts_every_process_not_only_those_of_interest(self):
-        self.record("--interval", "0.2", "--max-seconds", "1.2")
-        samples = [line.split("\t") for line in self.out.read_text().splitlines() if "\tsample\t" in line]
+        # Stopped once it has 4 samples. With a fixed 1.2 s, a busy machine could give 1 sample and
+        # so no busy figure at all, and the check below would pass on an empty list.
+        text = record_until(self, self.out, self.env(), lambda text: samples_in(text) >= 4, "--interval", "0.2")
+        samples = [line.split("\t") for line in text.splitlines() if "\tsample\t" in line]
         busy = [float(fields[-1].split()[1]) for fields in samples[1:]]
+        self.assertGreaterEqual(len(busy), 3)
         # SomethingElse grows by 1.00 s a call, Thorbis by 0.01 s, the runner not at all.
         self.assertTrue(all(abs(value - 1.01) < 0.001 for value in busy), busy)
 
@@ -509,52 +608,74 @@ class RecorderTests(unittest.TestCase):
         result = self.record("--interval", "0.2", "--max-seconds", "1.5", "--ps-timeout", "0.5")
         self.assertEqual(result.returncode, 0)
         self.assertLess(time.time() - began, 6)
-        text = self.out.read_text()
+        self.assertIn("why time limit", self.out.read_text().splitlines()[-1])
+        # It stops at its limit at any speed: not before 1.5 s by its own clock, and no sample begins
+        # at or after 1.5 s, so at most 8 (a ps that does not finish costs 0.5 s, so 3 here).
+        samples, wall = assert_ticks_add_up(self, self.out.read_text(), 0.2, signalled=False)
+        self.assertGreaterEqual(wall, 1.5)
+        self.assertLessEqual(samples, 8)
+        # What a ps that does not finish leaves in the record, from a run stopped once it has 2
+        # samples: 1.5 s may hold none on a busy machine (the start alone took 1.1 s on one CPU
+        # shared with 3 busy loops).
+        self.out.unlink()
+        text = record_until(self, self.out, self.env(), lambda text: samples_in(text) >= 2, "--interval", "0.2",
+                            "--ps-timeout", "0.5")
+        assert_ticks_add_up(self, text, 0.2, signalled=True)
         self.assertIn("\tnote\tps did not finish in 0.5 s", text)
         self.assertIn("\tps failed\t", text)
         self.assertRegex(text.splitlines()[-1], r"\tstop\t.*\tmissed [1-9]")
 
     def test_a_ps_that_fails_is_a_note_and_the_samples_keep_the_load(self):
         self.mode("fail")
-        result = self.record("--interval", "0.2", "--max-seconds", "1")
-        self.assertEqual(result.returncode, 0)
-        text = self.out.read_text()
+        # Stopped once it has 2 samples: 1 s may hold none on a busy machine.
+        text = record_until(self, self.out, self.env(), lambda text: samples_in(text) >= 2, "--interval", "0.2")
         self.assertIn("\tnote\tps exited 1: ps: time: requires entitlement", text)
         self.assertRegex(text, r"\tsample\t\d+\tload \d+\.\d\d .*\tps failed\t")
         self.assertNotIn("\np\t", text)
 
     def test_sigterm_writes_the_stop_line_and_exits_zero(self):
-        process = subprocess.Popen([sys.executable, str(SCRIPT), "record", str(self.out), "--interval", "0.2"],
-                                   env=self.env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: process.poll() is None and process.kill())
-        deadline = time.time() + 10
-        while time.time() < deadline and (not self.out.exists() or "\tsample\t" not in self.out.read_text()):
-            time.sleep(0.05)
-        process.send_signal(signal.SIGTERM)
-        self.assertEqual(process.wait(timeout=5), 0)
-        self.assertIn("why signal", self.out.read_text().splitlines()[-1])
+        # Signalled once it has written a sample, however long that takes. record_until asserts that
+        # the sample came, exit 0, no output, "why signal" and at most one sample past the signal: a
+        # recorder that went on sampling fails that count, and one that never exits errors at its
+        # 60 s wait.
+        text = record_until(self, self.out, self.env(), lambda text: samples_in(text) >= 1, "--interval", "0.2")
+        assert_ticks_add_up(self, text, 0.2, signalled=True)
 
     def test_it_stops_by_itself_when_its_parent_dies(self):
-        parent = subprocess.Popen(["bash", "-c", f'"{sys.executable}" "{SCRIPT}" record "{self.out}" --interval 0.2 & sleep 30'],
+        parent = subprocess.Popen(["bash", "-c", f'"{sys.executable}" "{SCRIPT}" record "{self.out}" --interval 0.2 & exec sleep {2 * HANG_GUARD}'],
                                   env=self.env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: parent.poll() is None and parent.kill())
-        deadline = time.time() + 10
-        while time.time() < deadline and (not self.out.exists() or "\tsample\t" not in self.out.read_text()):
+
+        def text():
+            return self.out.read_text() if self.out.exists() else ""
+
+        # Events, not times: the parent is killed once a sample is written, and the recorder is then
+        # given until HANG_GUARD to write its stop line. One that never saw its parent go would run
+        # on to its 6000 s limit and fail here.
+        deadline = time.monotonic() + HANG_GUARD
+        while time.monotonic() < deadline and samples_in(text()) < 1:
             time.sleep(0.05)
+        self.assertGreaterEqual(samples_in(text()), 1, f"no sample in {HANG_GUARD} s:\n" + text())
+        pid = int(text().splitlines()[0].rsplit("pid ", 1)[1])
+
+        def kill_recorder():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.addCleanup(kill_recorder)
         parent.kill()
         parent.wait()
-        deadline = time.time() + 3
-        while time.time() < deadline and "\tstop\t" not in self.out.read_text():
+        seen = samples_in(text())
+        deadline = time.monotonic() + HANG_GUARD
+        while time.monotonic() < deadline and "\tstop\t" not in text():
             time.sleep(0.05)
-        last = self.out.read_text().splitlines()[-1]
+        last = text().splitlines()[-1]
         self.assertIn("why parent gone", last)
-        pid = int(self.out.read_text().splitlines()[0].rsplit("pid ", 1)[1])
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        # It checks its parent before every sample, so once the parent is gone it takes at most the
+        # one sample it had already begun: at any speed, no more than one past what was written then.
+        self.assertLessEqual(int(cpu.field(last.split("\t"), "samples")), seen + 1, last)
 
     def test_an_unwritable_path_exits_zero_and_says_nothing(self):
         blocker = self.dir / "blocker"
@@ -568,9 +689,8 @@ class RecorderTests(unittest.TestCase):
         """On this machine (Linux in CI's lint job) the real ps prints procps's own `time` form."""
         if not Path("/bin/ps").exists() and not Path("/usr/bin/ps").exists():
             self.skipTest("no ps here")
-        result = subprocess.run([sys.executable, str(SCRIPT), "record", str(self.out), "--interval", "0.2",
-                                 "--max-seconds", "0.7"], capture_output=True, text=True, timeout=20)
-        self.assertEqual(result.returncode, 0)
+        # Stopped once it has 2 samples, not after 0.7 s, which a busy machine can fill with its start.
+        record_until(self, self.out, dict(os.environ), lambda text: samples_in(text) >= 2, "--interval", "0.2")
         rec = cpu.read_record(str(self.out))
         self.assertGreaterEqual(len(rec.samples), 2)
         self.assertTrue(all(sample.unread == 0 for sample in rec.samples if sample.valid))
@@ -627,14 +747,10 @@ class FormatTwoRecorderTests(unittest.TestCase):
             path.chmod(0o755)
         self.out = self.dir / "cpu-load.txt"
 
-    def record(self, mode, seconds="2"):
+    def record_samples(self, mode, samples):
         (self.bin / "ps-mode").write_text(mode)
         env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", THORBIS_TEST_SECRET="abc123")
-        result = subprocess.run([sys.executable, str(SCRIPT), "record", str(self.out), "--interval", "0.2",
-                                 "--max-seconds", seconds], env=env, capture_output=True, text=True, timeout=30,
-                                stdin=subprocess.DEVNULL)
-        self.assertEqual(result.returncode, 0)
-        return self.out.read_text()
+        return record_until(self, self.out, env, lambda text: samples_in(text) >= samples, "--interval", "0.2")
 
     def ident_calls(self):
         import json
@@ -652,7 +768,8 @@ class FormatTwoRecorderTests(unittest.TestCase):
         self.assertLessEqual(set(cpu.FORMAT1_NAMES), cpu.OF_INTEREST)
 
     def test_each_new_daemon_pid_is_asked_for_its_parent_once(self):
-        text = self.record("ok")
+        # Stopped once it has 3 samples: 2 s may hold none on a busy machine, and then no ident call.
+        text = self.record_samples("ok", 3)
         calls = self.ident_calls()
         self.assertEqual(len(calls), 1, calls)
         self.assertRegex(" ".join(calls[0]["argv"]), r"^-o pid=,ppid=,user=,ucomm=( -p \d+)+$")
@@ -667,10 +784,14 @@ class FormatTwoRecorderTests(unittest.TestCase):
             self.assertNotIn("Python", top[0])
 
     def test_a_slow_or_failing_ident_is_a_note_tried_at_most_three_times(self):
+        # Each sample tries the ident once until its third try, so a record stopped once it has 6
+        # samples has had every try it will ever make. A fixed time (2 s, or 9 s for the slow ident)
+        # held only one try on a busy machine.
         for mode, note in (("slow-ident", "ident ps did not finish in 2 s"), ("fail-ident", "ident ps exited 1: ps: no such process")):
             with self.subTest(mode=mode):
                 (self.bin / "ps-ident-calls.jsonl").unlink(missing_ok=True)
-                text = self.record(mode, seconds="9" if mode == "slow-ident" else "2")
+                self.out.unlink(missing_ok=True)
+                text = self.record_samples(mode, 6)
                 self.assertIn(note, text)
                 self.assertLessEqual(len(self.ident_calls()), 3)
                 self.assertGreaterEqual(len(self.ident_calls()), 2)
@@ -678,9 +799,11 @@ class FormatTwoRecorderTests(unittest.TestCase):
                 self.assertNotIn("\tident\t", text)
 
     def test_top_lines_keep_twenty_names_and_leave_the_recorder_out(self):
-        text = self.record("ok", seconds="14")
+        # A top line comes with every 60th sample. 14 s at 0.2 s held fewer than 60 on a busy machine,
+        # so the record is stopped once it has 61 samples, whatever time that takes.
+        text = self.record_samples("ok", 61)
         top = [line for line in text.splitlines() if "\ttop\t" in line]
-        self.assertTrue(top, "no top line in 14 s at 0.2 s")
+        self.assertTrue(top, "no top line in 61 samples")
         self.assertEqual(len(top[0].split("\t")) - 2, 20)
         self.assertNotIn("Python", top[0])
 

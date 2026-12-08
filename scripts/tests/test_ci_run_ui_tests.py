@@ -3,7 +3,12 @@
 The stand-ins are small Python programs put first on PATH. They do not race the script: the
 xcodebuild stand-in waits until the script has noted a test's start before it makes the stream
 log a cancelled tap, and waits until that line has reached the script's log file before it
-goes on. Every wait is bounded, so a broken script fails a test instead of hanging it.
+goes on. No verdict here reads the clock. Each wait is for an event and is bounded only by a
+hang guard, so a broken script fails a test instead of hanging it: HANG_GUARD for the script and
+the test's own waits, HANG_GUARD // 2 for the stand-ins' waits and STAND_IN_LIFE for how long they
+live. A stand-in that gives up on a wait says so in the stub directory, and run_script fails on it.
+Do not run this module twice at once: the script stops the log stream with pkill -f, which matches
+across the machine.
 """
 import json
 import os
@@ -24,20 +29,33 @@ A = "ThorbisUITests/CustomerDocumentBookUITests/testEstimateReview"
 B = "ThorbisUITests/JobEstimateHandoffUITests/testLongEstimateTitle"
 SHARD = ["-only-testing:ThorbisUITests/CustomerDocumentBookUITests",
          "-only-testing:ThorbisUITests/JobEstimateHandoffUITests"]
+# Ends only a run that never ends. A run of the script took about 3 s on one CPU shared with 3 busy
+# loops, and about 30 s at about 0.24% of one CPU.
+HANG_GUARD = 300
+# How long a stand-in lives at most. Longer than HANG_GUARD, so a stand-in the script never
+# signals is still running when run_script looks for it. Its waits give up at HANG_GUARD // 2.
+# Two waits that give up in one run reach the script's guard first.
+STAND_IN_LIFE = 2 * HANG_GUARD
 
 # Shared by both stand-ins: where things are, and a bounded wait.
-COMMON = textwrap.dedent("""\
+COMMON = textwrap.dedent(f"""\
     import glob, json, os, sys, time
     STUB = os.environ["STUB_DIR"]
+    LIFE = {STAND_IN_LIFE}
+    WAIT = {HANG_GUARD // 2}
     def scratch_file(name):
         found = glob.glob(os.path.join(os.environ["TMPDIR"], "ui-tests.*", name))
         return found[0] if found else None
-    def wait_for(check, limit=5.0):
-        end = time.time() + limit
-        while time.time() < end:
+    def wait_for(check, what):
+        # Until the event, or WAIT, which ends before the script's guard. A wait that gives up says
+        # so, for run_script, and the run goes on to its end.
+        end = time.monotonic() + WAIT
+        while time.monotonic() < end:
             if check():
                 return True
             time.sleep(0.01)
+        with open(os.path.join(STUB, "gave-up"), "a") as handle:
+            handle.write(what + "\\n")
         return False
     def contains(name, text):
         path = scratch_file(name)
@@ -51,17 +69,22 @@ XCRUN = COMMON + textwrap.dedent("""\
     # `xcrun simctl spawn <id> log stream ...`: a header, then each event the xcodebuild
     # stand-in asks for, stamped with the local time it is written: a cancelled tap, or
     # backboardd's lines about a key (a message may span lines, as in compact style). Lives
-    # until signalled, as the real stream does, but never longer than 15 s.
+    # until signalled, as the real stream does, and notes the signal; never longer than LIFE.
+    import signal
     with open(os.path.join(STUB, "calls.jsonl"), "a") as calls:
         calls.write(json.dumps(["xcrun"] + sys.argv[1:]) + "\\n")
     if os.environ.get("STREAM_BROKEN"):
         sys.exit(1)
+    def signalled(signum, frame):
+        open(os.path.join(STUB, "stream-signalled"), "w").close()
+        os._exit(0)
+    signal.signal(signal.SIGTERM, signalled)
     print('Filtering the log data using "process == "backboardd" AND eventMessage CONTAINS "unknown digitizer""', flush=True)
     print("Timestamp               Ty Process[PID:TID]", flush=True)
     asked = os.path.join(STUB, "events")
     sent = 0
-    end = time.time() + 15
-    while time.time() < end:
+    end = time.monotonic() + LIFE
+    while time.monotonic() < end:
         try:
             with open(asked) as handle:
                 wanted = handle.read().splitlines()
@@ -93,7 +116,7 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
                     return "\\tsample\\t" in handle.read()
             except OSError:
                 return False
-        wait_for(sampled, limit=10.0)
+        wait_for(sampled, "the CPU load recorder's first sample")
     bundle = args[args.index("-resultBundlePath") + 1]
     os.makedirs(bundle, exist_ok=True)
     with open(os.path.join(STUB, "scenario.json")) as handle:
@@ -116,14 +139,14 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
         step('Tap "row" Button')
         with open(os.path.join(STUB, "events"), "a") as handle:
             handle.write(f"{taps}\\n")
-        wait_for(lambda: contains("cancelled-taps.log", f"0x{taps}>"))
+        wait_for(lambda: contains("cancelled-taps.log", f"0x{taps}>"), f"tap {taps} in the log")
         time.sleep(0.02)
         step('Waiting 10.0s for "next" Button to exist')
     def key_lines(marker, *messages):
         # backboardd's lines about a key. The stand-in goes on only once they are in the file.
         with open(os.path.join(STUB, "events"), "a") as handle:
             handle.write(json.dumps({"key": list(messages)}) + "\\n")
-        wait_for(lambda: contains("cancelled-taps.log", marker))
+        wait_for(lambda: contains("cancelled-taps.log", marker), f"the key lines {marker} in the log")
         time.sleep(0.02)
     keyed = 0
     def connect(pid):
@@ -154,7 +177,7 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
         began = time.time()
         say("    t =     0.00s Start Test at " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began))
             + ".%03d" % (int(began % 1 * 1000)))
-        wait_for(lambda: contains("test-times.tsv", f"started\\t{name}"))
+        wait_for(lambda: contains("test-times.tsv", f"started\\t{name}"), f"{name} noted as started")
         time.sleep(0.02)
     def ended(name, outcome, message="XCTAssertTrue failed"):
         if outcome == "failed":
@@ -180,7 +203,7 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
         say(f"\\t Executed 1 test, with {skipped}{failures} {noun} (0 unexpected) in 0.1 (0.1) seconds")
         sys.exit(65 if answer == "failed" else 0)
     if not os.environ.get("STREAM_BROKEN"):
-        wait_for(lambda: contains("cancelled-taps.log", "Timestamp"))
+        wait_for(lambda: contains("cancelled-taps.log", "Timestamp"), "the stream's header in the log")
     say("Test Suite 'Selected tests' started at now.")
     for item in scenario["first"]:
         kind = item[0]
@@ -201,7 +224,7 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
         elif kind == "hang":
             # A run still going when the job is cancelled: say so, then wait to be signalled.
             open(os.path.join(STUB, "hanging"), "w").close()
-            time.sleep(15)
+            time.sleep(LIFE)
         elif kind == "exit":
             sys.exit(item[1])
         else:
@@ -221,6 +244,49 @@ def summary(executed, failures, unexpected=0):
     noun = "test" if executed == 1 else "tests"
     word = "failure" if failures == 1 else "failures"
     return [["say", f"\\t Executed {executed} {noun}, with {failures} {word} ({unexpected} unexpected) in 1.0 (1.0) seconds"]]
+
+
+# `sleep` for the script: notes each pause it is asked for, then pauses. The script's only pauses
+# are the recorder's waits after SIGTERM (0.1) and the stamper's after xcodebuild (0.2), so the
+# count of each is a count of the script's waits, whatever this machine's speed.
+SLEEP = textwrap.dedent("""\
+    import os, sys, time
+    with open(os.path.join(os.environ["STUB_DIR"], "sleeps"), "a") as handle:
+        handle.write(sys.argv[1] + "\\n")
+    time.sleep(float(sys.argv[1]))
+    """)
+
+# A CPU load recorder that ignores SIGTERM, put in a copy of the scripts as ci_cpu_load.py. It
+# notes each call. On `record` it ignores SIGTERM first, then writes a start line with its pid and
+# one sample line (the xcodebuild stand-in goes on only once it sees a sample, so SIGTERM is
+# ignored before the script can send it), then lives until killed, at most STAND_IN_LIFE.
+RECORDER = textwrap.dedent(f"""\
+    import os, signal, sys, time
+    with open(os.path.join(os.environ["STUB_DIR"], "recorder-calls"), "a") as calls:
+        calls.write(" ".join(sys.argv[1:2]) + "\\n")
+    if sys.argv[1:2] == ["record"]:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        with open(sys.argv[2], "w") as out:
+            out.write(f"-\\tstart\\tpid {{os.getpid()}}\\n-\\tsample\\t1\\n")
+        end = time.monotonic() + {STAND_IN_LIFE}
+        while time.monotonic() < end:
+            time.sleep(0.05)
+    """)
+
+
+def alive(pid):
+    """True while pid runs (a zombie or a dead task counts as gone, as does one reaped while read)."""
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.parent.parent.exists() and Path("/proc/self/stat").exists():
+        try:
+            return stat.read_text().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
 
 
 class RunUITestsTests(unittest.TestCase):
@@ -246,15 +312,17 @@ class RunUITestsTests(unittest.TestCase):
         self.evidence = self.dir / "ui-test-evidence"
         self.summary = self.dir / "summary.md"
 
+    def stand_ins(self):
+        return subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True, text=True).stdout.split()
+
     def kill_stand_ins(self):
-        found = subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True, text=True).stdout.split()
-        for pid in found:
+        for pid in self.stand_ins():
             try:
                 os.kill(int(pid), signal.SIGKILL)
             except (ProcessLookupError, ValueError):
                 pass
 
-    def run_script(self, first, reruns=(), stream_broken=False):
+    def run_script(self, first, reruns=(), stream_broken=False, script=SCRIPT):
         """Run the script once. `first` is the first run's steps; ["say", line] prints a line."""
         steps = []
         for step in first:
@@ -269,25 +337,38 @@ class RunUITestsTests(unittest.TestCase):
                 Path(env["THORBIS_CPU_LOAD"], name).unlink(missing_ok=True)
         if stream_broken:
             env["STREAM_BROKEN"] = "yes"
-        began = time.time()
+        for name in ("stream-signalled", "gave-up"):
+            (self.stub / name).unlink(missing_ok=True)
         # Output goes to files, not pipes: a process the script leaves behind must not be able
         # to hold this test open by keeping a pipe of ours.
         with open(self.dir / "stdout.txt", "w+") as out, open(self.dir / "stderr.txt", "w+") as err:
-            process = subprocess.Popen(["bash", str(SCRIPT), "fake.xctestrun", "SIM-1", str(self.dir / "first.xcresult"),
+            process = subprocess.Popen(["bash", str(script), "fake.xctestrun", "SIM-1", str(self.dir / "first.xcresult"),
                                         str(self.evidence), *SHARD], env=env, stdout=out, stderr=err,
                                        stdin=subprocess.DEVNULL)
             try:
-                code = process.wait(timeout=30)
+                code = process.wait(timeout=HANG_GUARD)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-                self.fail("the script did not finish within 30 s")
+                self.fail(f"the script did not finish within {HANG_GUARD} s")
             out.seek(0)
             err.seek(0)
             result = subprocess.CompletedProcess(process.args, code, out.read(), err.read())
-        self.assertLess(time.time() - began, 20)
-        left = subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True, text=True).stdout.split()
+        # Events, not times. The script must not wait for the stream: it signals it and goes on, so
+        # the stream may still be ending when the script has ended. A stream the script never
+        # signalled lives STAND_IN_LIFE, longer than this wait, so it is still found; one the script
+        # waited for would have held the script until its guard. Every wait of a stand-in ended on
+        # its event, or the stand-in said what it gave up on.
+        deadline = time.monotonic() + HANG_GUARD
+        left = self.stand_ins()
+        while left and time.monotonic() < deadline:
+            time.sleep(0.05)
+            left = self.stand_ins()
         self.assertEqual(left, [], "a stand-in outlived the script")
+        if not stream_broken:
+            self.assertTrue((self.stub / "stream-signalled").exists(), "the script did not signal the log stream")
+        gave_up = self.stub / "gave-up"
+        self.assertFalse(gave_up.exists(), "a stand-in gave up waiting for: " + (gave_up.read_text() if gave_up.exists() else ""))
         self.assertEqual(os.listdir(self.tmp), [], "the script left its scratch directory behind")
         return result
 
@@ -362,6 +443,7 @@ class RunUITestsTests(unittest.TestCase):
         self.assertEqual(self.reruns(), [])
 
     def test_two_failures_with_a_cancelled_tap_each_run_once_more_each_by_itself(self):
+        self.note_pauses()
         first = run_case(A, "failed", tap=True) + run_case(B, "failed", tap=True) + summary(2, 2) + [["exit", 65]]
         result = self.run_script(first)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -369,6 +451,9 @@ class RunUITestsTests(unittest.TestCase):
         self.assertEqual(len(reruns), 2)
         self.assert_rerun_of(reruns[0], A, 1)
         self.assert_rerun_of(reruns[1], B, 2)
+        # Three stamped runs, each with at most 50 waits for the stamper. All 150 means the script
+        # waited out every one whether or not the stamper had ended.
+        self.assertLess(self.pauses("0.2"), 3 * 50, "every run waited out the stamper's 50 waits")
 
     def test_the_second_rerun_failing_fails_the_step(self):
         first = run_case(A, "failed", tap=True) + run_case(B, "failed", tap=True) + summary(2, 2) + [["exit", 65]]
@@ -526,7 +611,11 @@ class RunUITestsTests(unittest.TestCase):
             path.write_text(f"#!{sys.executable}\n" + body)
             path.chmod(0o755)
         self.cpu_load = self.dir / "cpu-load"
-        return mock.patch.dict(os.environ, {"THORBIS_CPU_LOAD": str(self.cpu_load)})
+        # After SIGTERM the script gives the recorder 20 waits of 0.1 s, then SIGKILL. Here it is given
+        # HANG_GUARD, so whether it wrote its stop line and has ended does not depend on how fast
+        # this machine is (THORBIS_SETTING_RECORDER_WAITS, tests only).
+        return mock.patch.dict(os.environ, {"THORBIS_CPU_LOAD": str(self.cpu_load),
+                                            "THORBIS_SETTING_RECORDER_WAITS": str(HANG_GUARD * 10)})
 
     def assert_recorder_stopped(self):
         record = (self.cpu_load / "cpu-load.txt").read_text().splitlines()
@@ -621,12 +710,12 @@ class RunUITestsTests(unittest.TestCase):
                                         str(self.evidence), *SHARD], env=env, stdout=out, stderr=err,
                                        stdin=subprocess.DEVNULL, start_new_session=True)
             try:
-                end = time.time() + 15
-                while time.time() < end and not (self.stub / "hanging").exists():
+                end = time.monotonic() + HANG_GUARD
+                while time.monotonic() < end and not (self.stub / "hanging").exists():
                     time.sleep(0.01)
                 self.assertTrue((self.stub / "hanging").exists(), "the xcodebuild stand-in never started its tests")
                 os.killpg(process.pid, signal.SIGTERM)
-                code = process.wait(timeout=30)
+                code = process.wait(timeout=HANG_GUARD)
             finally:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -636,6 +725,70 @@ class RunUITestsTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.tmp), [], "the script left its scratch directory behind")
         self.assertIn("CPU load during long steps", (self.cpu_load / "cpu-load-table.txt").read_text())
         self.assert_recorder_stopped()
+
+    def note_pauses(self):
+        path = self.bin / "sleep"
+        path.write_text(f"#!{sys.executable}\n" + SLEEP)
+        path.chmod(0o755)
+
+    def pauses(self, seconds):
+        path = self.stub / "sleeps"
+        return path.read_text().splitlines().count(seconds) if path.exists() else 0
+
+    def ignoring_recorder(self, waits):
+        """A copy of the script whose recorder ignores SIGTERM. waits: THORBIS_SETTING_RECORDER_WAITS, None for unset."""
+        copy = self.dir / "scripts"
+        copy.mkdir()
+        shutil.copy2(SCRIPT, copy / SCRIPT.name)
+        shutil.copy2(ROOT / "scripts" / "ci_cancelled_taps.py", copy / "ci_cancelled_taps.py")
+        (copy / "ci_cpu_load.py").write_text(RECORDER)
+        # A recorder the script failed to kill is not under self.bin, so kill_stand_ins would miss it.
+        self.addCleanup(subprocess.run, ["pkill", "-KILL", "-f", str(copy / "ci_cpu_load.py")])
+        self.note_pauses()
+        self.cpu_load = self.dir / "cpu-load"
+        patch = mock.patch.dict(os.environ, {"THORBIS_CPU_LOAD": str(self.cpu_load)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        if waits is None:
+            os.environ.pop("THORBIS_SETTING_RECORDER_WAITS", None)
+        else:
+            os.environ["THORBIS_SETTING_RECORDER_WAITS"] = waits
+        return copy / SCRIPT.name
+
+    def assert_killed_after(self, waits):
+        # Counts and events only: exactly this many waits, the recorder is gone although it ignored
+        # SIGTERM (so SIGKILL ended it), and the script went on to read the record.
+        self.assertEqual(self.pauses("0.1"), waits)
+        record = (self.cpu_load / "cpu-load.txt").read_text().splitlines()
+        pid = int(record[0].rsplit("pid ", 1)[1])
+        # The script sends SIGKILL and does not wait, so the recorder may still be ending. One that
+        # never got SIGKILL lives STAND_IN_LIFE, longer than the script's guard and this wait together.
+        deadline = time.monotonic() + HANG_GUARD // 2
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(alive(pid), "a recorder that ignores SIGTERM outlived the script")
+        self.assertEqual((self.stub / "recorder-calls").read_text().splitlines(), ["record", "read"])
+
+    def test_unset_the_recorder_gets_twenty_waits_then_sigkill(self):
+        script = self.ignoring_recorder(None)
+        result = self.run_script(run_case(A, "passed") + summary(1, 0) + [["exit", 0]], script=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_killed_after(20)
+
+    def test_a_recorder_that_ignores_sigterm_is_killed_and_the_step_still_reports(self):
+        script = self.ignoring_recorder("3")
+        passed = self.run_script(run_case(A, "passed") + summary(1, 0) + [["exit", 0]], script=script)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertFalse(self.evidence.exists())
+        self.assertIn("Simulator log filter: ", passed.stderr)
+        self.assert_killed_after(3)
+        for name in ("sleeps", "recorder-calls"):
+            (self.stub / name).unlink()
+        failed = self.run_script(run_case(A, "failed", tap=True) + summary(1, 1) + [["exit", 65]],
+                                 reruns=["failed"], script=script)
+        self.assertEqual(failed.returncode, 65)
+        self.assertEqual(len(self.reruns()), 1)
+        self.assert_killed_after(3)
 
     def test_without_thorbis_cpu_load_ps_is_never_called(self):
         self.cpu_stand_ins()
