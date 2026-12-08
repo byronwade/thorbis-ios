@@ -96,8 +96,18 @@ private struct CustomerHandoffEstimateDetails: View {
     }
 
     #if DEBUG
+    /// "Replace sample revision shortly" and "Remove sample estimate shortly" change the sample estimate
+    /// 8 s after a Description sheet has opened (`PaperPreview.descriptionOpened`), not 8 s after the tap,
+    /// as JobEstimateHandoffPreviewControls.waitBeforeChange does: on a slow simulator the UI test's
+    /// taps to reach the Description cannot use up the delay. If a Description has already opened
+    /// before the tap, the 8 s count from the tap. Tapped by hand without opening a Description,
+    /// the control never changes the estimate.
     private func previewChange(revise: Bool) {
         Task { @MainActor in
+            while !PaperPreview.descriptionOpened {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
             try? await Task.sleep(for: .seconds(8))
             if revise { JobEstimateHandoffPreview.shared.reviseFirst() }
             else { JobEstimateHandoffPreview.shared.removeFirst() }
