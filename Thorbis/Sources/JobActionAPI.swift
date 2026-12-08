@@ -268,10 +268,6 @@ extension APIClient {
         return "/v1/jobs/\(jobID)\(suffix)"
     }
 
-    func fieldCloseoutPolicy() async throws -> FieldCloseoutPolicy {
-        try await send("GET", "/v1/jobs/closeout-policy")
-    }
-
     func fieldCloseout(_ jobID: String) async throws -> FieldCloseout {
         try await send("GET", jobActionPath(jobID, "/closeout"))
     }
