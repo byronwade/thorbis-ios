@@ -33,7 +33,7 @@ jobs:
         run: |
           python3 scripts/ui_test_shards.py --shards 6 --check
           python3 scripts/ui_test_shards.py --tablet --shards 2 --check
-      - name: Test the guard, the shard planner, the cancelled-tap rule and the CPU load record
+      - name: Test the guard, the shard planner, the re-run rule and the CPU load record
         run: python3 -m unittest -v scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
       - name: Test the keyboard warm-up
         run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm
@@ -252,8 +252,8 @@ jobs:
           only_testing=$(python3 scripts/ui_test_shards.py --shards ${{ strategy.job-total }} --index ${{ matrix.shard }})
           simulator_id=$(scripts/ci-simulator-id.sh)
           # The tests, and one more run of a failed test only when the simulator's own log shows
-          # it cancelled that test's tap or did not deliver its key chord: scripts/ci-run-ui-tests.sh
-          # has the rule (BYR-1835, BYR-1843).
+          # it cancelled that test's tap, did not deliver its key chord, or never registered its
+          # launch in time: scripts/ci-run-ui-tests.sh has the rule (BYR-1835, BYR-1843, BYR-1945).
           # $only_testing is a list of -only-testing: arguments and must split on spaces.
           # shellcheck disable=SC2086
           scripts/ci-run-ui-tests.sh "$test_run" "$simulator_id" \
@@ -268,8 +268,8 @@ jobs:
           path: ${{ runner.temp }}/ThorbisUITests-${{ matrix.shard }}.xcresult
           if-no-files-found: ignore
           retention-days: 14
-      # Only a failed shard has these: the times and steps of each test, the simulator's
-      # cancelled-tap lines, the decision, and the times and result bundle of each test that was
+      # Only a failed shard has these: the times and steps of each test, the simulator's log
+      # lines the rule reads, the decision, and the times and result bundle of each test that was
       # run once more.
       - name: Save the evidence for any test run once more
         if: always()
@@ -415,8 +415,8 @@ jobs:
           [[ -n "$test_run" ]] || { echo "The build carries no .xctestrun file" >&2; exit 1; }
           only_testing=$(python3 scripts/ui_test_shards.py --tablet --shards ${{ strategy.job-total }} --index ${{ matrix.shard }})
           simulator_id=$(scripts/ci-simulator-id.sh iPad)
-          # As on the iPhone: one more run of a failed test only when the simulator cancelled
-          # its tap or did not deliver its key chord (scripts/ci-run-ui-tests.sh, BYR-1835, BYR-1843).
+          # As on the iPhone: one more run of a failed test only when the simulator cancelled its tap, did not deliver its
+          # key chord, or never registered its launch in time (scripts/ci-run-ui-tests.sh, BYR-1835, BYR-1843, BYR-1945).
           # $only_testing is a list of -only-testing: arguments and must split on spaces.
           # shellcheck disable=SC2086
           scripts/ci-run-ui-tests.sh "$test_run" "$simulator_id" \

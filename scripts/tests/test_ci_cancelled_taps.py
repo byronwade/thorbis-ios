@@ -1,3 +1,6 @@
+import contextlib
+import functools
+import io
 import os
 import select
 import subprocess
@@ -6,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -1736,6 +1740,1093 @@ class FileTests(unittest.TestCase):
                      ["confirm", self.times], ["other", "a", "b"]):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool(*args).returncode, 2)
+
+
+# Run 47971579115 (head 530b161c), iPhone shard 5, job 147165486279 (BYR-1945). Four tests in a row failed in
+# Set Up: XCTest launched the app and waited 10 s for testmanagerd's request to keep it running, and runningboardd
+# saw none of the four requests until after each test had ended, while each app was alive and ready.
+LAUNCH_CLASS = "ThorbisUITests/CustomerDocumentBookRecoveryUITests/"
+H1 = LAUNCH_CLASS + "testEmptyDraftDoesNotInventCurrencyOrShowZero"
+H2 = LAUNCH_CLASS + "testEmptyIssuedPackageCannotOfferReview"
+H3 = LAUNCH_CLASS + "testEmptyIssuedRevisionCannotOfferReviewEvenWithExplicitCurrency"
+H4 = LAUNCH_CLASS + "testEmptyIssuedRevisionWithMismatchedTotalCannotShowZeroOrOfferReview"
+H5 = LAUNCH_CLASS + "testInvalidDraftAmountsShowAnExplicitUnavailableStateWithoutCrashing"
+H6 = LAUNCH_CLASS + "testIssuedPackageWithMismatchedTotalCannotOfferReview"
+HELD = [H1, H2, H3, H4]
+# The job log's line 747, then its lines 750 to 829 (tests 1 to 5), with the Actions time prefix removed.
+# After the first launch timed out, XCTest wrote every later test's steps further in.
+SHARD5_SESSION = "Test Suite 'Selected tests' started at 2026-12-08 03:28:57.574.\n"
+SHARD5_JOB = """\
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyDraftDoesNotInventCurrencyOrShowZero]' started.
+    t =     0.00s Start Test at 2026-12-08 03:28:57.583
+    t =     0.93s Set Up
+    t =     0.95s Open com.thorbis.field
+    t =     0.95s     Launch com.thorbis.field
+<unknown>:0: error: -[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyDraftDoesNotInventCurrencyOrShowZero] : Failed to get background assertion for target app with pid 10800: Timed out while acquiring background assertion.
+    t =    72.25s Tear Down
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyDraftDoesNotInventCurrencyOrShowZero]' failed (72.683 seconds).
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedPackageCannotOfferReview]' started.
+    t =     0.00s Start Test at 2026-12-08 03:30:10.266
+    t =     0.12s Set Up
+    t =     0.12s         Open com.thorbis.field
+    t =     0.12s             Launch com.thorbis.field
+    t =     0.13s                 Terminate com.thorbis.field:10800
+<unknown>:0: error: -[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedPackageCannotOfferReview] : Failed to get background assertion for target app with pid 13443: Timed out while acquiring background assertion.
+    t =    30.65s Tear Down
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedPackageCannotOfferReview]' failed (30.753 seconds).
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedRevisionCannotOfferReviewEvenWithExplicitCurrency]' started.
+    t =     0.00s Start Test at 2026-12-08 03:30:41.020
+    t =     0.13s Set Up
+    t =     0.14s                 Open com.thorbis.field
+    t =     0.14s                     Launch com.thorbis.field
+    t =     0.14s                         Terminate com.thorbis.field:13443
+<unknown>:0: error: -[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedRevisionCannotOfferReviewEvenWithExplicitCurrency] : Failed to get background assertion for target app with pid 14464: Timed out while acquiring background assertion.
+    t =    17.23s Tear Down
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedRevisionCannotOfferReviewEvenWithExplicitCurrency]' failed (17.284 seconds).
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedRevisionWithMismatchedTotalCannotShowZeroOrOfferReview]' started.
+    t =     0.00s Start Test at 2026-12-08 03:30:58.304
+    t =     0.05s Set Up
+    t =     0.05s                         Open com.thorbis.field
+    t =     0.06s                             Launch com.thorbis.field
+    t =     0.06s                                 Terminate com.thorbis.field:14464
+<unknown>:0: error: -[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedRevisionWithMismatchedTotalCannotShowZeroOrOfferReview] : Failed to get background assertion for target app with pid 14903: Timed out while acquiring background assertion.
+    t =    14.75s Tear Down
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testEmptyIssuedRevisionWithMismatchedTotalCannotShowZeroOrOfferReview]' failed (14.832 seconds).
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testInvalidDraftAmountsShowAnExplicitUnavailableStateWithoutCrashing]' started.
+    t =     0.00s Start Test at 2026-12-08 03:31:13.137
+    t =     0.09s Set Up
+    t =     0.09s                                 Open com.thorbis.field
+    t =     0.09s                                     Launch com.thorbis.field
+    t =     0.09s                                         Terminate com.thorbis.field:14903
+    t =    11.68s                                         Setting up automation session
+    t =    14.60s                                         Wait for com.thorbis.field to idle
+    t =    16.56s                                 Waiting 15.0s for "Job actions" Button to exist
+    t =    17.59s                                     Checking `Expect predicate `existsNoRetry == 1` for object "Job actions" Button`
+    t =    17.59s                                         Checking existence of `"Job actions" Button`
+    t =    19.13s                                 Tap "Job actions" Button
+    t =    19.13s                                     Wait for com.thorbis.field to idle
+    t =    19.63s                                     Find the "Job actions" Button
+    t =    20.32s                                     Check for interrupting elements affecting "Job actions" Button
+    t =    20.67s                                     Synthesize event
+    t =    21.24s                                     Wait for com.thorbis.field to idle
+    t =    21.76s                                 Waiting 10.0s for Button (First Match) to exist
+    t =    22.82s                                     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =    22.83s                                         Checking existence of `Button (First Match)`
+    t =    23.13s                                 Tap Button (First Match)
+    t =    23.13s                                     Wait for com.thorbis.field to idle
+    t =    23.13s                                     Find the Button (First Match)
+    t =    23.40s                                     Check for interrupting elements affecting "Customer view" Button
+    t =    23.57s                                     Synthesize event
+    t =    23.90s                                     Wait for com.thorbis.field to idle
+    t =    24.39s                                 Waiting 10.0s for "customer-estimate-00000000-0000-4000-8000-000000002238" Button to exist
+    t =    25.42s                                     Checking `Expect predicate `existsNoRetry == 1` for object "customer-estimate-00000000-0000-4000-8000-000000002238" Button`
+    t =    25.42s                                         Checking existence of `"customer-estimate-00000000-0000-4000-8000-000000002238" Button`
+    t =    25.57s                                 Tap "customer-estimate-00000000-0000-4000-8000-000000002238" Button
+    t =    25.57s                                     Wait for com.thorbis.field to idle
+    t =    25.58s                                     Find the "customer-estimate-00000000-0000-4000-8000-000000002238" Button
+    t =    25.75s                                     Check for interrupting elements affecting "customer-estimate-00000000-0000-4000-8000-000000002238" Button
+    t =    25.93s                                     Synthesize event
+    t =    26.27s                                     Wait for com.thorbis.field to idle
+    t =    26.67s                                 Waiting 10.0s for StaticText (First Match) to exist
+    t =    27.74s                                     Checking `Expect predicate `existsNoRetry == 1` for object StaticText (First Match)`
+    t =    27.74s                                         Checking existence of `StaticText (First Match)`
+    t =    28.26s                                 Checking existence of `"Next document" Button`
+    t =    28.43s                                 Checking existence of `"Review and sign" Button`
+    t =    28.59s                                 Checking existence of `"Sign for the work" Button`
+    t =    28.77s                                 Find the Target Application 'com.thorbis.field'
+    t =    29.24s Added attachment named 'Unverifiable draft estimate amounts'
+    t =    29.25s Tear Down
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testInvalidDraftAmountsShowAnExplicitUnavailableStateWithoutCrashing]' passed (29.563 seconds).
+"""
+# The same log's lines 830 to 856: test 6, from its start to the wait after its second tap.
+SHARD5_TEST6 = """\
+Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests testIssuedPackageWithMismatchedTotalCannotOfferReview]' started.
+    t =     0.00s Start Test at 2026-12-08 03:31:42.701
+    t =     0.05s Set Up
+    t =     0.05s                                 Open com.thorbis.field
+    t =     0.05s                                     Launch com.thorbis.field
+    t =     0.05s                                         Terminate com.thorbis.field:15588
+    t =     4.70s                                         Setting up automation session
+    t =     7.18s                                         Wait for com.thorbis.field to idle
+    t =     9.14s                                 Waiting 15.0s for "Job actions" Button to exist
+    t =    10.23s                                     Checking `Expect predicate `existsNoRetry == 1` for object "Job actions" Button`
+    t =    10.24s                                         Checking existence of `"Job actions" Button`
+    t =    11.75s                                 Tap "Job actions" Button
+    t =    11.75s                                     Wait for com.thorbis.field to idle
+    t =    12.35s                                     Find the "Job actions" Button
+    t =    13.12s                                     Check for interrupting elements affecting "Job actions" Button
+    t =    13.25s                                     Synthesize event
+    t =    13.72s                                     Wait for com.thorbis.field to idle
+    t =    14.42s                                 Waiting 10.0s for Button (First Match) to exist
+    t =    15.44s                                     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =    15.44s                                         Checking existence of `Button (First Match)`
+    t =    16.00s                                 Tap Button (First Match)
+    t =    16.00s                                     Wait for com.thorbis.field to idle
+    t =    16.06s                                     Find the Button (First Match)
+    t =    16.29s                                     Check for interrupting elements affecting "Customer view" Button
+    t =    16.44s                                     Synthesize event
+    t =    16.78s                                     Wait for com.thorbis.field to idle
+    t =    16.83s                                 Waiting 10.0s for "customer-estimate-00000000-0000-4000-8000-000000002218" Button to exist
+"""
+# The simulator's log stream for those minutes. The first two lines are the job's own stream header, and the
+# two backboardd records are real lines of that stream. The testmanagerd and runningboardd lines are composed
+# from the results bundle's decoded entries (format and arguments): no testmanagerd or runningboardd line has
+# been captured by the job's stream yet, because its filter did not ask for them. Some carry a made-up
+# [subsystem:category] bracket and some none, since how a live stream shows them is not known. A continuation
+# line of each held request names backboardd and "unknown digitizer", which the tap reader must not take.
+SHARD5_STREAM = """\
+Filtering the log data using "process == "backboardd" AND (composedMessage CONTAINS "unknown digitizer" OR composedMessage CONTAINS "KCMD: " OR composedMessage CONTAINS "cache miss for Keyboard event" OR composedMessage CONTAINS "sequence starting with Keyboard event" OR composedMessage CONTAINS "new key command registrations for pid:" OR (composedMessage CONTAINS "Connection added: " AND composedMessage CONTAINS " process:Thorbis "))"
+Timestamp               Ty Process[PID:TID]
+2026-12-08 03:28:45.848 Df runningboardd[3413:8940] Acquiring assertion targeting [app<com.thorbis.field.uitests.xctrunner((null))>:9769] from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-918 target:9769 attributes:[
+\t]>
+2026-12-08 03:28:45.910 Df testmanagerd[9342:888f] Created process assertion for pid 9769: <BKSProcessAssertion: 0x600002108ff0>, waiting for response from assertiond.
+2026-12-08 03:28:57.156 Df runningboardd[3413:8940] Acquiring assertion targeting [app<com.thorbis.field.uitests.xctrunner((null))>:9769] from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-919 target:9769 attributes:[
+\t]>
+2026-12-08 03:28:57.218 Df testmanagerd[9342:90cb] Created process assertion for pid 9769: <BKSProcessAssertion: 0x600002103750>, waiting for response from assertiond.
+2026-12-08 03:29:19.418 Df runningboardd[3413:6ade] Now tracking process: [app<com.thorbis.field((null))>:10800]
+2026-12-08 03:29:20.899 Df testmanagerd[9342:93bd] [com.example.unknown:subsystem] Created process assertion for pid 10800: <BKSProcessAssertion: 0x600002102120>, waiting for response from assertiond.
+2026-12-08 03:29:24.990 Df runningboardd[3413:6a5d] Setting client for [app<com.thorbis.field((null))>:10800] as ready
+2026-12-08 03:29:25.046 Df backboardd[3432:96f6] [com.apple.iohid:default] Connection added: IOHIDEventSystemConnection uuid:B323A899-42CB-4E13-AC0A-F1840D22A774 pid:10800 process:Thorbis type:Passive entitlements:0x0 caller:BackBoardServices: ___getHIDEventSystemClient_block_invoke + 276 attributes:{
+    HighFrequency = 0;
+    bundleID = "com.thorbis.field";
+    pid = 10800;
+} state:0x0 events:0 mask:0x0 dropped:0 dropStatus:0 droppedMask:0x0 lastDroppedTime:NONE
+2026-12-08 03:30:10.563 Df runningboardd[3413:6ade] [com.example.unknown:process] Removing process: [app<com.thorbis.field((null))>:10800]
+2026-12-08 03:30:10.568 Df runningboardd[3413:376f] Notifying connection [osservice<com.apple.SpringBoard>:3410] that process [app<com.thorbis.field((null))>:10800] exited with context <RBSProcessExitContext| specific, status:<RBSProcessExitStatus| domain:signal(2) code:SIGTERM(15)>>
+2026-12-08 03:30:29.346 Df runningboardd[3413:95c2] Now tracking process: [app<com.thorbis.field((null))>:13443]
+2026-12-08 03:30:30.767 Df testmanagerd[9342:b2f1] [com.example.unknown:subsystem] Created process assertion for pid 13443: <BKSProcessAssertion: 0x6000021035c0>, waiting for response from assertiond.
+2026-12-08 03:30:33.954 Df runningboardd[3413:6a5d] Setting client for [app<com.thorbis.field((null))>:13443] as ready
+2026-12-08 03:30:34.032 Df backboardd[3432:96f6] [com.apple.iohid:default] Connection added: IOHIDEventSystemConnection uuid:2DEF3FD4-DED6-491E-93E8-70C0C4BEF4E7 pid:13443 process:Thorbis type:Passive entitlements:0x0 caller:BackBoardServices: ___getHIDEventSystemClient_block_invoke + 276 attributes:{
+    HighFrequency = 0;
+    bundleID = "com.thorbis.field";
+    pid = 13443;
+} state:0x0 events:0 mask:0x0 dropped:0 dropStatus:0 droppedMask:0x0 lastDroppedTime:NONE
+2026-12-08 03:30:42.572 Df runningboardd[3413:8940] [com.example.unknown:process] Removing process: [app<com.thorbis.field((null))>:13443]
+2026-12-08 03:30:42.574 Df runningboardd[3413:376f] Notifying connection [osservice<com.apple.SpringBoard>:3410] that process [app<com.thorbis.field((null))>:13443] exited with context <RBSProcessExitContext| specific, status:<RBSProcessExitStatus| domain:signal(2) code:SIGTERM(15)>>
+2026-12-08 03:30:46.621 Df runningboardd[3413:376f] Now tracking process: [app<com.thorbis.field((null))>:14464]
+2026-12-08 03:30:48.125 Df testmanagerd[9342:bc0a] [com.example.unknown:subsystem] Created process assertion for pid 14464: <BKSProcessAssertion: 0x600002106710>, waiting for response from assertiond.
+2026-12-08 03:30:50.177 Df runningboardd[3413:6a5d] Setting client for [app<com.thorbis.field((null))>:14464] as ready
+2026-12-08 03:30:58.326 Df runningboardd[3413:8923] [com.example.unknown:process] Removing process: [app<com.thorbis.field((null))>:14464]
+2026-12-08 03:30:58.329 Df runningboardd[3413:95c2] Notifying connection [osservice<com.apple.SpringBoard>:3410] that process [app<com.thorbis.field((null))>:14464] exited with context <RBSProcessExitContext| specific, status:<RBSProcessExitStatus| domain:signal(2) code:SIGTERM(15)>>
+2026-12-08 03:31:01.411 Df runningboardd[3413:8940] Now tracking process: [app<com.thorbis.field((null))>:14903]
+2026-12-08 03:31:02.937 Df testmanagerd[9342:c611] [com.example.unknown:subsystem] Created process assertion for pid 14903: <BKSProcessAssertion: 0x60000210aad0>, waiting for response from assertiond.
+2026-12-08 03:31:04.301 Df runningboardd[3413:37f1] Setting client for [app<com.thorbis.field((null))>:14903] as ready
+2026-12-08 03:31:13.370 Df runningboardd[3413:95c2] [com.example.unknown:process] Removing process: [app<com.thorbis.field((null))>:14903]
+2026-12-08 03:31:13.375 Df runningboardd[3413:6ade] Notifying connection [osservice<com.apple.SpringBoard>:3410] that process [app<com.thorbis.field((null))>:14903] exited with context <RBSProcessExitContext| specific, status:<RBSProcessExitStatus| domain:signal(2) code:SIGTERM(15)>>
+2026-12-08 03:31:22.502 E  testmanagerd[9342:90cb] Error acquiring assertion: <Error Domain=RBSAssertionErrorDomain Code=2 "Specified target process 10800 does not exist" UserInfo={NSLocalizedFailureReason=Specified target process 10800 does not exist}>
+2026-12-08 03:31:22.504 E  testmanagerd[9342:90cb] Error acquiring assertion: <Error Domain=RBSAssertionErrorDomain Code=2 "Specified target process 13443 does not exist" UserInfo={NSLocalizedFailureReason=Specified target process 13443 does not exist}>
+2026-12-08 03:31:22.504 E  testmanagerd[9342:90cb] Error acquiring assertion: <Error Domain=RBSAssertionErrorDomain Code=2 "Specified target process 14464 does not exist" UserInfo={NSLocalizedFailureReason=Specified target process 14464 does not exist}>
+2026-12-08 03:31:22.504 E  testmanagerd[9342:90cb] Error acquiring assertion: <Error Domain=RBSAssertionErrorDomain Code=2 "Specified target process 14903 does not exist" UserInfo={NSLocalizedFailureReason=Specified target process 14903 does not exist}>
+2026-12-08 03:31:22.525 Df runningboardd[3413:6ade] [com.example.unknown:assertion] Acquiring assertion targeting 10800 from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-1167 target:10800 attributes:[
+\t<RBSLegacyAttribute| requestedReason:BackgroundUI reason:BackgroundUI flags:( PreventTaskSuspend )> (invented continuation; also says backboardd[1:2] unknown digitizer to test the readers)
+\t]>
+2026-12-08 03:31:22.539 Df runningboardd[3413:8940] [com.example.unknown:assertion] Acquiring assertion targeting 13443 from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-1168 target:13443 attributes:[
+\t<RBSLegacyAttribute| requestedReason:BackgroundUI reason:BackgroundUI flags:( PreventTaskSuspend )> (invented continuation; also says backboardd[1:2] unknown digitizer to test the readers)
+\t]>
+2026-12-08 03:31:22.540 Df runningboardd[3413:6ade] [com.example.unknown:assertion] Acquiring assertion targeting 14464 from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-1169 target:14464 attributes:[
+\t<RBSLegacyAttribute| requestedReason:BackgroundUI reason:BackgroundUI flags:( PreventTaskSuspend )> (invented continuation; also says backboardd[1:2] unknown digitizer to test the readers)
+\t]>
+2026-12-08 03:31:22.540 Df runningboardd[3413:8940] [com.example.unknown:assertion] Acquiring assertion targeting 14903 from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-1170 target:14903 attributes:[
+\t<RBSLegacyAttribute| requestedReason:BackgroundUI reason:BackgroundUI flags:( PreventTaskSuspend )> (invented continuation; also says backboardd[1:2] unknown digitizer to test the readers)
+\t]>
+2026-12-08 03:31:24.521 Df runningboardd[3413:8941] Now tracking process: [app<com.thorbis.field((null))>:15588]
+2026-12-08 03:31:24.687 Df testmanagerd[9342:90cb] [com.example.unknown:subsystem] Created process assertion for pid 15588: <BKSProcessAssertion: 0x600002100640>, waiting for response from assertiond.
+2026-12-08 03:31:24.723 Df runningboardd[3413:6a5d] [com.example.unknown:assertion] Acquiring assertion targeting [app<com.thorbis.field((null))>:15588] from originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| "Developer testing" ID:3413-9342-1174 target:15588 attributes:[
+\t<RBSLegacyAttribute| requestedReason:BackgroundUI reason:BackgroundUI flags:( PreventTaskSuspend )> (invented continuation; also says backboardd[1:2] unknown digitizer to test the readers)
+\t]>
+2026-12-08 03:31:27.209 Df runningboardd[3413:6a5d] Setting client for [app<com.thorbis.field((null))>:15588] as ready
+"""
+
+
+def shard5_summary(executed, failures):
+    """xcodebuild's summary of a session. Made up: the real one comes after all 77 tests of the shard."""
+    return f"\t Executed {executed} tests, with {failures} failures (0 unexpected) in 1.0 (1.0) seconds\n"
+
+
+def stamped(text):
+    """The rows `stamp` writes for the given xcodebuild output."""
+    with tempfile.TemporaryDirectory() as folder:
+        times = os.path.join(folder, "times.tsv")
+        subprocess.run([sys.executable, str(TOOL), "stamp", times], input=text.encode(), capture_output=True,
+                       check=True, timeout=30)
+        return taps.read_times(times)
+
+
+@functools.lru_cache(maxsize=None)
+def _shard5_rows():
+    return tuple(stamped(SHARD5_SESSION + SHARD5_JOB + shard5_summary(5, 4)))
+
+
+def shard5_rows():
+    """Tests 1 to 5 of shard 5 as `stamp` notes them, in a session of five tests with four failures."""
+    return list(_shard5_rows())
+
+
+def steps_by_test(rows):
+    """Each test's steps, as "offset text", in the order `stamp` noted them."""
+    found, name = {}, None
+    for _, kind, value in rows:
+        if kind == "started":
+            name = value
+            found[name] = []
+        elif kind in ("passed", "failed", "skipped"):
+            name = None
+        elif name and kind == "step":
+            found[name].append(value)
+    return found
+
+
+def write_rows(path, rows):
+    Path(path).write_text("".join(f"{at_:.3f}\t{kind}\t{value}\n" for at_, kind, value in rows), encoding="utf-8")
+
+
+# Composed lines in the shape of the stream's daemon lines, for the cases below.
+def app_target(pid, bundle="com.thorbis.field"):
+    return f"[app<{bundle}((null))>:{pid}]"
+
+
+def daemon(clock_, process, message):
+    ids = {"testmanagerd": "9342:93bd", "runningboardd": "3413:6ade"}
+    return f"2026-12-08 {clock_} Df {process}[{ids[process]}] {message}\n"
+
+
+def tracked_line(clock_, pid):
+    return daemon(clock_, "runningboardd", f"Now tracking process: {app_target(pid)}")
+
+
+def asked_line(clock_, pid):
+    return daemon(clock_, "testmanagerd", f"Created process assertion for pid {pid}: <BKSProcessAssertion: "
+                                          "0x600002102120>, waiting for response from assertiond.")
+
+
+def granted_line(clock_, target):
+    pid = target if isinstance(target, int) else int(target.rsplit(":", 1)[1].rstrip("]"))
+    return daemon(clock_, "runningboardd", f"Acquiring assertion targeting {target} from originator "
+                                           "[osservice<com.apple.testmanagerd>:9342] with description "
+                                           f'<RBSAssertionDescriptor| "Developer testing" ID:3413-9342-1 '
+                                           f"target:{pid} attributes:[\n\t]>")
+
+
+def ready_line(clock_, pid):
+    return daemon(clock_, "runningboardd", f"Setting client for {app_target(pid)} as ready")
+
+
+def removed_line(clock_, pid):
+    return daemon(clock_, "runningboardd", f"Removing process: {app_target(pid)}")
+
+
+def exited_line(clock_, pid, code="SIGTERM(15)"):
+    return daemon(clock_, "runningboardd", "Notifying connection [osservice<com.apple.SpringBoard>:3410] that process "
+                                           f"{app_target(pid)} exited with context <RBSProcessExitContext| specific, "
+                                           f"status:<RBSProcessExitStatus| domain:signal(2) code:{code}>>")
+
+
+def shard5_stream(drop=(), add=()):
+    """SHARD5_STREAM without the records whose first line holds any text in `drop`, with the lines of `add`
+    put in by time (after the records of the same time)."""
+    lines = SHARD5_STREAM.splitlines(keepends=True)
+    header, records = lines[:2], []
+    for line in lines[2:]:
+        if taps.STAMPED.match(line):
+            records.append(line)
+        else:
+            records[-1] += line
+    records = [record for record in records if not any(text in record.split("\n", 1)[0] for text in drop)]
+    records = sorted(records + list(add), key=lambda record: record[:23])
+    return "".join(header + records)
+
+
+def t5(clock_):
+    return taps.local_seconds("2026-12-08 " + clock_)
+
+
+HELD_LINE_1 = (
+    f"{H1}: the launch was never registered in time: testmanagerd asked for the app (pid 10800) at 03:29:20.899, and "
+    "runningboardd first logged that request at 03:31:22.525, after the test had ended at 03:30:10.266. runningboardd "
+    "had the app's process ready at 03:29:24.990, and it ran until runningboardd logged its end at 03:30:10.568 with "
+    "SIGTERM, after XCTest gave up at 03:30:09.833.")
+NOT_EVERY = ("Not every failed test failed on a tap the simulator cancelled, a key chord it did not deliver, or a launch "
+             "that was never registered in time. Nothing is run again.")
+
+
+class StepLevelTests(unittest.TestCase):
+    """After a launch that timed out, XCTest writes every later test's steps further in (BYR-1945)."""
+
+    def test_steps_written_further_in_after_a_failed_launch_are_the_tests_own(self):
+        found = steps_by_test(shard5_rows())
+        self.assertEqual(found[H1], ["0.93 Set Up", "0.95 Open com.thorbis.field", "72.25 Tear Down"])
+        self.assertEqual(found[H2], ["0.12 Set Up", "0.12 Open com.thorbis.field", "30.65 Tear Down"])
+        self.assertEqual(found[H3], ["0.13 Set Up", "0.14 Open com.thorbis.field", "17.23 Tear Down"])
+        self.assertEqual(found[H4], ["0.05 Set Up", "0.05 Open com.thorbis.field", "14.75 Tear Down"])
+        self.assertEqual(found[H5], [
+            "0.09 Set Up", "0.09 Open com.thorbis.field", '16.56 Waiting 15.0s for "Job actions" Button to exist',
+            '19.13 Tap "Job actions" Button', "21.76 Waiting 10.0s for Button (First Match) to exist",
+            "23.13 Tap Button (First Match)",
+            '24.39 Waiting 10.0s for "customer-estimate-00000000-0000-4000-8000-000000002238" Button to exist',
+            '25.57 Tap "customer-estimate-00000000-0000-4000-8000-000000002238" Button',
+            "26.67 Waiting 10.0s for StaticText (First Match) to exist",
+            '28.26 Checking existence of `"Next document" Button`', '28.43 Checking existence of `"Review and sign" Button`',
+            '28.59 Checking existence of `"Sign for the work" Button`',
+            "28.77 Find the Target Application 'com.thorbis.field'",
+            "29.24 Added attachment named 'Unverifiable draft estimate amounts'", "29.25 Tear Down"])
+
+    def test_a_later_test_that_lost_a_tap_is_run_again_though_its_steps_are_written_further_in(self):
+        # Test 6's real lines, from its start to the wait after its second tap. It passed; the failure of that
+        # wait, its Tear Down, its end and the cancelled tap 0.2 s after the tap are made up.
+        text = (SHARD5_SESSION + SHARD5_TEST6
+                + "/x/CustomerDocumentBookRecoveryUITests.swift:90: error: -[ThorbisUITests."
+                  "CustomerDocumentBookRecoveryUITests testIssuedPackageWithMismatchedTotalCannotOfferReview] : "
+                  "XCTAssertTrue failed\n"
+                + "    t =    27.00s Tear Down\n"
+                + "Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests "
+                  "testIssuedPackageWithMismatchedTotalCannotOfferReview]' failed (27.100 seconds).\n"
+                + shard5_summary(1, 1))
+        again, reasons = taps.decide(stamped(text), [t5("03:31:42.701") + 16.00 + 0.2])
+        self.assertEqual(again, [H6], reasons)
+        self.assertIn("cancelled the tap at t = 16.00s (Tap Button (First Match))", reasons[0])
+
+    def test_lines_under_tear_down_never_set_the_level(self):
+        # Guard. A test that follows no failure and was skipped: the lines under its Tear Down are one level in
+        # (run 47957091830 on a5ad02bb, iPhone shard 2, job log lines 4390 to 4397).
+        text = (SHARD5_SESSION
+                + "Test Case '-[ThorbisUITests.DrawerGearMenuUITests testTabletShowSidebarButtonTakesItsLeadingEdge]' "
+                  "started.\n"
+                + "    t =     0.00s Start Test at 2026-12-08 02:05:41.727\n"
+                + "    t =     0.04s Set Up\n"
+                + "/Users/runner/work/thorbis-ios/thorbis-ios/ThorbisUITests/DrawerGearMenuUITests.swift:312: "
+                  "-[ThorbisUITests.DrawerGearMenuUITests testTabletShowSidebarButtonTakesItsLeadingEdge] : Test "
+                  "skipped - iPad layout only: the phone has no Show sidebar button.\n"
+                + "    t =     0.05s Tear Down\n"
+                + "    t =     0.05s     Setting device orientation to Portrait\n"
+                + "    t =     0.06s         Wait for com.thorbis.field to idle\n"
+                + "Test Case '-[ThorbisUITests.DrawerGearMenuUITests testTabletShowSidebarButtonTakesItsLeadingEdge]' "
+                  "skipped (0.107 seconds).\n")
+        self.assertEqual(list(steps_by_test(stamped(text)).values()), [["0.04 Set Up", "0.05 Tear Down"]])
+
+    def test_each_test_starts_at_the_left_whatever_the_level_of_the_test_before(self):
+        # Composed: a step at the left between a test's start and its Set Up. Tests 1 to 5 end with test 5's own
+        # steps written 33 spaces in; the next test's level is one again until the line after its Set Up.
+        text = (SHARD5_SESSION + SHARD5_JOB
+                + "Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests "
+                  "testIssuedPackageWithMismatchedTotalCannotOfferReview]' started.\n"
+                + "    t =     0.00s Start Test at 2026-12-08 03:31:42.701\n"
+                + "    t =     0.01s Wait for com.thorbis.field to idle\n"
+                + "    t =     0.05s Set Up\n"
+                + "    t =     0.05s                                 Open com.thorbis.field\n"
+                + "    t =     0.06s                                     Launch com.thorbis.field\n"
+                + "    t =     9.14s Tear Down\n"
+                + "Test Case '-[ThorbisUITests.CustomerDocumentBookRecoveryUITests "
+                  "testIssuedPackageWithMismatchedTotalCannotOfferReview]' passed (9.200 seconds).\n")
+        self.assertEqual(steps_by_test(stamped(text))[H6], ["0.01 Wait for com.thorbis.field to idle", "0.05 Set Up",
+                                                            "0.05 Open com.thorbis.field", "9.14 Tear Down"])
+
+
+class HeldLaunchTests(unittest.TestCase):
+    """A launch runningboardd never registered in time (BYR-1945), on the real times of run 47971579115 shard 5."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.count = 0
+
+    def log(self, text):
+        self.count += 1
+        path = os.path.join(self.dir.name, f"cancelled-taps-{self.count}.log")
+        Path(path).write_text(text, encoding="utf-8")
+        return path
+
+    def decide(self, stream=SHARD5_STREAM, rows=None, events=(), **kwargs):
+        path = self.log(stream)
+        return taps.decide(shard5_rows() if rows is None else rows, sorted(list(events) + taps.read_events(path)),
+                           keys=taps.read_keys(path), launches=taps.read_launches(path), **kwargs)
+
+    def run_main(self, stream=SHARD5_STREAM, rows=None):
+        """`decide` as the script runs it: (exit code, standard output, standard error)."""
+        times = os.path.join(self.dir.name, "test-times.tsv")
+        write_rows(times, shard5_rows() if rows is None else rows)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = taps.main(["x", "decide", times, self.log(stream)])
+        return code, out.getvalue(), err.getvalue()
+
+    def assertStands(self, result, index, line):
+        again, reasons = result
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[index], line)
+
+    def test_four_launches_held_together_while_the_apps_were_alive_are_run_again(self):
+        code, out, err = self.run_main()
+        self.assertEqual((code, out), (0, "".join(name + "\n" for name in HELD)), err)
+        lines = err.splitlines()
+        self.assertEqual(lines[0], HELD_LINE_1)
+        self.assertEqual(len(lines), 4)
+        for name, line in zip(HELD, lines):
+            self.assertTrue(line.startswith(f"{name}: the launch was never registered in time: "), line)
+        self.assertIn("its end at 03:31:13.375 with SIGTERM, after XCTest gave up at 03:31:13.054.", lines[3])
+
+    def test_without_launch_lines_every_launch_failure_stands(self):
+        stream = shard5_stream(drop=("testmanagerd[", "runningboardd["))
+        self.assertNotIn("runningboardd", stream)
+        self.assertIn("backboardd", stream)
+        code, out, err = self.run_main(stream)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err.splitlines(), [
+            f"{name}: the simulator's log holds no launch lines from testmanagerd or runningboardd, so nothing shows "
+            "the launch was held. This failure stands." for name in HELD] + [NOT_EVERY])
+
+    def test_a_crash_at_launch_stands(self):
+        stream = shard5_stream(drop=(app_target(10800) + " as ready", f"Removing process: {app_target(10800)}",
+                                     f"that process {app_target(10800)}"),
+                               add=(removed_line("03:29:21.500", 10800), exited_line("03:29:21.500", 10800, "SIGSEGV(11)")))
+        self.assertStands(self.decide(stream), 0, f"{H1}: runningboardd did not mark the app (pid 10800) ready before "
+                                                  "XCTest stopped waiting at 03:29:30.899. This failure stands.")
+
+    def test_a_crash_after_ready_and_before_the_error_stands(self):
+        stream = shard5_stream(drop=(f"Removing process: {app_target(13443)}", f"that process {app_target(13443)}"),
+                               add=(removed_line("03:30:36.000", 13443), exited_line("03:30:36.000", 13443, "SIGABRT(6)")))
+        self.assertStands(self.decide(stream), 1, f"{H2}: runningboardd logged the end of the app (pid 13443) at "
+                                                  "03:30:36.000, before XCTest gave up at 03:30:40.916. This failure stands.")
+
+    def test_an_app_that_did_not_end_only_by_sigterm_stands(self):
+        exit_14464 = f"that process {app_target(14464)}"
+        for name, stream in (
+                ("killed", shard5_stream(drop=(exit_14464,), add=(exited_line("03:30:58.329", 14464, "SIGKILL(9)"),))),
+                ("no exit line", shard5_stream(drop=(exit_14464,))),
+                ("two exit lines", shard5_stream(add=(exited_line("03:30:58.400", 14464, "SIGKILL(9)"),)))):
+            with self.subTest(name):
+                self.assertStands(self.decide(stream), 2, (
+                    f"{H3}: runningboardd did not log the app (pid 14464) ending only by SIGTERM after XCTest gave "
+                    "up, so it may have crashed, exited or been killed by the system. This failure stands."))
+
+    def test_a_request_logged_after_xcode_gave_up_stands(self):
+        # After XCTest gave up (03:30:40.916) and before the test ended (03:30:41.019).
+        stream = shard5_stream(drop=("Created process assertion for pid 13443",), add=(asked_line("03:30:41.000", 13443),))
+        code, out, err = self.run_main(stream)
+        self.assertEqual((code, out), (1, ""))
+        lines = err.splitlines()
+        self.assertEqual(lines[1], (
+            f"{H2}: testmanagerd's request for the app (pid 13443) came at 03:30:41.000, after XCTest gave up at "
+            "03:30:40.916, so it is not the request the test waited on. This failure stands."))
+        self.assertEqual(lines[-1], NOT_EVERY)
+
+    def test_each_missing_line_leaves_the_failure_standing(self):
+        for missing, line in (
+                ("Created process assertion for pid 14903", f"{H4}: the simulator's log shows 0 requests from "
+                 "testmanagerd for the app (pid 14903) while the test ran, not one. This failure stands."),
+                (f"Now tracking process: {app_target(14903)}", f"{H4}: the simulator's log does not show "
+                 "runningboardd starting to track pid 14903 as com.thorbis.field after the test began and before the "
+                 "request. This failure stands."),
+                ("Acquiring assertion targeting 14903 ", f"{H4}: runningboardd never logged testmanagerd's request for "
+                 "the app (pid 14903), so the log cannot show that it was held and not lost. This failure stands."),
+                (f"{app_target(14903)} as ready", f"{H4}: runningboardd did not mark the app (pid 14903) ready before "
+                 "XCTest stopped waiting at 03:31:12.937. This failure stands.")):
+            with self.subTest(missing=missing):
+                self.assertStands(self.decide(shard5_stream(drop=(missing,))), 3, line)
+
+    def test_a_request_logged_before_the_test_ended_stands(self):
+        stream = shard5_stream(add=(granted_line("03:30:35.000", 13443),))
+        self.assertStands(self.decide(stream), 1, f"{H2}: runningboardd logged testmanagerd's request for the app (pid "
+                                                  "13443) at 03:30:35.000, before the test ended at 03:30:41.019. This "
+                                                  "failure stands.")
+
+    def test_ready_later_than_the_wait_stands(self):
+        stream = shard5_stream(drop=(f"{app_target(10800)} as ready",), add=(ready_line("03:29:31.000", 10800),))
+        self.assertStands(self.decide(stream), 0, f"{H1}: runningboardd did not mark the app (pid 10800) ready before "
+                                                  "XCTest stopped waiting at 03:29:30.899. This failure stands.")
+
+    def test_a_second_failure_in_the_same_test_stands(self):
+        rows = shard5_rows()
+        at_ = next(i for i, row in enumerate(rows) if row[1] == "failed" and row[2].startswith(H2 + " "))
+        rows.insert(at_, (rows[at_][0], "error", f"{H2} XCTAssertTrue failed - tearDown"))
+        rows[-1] = (rows[-1][0], "executed", "5 5 0")
+        self.assertStands(self.decide(rows=rows), 1, f"{H2}: it failed 2 times, so the launch is not all that went "
+                                                     "wrong. This failure stands.")
+
+    def test_a_launch_timeout_after_a_step_of_the_test_body_stands(self):
+        rows = shard5_rows()
+        at_ = next(i for i, row in enumerate(rows) if row[1] == "error" and row[2].startswith(H3 + " "))
+        rows.insert(at_, (rows[at_][0], "step", '5.00 Tap "Job actions" Button'))
+        self.assertStands(self.decide(rows=rows), 2, (
+            f"{H3}: its steps before the failure were not just Set Up and opening the app ('Set Up', "
+            "'Open com.thorbis.field', 'Tap \"Job actions\" Button'). This failure stands."))
+
+    def test_a_launch_timeout_without_tear_down_stands(self):
+        rows = shard5_rows()
+        began = next(i for i, row in enumerate(rows) if row[1] == "started" and row[2] == H4)
+        rows = [row for i, row in enumerate(rows) if not (i > began and row[1] == "step" and row[2].endswith(" Tear Down")
+                                                         and row[2].startswith("14.75 "))]
+        self.assertStands(self.decide(rows=rows), 3, f"{H4}: XCTest's record shows no Tear Down step after the "
+                                                     "failure, so when it gave up is not known. This failure stands.")
+
+    def test_a_set_up_failure_of_the_tests_own_stands(self):
+        # Guard: a first failure that is not the launch timeout keeps today's tap path. Only test 1's own reason,
+        # the exit code and the empty output are asserted; the closing line's words change with this rule.
+        rows = [(at_, kind, f"{H1} XCTAssertTrue failed" if kind == "error" and value.startswith(H1 + " ") else value)
+                for at_, kind, value in shard5_rows()]
+        code, out, err = self.run_main(rows=rows)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err.splitlines()[0], (
+            f"{H1}: it did not fail on the wait right after a tap (its last two steps: 'Set Up', "
+            "'Open com.thorbis.field'). This failure stands."))
+
+    def test_more_held_launches_than_the_limit_run_nothing(self):
+        again, reasons = self.decide(launch_limit=3)
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "4 tests failed on a launch that was never registered in time, more than the 3 "
+                                      "this would run again. Nothing is run again.")
+
+    def test_launches_not_held_together_run_nothing(self):
+        stream = shard5_stream(drop=("Acquiring assertion targeting 14903 ",), add=(granted_line("03:31:25.000", 14903),))
+        again, reasons = self.decide(stream)
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "The held launch requests reached runningboardd at 03:31:22.525 and 03:31:25.000, "
+                                      "more than 1.0 s apart, so they were not held together. Nothing is run again.")
+
+    def test_a_request_that_went_through_during_the_hold_runs_nothing(self):
+        again, reasons = self.decide(shard5_stream(add=(granted_line("03:30:00.000", 3410),)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "runningboardd took a request from testmanagerd for pid 3410 at 03:30:00.000, "
+                                      "while the held requests waited, so it was not one hold of every request. "
+                                      "Nothing is run again.")
+
+    def test_no_request_through_before_the_hold_runs_nothing(self):
+        again, reasons = self.decide(shard5_stream(drop=("Acquiring assertion targeting [app<com.thorbis.field.uitests",)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "The log shows no request from testmanagerd that went through before the hold, so "
+                                      "when it began is not known. Nothing is run again.")
+
+    def test_a_hold_that_began_after_the_app_started_runs_nothing(self):
+        runner = app_target(9769, "com.thorbis.field.uitests.xctrunner")
+        again, reasons = self.decide(shard5_stream(add=(granted_line("03:29:19.500", runner),)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "The last request from testmanagerd that went through came at 03:29:19.500, after "
+                                      "runningboardd started tracking the first held app at 03:29:19.418, so the app "
+                                      "may have held the requests. Nothing is run again.")
+
+    def test_a_copy_of_the_app_running_when_the_hold_began_runs_nothing(self):
+        again, reasons = self.decide(shard5_stream(add=(tracked_line("03:28:50.000", 7000),)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "A copy of the app (pid 7000) was running after 03:28:57.156, the last time a "
+                                      "request from testmanagerd went through, so the app may have held the requests. "
+                                      "Nothing is run again.")
+
+    def test_the_previous_tests_app_still_running_runs_nothing(self):
+        # XCTest ends a test's app only at the next launch, so a hold that begins after the session's first
+        # launch finds the previous app alive, and that app's own request is the last one that went through.
+        stream = shard5_stream(add=(tracked_line("03:28:50.000", 7000), granted_line("03:28:58.000", app_target(7000)),
+                                    removed_line("03:29:19.300", 7000), exited_line("03:29:19.300", 7000)))
+        again, reasons = self.decide(stream)
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "A copy of the app (pid 7000) was running after 03:28:58.000, the last time a "
+                                      "request from testmanagerd went through, so the app may have held the requests. "
+                                      "Nothing is run again.")
+
+    def test_a_request_or_launch_not_held_with_the_others_runs_nothing(self):
+        # A request from testmanagerd, or a launch of the app, while the held requests waited, with no line of
+        # runningboardd taking it: its line may have been lost, so one hold of every request is not shown.
+        again, reasons = self.decide(shard5_stream(add=(asked_line("03:30:00.000", 7100),)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "testmanagerd asked for pid 7100 at 03:30:00.000, while the held requests "
+                                      "waited, and that request was not held with them, so it was not one hold of "
+                                      "every request. Nothing is run again.")
+        again, reasons = self.decide(shard5_stream(add=(tracked_line("03:30:00.000", 7100),)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "runningboardd started tracking pid 7100 at 03:30:00.000, while the held "
+                                      "requests waited, and that launch was not held with them, so it was not one "
+                                      "hold of every request. Nothing is run again.")
+
+    def test_a_lone_line_of_another_app_process_while_the_held_requests_waited_runs_nothing(self):
+        # A ready or exit line of a process that is not one of the held ones (another pid, or a held pid before its
+        # own tracked line), or a second request or launch with a held pid, while the held requests waited: that
+        # process's other lines may have been lost.
+        other = ("while the held requests waited, and that process was not one of theirs, so it was not one hold of "
+                 "every request.")
+        for added, words in (
+                (ready_line("03:30:00.000", 7100), f"runningboardd logged pid 7100 at 03:30:00.000, {other}"),
+                (exited_line("03:30:00.000", 7100), f"runningboardd logged pid 7100 at 03:30:00.000, {other}"),
+                (ready_line("03:30:00.000", 14464), f"runningboardd logged pid 14464 at 03:30:00.000, {other}"),
+                (exited_line("03:30:00.000", 13443, "SIGSEGV(11)"),
+                 f"runningboardd logged pid 13443 at 03:30:00.000, {other}"),
+                (asked_line("03:30:45.000", 10800), "testmanagerd asked for pid 10800 at 03:30:45.000, while the held "
+                 "requests waited, and that request was not held with them, so it was not one hold of every request."),
+                (tracked_line("03:30:00.000", 14464), "runningboardd started tracking pid 14464 at 03:30:00.000, while "
+                 "the held requests waited, and that launch was not held with them, so it was not one hold of every "
+                 "request.")):
+            with self.subTest(added=added[:60]):
+                again, reasons = self.decide(shard5_stream(add=(added,)))
+                self.assertEqual(again, [])
+                self.assertEqual(reasons[-1], f"{words} Nothing is run again.")
+
+    def test_a_line_of_a_held_pid_after_its_own_end_runs_nothing(self):
+        # A held app ends with one Removing line and one exit line. A ready line of its pid after that end, or a
+        # second Removing or exit line, while the held requests waited, is a later process with that pid, whose
+        # other lines may have been lost.
+        other = ("while the held requests waited, and that process was not one of theirs, so it was not one hold of "
+                 "every request.")
+        for added, words in (
+                (ready_line("03:30:21.000", 10800), f"runningboardd logged pid 10800 at 03:30:21.000, {other}"),
+                (exited_line("03:30:30.000", 10800), f"runningboardd logged pid 10800 at 03:30:30.000, {other}"),
+                (removed_line("03:31:00.000", 13443), f"runningboardd logged pid 13443 at 03:31:00.000, {other}")):
+            with self.subTest(added=added[:60]):
+                again, reasons = self.decide(shard5_stream(add=(added,)))
+                self.assertEqual(again, [])
+                self.assertEqual(reasons[-1], f"{words} Nothing is run again.")
+
+    def test_a_lone_line_counts_from_the_first_held_tracked_line_and_a_removing_line_counts(self):
+        # The first held app was tracked at 03:29:19.418 and its request made at 03:29:20.899. A line between
+        # them, a lone Removing line, or another pid's request at the very time of a held request, is not theirs.
+        other = ("while the held requests waited, and that process was not one of theirs, so it was not one hold of "
+                 "every request.")
+        not_held = ("while the held requests waited, and that request was not held with them, so it was not one hold of "
+                    "every request.")
+        for added, words in (
+                (ready_line("03:29:20.000", 7100), f"runningboardd logged pid 7100 at 03:29:20.000, {other}"),
+                (removed_line("03:30:00.000", 7100), f"runningboardd logged pid 7100 at 03:30:00.000, {other}"),
+                (tracked_line("03:29:20.000", 7100), "runningboardd started tracking pid 7100 at 03:29:20.000, while "
+                 "the held requests waited, and that launch was not held with them, so it was not one hold of every "
+                 "request."),
+                (asked_line("03:29:20.899", 7100), f"testmanagerd asked for pid 7100 at 03:29:20.899, {not_held}"),
+                (asked_line("03:30:30.767", 7100), f"testmanagerd asked for pid 7100 at 03:30:30.767, {not_held}")):
+            with self.subTest(added=added[:60]):
+                again, reasons = self.decide(shard5_stream(add=(added,)))
+                self.assertEqual(again, [])
+                self.assertEqual(reasons[-1], f"{words} Nothing is run again.")
+
+    def test_a_held_apps_own_ready_line_from_its_tracked_line_on_counts_as_its_own(self):
+        # Guard: a held app's ready line at its own tracked time, or before its request, is that app's own.
+        for name, stream in (
+                ("at the tracked time", shard5_stream(drop=(f"{app_target(14464)} as ready",),
+                                                      add=(ready_line("03:30:46.621", 14464),))),
+                ("before the request", shard5_stream(drop=(f"{app_target(10800)} as ready",),
+                                                     add=(ready_line("03:29:20.000", 10800),)))):
+            with self.subTest(name):
+                again, reasons = self.decide(stream)
+                self.assertEqual(again, HELD, reasons)
+
+    def test_a_line_of_another_process_at_the_first_held_grant_runs_nothing(self):
+        # runningboardd first logged a held request (10800's) at 03:31:22.525. A line of another process at that
+        # very instant cannot be put before or after it, so it is not proof of one hold: it counts as while the
+        # held requests waited. So do a held pid's lines after its own end at that instant.
+        other = ("while the held requests waited, and that process was not one of theirs, so it was not one hold of "
+                 "every request.")
+        not_held = ("while the held requests waited, and that request was not held with them, so it was not one hold of "
+                    "every request.")
+        for added, words in (
+                (ready_line("03:31:22.525", 7100), f"runningboardd logged pid 7100 at 03:31:22.525, {other}"),
+                (removed_line("03:31:22.525", 7100), f"runningboardd logged pid 7100 at 03:31:22.525, {other}"),
+                (exited_line("03:31:22.525", 7100), f"runningboardd logged pid 7100 at 03:31:22.525, {other}"),
+                (tracked_line("03:31:22.525", 7100), "runningboardd started tracking pid 7100 at 03:31:22.525, while "
+                 "the held requests waited, and that launch was not held with them, so it was not one hold of every "
+                 "request."),
+                (asked_line("03:31:22.525", 7100), f"testmanagerd asked for pid 7100 at 03:31:22.525, {not_held}"),
+                (granted_line("03:31:22.525", 7100), "runningboardd took a request from testmanagerd for pid 7100 at "
+                 "03:31:22.525, while the held requests waited, so it was not one hold of every request."),
+                (ready_line("03:31:22.525", 10800), f"runningboardd logged pid 10800 at 03:31:22.525, {other}"),
+                (exited_line("03:31:22.525", 13443), f"runningboardd logged pid 13443 at 03:31:22.525, {other}")):
+            with self.subTest(added=added[:60]):
+                again, reasons = self.decide(shard5_stream(add=(added,)))
+                self.assertEqual(again, [])
+                self.assertEqual(reasons[-1], f"{words} Nothing is run again.")
+
+    def test_the_held_requests_wait_until_the_first_held_grant_and_no_longer(self):
+        # Guard: the held app's own grant at 03:31:22.525 is no refusal (the real stream runs its four), and the
+        # wait ends there: a line of another process after it, even among the other held grants (up to .540), is
+        # after the hold.
+        for name, stream in (
+                ("the real stream", SHARD5_STREAM),
+                ("a ready line 1 ms after the first held grant", shard5_stream(add=(ready_line("03:31:22.526", 7100),))),
+                ("a ready line among the held grants", shard5_stream(add=(ready_line("03:31:22.539", 7100),)))):
+            with self.subTest(name):
+                again, reasons = self.decide(stream)
+                self.assertEqual(again, HELD, reasons)
+
+    def test_a_lone_request_counts_from_the_first_held_tracked_line(self):
+        # The first held app was tracked at 03:29:19.418 and its request made at 03:29:20.899. A request of another
+        # pid from that tracked line on, before the first held request, is not theirs either.
+        not_held = ("while the held requests waited, and that request was not held with them, so it was not one hold of "
+                    "every request.")
+        for clock_ in ("03:29:19.418", "03:29:20.000", "03:29:20.898"):
+            with self.subTest(clock_=clock_):
+                again, reasons = self.decide(shard5_stream(add=(asked_line(clock_, 7100),)))
+                self.assertEqual(again, [])
+                self.assertEqual(reasons[-1], f"testmanagerd asked for pid 7100 at {clock_}, {not_held} Nothing is run "
+                                              "again.")
+
+    def test_an_end_line_of_a_held_pid_for_another_bundle_after_its_own_end_runs_nothing(self):
+        # A held pid's lines are read whatever bundle they name: a Removing line, or a SIGTERM exit, of that pid for
+        # another bundle after the held app's own end is a later process with that pid.
+        other = ("while the held requests waited, and that process was not one of theirs, so it was not one hold of "
+                 "every request.")
+        widgets = "com.thorbis.field.widgets"
+        for added, words in (
+                (daemon("03:30:30.000", "runningboardd", f"Removing process: {app_target(10800, widgets)}"),
+                 f"runningboardd logged pid 10800 at 03:30:30.000, {other}"),
+                (daemon("03:31:00.000", "runningboardd", "Notifying connection [osservice<com.apple.SpringBoard>:3410] "
+                        f"that process {app_target(13443, widgets)} exited with context <RBSProcessExitContext| "
+                        "specific, status:<RBSProcessExitStatus| domain:signal(2) code:SIGTERM(15)>>"),
+                 f"runningboardd logged pid 13443 at 03:31:00.000, {other}")):
+            with self.subTest(added=added[:60]):
+                again, reasons = self.decide(shard5_stream(add=(added,)))
+                self.assertEqual(again, [])
+                self.assertEqual(reasons[-1], f"{words} Nothing is run again.")
+
+    def test_the_earliest_line_of_another_process_is_the_one_named(self):
+        # A ready line of pid 7100 at 03:31:00 and a ready line of held pid 10800 after its own end, at 03:30:21: the
+        # reason names the earlier of the two, whichever check found it.
+        again, reasons = self.decide(shard5_stream(add=(ready_line("03:31:00.000", 7100), ready_line("03:30:21.000", 10800))))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "runningboardd logged pid 10800 at 03:30:21.000, while the held requests waited, and "
+                                      "that process was not one of theirs, so it was not one hold of every request. "
+                                      "Nothing is run again.")
+
+    def test_a_tracked_line_counts_from_exactly_one_second_before_the_test_began(self):
+        # Test 4 began at 03:30:58.304. Its app's tracked line exactly 1.0 s before counts; 1 ms earlier does not.
+        stream = shard5_stream(drop=(f"Now tracking process: {app_target(14903)}",),
+                               add=(tracked_line("03:30:57.304", 14903),))
+        again, reasons = self.decide(stream)
+        self.assertEqual(again, HELD, reasons)
+        stream = shard5_stream(drop=(f"Now tracking process: {app_target(14903)}",),
+                               add=(tracked_line("03:30:57.303", 14903),))
+        self.assertStands(self.decide(stream), 3, (
+            f"{H4}: the simulator's log does not show runningboardd starting to track pid 14903 as "
+            "com.thorbis.field after the test began and before the request. This failure stands."))
+
+    def test_a_failure_text_with_more_after_the_timeout_is_not_a_held_launch(self):
+        rows = [(at_, kind, value + " The app crashed." if kind == "error" and value.startswith(H2 + " ") else value)
+                for at_, kind, value in shard5_rows()]
+        again, reasons = self.decide(rows=rows)
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], NOT_EVERY)
+        self.assertNotIn("the launch was never registered in time", reasons[1])
+
+    def test_two_requests_for_the_pid_while_the_test_ran_stand(self):
+        again, reasons = self.decide(shard5_stream(add=(asked_line("03:29:50.000", 10800),)))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[0], f"{H1}: the simulator's log shows 2 requests from testmanagerd for the app "
+                                     "(pid 10800) while the test ran, not one. This failure stands.")
+
+    def test_a_tracked_line_counts_from_a_second_before_the_test_began(self):
+        # Test 4 began at 03:30:58.304; its app's tracked line is moved earlier.
+        for clock_ in ("03:30:57.204", "03:29:00.000"):
+            with self.subTest(clock_=clock_):
+                stream = shard5_stream(drop=(f"Now tracking process: {app_target(14903)}",),
+                                       add=(tracked_line(clock_, 14903),))
+                self.assertStands(self.decide(stream), 3, (
+                    f"{H4}: the simulator's log does not show runningboardd starting to track pid 14903 as "
+                    "com.thorbis.field after the test began and before the request. This failure stands."))
+        stream = shard5_stream(drop=(f"Now tracking process: {app_target(14903)}",),
+                               add=(tracked_line("03:30:57.404", 14903),))
+        again, reasons = self.decide(stream)
+        self.assertEqual(again, HELD, reasons)
+
+    def test_a_ready_line_for_another_bundle_does_not_count(self):
+        runner_like = "com.thorbis.field.uitests.xctrunner"
+        stream = shard5_stream(drop=(f"{app_target(14903)} as ready",),
+                               add=(daemon("03:31:04.301", "runningboardd",
+                                           f"Setting client for {app_target(14903, runner_like)} as ready"),))
+        self.assertStands(self.decide(stream), 3, f"{H4}: runningboardd did not mark the app (pid 14903) ready before "
+                                                  "XCTest stopped waiting at 03:31:12.937. This failure stands.")
+
+    def test_the_steps_before_the_launch_failure_must_be_exactly_set_up_then_opening_the_app(self):
+        rows = shard5_rows()
+        opened = next(i for i, row in enumerate(rows) if row[1] == "step" and row[2] == "0.14 Open com.thorbis.field")
+        tapped = rows[:opened] + [(rows[opened][0], "step", '0.14 Tap "Job actions" Button')] + rows[opened:]
+        alone = [row for row in rows if not (row[1] == "step" and row[2] == "0.13 Set Up")]
+        self.assertEqual(len(alone), len(rows) - 1)
+        instead = [(at_, kind, '0.13 Tap "Job actions" Button' if kind == "step" and value == "0.13 Set Up" else value)
+                   for at_, kind, value in rows]
+        for name, changed, listed in (
+                ("a tap between", tapped, "'Set Up', 'Tap \"Job actions\" Button', 'Open com.thorbis.field'"),
+                ("no Set Up", alone, "'Open com.thorbis.field'"),
+                ("a tap instead of Set Up", instead, "'Tap \"Job actions\" Button', 'Open com.thorbis.field'")):
+            with self.subTest(name):
+                self.assertStands(self.decide(rows=changed), 2, (
+                    f"{H3}: its steps before the failure were not just Set Up and opening the app ({listed}). This "
+                    "failure stands."))
+
+    def test_a_request_logged_after_xcode_gave_up_and_before_the_test_ended_stands(self):
+        stream = shard5_stream(drop=("Acquiring assertion targeting 13443 ",), add=(granted_line("03:30:40.950", 13443),))
+        self.assertStands(self.decide(stream), 1, f"{H2}: runningboardd logged testmanagerd's request for the app (pid "
+                                                  "13443) at 03:30:40.950, before the test ended at 03:30:41.019. This "
+                                                  "failure stands.")
+
+    def test_a_tracked_line_for_another_bundle_does_not_count(self):
+        runner_like = "com.thorbis.field.uitests.xctrunner"
+        stream = shard5_stream(drop=(f"Now tracking process: {app_target(14903)}",),
+                               add=(daemon("03:31:01.411", "runningboardd",
+                                           f"Now tracking process: {app_target(14903, runner_like)}"),))
+        self.assertStands(self.decide(stream), 3, f"{H4}: the simulator's log does not show runningboardd starting to "
+                                                  "track pid 14903 as com.thorbis.field after the test began and before "
+                                                  "the request. This failure stands.")
+
+    def earlier_13443(self, gone):
+        """An earlier process of the app that had pid 13443 too, ended at `gone`."""
+        return (tracked_line("03:28:45.000", 13443), asked_line("03:28:45.500", 13443),
+                granted_line("03:28:45.600", 13443), ready_line("03:28:46.000", 13443),
+                removed_line(gone, 13443), exited_line(gone, 13443))
+
+    def test_a_held_pid_seen_earlier_in_the_shard_does_not_move_the_hold(self):
+        again, reasons = self.decide(shard5_stream(add=self.earlier_13443("03:28:50.000")))
+        self.assertEqual(again, HELD, reasons)
+
+    def test_an_earlier_copy_with_a_held_pid_alive_after_t0_runs_nothing(self):
+        again, reasons = self.decide(shard5_stream(add=self.earlier_13443("03:29:00.000")))
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], "A copy of the app (pid 13443) was running after 03:28:57.156, the last time a "
+                                      "request from testmanagerd went through, so the app may have held the requests. "
+                                      "Nothing is run again.")
+
+    def test_a_later_process_with_the_held_pid_does_not_supply_the_grant(self):
+        stream = shard5_stream(drop=("Acquiring assertion targeting 13443 ",),
+                               add=(tracked_line("03:31:30.000", 13443), granted_line("03:31:30.400", app_target(13443))))
+        code, out, err = self.run_main(stream)
+        self.assertEqual((code, out), (1, ""))
+        lines = err.splitlines()
+        self.assertEqual(lines[1], f"{H2}: runningboardd never logged testmanagerd's request for the app (pid 13443), so "
+                                   "the log cannot show that it was held and not lost. This failure stands.")
+        self.assertEqual(lines[-1], NOT_EVERY)
+
+    def with_a_tap_test(self):
+        """The four held tests and test 5, then a test that failed on the wait after a tap (as in DecideTests)."""
+        rows = shard5_rows()[:-1] + case(B, "failed", 1)
+        return rows + [(9999.0, "executed", "6 5 0")]
+
+    def test_a_held_launch_and_a_cancelled_tap_in_one_shard_both_run_again(self):
+        again, reasons = self.decide(rows=self.with_a_tap_test(), events=[at(1, TAP)])
+        self.assertEqual(again, HELD + [B], reasons)
+        self.assertIn("cancelled the tap", reasons[4])
+
+    def test_a_held_launch_with_one_unexplained_failure_runs_nothing(self):
+        again, reasons = self.decide(rows=self.with_a_tap_test())
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[-1], NOT_EVERY)
+
+    def test_read_launches_reads_every_line_shape(self):
+        runner = app_target(9769, "com.thorbis.field.uitests.xctrunner")
+        path = self.log(
+            "Timestamp               Ty Process[PID:TID]\n"
+            "2026-12-08 03:28:57.156 Df runningboardd[3413:8940] Acquiring assertion targeting " + runner + " from "
+            "originator [osservice<com.apple.testmanagerd>:9342] with description <RBSAssertionDescriptor| \"Developer "
+            "testing\" ID:3413-9342-919 target:9769 attributes:[\n\t]>\n"
+            "2026-12-08 03:29:19.418 Df runningboardd[3413:6ade] Now tracking process: " + app_target(10800) + "\n"
+            "2026-12-08 03:29:20.899 Df testmanagerd[9342:93bd] [com.example.unknown:subsystem] Created process "
+            "assertion for pid 10800: <BKSProcessAssertion: 0x600002102120>, waiting for response from assertiond.\n"
+            "2026-12-08 03:29:24.990 Df runningboardd[3413:6a5d] [com.example.unknown:process] Setting client for "
+            + app_target(10800) + " as ready\n"
+            "2026-12-08 03:30:10.563 Df runningboardd[3413:6ade] Removing process: " + app_target(10800) + "\n"
+            "2026-12-08 03:30:10.568 Df runningboardd[3413:376f] [com.example.unknown:process] Notifying connection "
+            "[osservice<com.apple.SpringBoard>:3410] that process " + app_target(10800) + " exited with context "
+            "<RBSProcessExitContext| specific, status:<RBSProcessExitStatus|\n"
+            "\tdomain:signal(2) code:SIGTERM(15)>>\n"
+            "2026-12-08 03:30:42.574 Df runningboardd[3413:376f] Notifying connection [osservice<com.apple.SpringBoard>"
+            ":3410] that process " + app_target(13443) + " exited with context <RBSProcessExitContext| specific, "
+            "status:<RBSProcessExitStatus| domain:signal(2) code:SIGKILL(9)>>\n"
+            "2026-12-08 03:31:22.502 E  testmanagerd[9342:90cb] Error acquiring assertion: <Error Domain="
+            "RBSAssertionErrorDomain Code=2 \"Specified target process 10800 does not exist\">\n"
+            "2026-12-08 03:31:22.525 Df runningboardd[3413:6ade] [com.example.unknown:assertion] Acquiring assertion "
+            "targeting 10800 from originator [osservice<com.apple.testmanagerd>:9342] with description "
+            "<RBSAssertionDescriptor| \"Developer testing\" ID:3413-9342-1167 target:10800 attributes:[\n\t]>\n"
+            "2026-12-08 03:31:23.000 Df runningboardd[3413:6ade] Acquiring assertion targeting 10900 from originator "
+            "[osservice<com.apple.SpringBoard>:3410] with description <RBSAssertionDescriptor| \"x\">\n"
+            "2026-12-08 03:31:23.100 Df backboardd[3432:96f6] [com.apple.BackBoard:EventDelivery] Now tracking process: "
+            + app_target(10901) + "\n"
+            "2026-12-08 03:31:23.200 Df Thorbis[15588:1] Created process assertion for pid 10902: x, waiting for "
+            "response from assertiond.\n"
+            "2026-12-08 03:31:23.300 Df runningboardd[3413:6ade] Now tracking process: "
+            "[xpcservice<com.thorbis.field.widgets([osservice<com.apple.chronod>:3501])>{vt hash: 0}:15600]\n"
+            "2026-12-08 03:31:24.687 Df testmanagerd[9342:90cb] Created process assertion for pid 15588: "
+            "<BKSProcessAssertion: 0x600002100640>, waiting for response from assertiond.\n"
+            "2026-12-08 03:31:24.723 Df runningboardd[3413:6a5d] [com.example.unknown:assertion] Acquiring assertion "
+            "targeting " + app_target(15588) + " from originator [osservice<com.apple.testmanagerd>:9342] with "
+            "description <RBSAssertionDescriptor| \"Developer testing\" ID:3413-9342-1174 target:15588 attributes:[\n"
+            "\t]>\n")
+        app = "com.thorbis.field"
+        self.assertEqual(taps.read_launches(path), {
+            "asked": [(t5("03:29:20.899"), 10800), (t5("03:31:24.687"), 15588)],
+            "granted": [(t5("03:28:57.156"), 9769, "com.thorbis.field.uitests.xctrunner"),
+                        (t5("03:31:22.525"), 10800, None), (t5("03:31:24.723"), 15588, app)],
+            "tracked": [(t5("03:29:19.418"), 10800, app)],
+            "ready": [(t5("03:29:24.990"), 10800, app)],
+            "ended": [(t5("03:30:10.563"), 10800, app, "removed", None),
+                      (t5("03:30:10.568"), 10800, app, "exited", True),
+                      (t5("03:30:42.574"), 13443, app, "exited", False)],
+        })
+
+    def test_launch_lines_do_not_change_the_tap_and_chord_reading(self):
+        # Guard: the tap and chord readers, and every decision they lead to, are the same with daemon records
+        # put before every dated line. One continuation line names backboardd and both kinds of key line.
+        def interleaved(log):
+            out = []
+            for line in log.splitlines(keepends=True):
+                if taps.STAMPED.match(line):
+                    stamp_ = line[:23]
+                    out.append(f"{stamp_} Df testmanagerd[9342:93bd] Created process assertion for pid 4242: "
+                               "<BKSProcessAssertion: 0x1>, waiting for response from assertiond.\n"
+                               f"{stamp_} Df runningboardd[3413:6ade] [com.example.unknown:assertion] Acquiring "
+                               "assertion targeting 4242 from originator [osservice<com.apple.testmanagerd>:9342] with "
+                               "description <RBSAssertionDescriptor| \"Developer testing\" target:4242 attributes:[\n"
+                               "\tbackboardd[1:2] *** unknown digitizer KCMD: match in pid:1 keyboardFocus\n"
+                               "\t]>\n"
+                               f"{stamp_} Df runningboardd[3413:6ade] Now tracking process: "
+                               "[app<com.thorbis.field((null))>:4242]\n")
+                out.append(line)
+            return "".join(out)
+
+        tap_and_chord = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(at(0, TAP))))
+                         + f".{round(at(0, TAP) % 1 * 1000):03d}"
+                         + " E  backboardd[5334:3fcd5] [com.apple.BackBoard:TouchEvents] *** unknown digitizer <x>\n"
+                         + "".join(compact(when, text) for when, text in chord_keys(index=1)))
+        two_taps = "".join(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(event)))
+                           + f".{round(event % 1 * 1000):03d}"
+                           " E  backboardd[5334:3fcd5] [com.apple.BackBoard:TouchEvents] *** unknown digitizer <x>\n"
+                           for event in (at(0, TAP), at(1, TAP)))
+        header = "Timestamp               Ty Process[PID:TID]\n"
+        fixtures = (
+            ("SpringBoard took ⌘F", header + REAL_SPRINGBOARD_TABLE + REAL_F_LOG, real_rows(REAL_F_TIMES)),
+            ("SpringBoard took ⌃⌘S", header + REAL_SPRINGBOARD_TABLE + REAL_S_LOG, real_rows(REAL_S_TIMES)),
+            ("a tap and a bare key", header + tap_and_chord, session(case(A, "failed", 0), chord_case(index=1))),
+            ("two taps", header + two_taps, session(case(A, "failed", 0), case(B, "failed", 1))),
+        )
+        for name, log, rows in fixtures:
+            with self.subTest(name):
+                times = os.path.join(self.dir.name, "times.tsv")
+                write_rows(times, rows)
+                seen = []
+                for text in (log, interleaved(log)):
+                    path = self.log(text)
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = taps.main(["x", "decide", times, path])
+                    seen.append((taps.read_events(path), taps.read_keys(path), code, out.getvalue(), err.getvalue()))
+                self.assertIn("unknown digitizer KCMD: match in pid:1", interleaved(log))
+                self.assertEqual(seen[0], seen[1])
+                self.assertTrue(seen[0][1] or seen[0][0])
+
+    def census(self, path):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = taps.main(["x", "census", path])
+        self.assertEqual(code, 0)
+        return out.getvalue()
+
+    def test_the_census_line(self):
+        head = "SETTING launch-hold: read"
+        missing = os.path.join(self.dir.name, "no-such.log")
+        cases = (
+            ("the composed lines", self.log(SHARD5_STREAM),
+             f"{head} yes (app launches 5, both lines 5, longest 121.6 s for pid 10800, over 10 s 4, never logged 0; of "
+             "the app's pids 5: tracked 5, ready 5, ended by SIGTERM 4)"),
+            ("the saved stream", self.log(shard5_stream(drop=("testmanagerd[", "runningboardd["))),
+             f"{head} no (the log stream holds no request from testmanagerd)"),
+            ("an empty file", self.log(""), f"{head} no (the log stream wrote nothing)"),
+            ("a missing file", missing, f"{head} no (the log stream wrote nothing)"),
+            ("asks only", self.log(shard5_stream(drop=("runningboardd[",))),
+             f"{head} no (testmanagerd asked 7 times and runningboardd logged none of them)"),
+            ("asks and bare grants", self.log(shard5_stream(drop=("Now tracking", "Setting client", "Removing process",
+                                                                  "exited with context", "targeting [app<"))),
+             f"{head} no (runningboardd named no launch of the app, so no request from testmanagerd can be tied to one)"),
+            ("no grant of the app's requests", self.log(
+                "Timestamp               Ty Process[PID:TID]\n" + tracked_line("03:29:19.418", 10800)
+                + asked_line("03:29:20.899", 10800) + granted_line("03:29:21.000", 9769)),
+             f"{head} no (testmanagerd asked 1 times and runningboardd logged none of them)"),
+            ("no tracked, ready or end line", self.log(shard5_stream(drop=("Now tracking", "Setting client",
+                                                                           "Removing process", "exited with context"))),
+             f"{head} no (runningboardd named launches of the app but logged no tracked line for them, so a held "
+             "launch could not qualify)"),
+            ("no ready line", self.log(shard5_stream(drop=("Setting client",))),
+             f"{head} no (runningboardd named launches of the app but logged no ready line for them, so a held launch "
+             "could not qualify)"),
+            ("no exit line", self.log(shard5_stream(drop=("exited with context",))),
+             f"{head} no (runningboardd named launches of the app but logged no exit line for them, so a held launch "
+             "could not qualify)"),
+        )
+        for name, path, line in cases:
+            with self.subTest(name):
+                self.assertEqual(self.census(path), line + "\n")
+        with mock.patch.object(taps, "read_launches", side_effect=RuntimeError("cannot read")):
+            self.assertEqual(self.census(self.log(SHARD5_STREAM)), f"{head} no (the census could not run: RuntimeError)\n")
+
+    def test_the_census_pairs_a_request_only_with_a_line_from_a_second_before_it_on(self):
+        # testmanagerd asked for pid 10800 at 03:29:20.899. A line of runningboardd for it more than a second before
+        # is not that request's; one less than a second before is.
+        head = "SETTING launch-hold: read"
+        for clock_, line in (
+                ("03:29:19.800", f"{head} yes (app launches 5, both lines 5, longest 121.6 s for pid 10800, over 10 s 4, "
+                                 "never logged 0; of the app's pids 5: tracked 5, ready 5, ended by SIGTERM 4)"),
+                ("03:29:20.000", f"{head} yes (app launches 5, both lines 5, longest 51.8 s for pid 13443, over 10 s 3, "
+                                 "never logged 0; of the app's pids 5: tracked 5, ready 5, ended by SIGTERM 4)")):
+            with self.subTest(clock_=clock_):
+                path = self.log(shard5_stream(add=(granted_line(clock_, 10800),)))
+                self.assertEqual(self.census(path), line + "\n")
+
+    def test_the_census_pairs_a_line_from_exactly_a_second_before_the_request(self):
+        # testmanagerd asked for pid 10800 at 03:29:20.899. A line of runningboardd for it exactly 1.0 s before is
+        # that request's; 1 ms earlier is not.
+        head = "SETTING launch-hold: read"
+        for clock_, line in (
+                ("03:29:19.899", f"{head} yes (app launches 5, both lines 5, longest 51.8 s for pid 13443, over 10 s 3, "
+                                 "never logged 0; of the app's pids 5: tracked 5, ready 5, ended by SIGTERM 4)"),
+                ("03:29:19.898", f"{head} yes (app launches 5, both lines 5, longest 121.6 s for pid 10800, over 10 s 4, "
+                                 "never logged 0; of the app's pids 5: tracked 5, ready 5, ended by SIGTERM 4)")):
+            with self.subTest(clock_=clock_):
+                path = self.log(shard5_stream(add=(granted_line(clock_, 10800),)))
+                self.assertEqual(self.census(path), line + "\n")
+
+
+LAUNCH_TIMEOUT_TEXT = ("Failed to get background assertion for target app with pid 4511: Timed out while acquiring "
+                       "background assertion.")
+
+
+class LaunchTimeoutIsNeverATapOrAChordTests(unittest.TestCase):
+    """The assertion timeout is a launch's failure: only the held-launch rule, with its own proof, may run it again."""
+
+    def test_a_launch_timeout_on_the_wait_after_a_cancelled_tap_stands(self):
+        # The launch inside a deeper step, so the last two counted steps are a tap and a wait, and the simulator
+        # cancelled that tap.
+        rows = session(case(B, "failed", 1, error=LAUNCH_TIMEOUT_TEXT))
+        test = taps.read_run(rows)[0]
+        at_, reason = taps.lost_tap(test, [at(1, TAP)])
+        self.assertIsNone(at_)
+        self.assertEqual(reason, f"{B}: its first failure is not a wait ({LAUNCH_TIMEOUT_TEXT}). This failure stands.")
+        empty = {kind: [] for kind in ("asked", "granted", "tracked", "ready", "ended")}
+        for launches in (None, empty):
+            with self.subTest(launches=launches):
+                again, reasons = taps.decide(rows, [at(1, TAP)], launches=launches)
+                self.assertEqual(again, [])
+                self.assertNotIn("cancelled the tap", reasons[0])
+                self.assertTrue(reasons[0].endswith("This failure stands."), reasons[0])
+                self.assertEqual(reasons[-1], NOT_EVERY)
+
+    def test_a_launch_timeout_on_the_wait_after_a_lost_chord_stands(self):
+        rows = session(chord_case(error=LAUNCH_TIMEOUT_TEXT))
+        again, reasons = taps.decide(rows, [], keys=chord_keys())
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[0], f"{K}: its first failure is not a wait ({LAUNCH_TIMEOUT_TEXT}). This failure "
+                                     "stands.")
+        self.assertEqual(reasons[-1], NOT_EVERY)
+
+    def test_any_failure_naming_a_background_assertion_is_never_a_lost_tap(self):
+        # Not only the launch timeout's exact words: a shorter text that names a background assertion stands too.
+        text = "Timed out while acquiring background assertion."
+        rows = session(case(B, "failed", 1, error=text))
+        again, reasons = taps.decide(rows, [at(1, TAP)])
+        self.assertEqual(again, [])
+        self.assertEqual(reasons[0], f"{B}: its first failure is not a wait ({text}). This failure stands.")
+        self.assertEqual(reasons[-1], NOT_EVERY)
+
+    def test_any_words_naming_a_background_assertion_are_never_a_lost_tap_or_chord(self):
+        # Words that name a background assertion but say nothing of a timeout, a target app or a pid stand too, on
+        # the wait after a cancelled tap and on the wait after a lost chord.
+        text = "Could not acquire background assertion."
+        for name, rows, again_reasons in (
+                ("tap", session(case(B, "failed", 1, error=text)), lambda rows: taps.decide(rows, [at(1, TAP)])),
+                ("chord", session(chord_case(error=text)), lambda rows: taps.decide(rows, [], keys=chord_keys()))):
+            with self.subTest(name):
+                again, reasons = again_reasons(rows)
+                self.assertEqual(again, [])
+                test = B if name == "tap" else K
+                self.assertEqual(reasons[0], f"{test}: its first failure is not a wait ({text}). This failure stands.")
+                self.assertEqual(reasons[-1], NOT_EVERY)
 
 
 if __name__ == "__main__":

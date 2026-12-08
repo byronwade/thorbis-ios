@@ -56,22 +56,35 @@ iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py -
 with an iPad path, or the workflow and scripts that plan it (`scripts/ci-ipad-scope.sh` holds the
 rule). It is its own check and not yet part of `UI tests` (BYR-1843).
 
-A failed UI test is a failure. There is one exception, and it is narrow. XCTest taps through a
-virtual touchscreen, and on a busy runner the simulator sometimes cancels such a tap by itself:
-its input server logs `*** unknown digitizer`, the app sees a cancelled touch and rightly does
-nothing, and the test fails on a tap nobody made. `scripts/ci-run-ui-tests.sh` runs each shard and
-follows the simulator's log for that one error. A failed test is run once more, by itself, only
-when every failed test in the shard failed on the wait right after a tap, that error was logged at
-that tap by XCTest's own clock, no failure speaks of a crash or a launch, there are at most three
-of them, and the run is otherwise fully accounted for (xcodebuild exited 65, its counts match the
-log, no unexpected failure). The same rule covers one more thing the simulator does by itself
-(BYR-1843): it hands a keyboard chord to the app as a command only once the app has registered its
-key commands with the input server, and on the iPad that registration now and then comes only after
-a test has pressed twice. The script follows backboardd's lines about that too, and a test that
-failed on the wait right after a chord counts only when every chord of the test went to the app's
-pid as a bare key, no key command was matched against the app during the test, the app had
-registered nothing before its last chord, and its first registration after it lists that chord.
-Every failed test in the shard must qualify under one of the two rules. The shard passes only if
+A failed UI test is a failure. There are three narrow exceptions, all things the simulator does by
+itself. XCTest taps through a virtual touchscreen, and on a busy runner the simulator sometimes
+cancels such a tap by itself: its input server logs `*** unknown digitizer`, the app sees a
+cancelled touch and rightly does nothing, and the test fails on a tap nobody made.
+`scripts/ci-run-ui-tests.sh` runs each shard and follows the simulator's log for that one error. A
+failed test is run once more, by itself, only when every failed test in the shard failed on the wait
+right after a tap, that error was logged at that tap by XCTest's own clock, the text of its first
+failure holds none of the words "crash", "launch", "terminate", "lost connection", "not running",
+"exception", "unexpected", "signal" or "background assertion" in any letter case (later failures
+are not read for them), there are at most three of them, and the run is otherwise fully accounted
+for (xcodebuild exited 65, its counts match the log, no unexpected failure). The
+same rule covers one more thing the simulator does by itself (BYR-1843): it hands a keyboard chord
+to the app as a command only once the app has registered its key commands with the input server, and
+on the iPad that registration now and then comes only after a test has pressed twice. The script
+follows backboardd's lines about that too, and a test that failed on the wait right after a chord
+counts only when every chord of the test went to the app's pid as a bare key, no key command was
+matched against the app during the test, the app had registered nothing before its last chord, and
+its first registration after it lists that chord.
+A third case is a launch the system never registered in time (BYR-1945). XCTest asks the test
+daemon to have runningboardd keep each app it launches running, and waits 10 s. Now and then
+runningboardd sees none of those requests for minutes, and the test fails in Set Up though its app
+is alive. The script follows testmanagerd's and runningboardd's lines about each launch too. Such a
+failure counts only when the test's only steps were Set Up and opening the app, the request came
+before XCTest gave up, runningboardd tracked the app's process and marked it ready, logged the
+request only after the test had ended, logged no end of the app before XCTest gave up, and logged
+every exit of it as SIGTERM; all such tests in a shard must belong to one hold, and there may be
+at most six.
+Every shard prints a census line saying whether those lines arrived and the longest wait it saw.
+Every failed test in the shard must qualify under one of the three rules. The shard passes only if
 each re-run shows that one test passing.
 Every such run is a warning on the job and is listed in its summary with the reasons, and its
 evidence is uploaded as `ios-ui-test-reruns-<shard>`, or `ios-ipad-ui-test-reruns-<shard>` for
