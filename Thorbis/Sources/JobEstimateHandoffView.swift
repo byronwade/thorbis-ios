@@ -202,6 +202,10 @@ private struct CustomerHandoffEstimateBrowser: View {
         guard let index = current.firstIndex(where: { $0.id == currentID }),
               current.indices.contains(index + offset) else { return }
         currentID = current[index + offset].id
+        #if DEBUG
+        // Slow invalidation without long description: "End sample session shortly" counts from here.
+        PaperPreview.estimateBrowsingMoved = true
+        #endif
     }
 }
 

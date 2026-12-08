@@ -387,7 +387,7 @@ struct JobEstimateHandoffPreviewControls: View {
             Button("Change sample workspace shortly") { delayed { JobEstimateHandoffPreview.shared.changeWorkspace() } }
             // A foreground or reconnect check that finds the same authority: nothing changes.
             Button("Check sample session shortly") { delayed {} }
-            Button("End sample session shortly") { delayed(restore: true) { JobEstimateHandoffPreview.shared.endSession() } }
+            Button("End sample session shortly") { delayed(restore: true, fromMove: true) { JobEstimateHandoffPreview.shared.endSession() } }
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-handoff-retire-api") {
                 Button("Retire sample API shortly") {
                     Task { @MainActor in
@@ -407,19 +407,31 @@ struct JobEstimateHandoffPreviewControls: View {
             Text("Sample live session").accessibilityIdentifier("handoff-sample-session").accessibilityValue("\(session.generation.uuidString) | \(session.activeOrganization?.id ?? "none") | \(session.phase)")
         }.font(Theme.font(13)).padding(.horizontal, Theme.gutter)
     }
-    private func delayed(restore: Bool = false, _ change: @escaping @MainActor () -> Void) {
+    private func delayed(restore: Bool = false, fromMove: Bool = false, _ change: @escaping @MainActor () -> Void) {
         Task { @MainActor in
             let delay: Int64 = ProcessInfo.processInfo.arguments.contains("--paper-preview-handoff-slow-invalidation") ? 20 : 4
-            await Self.waitBeforeChange(seconds: delay); change()
+            await Self.waitBeforeChange(seconds: delay, fromMove: fromMove); change()
             if restore { await session.restore() } else { await session.revalidate() }
         }
     }
-    /// How long a "shortly" control waits before it changes the session or the API. With
-    /// `--paper-preview-handoff-long-description` the tests check that an open Description closes,
-    /// so it counts from the open Description (`PaperPreview.descriptionOpened`), as
-    /// CustomerJobDocumentBook does: on a slow simulator the taps to reach it cannot use up the delay.
-    @MainActor private static func waitBeforeChange(seconds: Int64) async {
+    /// How long a "shortly" control waits before it changes the session or the API:
+    /// - With `--paper-preview-handoff-long-description`: 10 s from the open Description
+    ///   (`PaperPreview.descriptionOpened`), as CustomerJobDocumentBook does.
+    /// - Else for "End sample session shortly" (`fromMove`) with `--paper-preview-handoff-slow-invalidation`:
+    ///   `seconds` (20) from the move to another estimate (`PaperPreview.estimateBrowsingMoved`). 20 s is more
+    ///   than the test's 15 s wait for the second estimate. Tapped by hand without browsing, it never ends the session.
+    /// - Otherwise: `seconds` from the tap.
+    /// The first two start counting only at the state the UI test checks, so on a slow simulator the taps that reach
+    /// that state cannot use up the delay; what the test does after that state still runs inside it. The third
+    /// counts from the tap, so slow taps can still use it up.
+    @MainActor private static func waitBeforeChange(seconds: Int64, fromMove: Bool = false) async {
         guard ProcessInfo.processInfo.arguments.contains("--paper-preview-handoff-long-description") else {
+            if fromMove, ProcessInfo.processInfo.arguments.contains("--paper-preview-handoff-slow-invalidation") {
+                while !PaperPreview.estimateBrowsingMoved {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if Task.isCancelled { return }
+                }
+            }
             try? await Task.sleep(for: .seconds(seconds))
             return
         }

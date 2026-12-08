@@ -110,6 +110,9 @@ enum PaperPreview {
     }
     /// Set once a document's Description sheet has opened; the preview's document changes wait for it.
     @MainActor static var descriptionOpened = false
+    /// Set once customer estimate browsing has moved to another estimate; under slow invalidation alone
+    /// "End sample session shortly" waits for it.
+    @MainActor static var estimateBrowsingMoved = false
     /// Set once the price book's local item sheet has opened; `--paper-preview-pricebook-from-detail` waits for it.
     @MainActor static var priceBookDetailOpened = false
     /// Set when the saved work review's discard question opens and cleared by the two sample access buttons;
