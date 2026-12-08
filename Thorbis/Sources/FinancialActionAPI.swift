@@ -336,12 +336,24 @@ private struct FinancialItems<T: Decodable>: Decodable {
 
 /// A refund reason is 3 to 2,000 code points after trimming, the way the server counts it
 /// (domains/payments/src/schemas.ts counts `Array.from(text).length`), so an emoji counts once.
-/// The refund request and the refund model (InvoicePaymentRefundModel) both use this one check.
+/// The refund request, the refund model (InvoicePaymentRefundModel) and the refund screen's
+/// words and counter (InvoicePaymentCollection) all count from here.
 enum FieldRefundReason {
     static let codePoints = 3...2_000
 
+    /// The reason's length the way the server counts it: code points after trimming.
+    static func codePointCount(_ reason: String) -> Int {
+        reason.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+    }
+
     static func fits(_ reason: String) -> Bool {
-        codePoints.contains(reason.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)
+        codePoints.contains(codePointCount(reason))
+    }
+
+    /// The number the refund screen shows under the reason: the draft as typed (not trimmed),
+    /// in code points, so an emoji counts once.
+    static func typedCodePointCount(_ draft: String) -> Int {
+        draft.unicodeScalars.count
     }
 }
 
