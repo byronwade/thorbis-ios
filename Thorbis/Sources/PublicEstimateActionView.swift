@@ -25,14 +25,6 @@ struct PublicEstimateActionView: View {
         return action.canApprovePlainly
     }
 
-    private var footerBottomPadding: CGFloat {
-        #if DEBUG
-        return PaperPreview.enabled ? 36 : 8
-        #else
-        return 8
-        #endif
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             brandBar

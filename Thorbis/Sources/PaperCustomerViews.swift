@@ -2315,21 +2315,6 @@ struct CustomerDetailView: View {
     private func sectionTitle(_ title: String, count: Int? = nil) -> some View {
         HStack(spacing: 6) { Text(title).font(Theme.font(13, weight: .medium)); if let count { Text("\(count)").font(Theme.font(12)) } }.foregroundStyle(Theme.muted).padding(.bottom, 6)
     }
-    private func activityTimestamp(_ raw: String) -> String {
-        guard let date = JobFiltering.date(raw) else { return raw }
-        return ActivityStamp.abbreviated.localizedString(for: date, relativeTo: .now)
-    }
-    private func activitySymbol(for kind: String) -> String {
-        switch kind {
-        case "estimate": "doc.text"
-        case "job": "wrench.and.screwdriver"
-        case "invoice": "doc.plaintext"
-        case "payment": "dollarsign.circle"
-        case "contact": "person.crop.circle"
-        case "location": "mappin.and.ellipse"
-        default: "clock"
-        }
-    }
     private func detailRow(_ title: String, value: String) -> some View {
         // A short value sits beside its label; a long one (or large text) goes under it, so words
         // never break mid-word in a narrow right-aligned column.
@@ -2440,14 +2425,6 @@ private struct CustomerActivityMark {
     let symbol: String
     let ink: Color
     let fill: Color
-}
-
-@MainActor private enum ActivityStamp {
-    static let abbreviated: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter
-    }()
 }
 
 /// Paper 48A's "Recently archived customers" row: the archived list (48H), read the way the

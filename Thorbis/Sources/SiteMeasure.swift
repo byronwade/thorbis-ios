@@ -212,9 +212,6 @@ struct SiteMeasureView: View {
     private var unit: MeasureDistanceFormatter.Unit {
         MeasureDistanceFormatter.Unit(rawValue: storedUnit) ?? .standard(for: locale)
     }
-    private var unitBinding: Binding<MeasureDistanceFormatter.Unit> {
-        Binding(get: { unit }, set: { storedUnit = $0.rawValue })
-    }
     /// DEBUG screenshots only: a fixed sample reading over a plain ground, since the simulator has no AR.
     private var sampleMeters: Double? {
         #if DEBUG

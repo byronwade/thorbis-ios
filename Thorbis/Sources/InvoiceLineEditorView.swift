@@ -481,10 +481,6 @@ struct InvoiceLineEditorView: View {
         )
     }
 
-    private func priceBookQuantity(_ itemID: String) -> Int? {
-        editor.quantity(ofPriceBookItem: itemID)
-    }
-
     /// One more of a price book item; returns why it couldn't be added, or nil.
     private func addCatalogItem(_ item: PriceBookListItem) -> String? {
         guard !busy, canEdit, !editor.hasUnsupportedLineSources, canUsePriceBook,

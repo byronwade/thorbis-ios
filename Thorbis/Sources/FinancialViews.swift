@@ -486,16 +486,6 @@ struct EstimateDetailView: View {
         }
     }
 
-    /// The date that goes with the status word: when it was sent, approved or declined.
-    private func estimateStatusDate(_ record: EstimateRecord) -> String? {
-        switch record.status {
-        case "sent": record.sentAt ?? record.createdAt
-        case "approved": record.approvedAt ?? record.createdAt
-        case "declined": record.declinedAt ?? record.createdAt
-        default: record.createdAt
-        }
-    }
-
     /// MF-05: a member's price is the supporting line under a total, never a second total.
     private func memberLine(_ lines: [FieldLine], currency: String) -> String? {
         // Lines the server already saved at the member price are not discounted a second time; when
@@ -1539,19 +1529,9 @@ func documentDate(_ date: Date) -> String {
         : date.formatted(.dateTime.month(.abbreviated).day().year())
 }
 
-/// A status's colour, used only for the dot beside its word.
 /// Paper 35C's step date: "Fri Jul 17", no comma.
 func documentWeekday(_ date: Date) -> String {
     "\(date.formatted(.dateTime.weekday(.abbreviated))) \(date.formatted(.dateTime.month(.abbreviated).day()))"
-}
-
-func documentStatusTint(_ status: String) -> Color {
-    switch status {
-    case "approved", "paid", "completed": Theme.success
-    case "sent", "issued", "open": Theme.warning
-    case "declined", "void", "canceled": Theme.destructive
-    default: Theme.muted
-    }
 }
 
 extension View {

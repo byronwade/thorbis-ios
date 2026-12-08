@@ -59,7 +59,6 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
     func authenticate() -> Bool { lock.withLock { unlocks += 1; return unlockAllowed } }
     func reviseFirst() { lock.withLock { changedFirstRevision = true } }
     func removeFirst() { lock.withLock { removedFirst = true } }
-    func reviseSecond() { lock.withLock { changedRevision = true } }
     func hold(_ deliver: @escaping @Sendable () -> Void) { lock.withLock { heldReply = deliver } }
     /// Delivers the held approval answer once, and marks in the ledger where it was let go and whether
     /// the run had already stopped at that moment.

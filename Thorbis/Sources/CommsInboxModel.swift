@@ -180,8 +180,6 @@ struct CommsInboxAccess: Equatable {
         if notices { sections.append(.notices) }
         return sections
     }
-
-    var defaultSection: CommsInboxSection { .all }
 }
 
 // MARK: - Calls

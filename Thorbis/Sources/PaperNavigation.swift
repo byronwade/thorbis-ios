@@ -255,8 +255,6 @@ struct RootView: View {
 
     /// Opening lands with a small settle; closing is quicker and has none, so the place is back
     /// under the thumb at once. A release mid-drag carries the finger's speed into the spring.
-    private var drawerAnimation: Animation { drawerSpring(opening: true) }
-
     private func drawerSpring(opening: Bool, velocity: CGFloat = 0) -> Animation {
         if reduceMotion { return .easeInOut(duration: 0.2) }
         if velocity != 0 {

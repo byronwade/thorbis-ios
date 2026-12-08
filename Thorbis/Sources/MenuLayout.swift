@@ -395,13 +395,6 @@ final class MenuLayout: ObservableObject {
         }
     }
 
-    /// Lets an owner start a company layout from what this phone shows now.
-    func makeCompanyLayout() {
-        source = .company
-        tabs = tabs.filter(MenuItem.companyTabs.contains)
-        uploadCompanyLayout()
-    }
-
     private func apply(_ layout: CompanyMobileLayout) {
         applying = true
         defer { applying = false }

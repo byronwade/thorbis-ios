@@ -200,8 +200,6 @@ struct ScheduleView: View {
         return "\(start) – \(end)"
     }
 
-    private var canSeeMoney: Bool { session.can("invoice.view", feature: "invoicing") }
-
     /// Whose jobs and the Unscheduled queue: the secondary filters behind the view circle.
     private var filterItems: [ThorbisMenuItem] {
         var items: [ThorbisMenuItem] = []

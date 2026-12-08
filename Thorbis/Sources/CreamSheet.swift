@@ -553,11 +553,6 @@ struct PlacesList: View {
         }
     }
 
-    private func toggleWorkspace(_ section: PlaceSection, expanded: Bool) {
-        if section == .work { workCollapsed = expanded }
-        else { workspaceExpansion[section] = !expanded }
-    }
-
     private func place(_ item: MenuItem, prefix: String? = nil) -> some View {
         PlaceRow(title: item.sidebarTitle(title(item), localHeading: phoneHeading), symbol: item.symbol, tint: item.sidebarTint,
                  here: isCurrent(item), count: count(item), id: "\(prefix ?? idPrefix)-\(item.rawValue)",

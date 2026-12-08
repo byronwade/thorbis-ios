@@ -90,7 +90,6 @@ final class InvoicePaymentRefundModel: ObservableObject {
         intent?.state == .uncertain && !isSubmitting ? sendGeneration : nil
     }
 
-    var hasSavedIntent: Bool { intent != nil }
     var isIntentStoreReady: Bool { storageReady }
 
     func updateReasonDraft(_ value: String) {
