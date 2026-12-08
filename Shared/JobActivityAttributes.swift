@@ -121,9 +121,12 @@ enum JobActivityLink {
 
     static func url(jobID: String) -> URL? { URL(string: "thorbis://job/\(jobID)") }
 
+    /// A job id in the server's spelling (lower case), so a link typed in capitals still finds the
+    /// job; anything that is not an id (such as `next`) is left as it is.
     static func jobID(from url: URL) -> String? {
         guard url.scheme == "thorbis", url.host() == "job" else { return nil }
         let id = url.pathComponents.dropFirst().first ?? ""
-        return id.isEmpty ? nil : id
+        if id.isEmpty { return nil }
+        return UUID(uuidString: id) != nil ? id.lowercased() : id
     }
 }

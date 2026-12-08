@@ -345,6 +345,77 @@ final class JobChecklistServerTests: XCTestCase {
         XCTAssertTrue(ChecklistDraftStore.jobsWithDrafts(owner: "org|me", defaults: defaults).isEmpty)
     }
 
+    // MARK: Ids in either letter case
+
+    // The server keeps run ids as uuid and reads them back in lower case, while the phone may hold
+    // the same id in capitals (minted by an older build). Both spellings name one run. These ids
+    // have letters on purpose: an id of digits alone looks the same in either case.
+    private let upperRunID = "ABCDEF01-2345-4678-89AB-CDEF01234567"
+
+    func testARunMintedInCapitalsStaysOpenWhenTheServerAnswersInLowerCase() async throws {
+        let upper = upperRunID, lower = upperRunID.lowercased()
+        let (model, api) = model([
+            .init(201, runJSON().replacingOccurrences(of: clientRunID, with: upper)),
+            .init(200, runJSON(revision: 2, answers: "[\(answerJSON("thermostat", by: me))]").replacingOccurrences(of: clientRunID, with: lower)),
+        ])
+        let reference = await model.start(template, api: api, runID: upper)
+        XCTAssertEqual(reference, upper)
+        model.set(reference, item: items[0], to: .init(done: true), api: api)
+        model.stopTimers()
+        await model.flush(api: api)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        XCTAssertEqual(model.runs.first?.clientRunId, lower, "The server's answer is kept as it came")
+        XCTAssertEqual(model.run(upper)?.revision, 2, "The phone's capitals still name the run")
+        XCTAssertNotNil(model.entry(upper), "The open checklist stays open")
+        XCTAssertEqual(model.entries.count, 1)
+    }
+
+    func testWithNoSignalARunMintedInCapitalsIsSentOnceWhenTheServerAnswersInLowerCase() async throws {
+        let upper = upperRunID, lower = upperRunID.lowercased()
+        let (model, api) = model([URLProtocolFixture.offline, URLProtocolFixture.offline])
+        await model.start(template, api: api, runID: upper)
+        model.set(upper, item: items[1], to: .init(done: true, text: "118"), api: api)
+        model.stopTimers()
+        await model.flush(api: api)
+        XCTAssertEqual(model.notes[upper], "Saved on this phone. It will send when you\u{2019}re back online.")
+        XCTAssertNotNil(model.entry(upper))
+
+        // Later, with signal: the start echoes the phone's capitals, the saved answers come back in
+        // lower case. A third reply (the job's list, also lower case) is there so that a reload,
+        // which only happens when the run is not recognised, has a fixed answer.
+        let answered = "[\(answerJSON("suction", value: "118", by: me))]"
+        let api2 = APIClient(session: URLProtocolFixture.session([
+            .init(201, runJSON().replacingOccurrences(of: clientRunID, with: upper)),
+            .init(200, runJSON(revision: 2, answers: answered).replacingOccurrences(of: clientRunID, with: lower)),
+            .init(200, #"{"items":[\#(runJSON(revision: 2, answers: answered).replacingOccurrences(of: clientRunID, with: lower))]}"#),
+        ]), baseURL: origin)
+        let later = JobChecklistModel()
+        later.configure(jobID: jobID, owner: "org|me", me: me, defaults: defaults)
+        XCTAssertEqual(later.drafts.map(\.runID), [upper])
+        await later.flush(api: api2)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobID)/checklist-runs", "/v1/jobs/\(jobID)/checklist-runs/\(upper)/answers"],
+                       "Nothing is reloaded: the answer is recognised as the same run")
+        XCTAssertTrue(later.drafts.isEmpty, "Nothing is left on the phone once the server has it")
+        XCTAssertNil(later.notes[upper], "Never \u{201C}moved or no longer here\u{201D}")
+        XCTAssertEqual(later.entries.count, 1, "The job lists the checklist once")
+    }
+
+    func testDoneSavedInCapitalsByAnOlderBuildIsStillSent() async throws {
+        let upper = upperRunID, lower = upperRunID.lowercased()
+        // What an older build left on the phone: the run as the server last answered it, and
+        // "Mark checklist done" pressed under the id it minted in capitals.
+        let stored = try decodeRun(runJSON(revision: 2).replacingOccurrences(of: clientRunID, with: lower))
+        var held = ChecklistDraft(runID: upper, templateID: templateID, templateRevision: 3, template: stored.template, started: true)
+        held.finishing = true
+        let (model, api) = model([.init(200, runJSON(revision: 3, status: "completed").replacingOccurrences(of: clientRunID, with: lower))],
+                                 runs: [stored], drafts: [held])
+        await model.flush(api: api)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobID)/checklist-runs/\(upper)/complete"])
+        XCTAssertEqual(try body(0) as NSDictionary, ["expectedRevision": 2])
+        XCTAssertTrue(model.drafts.isEmpty); XCTAssertNil(model.notes[upper])
+        XCTAssertEqual(model.entries.count, 1); XCTAssertEqual(model.entries.first?.completed, true)
+    }
+
     func testAStaleRevisionReloadsTheRunAndPutsMyTickBackOnTop() async throws {
         let mine = try decodeRun(runJSON(revision: 2))
         let theirs = runJSON(revision: 5, answers: "[\(answerJSON("thermostat", by: sam)),\(answerJSON("suction", value: "120", by: sam))]")

@@ -125,8 +125,12 @@ struct ServerChecklistRun: Codable, Hashable, Identifiable {
     var isCompleted: Bool { status == "completed" }
     func answer(_ itemID: String) -> ServerChecklistAnswer? { answers.first { $0.itemId == itemID } }
     var doneCount: Int { template.items.filter { answer($0.id)?.done == true }.count }
-    /// True for the run's own ID or the ID this phone minted for it.
-    func isCalled(_ reference: String) -> Bool { id == reference || clientRunId == reference }
+    /// True for the run's own ID or the ID this phone minted for it, in either letter case: the
+    /// server keeps both as uuid and answers in lower case, while older builds minted capitals.
+    func isCalled(_ reference: String) -> Bool {
+        id.caseInsensitiveCompare(reference) == .orderedSame
+            || clientRunId?.caseInsensitiveCompare(reference) == .orderedSame
+    }
 }
 
 // MARK: - What the server takes
@@ -700,9 +704,10 @@ final class JobChecklistModel: ObservableObject {
     }
 
     /// Starts a run of this template: the ID is minted here and the run is kept on this phone at
-    /// once, then sent. Returns how to ask for it.
+    /// once, then sent. Returns how to ask for it. The ID is minted in lower case, the way the
+    /// server writes it back.
     @discardableResult
-    func start(_ template: ServerChecklistTemplate, api: APIClient, runID: String = UUID().uuidString) async -> String {
+    func start(_ template: ServerChecklistTemplate, api: APIClient, runID: String = UUID().uuidString.lowercased()) async -> String {
         drafts.append(ChecklistDraft(runID: runID, templateID: template.id, templateRevision: template.revision,
                                      template: template.copy, started: false))
         persist()
