@@ -1,0 +1,892 @@
+{
+  "$comment": "Every route the native iOS app calls. Checked by tooling/mobile/ios-endpoints-check.mjs (part of pnpm check): a listed route must exist in the route manifest; a pending route must not, and names the issue that adds it. Update this file in the same change that adds, renames or removes a route the app uses, and whenever the app starts or stops calling a route. See contracts/mobile/mobile.md.",
+  "version": 1,
+  "ownerIssue": "BYR-1614",
+  "nativeClient": {
+    "repository": "byronwade/thorbis-ios",
+    "ref": "claude/amazing-heisenberg-o7xlr4",
+    "commit": "530b161c3bf873fc7c731fd0e7f8115001af0073"
+  },
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/api/auth/change-password"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/get-session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/organization/accept-invitation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/organization/create"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/organization/get-invitation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/organization/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/organization/list-user-invitations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/organization/set-active"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/request-password-reset"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/send-verification-email"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/sign-in/email"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/sign-out"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/sign-up/email"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/update-user"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/account-lifecycle/deletion-requests"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/account-lifecycle/deletion-requests/current"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/account-lifecycle/reauthentications",
+      "pending": {
+        "issue": "BYR-1606",
+        "pullRequest": 1605
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/activity/{type}/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/billing-schedules"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/billing-schedules/deposit-requests"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/billing-schedules/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/billing-schedules/{id}/bill-remainder"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/billing-schedules/{id}/release-retainage"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/calls"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/calls/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/calls/{id}/link"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/calls/{id}/recording"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/commands"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customer-imports"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/archive"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/contacts"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/contacts"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/contacts/{contactId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/contacts/{contactId}/remove"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/equipment"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/equipment"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/equipment/{equipmentId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/equipment/{equipmentId}/remove"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/history"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/locations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/locations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/locations/{locationId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/locations/{locationId}/remove"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/member-pricing"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/memberships"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/memberships"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/memberships/{membershipId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/memberships/{membershipId}/remove"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/restore"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/customers/{id}/sms-consent"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/sms-consent"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/devices"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/devices/unregister"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/equipment"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/estimates"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/estimates/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates/{id}/action-tokens"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates/{id}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates/{id}/commercial-documents"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates/{id}/decline"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/estimates/{id}/document"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates/{id}/revise"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/estimates/{id}/revisions/{revisionNumber}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/estimates/{id}/revisions/{revisionNumber}/acceptance"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/estimates/{id}/send"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/features"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/financing/offer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/invoices"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/invoices/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/approved-estimates",
+      "pending": {
+        "issue": "BYR-1611",
+        "pullRequest": 1614
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/authorizations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/card-present-intents"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/discount"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/invoices/{id}/document"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/financing-applications"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/financing-applications/refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/financing-applications/{applicationId}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/issue"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/pay-link"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/invoices/{id}/payments"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/payments"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/invoices/{id}/revisions",
+      "pending": {
+        "issue": "BYR-1611",
+        "pullRequest": 1614
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/invoices/{id}/terminal-connection-token"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/checklist-templates",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/checklist-templates",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/checklist-templates/{templateId}",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/checklist-templates/{templateId}/archive",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/checklist-templates/{templateId}/restore",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/closeout-policy"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/closeout-policy"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/assign"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/booking-call"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/cancel"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/checklist-runs",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/checklist-runs",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/checklist-runs/{runId}/answers",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/checklist-runs/{runId}/complete",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1617
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/checks"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/closeout"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/complete"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/completion-invoice"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/estimates"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/estimates/{estimateId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/estimates/{estimateId}/link"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/followups"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/followups"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/followups/{followUpId}/book"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/followups/{followUpId}/resolve"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/invoices"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/media"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/media"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/notes"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/notes"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/notices"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/photos"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/photos/{photoId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/progress"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/reopen",
+      "pending": {
+        "issue": "BYR-1611",
+        "pullRequest": 1612
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/reschedule/undo"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{id}/schedule"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/service-context",
+      "pending": {
+        "issue": "BYR-1599",
+        "pullRequest": 1608
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{id}/visit-history"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/media/{id}/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/media/{id}/confirm"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/media/{id}/download"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/media/{id}/tags"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/membership-plans"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/membership-plans"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/membership-plans/{planId}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/memberships"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notice-deliveries"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notice-deliveries/continue/{cursor}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notice-preferences"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/notice-preferences"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notice-preferences/customer/{subjectKey}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/assignees"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/facts"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/invitations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/invitations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/invitations/{id}/cancel"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/logo"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/logo"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/merchant-onboarding"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/merchant-onboarding/return"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/merchant-readiness"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/mobile-layout"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/mobile-layout"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/money-availability"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/permission-overrides"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/permission-overrides/current"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/profile"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/role-members"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/role-members/{memberId}/remove"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/role-members/{memberId}/role"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/role-members/{memberId}/transfer-ownership"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/role-presets"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/roles"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/roles"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/roles/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/roles/{id}/revise"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/organization/team-goals"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/organization/team-goals"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/payments/{id}/refund"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/price-book/items"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/price-book/items/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/price-book/items/{id}/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/price-book/items/{id}/revise"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/public/document-actions/{token}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/public/document-actions/{token}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/public/document-actions/{token}/decline"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/public/document-actions/{token}/request-changes"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/query"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/query/catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/activity"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/activity.xlsx"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/operations.xlsx"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/payment-activity"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/payment-activity.xlsx"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/revenue"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/revenue.xlsx"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/schedule"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/schedule.xlsx"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/reports/scorecard"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/scheduling/office-reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/scheduling/office-reviews/{officeReviewId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/scheduling/office-reviews/{officeReviewId}/book"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/scheduling/office-reviews/{officeReviewId}/resolve"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/search"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/staff/notices"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/staff/notices/read"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/views"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/views"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/views/membership"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/views/{id}/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/views/{id}/favorite"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/views/{id}/unfavorite"
+    },
+    {
+      "method": "POST",
+      "path": "/v2/invoices/{id}/lines"
+    }
+  ]
+}

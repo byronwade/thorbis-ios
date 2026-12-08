@@ -167,11 +167,11 @@ struct EditCustomerDraft: Equatable {
     var nameError: String? {
         let value = Self.clean(name)
         if value.isEmpty { return "Add a name, like Danielle Marlowe." }
-        if value.count > 200 { return "Keep the name to 200 characters." }
+        if !ServerTextLength.fitsUTF16(value, limit: 200) { return "Keep the name to 200 characters." }
         return nil
     }
 
-    var phoneError: String? { Self.clean(phone).count > 30 ? "Keep the phone number to 30 characters." : nil }
+    var phoneError: String? { ServerTextLength.fitsUTF16(Self.clean(phone), limit: 30) ? nil : "Keep the phone number to 30 characters." }
 
     var emailError: String? {
         let value = Self.clean(email)
@@ -187,7 +187,7 @@ struct EditCustomerDraft: Equatable {
     var serviceAddressError: String? {
         let value = Self.clean(serviceAddress)
         if value.isEmpty, serviceStore != .customer { return "Enter the service address." }
-        if value.count > 500 { return "Keep the address to 500 characters." }
+        if !ServerTextLength.fitsUTF16(value, limit: 500) { return "Keep the address to 500 characters." }
         return nil
     }
 
@@ -195,13 +195,13 @@ struct EditCustomerDraft: Equatable {
         guard offersBillingChoice, !billingSameAsService else { return nil }
         let value = Self.clean(billingAddress)
         if value.isEmpty, let store = billingStore, store != .customer { return "Enter the billing address." }
-        if value.count > 500 { return "Keep the address to 500 characters." }
+        if !ServerTextLength.fitsUTF16(value, limit: 500) { return "Keep the address to 500 characters." }
         return nil
     }
 
-    var referralError: String? { Self.clean(referralSource).count > 120 ? "Keep this to 120 characters." : nil }
+    var referralError: String? { ServerTextLength.fitsUTF16(Self.clean(referralSource), limit: 120) ? nil : "Keep this to 120 characters." }
 
-    var notesError: String? { Self.clean(notes).count > 2000 ? "Keep notes to 2,000 characters." : nil }
+    var notesError: String? { ServerTextLength.fitsUTF16(Self.clean(notes), limit: 2000) ? nil : "Keep notes to 2,000 characters." }
 
     var isValid: Bool {
         nameError == nil && phoneError == nil && emailError == nil && serviceAddressError == nil &&
@@ -679,14 +679,14 @@ enum CustomerArchiveReason: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// The reason the server keeps: the choice, then the note in quotes (Other · “sold the
-    /// rental”), cut to the server's 500 characters. Nil when there is nothing to say.
+    /// rental”), cut on a whole character to the server's 500 UTF-16 units. Nil when there is nothing to say.
     static func text(_ reason: CustomerArchiveReason?, note: String) -> String? {
         let cleaned = note.trimmingCharacters(in: .whitespacesAndNewlines)
         var parts: [String] = []
         if let reason { parts.append(reason.rawValue) }
         if !cleaned.isEmpty { parts.append(reason == nil ? cleaned : "\u{201C}\(cleaned)\u{201D}") }
         guard !parts.isEmpty else { return nil }
-        return String(parts.joined(separator: " \u{00B7} ").prefix(500))
+        return ServerTextLength.cutUTF16(parts.joined(separator: " \u{00B7} "), limit: 500)
     }
 }
 

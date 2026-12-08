@@ -24,6 +24,7 @@ enum TodayLayoutMode: String, CaseIterable {
 
 /// The pager's order and where it opens. Pure, so it is unit-tested without the view.
 enum TodayStopOrder {
+    // Used only by unit tests today; kept by decision (BYR-1931).
     /// Finished stops first (by time), then the rest of the day by time; untimed stops last.
     /// Canceled visits are not stops. `status` is the status the person sees (a queued step wins).
     static func ordered(_ jobs: [Job], status: (Job) -> String) -> [Job] {

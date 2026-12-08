@@ -872,6 +872,18 @@ private struct InvoicePaymentDetailSheet: View {
     }
 }
 
+/// The refund screen's words for a reason whose length the shared check (FieldRefundReason)
+/// refuses: the short words under its range, the long words over it, nil when the length fits.
+/// Not private to the form, so the unit tests can reach it.
+enum InvoicePaymentRefundReasonWords {
+    static func lengthProblem(_ draft: String) -> String? {
+        let count = FieldRefundReason.codePointCount(draft)
+        if count < FieldRefundReason.codePoints.lowerBound { return "Write why you're refunding, at least 3 characters, like \u{201C}Charged twice.\u{201D}" }
+        if count > FieldRefundReason.codePoints.upperBound { return "Keep the reason under 2,000 characters." }
+        return nil
+    }
+}
+
 private struct InvoicePaymentRefundForm: View {
     @ObservedObject var model: InvoicePaymentRefundModel
     var invoiceReference: String? = nil
@@ -991,10 +1003,7 @@ private struct InvoicePaymentRefundForm: View {
 
     /// Why the refund can't be reviewed yet, said under the reason after they press.
     private var refundBlockedReason: String {
-        let count = model.reasonDraft.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
-        if count < 3 { return "Write why you're refunding, at least 3 characters, like \u{201C}Charged twice.\u{201D}" }
-        if count > 2_000 { return "Keep the reason under 2,000 characters." }
-        return "This refund can't be started right now. Check your connection and your role, then try again."
+        InvoicePaymentRefundReasonWords.lengthProblem(model.reasonDraft) ?? "This refund can't be started right now. Check your connection and your role, then try again."
     }
 
     /// "INV-8790 · Card · paid $210.00": Paper 39I's line under the title.
@@ -1028,7 +1037,7 @@ private struct InvoicePaymentRefundForm: View {
             .padding(.top, 16).padding(.bottom, 12)
             .accessibilityElement(children: .combine)
 
-            FormField(label: "Reason", help: "\(model.reasonDraft.utf16.count) of 2,000 characters. Saved on this phone until the refund is confirmed.",
+            FormField(label: "Reason", help: "\(FieldRefundReason.typedCodePointCount(model.reasonDraft)) of 2,000 characters. Saved on this phone until the refund is confirmed.",
                       error: reasonError) {
                 TextEditor(text: Binding(
                     get: { model.reasonDraft },

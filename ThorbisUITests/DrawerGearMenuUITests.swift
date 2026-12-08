@@ -179,7 +179,7 @@ final class DrawerGearMenuUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule", "--paper-preview-role", "office",
-                               "--paper-preview-sidebar-job-view-only", "--paper-preview-menu-suite", UUID().uuidString]
+                               "--paper-preview-sidebar-job-view-only"]
         app.launch(); app.openDrawer()
         let jobs = app.buttons["drawer-jobs"]
         XCTAssertTrue(jobs.waitForExistence(timeout: 15))
@@ -196,8 +196,7 @@ final class DrawerGearMenuUITests: XCTestCase {
     func testMenuListsPapersRowsAndMoneyOpensEstimates() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office",
-                               "--paper-preview-menu-suite", UUID().uuidString]
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office"]
         app.launch()
         if app.usesTabletLayout { app.showSidebar() } else { app.openDrawer() }
         let prefix = app.usesTabletLayout ? "sidebar" : "drawer"

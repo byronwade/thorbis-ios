@@ -28,7 +28,7 @@ enum OwnershipTransferRules {
 
     static func reason(_ typed: String) -> String {
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? defaultReason : String(trimmed.prefix(500))
+        return trimmed.isEmpty ? defaultReason : ServerTextLength.cutCodePoints(trimmed, limit: 500)
     }
 
     static func message(for error: Error, name: String) -> String {

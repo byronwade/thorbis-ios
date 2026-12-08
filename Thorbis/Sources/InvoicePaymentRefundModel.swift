@@ -75,8 +75,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
     var canSubmitRefund: Bool {
         guard canOfferRefund, storageReady, !isSubmitting,
               let intent, intent.state == .draft, intent.reason == reasonDraft else { return false }
-        let reason = Self.normalizedReason(reasonDraft)
-        return (3...2_000).contains(reason.utf16.count)
+        return FieldRefundReason.fits(Self.normalizedReason(reasonDraft))
     }
 
     var canCheckRefundStatus: Bool {
@@ -136,7 +135,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
         }
 
         let normalizedReason = Self.normalizedReason(reasonDraft)
-        guard (3...2_000).contains(normalizedReason.utf16.count) else {
+        guard FieldRefundReason.fits(normalizedReason) else {
             errorMessage = "Enter a refund reason between 3 and 2,000 characters."
             return false
         }

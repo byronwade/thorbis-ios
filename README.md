@@ -39,11 +39,50 @@ Record each upload in `docs/release/build-<n>.md`.
 ## CI
 
 `.github/workflows/ios.yml` runs on every pull request. It builds the app once, runs the unit
-tests, and then runs the UI tests from that build in parallel shards
-(`scripts/ui_test_shards.py --shards 6 --list` shows the split). `UI tests` is the one check that
-says every shard passed. The planner counts tests a class inherits or declares in an extension, and
-stops with an error for any `func test…` it cannot place in a class it names, so a test never
-drops out of the split unnoticed.
+tests, and then runs the UI tests from that build in four parallel shards
+(`scripts/ui_test_shards.py --shards 4 --list` shows the split). `UI tests` is the one check that
+says every shard passed. The shards are balanced by measured seconds from
+`scripts/ui_test_weights.tsv`, and a class longer than one shard's share runs in pieces, split by
+test. The planner counts tests a class inherits or declares in an extension, and stops with an
+error for any `func test…` it cannot place in a class it names. The guard in `controls-lint` proves
+each test is in exactly one shard, so a test never drops out of the split unnoticed.
+
+Route list. `scripts/ios_routes.py --check` (guard job) fails on a request path missing from the web's
+route list (pinned copy `scripts/ios-endpoints.json`), on a method the list lacks for that path (the
+method is compared when it is a literal or fixed by the request function), or on a path it cannot
+read, unless the site is on its short in-file list with a reason. A path kept in a local is read only
+when the local is bound once, before the call, and never changed. The bindings it knows are `let` or
+`var` before the name (also `if let`, `guard let`), a later name in a comma list, an unlabeled element
+of a tuple or case pattern, a `for` loop variable and a closure parameter; the changes it knows are
+`=` after the name, `name!`, `name?` or an unlabeled tuple in parentheses, a compound assignment such
+as `+=` after the name, `name!` or `name?`, `&name`, and any member use on a `var`. A second binding
+or any of those changes fails the site (the script's docstring has the full list). It cannot see
+paths from server data (storage URLs), a `/` inside an interpolated id, a call through a stored
+function value, a request sent without URLRequest or URLSession, or a binding or change written in a
+shape not on that list. Two such shapes are known: a labeled element of a tuple or case pattern
+(`let (a: n, b: path) = ...`, `case let .found(value: path)`) and a compound assignment whose target
+is in parentheses (`(path) += ...`). Neither occurs in the app sources today. Refresh by hand: copy
+the web file, set `LIST_SHA256` and `LIST_WEB_COMMIT`.
+
+Hidden characters. `python3 scripts/hidden_characters.py --check` (guard job) fails on a raw
+invisible, bidi or format character in any tracked `.swift`, `.py` or `.sh` file, and prints the
+file, line, column, code point and class, never the text. The classes are the web gate's
+(`hidden-characters-check.mjs`) plus five invisible code points (U+034F, U+180B to U+180D, U+180F).
+Emoji joiners, variation selectors and tags must be escaped too. Data files (`.json`, `.md`, `.yml`,
+`.plist`, ...) are not read. Write an escape in Swift as `"\u{202E}"`; a byte order mark is allowed
+only as a file's first character.
+
+Shard weights. Each row of `scripts/ui_test_weights.tsv` says how many seconds a UI test class took
+in CI on one device, and how many tests it had then; the planner scales that to today's count.
+Rename or delete a row in the same change that renames or deletes its class: the guard fails on a
+row whose class is gone, and on an iPad row whose class has no iPad path. A new class runs at the
+median seconds per test of the others until it has a row, and the guard warns about it. Refresh the
+file when the guard warns of a shard planned over 4,200 s, or when a UI job of a green run ends more
+than 25% away from its planned minutes (`--list`) on two runs in a row. To refresh: for each class,
+take the median over three recent green runs of the sum of its passing test durations, read from the
+job logs' lines `Test Case '-[ThorbisUITests.<Class> <test>]' passed (<s> seconds).`, rounded half
+up to whole seconds. Commit the file on its own, with the run ids in the message and in its comment
+lines.
 
 The tests run a Debug build. `Release build` compiles the app and its widgets as Release, for
 the simulator and unsigned, so a debug-only symbol used in shipping code fails here and not at
@@ -51,27 +90,40 @@ archive time. It compiles without the optimiser, which is what makes it quick, s
 stand in for the archive. It tests nothing and is its own check.
 
 The shards run on an iPhone simulator. The iPad layout has its own run, `iPad UI tests`, on an
-iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py --tablet --shards 2
---list`), in two shards. It starts only for a pull request that changes the iPad layout, a test
+iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py --tablet --shards 1
+--list`), in one job. It starts only for a pull request that changes the iPad layout, a test
 with an iPad path, or the workflow and scripts that plan it (`scripts/ci-ipad-scope.sh` holds the
 rule). It is its own check and not yet part of `UI tests` (BYR-1843).
 
-A failed UI test is a failure. There is one exception, and it is narrow. XCTest taps through a
-virtual touchscreen, and on a busy runner the simulator sometimes cancels such a tap by itself:
-its input server logs `*** unknown digitizer`, the app sees a cancelled touch and rightly does
-nothing, and the test fails on a tap nobody made. `scripts/ci-run-ui-tests.sh` runs each shard and
-follows the simulator's log for that one error. A failed test is run once more, by itself, only
-when every failed test in the shard failed on the wait right after a tap, that error was logged at
-that tap by XCTest's own clock, no failure speaks of a crash or a launch, there are at most three
-of them, and the run is otherwise fully accounted for (xcodebuild exited 65, its counts match the
-log, no unexpected failure). The same rule covers one more thing the simulator does by itself
-(BYR-1843): it hands a keyboard chord to the app as a command only once the app has registered its
-key commands with the input server, and on the iPad that registration now and then comes only after
-a test has pressed twice. The script follows backboardd's lines about that too, and a test that
-failed on the wait right after a chord counts only when every chord of the test went to the app's
-pid as a bare key, no key command was matched against the app during the test, the app had
-registered nothing before its last chord, and its first registration after it lists that chord.
-Every failed test in the shard must qualify under one of the two rules. The shard passes only if
+A failed UI test is a failure. There are three narrow exceptions, all things the simulator does by
+itself. XCTest taps through a virtual touchscreen, and on a busy runner the simulator sometimes
+cancels such a tap by itself: its input server logs `*** unknown digitizer`, the app sees a
+cancelled touch and rightly does nothing, and the test fails on a tap nobody made.
+`scripts/ci-run-ui-tests.sh` runs each shard and follows the simulator's log for that one error. A
+failed test is run once more, by itself, only when every failed test in the shard failed on the wait
+right after a tap, that error was logged at that tap by XCTest's own clock, the text of its first
+failure holds none of the words "crash", "launch", "terminate", "lost connection", "not running",
+"exception", "unexpected", "signal" or "background assertion" in any letter case (later failures
+are not read for them), there are at most three of them, and the run is otherwise fully accounted
+for (xcodebuild exited 65, its counts match the log, no unexpected failure). The
+same rule covers one more thing the simulator does by itself (BYR-1843): it hands a keyboard chord
+to the app as a command only once the app has registered its key commands with the input server, and
+on the iPad that registration now and then comes only after a test has pressed twice. The script
+follows backboardd's lines about that too, and a test that failed on the wait right after a chord
+counts only when every chord of the test went to the app's pid as a bare key, no key command was
+matched against the app during the test, the app had registered nothing before its last chord, and
+its first registration after it lists that chord.
+A third case is a launch the system never registered in time (BYR-1945). XCTest asks the test
+daemon to have runningboardd keep each app it launches running, and waits 10 s. Now and then
+runningboardd sees none of those requests for minutes, and the test fails in Set Up though its app
+is alive. The script follows testmanagerd's and runningboardd's lines about each launch too. Such a
+failure counts only when the test's only steps were Set Up and opening the app, the request came
+before XCTest gave up, runningboardd tracked the app's process and marked it ready, logged the
+request only after the test had ended, logged no end of the app before XCTest gave up, and logged
+every exit of it as SIGTERM; all such tests in a shard must belong to one hold, and there may be
+at most six.
+Every shard prints a census line saying whether those lines arrived and the longest wait it saw.
+Every failed test in the shard must qualify under one of the three rules. The shard passes only if
 each re-run shows that one test passing.
 Every such run is a warning on the job and is listed in its summary with the reasons, and its
 evidence is uploaded as `ios-ui-test-reruns-<shard>`, or `ios-ipad-ui-test-reruns-<shard>` for

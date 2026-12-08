@@ -483,6 +483,23 @@ struct CustomerContactSheet: View {
             }
             return
         }
+        // The server refuses a name over 200, a role over 120 or a phone over 30 (UTF-16 units once
+        // trimmed); say which here, one at a time in field order, and send nothing.
+        if let tooLong = draft.tooLongField {
+            switch tooLong {
+            case .name:
+                error = nil
+                nameProblem = "Keep the name to 200 characters."
+                focusedField = .name
+            case .role:
+                error = "Keep the role to 120 characters."
+                if usesCustomRole { focusedField = .customRole }
+            case .phone:
+                error = "Keep the phone number to 30 characters."
+                focusedField = .phone
+            }
+            return
+        }
         busy = true
         defer { busy = false }
         do {
