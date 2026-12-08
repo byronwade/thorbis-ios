@@ -5,6 +5,11 @@ name. It notes every call and answers from a list of (pattern, answers) the test
 pattern that matches the command line gives the answer, the n-th call the n-th answer (the last one
 repeats). The answers' texts are invented; nothing here has run on macOS or in a simulator. perl,
 awk and bash are the real ones. Every wait is bounded.
+
+No outcome may depend on how fast the machine is (one test failed once on a busy machine): the
+number of polls is set by THORBIS_SETTING_POLLS, with a 60 s window no run here can reach, and a
+cut at the limit is set off by a stand-in at a known call rather than by a clock. Two tests keep the
+real window and the real limit, with assertions that hold at any speed.
 """
 import json
 import os
@@ -50,6 +55,18 @@ STAND_IN = textwrap.dedent("""\
     if reply.get("deaf"):
         signal.signal(signal.SIGALRM, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if reply.get("watchdog_alarm"):
+        # The script's bash leads its own process group and its parent is the perl watchdog: a
+        # SIGALRM there is what the watchdog's own alarm does at the limit, but at this call.
+        group = os.getpgrp()
+        try:
+            with open(f"/proc/{group}/stat") as stat:
+                parent = int(stat.read().rsplit(")", 1)[1].split()[1])
+        except OSError:
+            import subprocess
+            parent = int(subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(group)], capture_output=True,
+                                        text=True).stdout)
+        os.kill(parent, signal.SIGALRM)
     sys.stdout.write(reply.get("out", ""))
     sys.stdout.flush()
     sys.stderr.write(reply.get("err", ""))
@@ -119,7 +136,7 @@ class KeyboardWarmTests(unittest.TestCase):
     def env(self, **extra):
         env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", STUB_DIR=str(self.stub),
                    GITHUB_STEP_SUMMARY=str(self.summary), TMPDIR=str(self.tmp), THORBIS_SETTING_PAUSE="0.05",
-                   THORBIS_SETTING_WINDOW="1")
+                   THORBIS_SETTING_WINDOW="60", THORBIS_SETTING_POLLS="3")
         for key in ("THORBIS_SETTING_ALARM_CAP", "THORBIS_SETTING_LIMIT", "THORBIS_SETTING_GRACE",
                     "THORBIS_KEYBOARD_WARM_WATCHED"):
             env.pop(key, None)
@@ -145,9 +162,19 @@ class KeyboardWarmTests(unittest.TestCase):
         return lines[0]
 
     def assert_clean(self):
-        time.sleep(0.2)
+        # A stand-in killed with its process group may need a moment of CPU to end. The check ends
+        # at the first look that finds none, and gives up at 10 s: a stand-in left running sleeps
+        # 30 s, so it is still found, and a killed one needs far less than 10 s on any machine.
+        deadline = time.monotonic() + 10
+        while (subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True).returncode != 1
+               and time.monotonic() < deadline):
+            time.sleep(0.05)
         self.assertEqual(subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True).returncode, 1)
         self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def polls(self, n):
+        """The calls of a run that launched and polled n times, then stopped the app and listed once more."""
+        return [CENSUS_TEXT, TERMINATE_TEXT, LAUNCH_TEXT] + [CENSUS_TEXT] * n + [TERMINATE_TEXT, CENSUS_TEXT]
 
     # Yes
 
@@ -214,11 +241,13 @@ class KeyboardWarmTests(unittest.TestCase):
                                       "running after the app stopped; kbd rows elsewhere 1; launch exit 0; kbd seen never, InputUI seen never)")
         self.assertIn("::warning::The keyboard processes were not seen running after the warm-up", out)
         self.assertEqual(self.calls()[-2:], [TERMINATE_TEXT, CENSUS_TEXT])
+        self.assertEqual(self.calls(), self.polls(3))
         self.assert_clean()
 
     def test_input_ui_stuck_as_xpcproxy_sim_is_no(self):
         self.answers(answers_for(census(BASE, STARTING, KBD_ONLY)))
         self.run_script()
+        self.assertEqual(self.calls(), self.polls(3))
         self.assertRegex(self.line(), r"^SETTING keyboard-warm: started no \(kbd 27 s, InputUI - s; InputUI not running "
                                       r"after the app stopped \(1 still xpcproxy_sim\); kbd rows elsewhere 1; launch exit 0; kbd seen at "
                                       r"\d+ s, InputUI seen never\)$")
@@ -322,18 +351,19 @@ class KeyboardWarmTests(unittest.TestCase):
     def test_a_final_list_stopped_by_its_alarm_is_not_known_and_nothing_is_left(self):
         self.answers(answers_for(census(BASE, UP) + [{"sleep": 30, "deaf": True}]))
         began = time.monotonic()
-        out = self.run_script(THORBIS_SETTING_ALARM_CAP="1")
+        # A 3 s alarm: every other call here ends in well under 1 s, even on a busy machine.
+        out = self.run_script(THORBIS_SETTING_ALARM_CAP="3")
         # The stand-in ignores SIGALRM, so it is killed 2 s after its alarm.
         self.assertLess(time.monotonic() - began, 12)
-        self.assertIn("exit 142 (census-final: stopped by its 1 s alarm", out)
+        self.assertIn("exit 142 (census-final: stopped by its 3 s alarm", out)
         self.assertTrue(self.line().startswith("SETTING keyboard-warm: started not known (kbd 27 s, InputUI 26 s; "
                                                "last process list exit 142,"), self.line())
         self.assert_clean()
 
     def test_a_poll_stopped_by_its_alarm_does_not_count_and_is_noted(self):
         self.answers(answers_for([{"out": BASE}, {"sleep": 30, "deaf": True}, {"out": BASE}]))
-        out = self.run_script(THORBIS_SETTING_ALARM_CAP="1")
-        self.assertIn("exit 142 (census-1: stopped by its 1 s alarm", out)
+        out = self.run_script(THORBIS_SETTING_ALARM_CAP="3")
+        self.assertIn("exit 142 (census-1: stopped by its 3 s alarm", out)
         self.assertIn("a poll could not be read", self.line())
         self.assert_clean()
 
@@ -391,28 +421,48 @@ class KeyboardWarmTests(unittest.TestCase):
     def test_a_launch_stopped_by_its_alarm_is_not_known_unless_both_run(self):
         self.answers(answers_for(census(BASE), **{LAUNCH: [{"sleep": 30, "deaf": True}]}))
         began = time.monotonic()
-        out = self.run_script(THORBIS_SETTING_ALARM_CAP="1")
+        out = self.run_script(THORBIS_SETTING_ALARM_CAP="3")
         self.assertLess(time.monotonic() - began, 15)
-        self.assertIn("exit 142 (launch: stopped by its 1 s alarm", out)
+        self.assertIn("exit 142 (launch: stopped by its 3 s alarm", out)
         self.assertEqual(self.line(), "SETTING keyboard-warm: started not known (kbd - s, InputUI - s; the launch was "
                                       "stopped by its alarm and may still finish; launch exit 142; kbd seen never, InputUI seen never)")
         self.assert_clean()
 
     def test_the_whole_script_limit_reads_not_known(self):
+        # The first list sets off the watchdog's limit while it runs, so the cut always lands in it.
+        self.answers(answers_for([{"sleep": 30, "deaf": True, "watchdog_alarm": True}]))
+        began = time.monotonic()
+        out = self.run_script(THORBIS_SETTING_LIMIT="60", THORBIS_SETTING_GRACE="1")
+        self.assertLess(time.monotonic() - began, 8)
+        self.assertIn("Keyboard warm-up: the script ran past its 60 s limit; SIGALRM to it\n", out)
+        self.assertIn("SIGKILL to its process group", out)
+        self.assertEqual(self.line(), "SETTING keyboard-warm: started not known (kbd - s, InputUI - s; stopped at its "
+                                      "60 s limit)")
+        self.assertEqual(self.calls(), [CENSUS_TEXT])
+        self.assert_clean()
+
+    def test_the_limit_is_a_real_clock(self):
+        # A real 1 s limit. Where the script is when it lands depends on the machine's speed, so only
+        # what holds wherever it lands is asserted.
         self.answers(answers_for([{"sleep": 30, "deaf": True}]))
         began = time.monotonic()
         out = self.run_script(THORBIS_SETTING_LIMIT="1", THORBIS_SETTING_GRACE="1")
         self.assertLess(time.monotonic() - began, 8)
-        self.assertIn("SIGKILL to its process group", out)
-        self.assertEqual(self.line(), "SETTING keyboard-warm: started not known (kbd - s, InputUI - s; stopped at its "
-                                      "1 s limit)")
+        self.assertIn("Keyboard warm-up: the script ran past its 1 s limit; SIGALRM to it\n", out)
+        self.assertIn(self.line(), ["SETTING keyboard-warm: started not known (kbd - s, InputUI - s; stopped at its "
+                                    "1 s limit)",
+                                    "SETTING keyboard-warm: started not known (kbd - s, InputUI - s; the script ended "
+                                    "with status 142 before its verdict)"])
+        self.assertLessEqual(len(self.calls()), 1)
         self.assert_clean()
 
     def test_a_run_cut_short_writes_not_known_from_its_own_trap_and_stops_the_app(self):
-        # The outer SIGALRM waits for the launch in hand (killed 2 s after its 2 s alarm); then the
+        # The launch sets off the watchdog's limit while it runs, so the cut always lands in it. The
+        # outer SIGALRM waits for the launch in hand (killed 2 s after its 5 s alarm); then the
         # script's trap writes the line and stops the app it launched, well inside the grace.
-        self.answers(answers_for(census(BASE), **{LAUNCH: [{"sleep": 30, "deaf": True}]}))
-        out = self.run_script(THORBIS_SETTING_LIMIT="1", THORBIS_SETTING_GRACE="15", THORBIS_SETTING_ALARM_CAP="2")
+        self.answers(answers_for(census(BASE), **{LAUNCH: [{"sleep": 30, "deaf": True, "watchdog_alarm": True}]}))
+        out = self.run_script(THORBIS_SETTING_LIMIT="60", THORBIS_SETTING_GRACE="15", THORBIS_SETTING_ALARM_CAP="5")
+        self.assertIn("Keyboard warm-up: the script ran past its 60 s limit; SIGALRM to it\n", out)
         self.assertIn("Keyboard warm-up: got SIGALRM", out)
         self.assertNotIn("SIGKILL", out)
         self.assertEqual(self.line(), "SETTING keyboard-warm: started not known (kbd - s, InputUI - s; the script ended "
@@ -421,11 +471,57 @@ class KeyboardWarmTests(unittest.TestCase):
         self.assert_clean()
 
     def test_the_poll_ends_at_its_window(self):
+        # A real 2 s window and no count. How many polls fit depends on the machine's speed, so only
+        # what holds at any speed is asserted: no poll starts once the window has ended, and the
+        # pauses alone (0.3 s each) pass 2 s by the 8th poll, so the window ends it by then.
         self.answers(answers_for(census(BASE)))
-        out = self.run_script(THORBIS_SETTING_WINDOW="2", THORBIS_SETTING_PAUSE="0.3")
+        out = self.run_script(THORBIS_SETTING_WINDOW="2", THORBIS_SETTING_PAUSE="0.3", THORBIS_SETTING_POLLS="")
         polls = re.findall(r"^Poll (\d+), (\d+) s after the launch began", out, re.M)
-        self.assertGreaterEqual(len(polls), 2)
-        self.assertLessEqual(int(polls[-1][1]), 4)
+        self.assertGreaterEqual(len(polls), 1)
+        self.assertLessEqual(len(polls), 8)
+        self.assertEqual([int(k) for k, _ in polls], list(range(1, len(polls) + 1)))
+        for _, seconds in polls[:-1]:
+            self.assertLess(int(seconds), 2)
+        self.assertEqual(self.calls(), self.polls(len(polls)))
+
+    def test_a_window_of_0_makes_one_poll(self):
+        self.answers(answers_for(census(BASE)))
+        out = self.run_script(THORBIS_SETTING_WINDOW="0", THORBIS_SETTING_POLLS="")
+        self.assertEqual(len(re.findall(r"^Poll \d+, ", out, re.M)), 1)
+        self.assertEqual(self.calls(), self.polls(1))
+
+    def test_a_window_not_yet_ended_lets_the_poll_run_to_30_polls(self):
+        # 30 polls of a window no run reaches: only the loop's own 30 polls can end it.
+        self.answers(answers_for(census(BASE)))
+        out = self.run_script(THORBIS_SETTING_POLLS="", THORBIS_SETTING_WINDOW="100000", timeout=120)
+        polls = re.findall(r"^Poll (\d+), ", out, re.M)
+        self.assertEqual(polls, [str(k) for k in range(1, 31)])
+        self.assertEqual(self.calls(), self.polls(30))
+        self.assertTrue(self.line().startswith("SETTING keyboard-warm: started no (kbd - s, InputUI - s; kbd and "
+                                               "InputUI not running after the app stopped;"), self.line())
+
+    def test_the_poll_count_ends_the_poll(self):
+        # Both run from the third poll on: a count of 2 ends the poll before it, so they are first
+        # seen in the list after the app stopped, which gives no seconds.
+        self.answers(answers_for(census(BASE, BASE, BASE, UP)))
+        self.run_script(THORBIS_SETTING_POLLS="2")
+        self.assertEqual(self.calls(), self.polls(2))
+        self.assertEqual(self.line(), "SETTING keyboard-warm: started yes (kbd - s, InputUI - s; launch exit 0; kbd seen "
+                                      "never, InputUI seen never; both still run after the app stopped)")
+
+    def test_a_poll_count_that_is_not_a_plain_number_is_ignored(self):
+        for value in ("2x", " 2", "2.0", "-2", "+2", "two"):
+            with self.subTest(value=value):
+                for path in (self.cpu / "treatment.txt", self.summary, self.stub / "calls.jsonl"):
+                    if path.exists():
+                        path.unlink()
+                for count in self.stub.glob("count-*"):
+                    count.unlink()
+                self.answers(answers_for(census(BASE, BASE, BASE, UP)))
+                self.run_script(THORBIS_SETTING_POLLS=value)
+                self.assertEqual(self.calls(), self.polls(3))
+                self.assertTrue(self.line().startswith("SETTING keyboard-warm: started yes (kbd 27 s, InputUI 26 s;"),
+                                self.line())
 
     # The record
 
@@ -458,7 +554,7 @@ class KeyboardWarmTests(unittest.TestCase):
     def test_the_longest_reasons_keep_the_line_within_200_characters(self):
         long_etime = BASE + "10885   900    999-23:59:59 kbd\n10905   900    999-23:59:59 xpcproxy_sim\n"
         self.answers(answers_for(census(BASE, long_etime, long_etime)))
-        self.run_script(THORBIS_SETTING_WINDOW="1")
+        self.run_script()
         self.line()
 
     # The script itself
@@ -491,6 +587,7 @@ class KeyboardWarmTests(unittest.TestCase):
         self.assertIn("\nlimit=240\n", text)
         self.assertIn("\ngrace=20\n", text)
         self.assertIn("\nwindow=120\n", text)
+        self.assertIn("THORBIS_SETTING_POLLS ends the poll", text)
         alarms = {"run census-0 30 ": 1, "run stop-before 30 ": 1, "run launch 90 ": 1, 'run "census-$k" 30 ': 1,
                   "run stop-after 30 ": 1, "run census-final 30 ": 1, "run stop-late 10 ": 1}
         for call, count in alarms.items():

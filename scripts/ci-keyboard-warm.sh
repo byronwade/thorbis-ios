@@ -44,8 +44,10 @@
 # ended 20 s later; a run cut short that way reads "not known". The script always exits 0.
 #
 # Test-only settings: THORBIS_SETTING_ALARM_CAP caps each alarm; THORBIS_SETTING_PAUSE sets each
-# pause; THORBIS_SETTING_WINDOW sets the 120 s poll window; THORBIS_SETTING_LIMIT and
-# THORBIS_SETTING_GRACE set the 240 s limit and the 20 s after it.
+# pause; THORBIS_SETTING_WINDOW sets the 120 s poll window; THORBIS_SETTING_POLLS ends the poll
+# after that many polls (at least one is made; unset, there is no such count); THORBIS_SETTING_LIMIT
+# and THORBIS_SETTING_GRACE set the 240 s limit and the 20 s after it. Each is ignored unless it is
+# a plain number.
 set -u
 
 sim=${1:-}
@@ -60,6 +62,8 @@ window=120
 if [[ "${THORBIS_SETTING_LIMIT:-}" =~ ^[0-9]+$ ]]; then limit=$THORBIS_SETTING_LIMIT; fi
 if [[ "${THORBIS_SETTING_GRACE:-}" =~ ^[0-9]+$ ]]; then grace=$THORBIS_SETTING_GRACE; fi
 if [[ "${THORBIS_SETTING_WINDOW:-}" =~ ^[0-9]+$ ]]; then window=$THORBIS_SETTING_WINDOW; fi
+poll_cap=
+if [[ "${THORBIS_SETTING_POLLS:-}" =~ ^[0-9]+$ ]]; then poll_cap=$THORBIS_SETTING_POLLS; fi
 
 if [[ -z "$cpu_load" ]]; then
   echo "usage: ci-keyboard-warm.sh <simulator id> <cpu-load dir> [skip <reason>]"
@@ -388,6 +392,7 @@ main() {
         echo "Poll $k, $((SECONDS - t0)) s after the launch began: launchd_sim $nsim; kbd $kpid; InputUI $ipid"
       fi
       if [[ "$k_pid" != - && "$i_pid" != - ]]; then break; fi
+      if [[ -n "$poll_cap" ]] && ((k >= poll_cap)); then break; fi
       if ((SECONDS - t0 >= window)); then break; fi
       pause 5
     done
