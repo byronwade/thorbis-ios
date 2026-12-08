@@ -205,7 +205,8 @@ struct CustomerSelfEditDraft: Codable, Equatable {
     var nameError: String? {
         let value = Self.clean(name)
         if value.isEmpty { return "Enter your name." }
-        if value.count > 200 { return "Use 200 characters or fewer." }
+        // customers.update: nameSchema trims, then counts UTF-16 units (valibot maxLength 200).
+        if !ServerTextLength.fitsUTF16(value, limit: 200) { return "Use 200 characters or fewer." }
         return nil
     }
 
@@ -234,7 +235,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
 
     var isValid: Bool {
         nameError == nil && emailError == nil && newContactError == nil && contactErrors.isEmpty && locationErrors.isEmpty &&
-        Self.clean(phone).count <= 30 && Self.clean(address).count <= 500
+        ServerTextLength.fitsUTF16(Self.clean(phone), limit: 30) && ServerTextLength.fitsUTF16(Self.clean(address), limit: 500)
     }
 
     private var hasNewContact: Bool {

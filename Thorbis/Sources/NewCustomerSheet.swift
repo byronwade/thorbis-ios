@@ -21,7 +21,7 @@ struct NewCustomerSheet: View {
     @State private var phone = ""
     @State private var email = ""
     @State private var address = ""
-    /// "How they found us": free words, up to 120 characters (customers.create referralSource).
+    /// "How they found us": free words, up to 120 UTF-16 units once trimmed (customers.create referralSource).
     @State private var referral = ""
     @State private var editingReferral = false
     /// The saved customer whose new job is open ("Save and book a job").
@@ -45,7 +45,10 @@ struct NewCustomerSheet: View {
         let value = email.trimmingCharacters(in: .whitespaces)
         return value.isEmpty || (value.contains("@") && value.contains(".") && !value.contains(" "))
     }
-    private var valid: Bool { !trimmedName.isEmpty && trimmedName.count <= 200 && emailValid && phone.count <= 30 && address.count <= 500 }
+    private var valid: Bool {
+        !trimmedName.isEmpty && NewCustomerSave.nameFits(trimmedName) && emailValid && NewCustomerSave.phoneFits(phone)
+            && NewCustomerSave.addressFits(address)
+    }
 
     var body: some View {
         let canCreate = session.can("customer.create", feature: "core_crm")
@@ -272,13 +275,13 @@ struct NewCustomerSheet: View {
     private var nameProblem: String? {
         guard commitPressed else { return nil }
         if trimmedName.isEmpty { return "Add a name, like Danielle Marlowe." }
-        if trimmedName.count > 200 { return "Keep the name to 200 characters." }
+        if !NewCustomerSave.nameFits(trimmedName) { return "Keep the name to 200 characters." }
         return nil
     }
 
     /// Phone and address limits, said under their fields after Save is pressed.
-    private var phoneProblem: String? { commitPressed && phone.count > 30 ? "Keep the phone number to 30 characters." : nil }
-    private var addressProblem: String? { commitPressed && address.count > 500 ? "Keep the address to 500 characters." : nil }
+    private var phoneProblem: String? { commitPressed && !NewCustomerSave.phoneFits(phone) ? "Keep the phone number to 30 characters." : nil }
+    private var addressProblem: String? { commitPressed && !NewCustomerSave.addressFits(address) ? "Keep the address to 500 characters." : nil }
 
     private func commit(thenBook: Bool = false) async {
         // Saved, with a property that trying again can't add: nothing is sent again.
@@ -358,7 +361,7 @@ struct NewCustomerSheet: View {
                 // The customer is saved; only their address is left to add as a property.
                 outcome = try await NewCustomerSave.add(owed, api: api, access: access, currentAuthority: current)
             } else {
-                outcome = try await NewCustomerSave.run(body, referralSource: clean(String(referral.prefix(120))), api: api,
+                outcome = try await NewCustomerSave.run(body, referralSource: NewCustomerSave.cleanReferral(referral), api: api,
                                                         access: access, currentAuthority: current)
                 await store.refresh(api)
                 onCreated(outcome.customer)
@@ -374,8 +377,9 @@ struct NewCustomerSheet: View {
                 dismiss()
             }
         } catch is CancellationError {} catch {
-            // The server's words for the name, as the web shows them under the field.
-            self.error = (error as? Problem)?.message(for: "name") ?? error.localizedDescription
+            // The server's words for the name, as the web shows them under the field; a refusal of the
+            // form never shows "validation failed:", and any other refusal keeps its own words.
+            self.error = NewCustomerSave.refusalMessage(error, field: "name")
         }
     }
 }
@@ -520,8 +524,41 @@ enum NewCustomerSave {
     }
 }
 
+/// The limits New customer and Book a job's new caller check before sending, counted the way the
+/// server counts them: customers.create trims each field, then valibot's maxLength counts UTF-16
+/// units (name 200, phone 30, address 500, "How they found us" 120). Swift's count is whole
+/// characters, and an emoji is one character but two units.
+extension NewCustomerSave {
+    static func nameFits(_ name: String) -> Bool { ServerTextLength.fitsUTF16(trimmed(name), limit: 200) }
+    static func phoneFits(_ phone: String) -> Bool { ServerTextLength.fitsUTF16(trimmed(phone), limit: 30) }
+    static func addressFits(_ address: String) -> Bool { ServerTextLength.fitsUTF16(trimmed(address), limit: 500) }
+
+    /// "How they found us" as sent: trimmed first, so leading spaces don't use up the limit, cut on
+    /// whole characters to 120 UTF-16 units, trimmed again, and nil when nothing is left.
+    static func cleanReferral(_ typed: String) -> String? {
+        let cut = trimmed(ServerTextLength.cutUTF16(trimmed(typed), limit: 120))
+        return cut.isEmpty ? nil : cut
+    }
+
+    /// The words for a refused save, for the sheet's one error line. The server's words for `field`
+    /// win. A validation refusal (its category, or a detail that starts "validation failed:") shows
+    /// the first words it has for any field, else "Check each field above.", so the server's
+    /// "validation failed: path: message" never shows. Any other refusal keeps its own words.
+    static func refusalMessage(_ error: Error, field: String) -> String {
+        guard let problem = error as? Problem else { return error.localizedDescription }
+        if let words = problem.message(for: field) { return words }
+        guard problem.category == "validation" || problem.detail?.hasPrefix("validation failed:") == true else {
+            return error.localizedDescription
+        }
+        let said = (problem.errors ?? []).first { $0.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        return said?.message ?? "Check each field above."
+    }
+
+    private static func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 /// `customers.create` with "How they found us": the request's own fields, then `referralSource`
-/// (createCustomerInputSchema accepts it; up to 120 characters).
+/// (createCustomerInputSchema accepts it; up to 120 UTF-16 units once trimmed).
 struct NewCustomerIntake: Encodable {
     let request: NewCustomerRequest
     let referralSource: String

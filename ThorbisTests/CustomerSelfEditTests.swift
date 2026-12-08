@@ -265,6 +265,55 @@ final class CustomerSelfEditTests: XCTestCase {
         XCTAssertTrue(draft.isValid)
     }
 
+    /// customers.update trims the name, phone and address, then counts UTF-16 units (valibot maxLength):
+    /// 200, 30 and 500. An emoji is one character but two units.
+    func testLimitsCountUTF16UnitsAfterTrimmingLikeTheServer() {
+        let grin = "\u{1F600}"
+        var draft = CustomerSelfEditDraft(record: record(), contacts: [], locations: [], smsConsent: nil)
+        draft.name = String(repeating: grin, count: 100)
+        XCTAssertNil(draft.nameError, "100 emoji are 200 units")
+        XCTAssertTrue(draft.isValid)
+        draft.name = String(repeating: grin, count: 101)
+        XCTAssertEqual(draft.nameError, "Use 200 characters or fewer.", "101 emoji are 202 units")
+        XCTAssertFalse(draft.isValid)
+        draft.name = "a" + String(repeating: grin, count: 100)
+        XCTAssertNotNil(draft.nameError, "201 units")
+        draft.name = String(repeating: "a", count: 200)
+        XCTAssertNil(draft.nameError)
+        draft.name = String(repeating: "a", count: 201)
+        XCTAssertNotNil(draft.nameError)
+        draft.name = "  " + String(repeating: "a", count: 200) + "  "
+        XCTAssertNil(draft.nameError, "The server trims before it counts")
+        draft.name = "Dana"
+
+        draft.phone = String(repeating: grin, count: 15)
+        XCTAssertTrue(draft.isValid, "15 emoji are 30 units")
+        draft.phone = "a" + String(repeating: grin, count: 15)
+        XCTAssertFalse(draft.isValid, "31 units")
+        draft.phone = String(repeating: grin, count: 16)
+        XCTAssertFalse(draft.isValid, "32 units")
+        draft.phone = String(repeating: "5", count: 30)
+        XCTAssertTrue(draft.isValid)
+        draft.phone = String(repeating: "5", count: 31)
+        XCTAssertFalse(draft.isValid)
+        draft.phone = "  5551234567  " + String(repeating: " ", count: 20)
+        XCTAssertTrue(draft.isValid, "34 characters typed, 10 sent")
+        draft.phone = ""
+
+        draft.address = String(repeating: grin, count: 250)
+        XCTAssertTrue(draft.isValid, "250 emoji are 500 units")
+        draft.address = "a" + String(repeating: grin, count: 250)
+        XCTAssertFalse(draft.isValid, "501 units")
+        draft.address = String(repeating: grin, count: 251)
+        XCTAssertFalse(draft.isValid, "502 units")
+        draft.address = String(repeating: "a", count: 500)
+        XCTAssertTrue(draft.isValid)
+        draft.address = String(repeating: "a", count: 501)
+        XCTAssertFalse(draft.isValid)
+        draft.address = " " + String(repeating: "a", count: 500) + "\n"
+        XCTAssertTrue(draft.isValid, "The server trims before it counts")
+    }
+
     func testTextsChangeOnlyWhenTheAnswerMoves() {
         let consent = CustomerSmsConsent(decision: "grant", version: "v1", recordedAt: "2026-10-01T00:00:00Z")
         var draft = CustomerSelfEditDraft(record: record(), contacts: [], locations: [], smsConsent: consent)
