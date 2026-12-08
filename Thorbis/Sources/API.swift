@@ -182,6 +182,15 @@ struct Problem: Codable, Error, LocalizedError {
     func names(_ path: String) -> Bool {
         errors?.contains { $0.path == path || $0.path?.hasPrefix(path + ".") == true } ?? false
     }
+
+    /// The server's words for one field of a validation refusal, as the web shows them under the
+    /// field: the entry for this path, else the first one under it ("value.text", "lines[0]").
+    /// An entry with no words counts as none. Nil when no entry has words for the field.
+    func message(for path: String) -> String? {
+        let said = (errors ?? []).filter { $0.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        if let exact = said.first(where: { $0.path == path }) { return exact.message }
+        return said.first { $0.path?.hasPrefix(path + ".") == true || $0.path?.hasPrefix(path + "[") == true }?.message
+    }
 }
 
 extension Problem {

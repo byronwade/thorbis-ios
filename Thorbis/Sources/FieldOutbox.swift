@@ -726,13 +726,16 @@ final class FieldOutbox: ObservableObject {
             return .stop
         case .refused(let problem):
             // Refuse only this change, with the server's words, so the changes behind it are sent.
-            return refuse(entry.id, problem)
+            return refuse(entry, problem)
         }
     }
 
     /// Marks a change refused with the server's words. Later changes to the same job wait for review.
-    private func refuse(_ id: String, _ problem: Problem) -> RESTResult {
-        reject(id, reason: problem.errorDescription ?? "The server refused this change.")
+    /// A company detail keeps the server's words for its value, as the web shows them under the field.
+    private func refuse(_ entry: OutboxEntry, _ problem: Problem) -> RESTResult {
+        var fieldWords: String? = nil
+        if case .organizationFact = entry.action { fieldWords = problem.message(for: "value") }
+        reject(entry.id, reason: fieldWords ?? problem.errorDescription ?? "The server refused this change.")
         persist()
         return .refused
     }
@@ -834,7 +837,7 @@ final class FieldOutbox: ObservableObject {
                     persist()
                     return .sent
                 }
-                return refuse(entry.id, problem)
+                return refuse(entry, problem)
             }
             return .stop // 5xx, 401, 408, rate limit or a storage hiccup: try again later.
         }

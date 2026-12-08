@@ -373,7 +373,10 @@ struct NewCustomerSheet: View {
             } else if outcome.owed == nil {
                 dismiss()
             }
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch {
+            // The server's words for the name, as the web shows them under the field.
+            self.error = (error as? Problem)?.message(for: "name") ?? error.localizedDescription
+        }
     }
 }
 

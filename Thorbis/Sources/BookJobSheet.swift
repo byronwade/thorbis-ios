@@ -1072,6 +1072,9 @@ struct NewJobSheet: View {
                 return
             }
             if session.can("job.view", feature: "jobs") { createdJobID = job.id } else { dismiss() }
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch {
+            // The server's words for the job's title, as the web shows them; the sheet has one error line.
+            self.error = (error as? Problem)?.message(for: "title") ?? error.localizedDescription
+        }
     }
 }
