@@ -1,0 +1,62 @@
+# Seconds each UI test class takes in CI, used by scripts/ui_test_shards.py to balance the shards.
+# seconds: median over the runs below of the class's test durations (the passing attempt of each
+# test, or its only attempt; a test held at launch takes its median from the other runs), rounded
+# half up. tests: how many tests the class had then. Rename or delete a row in the same change
+# that renames or deletes its class: the guard fails on a row whose class is gone, and on an iPad
+# row whose class has no iPad path.
+# runs: 47869226316 (823b3724) 47957091830 (a5ad02bb) 47971579115 (530b161c)
+device	class	tests	seconds
+iPad	DrawerGearMenuUITests	13	430
+iPad	JobListSearchUITests	4	157
+iPad	JobOverviewUITests	22	631
+iPad	KeyboardShortcutUITests	4	95
+iPad	PriceBookPickerUITests	13	594
+iPad	PriceBookStandaloneUITests	21	349
+iPad	RowSwipeUITests	5	85
+iPad	SavedWorkReviewUITests	12	503
+iPhone	AdaptiveControlsUITests	2	92
+iPhone	CommitAndMenuDirectionUITests	5	126
+iPhone	CommsInboxScreenshotUITests	4	2
+iPhone	CommsInboxUITests	34	864
+iPhone	CommsTextHandoffUITests	3	78
+iPhone	CustomerClarityUITests	14	234
+iPhone	CustomerDocumentBookMoneyUITests	15	519
+iPhone	CustomerDocumentBookRecoveryUITests	9	243
+iPhone	CustomerDocumentBookSigningUITests	2	53
+iPhone	CustomerDocumentBookUITests	25	958
+iPhone	CustomerEstimateReviewUITests	7	98
+iPhone	CustomerHandBackLargeTextUITests	1	23
+iPhone	CustomerListVisualUITests	1	10
+iPhone	CustomerMoneyRowsUITests	3	81
+iPhone	CustomerPhotoRollupUITests	9	237
+iPhone	CustomerViewUITests	7	312
+iPhone	DrawerGearMenuUITests	13	393
+iPhone	EstimateCatalogReviewUITests	12	487
+iPhone	EstimateCreationRecoveryUITests	10	393
+iPhone	EstimateDraftAvailabilityUITests	2	43
+iPhone	FinancialDocumentRowUITests	1	13
+iPhone	InboxVisualUITests	2	33
+iPhone	InvoiceCatalogQuickEditUITests	17	532
+iPhone	InvoicePaymentUITests	12	206
+iPhone	InvoiceRevisionsUITests	5	89
+iPhone	JobCustomerLocationsUITests	1	14
+iPhone	JobDocumentsSafetyUITests	9	245
+iPhone	JobDocumentsUITests	32	1086
+iPhone	JobEstimateHandoffUITests	68	4247
+iPhone	JobListSearchUITests	4	80
+iPhone	JobMediaQueueUITests	19	346
+iPhone	JobOnsiteCustomerShortcutUITests	4	125
+iPhone	JobOverviewUITests	22	483
+iPhone	KeyboardShortcutUITests	4	55
+iPhone	LegacyCustomerHandoffUITests	4	69
+iPhone	LongLocationMenuUITests	3	143
+iPhone	OnPhonePlacesUITests	3	39
+iPhone	OnSiteHelpersUITests	4	86
+iPhone	PriceBookPickerUITests	13	626
+iPhone	PriceBookStandaloneUITests	21	292
+iPhone	PublicEstimateMoneyUITests	4	39
+iPhone	RowSwipeUITests	5	86
+iPhone	SavedWorkReviewUITests	12	381
+iPhone	SetupRecoveryUITests	2	24
+iPhone	TabBarUITests	10	162
+iPhone	TodayStopCardsUITests	4	1

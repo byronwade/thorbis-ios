@@ -39,11 +39,25 @@ Record each upload in `docs/release/build-<n>.md`.
 ## CI
 
 `.github/workflows/ios.yml` runs on every pull request. It builds the app once, runs the unit
-tests, and then runs the UI tests from that build in parallel shards
-(`scripts/ui_test_shards.py --shards 6 --list` shows the split). `UI tests` is the one check that
-says every shard passed. The planner counts tests a class inherits or declares in an extension, and
-stops with an error for any `func test…` it cannot place in a class it names, so a test never
-drops out of the split unnoticed.
+tests, and then runs the UI tests from that build in four parallel shards
+(`scripts/ui_test_shards.py --shards 4 --list` shows the split). `UI tests` is the one check that
+says every shard passed. The shards are balanced by measured seconds from
+`scripts/ui_test_weights.tsv`, and a class longer than one shard's share runs in pieces, split by
+test. The planner counts tests a class inherits or declares in an extension, and stops with an
+error for any `func test…` it cannot place in a class it names. The guard in `controls-lint` proves
+each test is in exactly one shard, so a test never drops out of the split unnoticed.
+
+Shard weights. Each row of `scripts/ui_test_weights.tsv` says how many seconds a UI test class took
+in CI on one device, and how many tests it had then; the planner scales that to today's count.
+Rename or delete a row in the same change that renames or deletes its class: the guard fails on a
+row whose class is gone, and on an iPad row whose class has no iPad path. A new class runs at the
+median seconds per test of the others until it has a row, and the guard warns about it. Refresh the
+file when the guard warns of a shard planned over 4,200 s, or when a UI job of a green run ends more
+than 25% away from its planned minutes (`--list`) on two runs in a row. To refresh: for each class,
+take the median over three recent green runs of the sum of its passing test durations, read from the
+job logs' lines `Test Case '-[ThorbisUITests.<Class> <test>]' passed (<s> seconds).`, rounded half
+up to whole seconds. Commit the file on its own, with the run ids in the message and in its comment
+lines.
 
 The tests run a Debug build. `Release build` compiles the app and its widgets as Release, for
 the simulator and unsigned, so a debug-only symbol used in shipping code fails here and not at
@@ -51,8 +65,8 @@ archive time. It compiles without the optimiser, which is what makes it quick, s
 stand in for the archive. It tests nothing and is its own check.
 
 The shards run on an iPhone simulator. The iPad layout has its own run, `iPad UI tests`, on an
-iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py --tablet --shards 2
---list`), in two shards. It starts only for a pull request that changes the iPad layout, a test
+iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py --tablet --shards 1
+--list`), in one job. It starts only for a pull request that changes the iPad layout, a test
 with an iPad path, or the workflow and scripts that plan it (`scripts/ci-ipad-scope.sh` holds the
 rule). It is its own check and not yet part of `UI tests` (BYR-1843).
 
