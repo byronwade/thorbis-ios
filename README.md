@@ -47,6 +47,23 @@ test. The planner counts tests a class inherits or declares in an extension, and
 error for any `func test…` it cannot place in a class it names. The guard in `controls-lint` proves
 each test is in exactly one shard, so a test never drops out of the split unnoticed.
 
+Route list. `scripts/ios_routes.py --check` (guard job) fails on a request path missing from the web's
+route list (pinned copy `scripts/ios-endpoints.json`), on a method the list lacks for that path (the
+method is compared when it is a literal or fixed by the request function), or on a path it cannot
+read, unless the site is on its short in-file list with a reason. A path kept in a local is read only
+when the local is bound once, before the call, and never changed. The bindings it knows are `let` or
+`var` before the name (also `if let`, `guard let`), a later name in a comma list, an unlabeled element
+of a tuple or case pattern, a `for` loop variable and a closure parameter; the changes it knows are
+`=` after the name, `name!`, `name?` or an unlabeled tuple in parentheses, a compound assignment such
+as `+=` after the name, `name!` or `name?`, `&name`, and any member use on a `var`. A second binding
+or any of those changes fails the site (the script's docstring has the full list). It cannot see
+paths from server data (storage URLs), a `/` inside an interpolated id, a call through a stored
+function value, a request sent without URLRequest or URLSession, or a binding or change written in a
+shape not on that list. Two such shapes are known: a labeled element of a tuple or case pattern
+(`let (a: n, b: path) = ...`, `case let .found(value: path)`) and a compound assignment whose target
+is in parentheses (`(path) += ...`). Neither occurs in the app sources today. Refresh by hand: copy
+the web file, set `LIST_SHA256` and `LIST_WEB_COMMIT`.
+
 Shard weights. Each row of `scripts/ui_test_weights.tsv` says how many seconds a UI test class took
 in CI on one device, and how many tests it had then; the planner scales that to today's count.
 Rename or delete a row in the same change that renames or deletes its class: the guard fails on a

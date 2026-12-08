@@ -37,6 +37,10 @@ jobs:
         run: python3 -m unittest -v scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
       - name: Test the keyboard warm-up
         run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm
+      - name: Check every path the app sends is on the web's route list
+        run: python3 scripts/ios_routes.py --check
+      - name: Test the route list check
+        run: python3 -m unittest -v scripts.tests.test_ios_routes
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
 
