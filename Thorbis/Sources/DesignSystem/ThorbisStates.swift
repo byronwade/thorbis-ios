@@ -68,12 +68,22 @@ extension Error {
             return "Thorbis couldn’t answer just now. Try again in a minute."
         case .other:
             if let problem {
+                // These two titles are system text (an unreadable answer, a bad server address): plain words instead.
+                if problem.title == "Invalid API response" {
+                    return "Thorbis sent something this version can’t read. Update the app, or try again in a minute."
+                }
+                if problem.title == "Bad API URL" {
+                    return "This version of Thorbis can’t find its server. Update the app, then try again."
+                }
                 if let detail = problem.detail, !detail.isEmpty { return detail }
                 if let title = problem.title, !title.isEmpty, !title.hasPrefix("HTTP ") { return title }
                 if problem.status == 404 { return "This was moved or deleted. Go back and refresh." }
                 return "That didn’t go through. Try again."
             }
-            return localizedDescription
+            // An app error keeps its own words; a decoder sentence, or no words at all, gets the plain line.
+            if self is DecodingError { return "That didn’t go through. Try again." }
+            if let words = (self as? LocalizedError)?.errorDescription, !words.isEmpty { return words }
+            return "That didn’t go through. Try again."
         }
     }
 }
