@@ -114,8 +114,11 @@ enum InvitationRefusal: Equatable {
     case teamFull
     /// No session (signed out on another device, or expired).
     case signedOut
-    /// No signal or the server did not answer.
+    /// No answer arrived: no signal, or the server could not be reached.
     case unreachable
+    /// The server answered with a failure this screen has no step for (an outage, a conflict, a
+    /// rule it broke), in the words to show: the server's own, or the outage line.
+    case other(String)
 
     static let verifyCodes: Set<String> = [
         "EMAIL_VERIFICATION_REQUIRED_FOR_INVITATION",
@@ -123,8 +126,9 @@ enum InvitationRefusal: Equatable {
     ]
 
     static func from(_ error: Error) -> InvitationRefusal {
+        // Only a lost connection is blamed on the connection. A server answer never is.
         if error.isConnectivityFailure { return .unreachable }
-        guard let problem = error as? Problem else { return .unreachable }
+        guard let problem = error as? Problem else { return .other(error.plainMessage()) }
         if let code = problem.title {
             if verifyCodes.contains(code) { return .verifyEmail }
             if code == "ORGANIZATION_MEMBERSHIP_LIMIT_REACHED" { return .teamFull }
@@ -133,8 +137,14 @@ enum InvitationRefusal: Equatable {
         case 401: return .signedOut
         case 403: return .wrongAccount
         case 400, 404: return .gone
-        default: return .unreachable
+        default: return .other(error.plainMessage())
         }
+    }
+
+    /// True for a failure that has no step of its own, so it is said under the button instead.
+    var isOther: Bool {
+        if case .other = self { return true }
+        return false
     }
 
     var message: String {
@@ -145,6 +155,7 @@ enum InvitationRefusal: Equatable {
         case .teamFull: "This team is full. Ask whoever invited you to make room."
         case .signedOut: "Sign in again to answer this invitation."
         case .unreachable: "Thorbis could not be reached. Check your connection and try again."
+        case .other(let words): words
         }
     }
 }
@@ -422,7 +433,7 @@ struct JoinTeamFlow: View {
         switch refusal {
         case .wrongAccount: "Different email address"
         case .gone, .teamFull: "Invitation unavailable"
-        case .unreachable: "Invitation not loaded"
+        case .unreachable, .other: "Invitation not loaded"
         case .verifyEmail: "Confirm your email"
         case .signedOut: "Sign in again"
         }
@@ -569,7 +580,7 @@ struct JoinTeamFlow: View {
                 }
             case .refused(let refusal):
                 switch refusal {
-                case .unreachable:
+                case .unreachable, .other:
                     commit("Try again", id: "join-retry") { Task { await start() } }
                 case .wrongAccount, .signedOut:
                     commit("Sign out", id: "join-sign-out") { Task { await signOutAndRestart() } }
@@ -711,7 +722,7 @@ struct JoinTeamFlow: View {
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)
-            if refusal == .unreachable { problem = refusal.message } else { show(refusal) }
+            if refusal == .unreachable || refusal.isOther { problem = refusal.message } else { show(refusal) }
         }
     }
 
@@ -728,7 +739,8 @@ struct JoinTeamFlow: View {
             problem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            problem = InvitationRefusal.unreachable.message
+            // Connection words only when no answer came; otherwise what the server said.
+            problem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
         }
     }
 
@@ -1004,7 +1016,8 @@ struct JoinWorkspaceView: View {
             joinProblem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            joinProblem = InvitationRefusal.unreachable.message
+            // Connection words only when no answer came; otherwise what the server said.
+            joinProblem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
         }
     }
 }

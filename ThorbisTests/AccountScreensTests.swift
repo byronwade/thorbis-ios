@@ -96,9 +96,24 @@ final class AccountScreensTests: XCTestCase {
     }
 
     func testResetLinkMessages() {
-        XCTAssertEqual(PasswordChange.resetMessage(status: nil, email: "a@b.co"), "We sent a reset link to a@b.co. It expires in 30 minutes.")
-        XCTAssertEqual(PasswordChange.resetMessage(status: 404, email: "a@b.co"),
+        XCTAssertEqual(PasswordChange.resetSentMessage(email: "a@b.co"), "We sent a reset link to a@b.co. It expires in 30 minutes.")
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: nil, status: 404, detail: nil)),
                        "Password reset is unavailable here. Ask your workspace administrator for help.")
+    }
+
+    func testResetLinkWithNoSignalSaysConnection() {
+        let lost = Problem(title: "Network error", status: nil,
+                           detail: "This needs a connection. Try again when you have signal.", transportFailure: true)
+        let words = PasswordChange.resetFailureMessage(lost)
+        XCTAssertEqual(words, "This needs a connection. Try again when you have signal.")
+        XCTAssertFalse(words.contains("We sent"), "A failure without a status must never read as sent")
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: nil, status: 429, detail: nil)),
+                       "Too many requests. Please try again later.")
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: nil, status: 500, detail: nil)),
+                       "We couldn’t request a reset link. Please try again.")
+        // A missing status that is not a lost connection (a local check) is not blamed on the signal.
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: "Bad API URL", status: nil, detail: nil)),
+                       "We couldn’t request a reset link. Please try again.")
     }
 
     // MARK: My notifications

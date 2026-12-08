@@ -21,6 +21,17 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-08-true-failure-reasons",
+            date: "2026-12-08",
+            highlights: [
+                .init(symbol: "wifi.slash", title: "No signal is said plainly",
+                      detail: "Deleting your account or asking for a reset link now says when the phone has no connection."),
+                .init(symbol: "person.badge.plus", title: "Invitations give the real reason",
+                      detail: "If joining a team fails on the server\u{2019}s side, you see the reason, not a request to check your connection."),
+                .init(symbol: "text.bubble", title: "Caption errors give the real reason",
+                      detail: "If a photo caption isn\u{2019}t saved, the sheet says why and only mentions your connection when the signal is gone."),
+            ]),
+        ReleaseNote(
             id: "2026-12-08-no-signal-saved-work",
             date: "2026-12-08",
             highlights: [

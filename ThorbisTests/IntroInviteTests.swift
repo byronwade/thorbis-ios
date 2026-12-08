@@ -252,7 +252,25 @@ final class IntroInviteTests: XCTestCase {
         XCTAssertEqual(InvitationRefusal.from(Problem(title: "INVITATION_NOT_FOUND", status: 400, detail: nil)), .gone)
         XCTAssertEqual(InvitationRefusal.from(Problem(title: nil, status: 401, detail: nil)), .signedOut)
         XCTAssertEqual(InvitationRefusal.from(Problem(title: "Network error", status: nil, detail: "No connection.", transportFailure: true)), .unreachable)
-        XCTAssertEqual(InvitationRefusal.from(Problem(title: nil, status: 500, detail: nil)), .unreachable)
+        XCTAssertEqual(InvitationRefusal.from(Problem(title: nil, status: 500, detail: nil)), .other("Thorbis couldn’t answer just now. Try again in a minute."))
+    }
+
+    func testServerFailuresAreNotBlamedOnTheConnection() {
+        let outage = InvitationRefusal.from(Problem(title: nil, status: 500, detail: nil))
+        XCTAssertEqual(outage, .other("Thorbis couldn’t answer just now. Try again in a minute."))
+        let conflict = InvitationRefusal.from(Problem(title: "Conflict", status: 409, detail: "Already a member"))
+        XCTAssertEqual(conflict, .other("Already a member"))
+        XCTAssertEqual(conflict.message, "Already a member", "The server's own words are shown")
+        for refusal in [outage, conflict] {
+            XCTAssertNotEqual(refusal, .unreachable, "A server answer is not a lost connection")
+            XCTAssertFalse(refusal.message.contains("connection"), refusal.message)
+            XCTAssertTrue(refusal.isOther)
+        }
+        // Only a request that got no answer at all says to check the connection.
+        let lost = InvitationRefusal.from(Problem(title: "Network error", status: nil, detail: "No connection.", transportFailure: true))
+        XCTAssertEqual(lost, .unreachable)
+        XCTAssertFalse(lost.isOther)
+        XCTAssertTrue(lost.message.contains("connection"))
     }
 
     // MARK: Words

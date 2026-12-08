@@ -62,8 +62,8 @@ struct MediaPhotoViewer: View {
     let retag: (MediaAssetRecord, MediaStage) async -> Void
     /// Archives the photo on the server; true when it is gone from the job.
     let archive: (MediaAssetRecord) async -> Bool
-    /// Saves a new caption on the server; true when it was kept.
-    let recaption: (MediaAssetRecord, String) async -> Bool
+    /// Saves a new caption on the server: nil when it was kept, otherwise the words to show.
+    let recaption: (MediaAssetRecord, String) async -> String?
     let fileMarkup: (UIImage, [String]) throws -> Void
     let onClose: () -> Void
 
@@ -79,7 +79,7 @@ struct MediaPhotoViewer: View {
 
     init(records: [MediaAssetRecord], start: String, canEdit: Bool, currentUserID: String?, load: @escaping MediaFileLoader,
          retag: @escaping (MediaAssetRecord, MediaStage) async -> Void, archive: @escaping (MediaAssetRecord) async -> Bool,
-         recaption: @escaping (MediaAssetRecord, String) async -> Bool,
+         recaption: @escaping (MediaAssetRecord, String) async -> String?,
          fileMarkup: @escaping (UIImage, [String]) throws -> Void, onClose: @escaping () -> Void) {
         self.records = records; self.start = start; self.canEdit = canEdit; self.currentUserID = currentUserID
         self.load = load; self.retag = retag; self.archive = archive; self.recaption = recaption
@@ -309,9 +309,22 @@ private struct MediaViewerCircle: View {
     }
 }
 
+/// Why a caption was not saved, in the sheet's words. Apart from the view so it is unit-tested.
+enum MediaCaptionWords {
+    /// `error` is nil when the save never got an answer that counts: the job or the workspace
+    /// changed under the sheet, or the request was called off. Only a lost connection is blamed on
+    /// the connection; a refusal keeps the server's reason.
+    static func notSaved(_ error: Error?) -> String {
+        guard let error, !(error is CancellationError) else { return "The caption wasn\u{2019}t saved. Try again." }
+        if error.isConnectivityFailure { return "The caption wasn\u{2019}t saved. Check your connection and try again." }
+        return "The caption wasn\u{2019}t saved. " + error.plainMessage()
+    }
+}
+
 /// "Add caption" from the viewer: a few words about the photo, saved on the photo's record.
 private struct MediaCaptionSheet: View {
-    let save: (String) async -> Bool
+    /// Nil when the caption was kept, otherwise the words to show under the field.
+    let save: (String) async -> String?
     let onClose: () -> Void
     private let editing: Bool
     @State private var text: String
@@ -319,7 +332,7 @@ private struct MediaCaptionSheet: View {
     @State private var problem: String?
     @FocusState private var focused: Bool
 
-    init(caption: String, save: @escaping (String) async -> Bool, onClose: @escaping () -> Void) {
+    init(caption: String, save: @escaping (String) async -> String?, onClose: @escaping () -> Void) {
         self.save = save
         self.onClose = onClose
         self.editing = !caption.isEmpty
@@ -352,9 +365,9 @@ private struct MediaCaptionSheet: View {
         }
         busy = true
         Task {
-            let kept = await save(trimmed)
+            let words = await save(trimmed)
             busy = false
-            if kept { onClose() } else { problem = "The caption wasn\u{2019}t saved. Check your connection and try again." }
+            if let words { problem = words } else { onClose() }
         }
     }
 }

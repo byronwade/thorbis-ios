@@ -36,6 +36,23 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertNil(AccountDeletionOutcome.requested.message)
     }
 
+    func testSignInCheckWithNoSignalSaysConnection() {
+        let lost = Problem(title: "Network error", status: nil,
+                           detail: "This needs a connection. Try again when you have signal.", transportFailure: true)
+        XCTAssertEqual(AccountDeletionOutcome(signInCheckFailure: lost).message,
+                       "Nothing was deleted. Check your connection and try again.")
+        // The same failure read only by its status, as the sheet did, blames the password check.
+        XCTAssertNotEqual(AccountDeletionOutcome(signInCheckFailure: lost),
+                          AccountDeletionOutcome(signInCheck: lost.status, code: lost.code))
+        // A missing status that is not a lost connection keeps the general words.
+        XCTAssertEqual(AccountDeletionOutcome(signInCheckFailure: Problem(title: "Bad API URL", status: nil, detail: nil)).message,
+                       "Thorbis couldn't check your password. Nothing was deleted. Try again.")
+        // A server answer is still read by its status.
+        XCTAssertEqual(AccountDeletionOutcome(signInCheckFailure: Problem(title: "conflict", status: 409, detail: nil,
+                                                                          code: "reauthentication_rejected")), .wrongPassword)
+        XCTAssertEqual(AccountDeletionOutcome(signInCheckFailure: Problem(title: nil, status: 429, detail: nil)), .tooManyTries)
+    }
+
     func testRequestBodyCarriesTheSelfServiceReason() throws {
         let data = try JSONEncoder().encode(AccountDeletionRequestBody(reauthenticationId: "proof"))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
