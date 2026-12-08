@@ -183,6 +183,7 @@ enum WrapUpList {
     /// The row "Wrap up job" opens next: the first open one that is asked for.
     static func next(_ rows: [WrapUpRow]) -> WrapUpRow? { rows.first { !$0.done && $0.required } }
 
+    // Used only by unit tests today; kept by decision (BYR-1931).
     /// "3 of 4": the rows that count (asked for, or already done).
     static func progress(_ rows: [WrapUpRow]) -> (done: Int, total: Int) {
         let counted = rows.filter { $0.required || $0.done }

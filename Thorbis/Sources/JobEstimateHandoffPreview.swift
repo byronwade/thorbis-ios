@@ -30,7 +30,6 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
     private var rejectMembership = false
     private var interruptUpload = false
     private var unlockAllowed = true
-    private var changedRevision = false
     private var changedFirstRevision = false
     private var removedFirst = false
     private var slowed = false
@@ -47,7 +46,7 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
         }
         return flags.contains("--paper-preview-handoff-third-sent") ? [Self.a, Self.b, Self.c] : flags.contains("--paper-preview-handoff-all-statuses") ? [Self.a, Self.b, Self.c, Self.d] : [Self.a,Self.b]
     }
-    func reset() { lock.withLock { approved = [:]; acceptances = [:]; assets = [:]; clients = [:]; bytes = [:]; attempts = []; requests = []; lost = false; workspaceChanged = false; sessionEnded = false; choosingWorkspace = false; unlocks = 0; interruptMembership = false; rejectMembership = false; interruptUpload = false; changedRevision = false; changedFirstRevision = false; removedFirst = false; heldPost = false; heldReply = nil; unlockAllowed = !flags.contains("--paper-preview-handoff-denied-unlock") } }
+    func reset() { lock.withLock { approved = [:]; acceptances = [:]; assets = [:]; clients = [:]; bytes = [:]; attempts = []; requests = []; lost = false; workspaceChanged = false; sessionEnded = false; choosingWorkspace = false; unlocks = 0; interruptMembership = false; rejectMembership = false; interruptUpload = false; changedFirstRevision = false; removedFirst = false; heldPost = false; heldReply = nil; unlockAllowed = !flags.contains("--paper-preview-handoff-denied-unlock") } }
     func changeWorkspace() { lock.withLock { workspaceChanged = true } }
     func endSession() { lock.withLock { sessionEnded = true } }
     func chooseWorkspace() { lock.withLock { choosingWorkspace = true } }
@@ -132,7 +131,7 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
         return result
     }
     private func estimate(_ id: String) -> [String: Any] {
-        var value: [String: Any] = ["id": id, "organizationId": org, "customerId": PaperPreview.customerID, "createdByUserId": PaperPreview.actorID, "status": status(id), "currentRevisionNumber": (changedRevision && id == Self.b) || (changedFirstRevision && id == Self.a) ? 2 : 1, "title": title(id), "lines": lines(id), "createdAt": "2026-10-29T00:00:00Z", "updatedAt": "2026-10-29T00:00:00Z"]
+        var value: [String: Any] = ["id": id, "organizationId": org, "customerId": PaperPreview.customerID, "createdByUserId": PaperPreview.actorID, "status": status(id), "currentRevisionNumber": (changedFirstRevision && id == Self.a) ? 2 : 1, "title": title(id), "lines": lines(id), "createdAt": "2026-10-29T00:00:00Z", "updatedAt": "2026-10-29T00:00:00Z"]
         if !options(id).isEmpty { value["options"] = options(id) }
         if let signature = approved[id] {
             if let image = signature["imageMediaId"] as? String, assets[image] != nil { value["approvalSignature"] = signature }
@@ -301,7 +300,7 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
             let publicAction = path == "/v1/public/document-actions/sample-\(id)/approve"
             if method == "POST", direct || publicAction {
                 var receipt: [String: Any] = ["estimateID":id,"body":body,"endpoint":path]
-                guard (body["revisionNumber"] as? Int) == 1, !changedRevision || id != Self.b else { return .init(status:409,payload:["status":409,"title":"Sample revision changed"]) }
+                guard (body["revisionNumber"] as? Int) == 1 else { return .init(status:409,payload:["status":409,"title":"Sample revision changed"]) }
                 let signature: [String: Any]
                 if direct {
                     guard let incoming = body["signature"] as? [String: Any], let mediaID = incoming["imageMediaId"] as? String,
