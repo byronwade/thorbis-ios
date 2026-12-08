@@ -97,6 +97,38 @@ no `Menu {}`, `Picker`, `confirmationDialog`, `.buttonStyle(.bordered*)`, or `.b
 Everything is built from `Theme` tokens (see `../Theme.swift`) so it looks the same everywhere,
 in light and dark, and scales with Dynamic Type.
 
+## Web token map
+
+The iPhone draws Paper's tokens (since 16 November 2026) and the web draws design.thorbis.com's,
+on purpose. This table names each iPhone colour's web twin, so a token change can be checked on
+both clients; it does not ask the two to be equal. Web values are the oklch tokens in
+`packages/ui/src/tokens.css` of the web repository (the app theme: the `:root` dark block and the
+`[data-theme="light"]` block, not the network profile), converted to sRGB hex. iPhone values are
+`Thorbis/Sources/Theme.swift` at normal contrast; Increase Contrast values are left out.
+
+| Role | Theme | Web token | Web dark | Web light | iPhone dark | iPhone light |
+|---|---|---|---|---|---|---|
+| canvas | `background` | `--t-surface-canvas` | #0a0a0a | #f7f4ee | #141414 | #F3F2EE |
+| card / panel | `card` (and `surface`) | `--t-surface-content` | #171717 | #fdfcfa | #232323 | #FFFFFF |
+| field | `field` | `--t-surface-field` | #101010 | #ede9e2 | #2E2E2E | #ECEAE5 |
+| foreground | `foreground` | `--t-content-primary` | #f7f4ee | #201b14 | #EDEDED | #1A1A1A |
+| subtle | `subtle` | `--t-content-secondary` | #b7b7b7 | #5a544e | #B4B4B4 | #555555 |
+| muted | `muted` | `--t-content-quiet` | #8c8c8c | #79746e | #A0A0A0 | #686868 |
+| brand | `brand` | `--t-action-accent` | #3a6ae0 | #3a6ae0 | #2F6AFF | #2F6AFF |
+| brandText / accent-ink | `brandText` | `--t-action-accent-ink` | #78a2fc | #1f4ac0 | #6494FF | #1F55E0 |
+| success | `success` | `--t-status-success` | #16a34a | #007f33 (outside sRGB) | #4ADE80 | #137333 |
+| warning | `warning` | `--t-status-warning` | #ffb800 | #9e6900 (outside sRGB) | #FBBF24 | #A44A08 |
+| destructive | `destructive` | `--t-status-danger` | #e5484d | #be2130 | #F46A6A | #C81E1E |
+| destructiveFill | `destructiveFill` | `--t-action-destructive` | #c92e38 | #be2130 | #C81E1E | #DC2626 |
+
+1. The canvas twin is `Theme.background`, which draws Paper's `sidebar` value; Paper's own
+   `background` only frames the drawer (see the comment on `Theme.background`).
+2. The iPhone splits a status into a word colour (`Theme.success`, `warning`, `destructive`) and a
+   mark; the web has one status hue per status. Those rows pair the iPhone word colour with the
+   web hue.
+3. The two light values marked "outside sRGB" are clipped per channel; a browser's own gamut
+   mapping may show them a little differently.
+
 ## Paper primitives (fidelity pass, 17 November 2026)
 
 Paper ("Thorbis Mobile", board "DS · Thorbis Mobile primitives") is the source of truth. These
