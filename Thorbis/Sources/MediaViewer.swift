@@ -317,6 +317,9 @@ enum MediaCaptionWords {
     static func notSaved(_ error: Error?) -> String {
         guard let error, !(error is CancellationError) else { return "The caption wasn\u{2019}t saved. Try again." }
         if error.isConnectivityFailure { return "The caption wasn\u{2019}t saved. Check your connection and try again." }
+        if ProblemKind(error) == .forbidden {
+            return "The caption wasn\u{2019}t saved. Your role can\u{2019}t change this photo\u{2019}s caption. Ask your office for access."
+        }
         return "The caption wasn\u{2019}t saved. " + error.plainMessage()
     }
 }
