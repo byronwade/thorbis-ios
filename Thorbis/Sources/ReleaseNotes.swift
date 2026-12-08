@@ -21,6 +21,18 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-08-refusals-say-what-to-fix",
+            date: "2026-12-08",
+            highlights: [
+                .init(symbol: "exclamationmark.circle", title: "A refused field says what to fix",
+                      detail: "When Thorbis turns down a company detail, a customer name or a job title, it now says what to fix."),
+                .init(symbol: "textformat.size", title: "Emoji count toward text limits",
+                      detail: "When you edit, import or archive a customer, or remove a teammate, emoji count the way Thorbis counts them."),
+                .init(symbol: "text.bubble", title: "Plainer words for unreadable answers",
+                      detail: "Your jobs, checklists, company details and customer edits now say to update or try again, not code text."),
+            ],
+            fixes: 3),
+        ReleaseNote(
             id: "2026-12-08-no-signal-saved-work",
             date: "2026-12-08",
             highlights: [
