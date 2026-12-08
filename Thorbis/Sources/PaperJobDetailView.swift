@@ -38,6 +38,9 @@ struct JobDetailView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var outbox: FieldOutbox
+    /// The favorite row's words follow what is saved. RootView binds the store to the signed-in
+    /// scope, so this screen knows the saved state with the iPad sidebar or phone drawer closed.
+    @ObservedObject private var favorites = ScopedRecordFavorites.shared
     @EnvironmentObject private var pendingMedia: PendingMediaStore
     @Environment(\.dismiss) private var dismiss
     @State private var job: JobRecord?
@@ -167,9 +170,6 @@ struct JobDetailView: View {
     @State private var showCantStart = false
     /// Paper 21K / 21T "Cancel job": Wrap up opens straight on its cancel confirm.
     @State private var wrapUpCancels = false
-    /// Paper F8 "Full job details" and 21K "At this address": bumped to scroll Overview to `detailsScrollTarget`.
-    @State private var detailsScroll = 0
-    @State private var detailsScrollTarget = "job-property-history"
     @State private var cantStartNote: String?
     @State private var handoff: DeviceHandoff?
     /// The first page of the visit's photos (the strip on Overview, thumbnails in Activity).
@@ -289,6 +289,9 @@ struct JobDetailView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = FirstOpenProbe.count(.jobDetail)
+        #endif
         VStack(alignment: .leading, spacing: 0) {
             OfflineBanner().padding(.top, 4)
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
@@ -352,26 +355,18 @@ struct JobDetailView: View {
                     // from there did not help: the offset never moved.
                     // The field steps coming or going changes the height the same way, so that resets it too.
                     .id("\(selectedTab)-\(inField(job))")
-                    // A section opened while the tabs are pinned (the pinned tabs, or Due on site, Open
-                    // and See all far down the page) starts at its top, with the tabs still pinned.
+                    // A section opened while the tabs are pinned (the pinned tabs, or Open and See all
+                    // far down the page) starts at its top, with the tabs still pinned.
                     .onChange(of: selectedTab) {
                         guard tabsPinned else { return }
                         proxy.scrollTo("job-sections", anchor: .top)
                     }
-                    // Paper F8 "Full job details" / 21K "At this address": the menu asks for a place on Overview.
-                    .onChange(of: detailsScroll) {
-                        withMotion(.snappy) { proxy.scrollTo(detailsScrollTarget, anchor: UnitPoint(x: 0.5, y: 0.14)) }
-                    }
                     #if DEBUG
-                    // `--paper-preview-scroll-history`: screenshots start at "At this address".
+                    // `--paper-preview-scroll-wrapup`: screenshots start at "Before you wrap up" and what's on the invoice.
                     .task {
                         guard PaperPreview.enabled else { return }
                         let args = ProcessInfo.processInfo.arguments
-                        // `--paper-preview-scroll-toolkit`: screenshots start at the on-site toolkit.
-                        let target = args.contains("--paper-preview-scroll-history") ? "job-property-history"
-                            : args.contains("--paper-preview-scroll-toolkit") ? "job-toolkit"
-                            // `--paper-preview-scroll-wrapup`: at "Before you wrap up" and what's on the invoice.
-                            : args.contains("--paper-preview-scroll-wrapup") ? "job-wrap-up" : nil
+                        let target = args.contains("--paper-preview-scroll-wrapup") ? "job-wrap-up" : nil
                         // `--paper-preview-scroll center|bottom`: the job loads after the scroll view
                         // appears, so the app-wide default anchor never moves it; scroll once it has.
                         if target == nil, let anchor = PaperPreview.scrollAnchor {
@@ -1215,18 +1210,6 @@ struct JobDetailView: View {
         }
     }
 
-    /// Opens Overview (when another section shows) and scrolls it to one of its sections.
-    private func showOnOverview(_ target: String) {
-        detailsScrollTarget = target
-        guard shownJobSection != "Overview" else { detailsScroll += 1; return }
-        selectJobSection("Overview")
-        // Each section has a scroll view of its own; scroll once Overview's has appeared.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            detailsScroll += 1
-        }
-    }
-
     /// The server allows cancelling and this person may: the same test Wrap up's Cancel job uses.
     private func canCancel(_ job: JobRecord) -> Bool {
         !session.isOffline && job.status != "completed" && outbox.pendingStatus(for: job.id) == nil
@@ -1453,11 +1436,11 @@ struct JobDetailView: View {
         guard session.can("job.view", feature: "jobs"),
               let context = ScopedRecordFavorites.currentScope(session: session, api: api),
               context.organizationID.caseInsensitiveCompare(job.organizationId) == .orderedSame else { return nil }
-        let favorites = ScopedRecordFavorites.shared
         let selected = favorites.isBound(to: context) && favorites.entries.contains { $0.kind == .job && $0.id == job.id.lowercased() }
+        // The row does what its words say: "Add" only adds and "Remove" only removes.
         return ThorbisMenuItem(selected ? "Remove from favorites" : "Add to favorites", icon: selected ? "star.fill" : "star") {
             favorites.bind(context)
-            favorites.toggle(.job, id: job.id)
+            favorites.set(.job, id: job.id, favorite: !selected)
         }
     }
 
@@ -1723,27 +1706,10 @@ struct JobDetailView: View {
         return job.status != "completed" && job.status != "canceled" ? "Not scheduled" : nil
     }
 
-    /// The note circle and, on site, the office's call circle, as 40pt card circles beside the chips.
-    @ViewBuilder private var captureCircles: some View {
-        if session.can("job.note", feature: "jobs") { noteCircle }
-        if onSiteWrapsUp { callCircle }
-    }
-
     /// The job's own place, when its service location is on file with a position.
     private func jobCoordinates(_ job: JobRecord) -> FieldCoordinates? {
         guard let locationID = job.locationId else { return nil }
         return customerLocations.first { $0.id == locationID }?.coordinates
-    }
-
-    /// Where this job sits, for the bar: "Today · Stop 3 of 6" on the person's day, else when it is.
-    private func contextLine(_ job: JobRecord) -> String? {
-        guard let date = JobFiltering.date(job.scheduledFor) else { return nil }
-        guard Calendar.current.isDateInToday(date) else { return date.visitLabel() }
-        let scope = ScheduleScope.initial(schedulesOwnDay: WorkRole(session).schedulesOwnDay, actorID: session.user?.id)
-        let visits = TodayNumbers.visits(store.jobs, assignee: scope.assignee(session.user?.id, range: .today))
-        let stops = TodayStopOrder.ordered(visits) { outbox.pendingStatus(for: $0.id) ?? $0.status }
-        guard let at = stops.firstIndex(where: { $0.id == job.id }) else { return "Today" }
-        return "Today · Stop \(at + 1) of \(stops.count)"
     }
 
     /// At accessibility sizes each " · " part gets its own line, so a "·" never ends a wrapped line.
@@ -2330,12 +2296,6 @@ struct JobDetailView: View {
         return approval.done
     }
 
-    /// True while the working commit is the estimate to hand the customer (Paper F4).
-    private var workingCommitShowsEstimate: Bool {
-        guard onSiteWrapsUp, let next = WrapUpList.next(wrapUpRows) else { return false }
-        return next.step == .approval && estimateCommitTitle != nil
-    }
-
     /// Paper F4 "Show estimate to Danielle · $340.00": the words for a next step that hands the
     /// customer the job's estimate. The amount shows for one estimate with one set of lines, never
     /// a sum of papers the customer chooses between. Nil when the next step is something else.
@@ -2441,24 +2401,6 @@ struct JobDetailView: View {
             .frame(width: 48, height: 48)
             .background(Theme.card, in: Circle())
             .contentShape(Circle())
-    }
-
-    /// The note circle: opens Activity with the note field focused, ready to type or dictate.
-    private var noteCircle: some View {
-        Button { openNoteTool() } label: { PaperCircleLabel(symbol: "note.text", size: 40, fill: Theme.card) }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Add a note")
-            .accessibilityHint("Opens the note composer in Activity")
-            .accessibilityIdentifier("job-bar-note")
-    }
-
-    /// The bar's camera: the job's photos open straight into the camera.
-    private var cameraCircle: some View {
-        Button { openCapture(.camera(stage: nil)) } label: { barCircle("camera") }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Take photo")
-            .accessibilityHint("Opens the camera and adds the photo to this job")
-            .accessibilityIdentifier("job-bar-camera")
     }
 
     /// The ink commit. On site it walks the wrap-up rows: with rows left it goes to the first one;
@@ -2654,17 +2596,6 @@ struct JobDetailView: View {
         guard invoiceOffer == nil, let invoice = jobInvoiceForEstimates,
               let estimate = jobEstimates.first(where: { fresh.contains($0.id) && canAddToInvoice($0) }) else { return }
         invoiceOffer = EstimateInvoiceOffer(estimate: estimate, invoice: invoice, afterApproval: true)
-    }
-
-    /// Calls the office when the workspace has a business phone this role can read. The customer's
-    /// Call is already in the header's circles, so it isn't repeated here (BYR-1599: no office phone, no circle).
-    @ViewBuilder private var callCircle: some View {
-        if let url = officeContact?.callURL {
-            Button { openURL(url) } label: { PaperCircleLabel(symbol: "phone", size: 40, fill: Theme.card) }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Call the office")
-            .accessibilityIdentifier("job-onsite-call")
-        }
     }
 
     /// Paper 21 Job details: one card per section, 20 apart, in the order a tech needs them at the
@@ -3459,81 +3390,6 @@ struct JobDetailView: View {
         return here.count > 1 ? "\(line) + \(here.count - 1) more" : line
     }
 
-    /// "Residential · 2 jobs". Membership is said once, in the header's property chips.
-    private func customerDetail(_ job: JobRecord) -> String? {
-        let current = customerContext(job) != nil && customerContext(job) == contactsContext
-        var parts: [String] = []
-        if let account = JobCustomerSection.detail(accountType: current ? customerRecord?.accountType : nil,
-                                                   jobCount: session.can("job.view", feature: "jobs")
-                                                       ? store.jobs.filter { $0.customerId == job.customerId }.count : nil) {
-            parts.append(account)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    /// The first photos of the visit, "+N" for the rest; Add photo opens the camera.
-    @ViewBuilder
-    private func photosStrip(_ job: JobRecord) -> some View {
-        let count = liveMediaCountContext != nil && liveMediaCountContext == mediaCountContext ? mediaCount : nil
-        let photos = count == nil ? [] : mediaPhotos
-        let canAdd = session.can("job.edit", feature: "jobs")
-        let showsMore = photos.count > 4 || mediaHasMore
-        let shown = Array(photos.prefix(showsMore ? 3 : 4))
-        VStack(alignment: .leading, spacing: 8) {
-            JobPanelLabel(title: "Photos", count: count,
-                          actionTitle: canAdd ? "Add photo" : nil, actionIdentifier: "job-add-photo",
-                          action: { openCapture(.camera(stage: nil)) })
-            if photos.isEmpty {
-                Button { openPhotos() } label: {
-                    JobPanel {
-                        JobPanelRow(title: count == nil ? "Photos and documents" : "No photos yet",
-                                    subtitle: "Before and after photos, scans and measurements", titleSize: 15)
-                    }
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityHint("Opens the job's photos")
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                    ForEach(shown) { photo in
-                        Button { openPhotos() } label: { photoTile(photo) }
-                            .buttonStyle(PressStyle())
-                            .accessibilityLabel(photo.caption ?? "Photo")
-                    }
-                    if showsMore {
-                        Button { openPhotos() } label: {
-                            Theme.fill
-                                .aspectRatio(1, contentMode: .fit)
-                                .overlay {
-                                    Text(mediaHasMore ? "More" : "+\(photos.count - shown.count)")
-                                        .font(Theme.monoFont(14, weight: .medium)).foregroundStyle(Theme.foreground)
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(PressStyle())
-                        .accessibilityLabel("All photos")
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("job-photos-strip")
-    }
-
-    private func photoTile(_ photo: MediaAssetRecord) -> some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .overlay(MediaThumbnail(record: photo))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(alignment: .bottomLeading) {
-                if let stage = photo.tags.first(where: { $0 == "Before" || $0 == "After" }) {
-                    Text(stage).font(Theme.font(11, weight: .medium)).foregroundStyle(Theme.foreground)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Theme.card.opacity(0.9), in: Capsule())
-                        .padding(5)
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border.opacity(0.6), lineWidth: 1))
-    }
-
     /// The two newest things on the visit; "See all" opens Activity.
     private func latestActivity(_ job: JobRecord) -> some View {
         // Paper 21 "Activity": the newest entry, "Show 9 activity items" in the brand tone, then
@@ -3595,121 +3451,6 @@ struct JobDetailView: View {
         .accessibilityIdentifier("job-latest-activity-all")
     }
 
-    /// The job's estimates and invoices with their status words; Open goes to Money.
-    @ViewBuilder
-    private func moneyPanel(_ job: JobRecord) -> some View {
-        let canEstimates = session.can("estimate.view", feature: "estimates")
-        let canInvoices = session.can("invoice.view", feature: "invoicing")
-        if canEstimates || canInvoices {
-            let estimates = canEstimates ? jobEstimates : []
-            let bills = canInvoices ? invoices : []
-            let loading = (canEstimates && !estimatesLoaded) || (canInvoices && !invoicesLoaded)
-            JobPanelSection(title: "Money", actionTitle: "Open", actionIdentifier: "job-money-open",
-                            action: { withMotion(.snappy) { selectedTab = "Money" } }) {
-                ForEach(estimates) { estimate in
-                    let options = estimate.options ?? []
-                    let (word, tint) = estimateWord(estimate.status)
-                    Button { openOverviewEstimate(estimate, job: job) } label: {
-                        moneyLine(options.isEmpty ? "Estimate EST-\(estimate.id.suffix(4).uppercased())" : "Estimate · \(options.count) \(options.count == 1 ? "option" : "options")",
-                                  amount: options.isEmpty ? paperLinesTotal(estimate.lines).map { jobShortMoney($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") } : nil,
-                                  word: word, tint: tint)
-                    }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityHint("Opens this estimate")
-                    .accessibilityIdentifier("job-overview-estimate-\(estimate.id)")
-                    .disabled(estimateRead?.freshIDs.contains(estimate.id) != true || overviewEstimatesAuthority?.isCurrent(api: api, session: session) != true)
-                }
-                ForEach(bills) { invoice in
-                    let due = TechJobFlow.due(invoice)
-                    let (word, tint) = invoiceWord(invoice, due: due)
-                    let amount = invoice.status == "issued" ? due : paperLinesTotal(invoice.lines)
-                    Button {
-                        openOverviewInvoice(invoice, job: job)
-                    } label: {
-                        moneyLine("Invoice \(jobInvoiceReference(invoice.id))",
-                                  amount: amount.map { jobShortMoney($0, currency: invoice.currency) }, word: word, tint: tint)
-                    }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityHint("Opens this invoice")
-                    .accessibilityIdentifier("job-overview-invoice-\(invoice.id)")
-                    .disabled(invoiceRead?.freshIDs.contains(invoice.id) != true || overviewInvoicesAuthority?.isCurrent(api: api, session: session) != true)
-                }
-                if estimates.isEmpty && bills.isEmpty {
-                    if loading { SkeletonRows(count: 1, leading: false, inset: 16) }
-                    else { JobPanelRow(title: "No estimates or invoices yet", titleSize: 15) }
-                }
-                if let balance = invoiceBalanceCents, balance > 0 {
-                    // What is owed now, in the type colour; it opens Money.
-                    Button { withMotion(.snappy) { selectedTab = "Money" } } label: {
-                        let amount = Text(jobShortMoney(balance, currency: "USD")).font(Theme.monoFont(15, weight: .medium))
-                            .foregroundStyle(Theme.foreground)
-                        Group {
-                            if typeSize.isAccessibilitySize {
-                                // The amount reads under the label, as in `moneyLine`: side by side it
-                                // broke mid-number ("$340.0" over "0").
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Due on site").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    amount
-                                }
-                            } else {
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text("Due on site").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
-                                    Spacer(minLength: 8)
-                                    amount
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 11)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityLabel("\(money(balance, currency: "USD"))\u{00A0}due")
-                    .accessibilityHint("Opens Money")
-                    .accessibilityIdentifier("job-chip-amount")
-                }
-            }
-        }
-    }
-
-    private func moneyLine(_ label: String, amount: String?, word: String, tint: StatusTone) -> some View {
-        // At accessibility sizes the amount and word read under the label; side by side the fixed
-        // amount ran past the panel's edge.
-        let stacked = typeSize.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        return layout {
-            Text(label).font(Theme.font(15)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            if !stacked { Spacer(minLength: 8) }
-            // v2: the amount, then the status as a word with its small mark (colour beside the word).
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if let amount { Text(amount).font(Theme.monoFont(15)).foregroundStyle(Theme.foreground) }
-                StatusLabel(tone: tint, word: word, emphasis: .quiet)
-            }
-            .fixedSize(horizontal: !stacked, vertical: true)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 11)
-        .frame(maxWidth: stacked ? .infinity : nil, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    /// The estimate's word and mark as its own page and the lists show them (`DocumentStatus`).
-    private func estimateWord(_ status: String) -> (String, StatusTone) {
-        let document = DocumentStatus(estimateStatus: status)
-        return (document.word, document.tone)
-    }
-
-    /// The invoice's word and mark as its own page and the lists show them; an issued invoice with
-    /// nothing left to collect still reads "Issued".
-    private func invoiceWord(_ invoice: InvoiceRecord, due: Int?) -> (String, StatusTone) {
-        if invoice.status == "issued", invoice.amountPaid == 0, (due ?? 0) <= 0 { return ("Issued", .unscheduled) }
-        let document = DocumentStatus(invoice: invoice)
-        return (document.word, document.tone)
-    }
-
     /// Open follow-ups, waiting on the office; Open goes to the follow-ups screen.
     private var followUpsPanel: some View {
         let open = (followUps ?? []).filter { $0.status == "open" }
@@ -3728,46 +3469,6 @@ struct JobDetailView: View {
                 }
                 .buttonStyle(RowPressStyle())
             }
-        }
-    }
-
-    // MARK: On site (OnSite.dc.html)
-
-    /// Everything a technician reaches for at the house, one tap each. Capture tools open the
-    /// job's media screen straight into the camera, scanner or measure; the rest open their screens.
-    private func toolkit(_ job: JobRecord, working: Bool = false) -> some View {
-        let canCapture = session.can("job.edit", feature: "jobs")
-        // Four across at standard sizes; three once words like "Return visit" stop fitting a quarter
-        // of the row; two at accessibility sizes so every word stays whole.
-        let columns = typeSize.isAccessibilitySize ? 2 : typeSize >= .xLarge ? 3 : 4
-        return VStack(alignment: .leading, spacing: 8) {
-        JobPanelLabel(title: "Tools")
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: columns), spacing: 8) {
-            // Paper F4: with the work started, Photo, the note, parts and the checklist are the
-            // capture tiles above (`captureTiles`), so they aren't repeated here.
-            if !working {
-                JobToolTile(title: "Photo", symbol: "camera", enabled: canCapture && UIImagePickerController.isSourceTypeAvailable(.camera),
-                            hint: "Opens the camera and adds the photo to this job") { openCapture(.camera(stage: nil)) }
-                JobToolTile(title: "Note", symbol: "square.and.pencil", enabled: session.can("job.note", feature: "jobs"),
-                            hint: "Type or dictate a note") { openNoteTool() }
-            }
-            JobToolTile(title: "Measure", symbol: "ruler", enabled: canCapture && SiteMeasure.isSupported,
-                        hint: "Measure with the camera and add it as a photo") { openCapture(.measure) }
-            // The equipment data plate; the document scanner stays in Photos' add-a-document menu.
-            JobToolTile(title: "Scan tag", symbol: "barcode.viewfinder", enabled: canCapture,
-                        hint: "Reads the equipment's data plate into the customer's equipment") { showScan = true }
-            if !working {
-                JobToolTile(title: "Checklist", symbol: "checklist", hint: "Opens this visit's checklist") { showChecklist = true }
-                JobToolTile(title: "Add part", symbol: "shippingbox", enabled: canAddPart,
-                            hint: "Adds price book items to the job's draft invoice") { Task { await addPart() } }
-            }
-            JobToolTile(title: "Estimate", symbol: "doc.text",
-                        enabled: canBuildEstimate || session.can("estimate.view", feature: "estimates"),
-                        hint: jobEstimates.isEmpty ? "Builds an estimate" : "Opens the job's estimates") { openEstimateTool() }
-            JobToolTile(title: "Return visit", symbol: "calendar.badge.plus", enabled: session.can("job.edit", feature: "jobs"),
-                        hint: "Asks the office to book a return visit") { followUpKind = .officeScheduling; showFollowUps = true }
-        }
-        .accessibilityIdentifier("job-toolkit")
         }
     }
 
@@ -3984,41 +3685,6 @@ struct JobDetailView: View {
             closeout: closeout))
     }
 
-    /// "Before you wrap up · 3 of 6", each open row one tap from what completes it. Wrap up itself
-    /// is the bar below, and the closeout screen stays in •••.
-    @ViewBuilder
-    private func wrapUpPanel(_ job: JobRecord) -> some View {
-        let rows = wrapUpRows
-        if !rows.isEmpty {
-            JobPanelSection(title: "Before you wrap up", count: "\(WrapUpList.progress(rows).done) of \(WrapUpList.progress(rows).total)") {
-                ForEach(rows) { row in
-                    Button { openWrapUpRow(row) } label: {
-                        // v2: the row's state is a word with its mark ("Done" / "To do"), not a tick's colour.
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            (Text(row.title).font(Theme.font(15)).foregroundStyle(row.done ? Theme.subtle : Theme.foreground)
-                             + Text(row.detail.map { "  \($0)" } ?? "").font(Theme.monoFont(14)).foregroundStyle(Theme.muted))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            StatusLabel(tone: row.done ? .done : .unscheduled, word: row.done ? "Done" : row.required ? "To do" : "Optional",
-                                        emphasis: row.done ? .quiet : .strong)
-                                .fixedSize()
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel([row.title, row.detail].compactMap { $0 }.joined(separator: ", "))
-                    .accessibilityValue(row.done ? "Done" : "To do")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("job-wrap-up-\(row.id)")
-                }
-            }
-            .accessibilityIdentifier("job-wrap-up-panel")
-        }
-    }
-
     /// What's on the job's bill so far (the draft, else the completion invoice); Add opens the
     /// price book on a draft. Lines don't say which are parts or where they came from (BYR-1599).
     @ViewBuilder private var partsPanel: some View {
@@ -4189,11 +3855,6 @@ struct JobDetailView: View {
         // No invoice yet: the job's completion draft, through the same idempotent command as Create invoice.
         guard let created = await createInvoice() else { return }
         if created.status == "draft" { partsInvoice = created } else { documentInvoiceID = created.id }
-    }
-
-    private func openEstimateTool() {
-        if jobEstimates.isEmpty && canBuildEstimate { buildEstimate() }
-        else { withMotion(.snappy) { selectedTab = "Money" } }
     }
 
     private func detailsGroup(_ job: JobRecord) -> some View {
@@ -4381,42 +4042,6 @@ struct JobDetailView: View {
                                 customerID: job.customerId, originEstimateID: job.estimateId)
     }
 
-    private func overviewDirectPaymentStep(_ job: JobRecord) -> TechJobStep? {
-        guard session.can("job.view", feature: "jobs"), session.can("invoice.view", feature: "invoicing"),
-              session.can("invoice.payment.create", feature: "payments"),
-              overviewInvoicesAuthority?.isCurrent(api: api, session: session) == true,
-              documentGeneration == session.generation, let scope = scope(for: job),
-              let read = invoiceRead, read.scope == scope, read.unavailableIDs.isEmpty else { return nil }
-        return JobInvoiceDirectPayment.singleStep(invoices: read.records, scope: scope, freshIDs: read.freshIDs,
-                                                  isComplete: read.isComplete, canCollect: true)
-    }
-
-    private func collectOverviewInvoice(_ displayedStep: TechJobStep) async {
-        guard case .collect = displayedStep, !overviewPaymentRefreshing, let job, overviewDirectPaymentStep(job) == displayedStep,
-              let expectedScope = scope(for: job),
-              let authority = CustomerHandoffExitAuthority.capture(api: api, session: session) else { return }
-        overviewPaymentRefreshing = true
-        var handedOff = false
-        defer { if !handedOff { overviewPaymentRefreshing = false } }
-        let generation = session.generation
-        let navigationRevision = overviewNavigationRevision
-        let current: @MainActor () -> Bool = {
-            !Task.isCancelled && selectedTab == "Overview" && overviewNavigationRevision == navigationRevision &&
-            authority.isCurrent(api: api, session: session) && session.generation == generation &&
-            self.job.flatMap { scope(for: $0) } == expectedScope
-        }
-        let published = await documents.loadInvoices(scope: expectedScope, api: api, isCurrent: current)
-        guard current() else { return }
-        guard published else { withMotion(.snappy) { selectedTab = "Money" }; return }
-        overviewInvoicesAuthority = authority
-        guard let job = self.job, overviewDirectPaymentStep(job) == displayedStep else {
-            withMotion(.snappy) { selectedTab = "Money" }
-            return
-        }
-        handedOff = true
-        run(displayedStep, current: current) { overviewPaymentRefreshing = false }
-    }
-
     private func overviewDocumentIsCurrent(_ route: OverviewJobDocumentRoute) -> Bool {
         guard route.authority.isCurrent(api: api, session: session),
               documentGeneration == session.generation,
@@ -4426,16 +4051,6 @@ struct JobDetailView: View {
         case .estimate: return session.can("estimate.view", feature: "estimates")
         case .invoice: return session.can("invoice.view", feature: "invoicing")
         }
-    }
-
-    private func openOverviewEstimate(_ estimate: EstimateRecord, job: JobRecord) {
-        guard session.can("job.view", feature: "jobs"), session.can("estimate.view", feature: "estimates"),
-              overviewEstimatesAuthority?.isCurrent(api: api, session: session) == true,
-              documentGeneration == session.generation, let scope = scope(for: job),
-              let read = estimateRead, read.scope == scope, read.freshIDs.contains(estimate.id),
-              scope.contains(estimate, requestedID: estimate.id),
-              let authority = CustomerHandoffExitAuthority.capture(api: api, session: session) else { return }
-        overviewDocument = OverviewJobDocumentRoute(documentID: estimate.id, kind: .estimate, scope: scope, authority: authority)
     }
 
     private func openOverviewInvoice(_ invoice: InvoiceRecord, job: JobRecord) {
@@ -5038,39 +4653,6 @@ struct JobDetailView: View {
                 noteFocused = true
             }
         }
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(Theme.font(17, weight: .medium))
-    }
-
-    private func detailRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Text(label).foregroundStyle(Theme.muted).frame(width: 95, alignment: .leading)
-            Text(value).foregroundStyle(Theme.foreground).frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        }
-        .font(Theme.font(13))
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func actionLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(Theme.brandText).frame(width: 20)
-            Text(title).font(Theme.font(15, weight: .medium))
-            Spacer()
-            PaperDisclosure()
-        }
-        .foregroundStyle(Theme.foreground)
-        .padding(15)
-        .contentShape(Rectangle())
-    }
-
-    private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { actionLabel(title, icon: icon) }
-            .buttonStyle(PressStyle())
-            .disabled(busy)
     }
 
     private func emptyCard(_ message: String) -> some View {

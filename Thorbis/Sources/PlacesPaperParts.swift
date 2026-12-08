@@ -160,33 +160,6 @@ struct PlaceChevron: View {
     var body: some View { PaperIcon(.placeChevron, size: 16, color: Theme.borderStrong) }
 }
 
-/// A status chip on a row (Paper 43 "Awaiting approval", 28 "Due today"): 13 Medium on its
-/// surface, 22 tall (26 where Paper sets it beside a title).
-struct PlaceStatusChip: View {
-    let text: String
-    let ink: Color
-    let surface: Color
-    var height: CGFloat = 22
-
-    var body: some View {
-        Text(text).font(Theme.font(13, weight: .medium)).foregroundStyle(ink)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .frame(minHeight: height)
-            .background(surface, in: Capsule())
-    }
-}
-
-/// The two-pill commit bar at the foot of a screen (Paper 27): 50 tall pills 8 apart, 16 from the
-/// edges, on a fade from clear to the canvas.
-struct PlaceBottomBar<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content.paperActionBarFade()
-    }
-}
-
 /// Two pills side by side with Paper's weights (27: Start break 1, Clock out 1.4), 8 apart. One
 /// pill alone takes the row.
 struct PlaceWeightedRow: Layout {

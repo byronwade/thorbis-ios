@@ -110,7 +110,7 @@ final class MediaTransfer {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
-            throw Problem(title: Self.storageUploadFailureTitle, status: nil, detail: error.localizedDescription)
+            throw Problem(title: Self.storageUploadFailureTitle, status: nil, detail: error.localizedDescription, transportFailure: true)
         }
         try verify(generation)
         guard currentAuthority() else { throw CancellationError() }
@@ -226,7 +226,7 @@ final class MediaTransfer {
                 } catch let error as URLError where error.code == .cancelled {
                     throw CancellationError()
                 } catch {
-                    throw Problem(title: Self.storageUploadFailureTitle, status: nil, detail: error.localizedDescription)
+                    throw Problem(title: Self.storageUploadFailureTitle, status: nil, detail: error.localizedDescription, transportFailure: true)
                 }
                 try verify(generation)
                 guard currentAuthority() else { throw CancellationError() }

@@ -486,25 +486,6 @@ struct EstimateDetailView: View {
         }
     }
 
-    private func estimateDateVerb(_ status: String) -> String {
-        switch status {
-        case "sent": "Sent"
-        case "approved": "Approved"
-        case "declined": "Declined"
-        default: "Created"
-        }
-    }
-
-    /// The date that goes with the status word: when it was sent, approved or declined.
-    private func estimateStatusDate(_ record: EstimateRecord) -> String? {
-        switch record.status {
-        case "sent": record.sentAt ?? record.createdAt
-        case "approved": record.approvedAt ?? record.createdAt
-        case "declined": record.declinedAt ?? record.createdAt
-        default: record.createdAt
-        }
-    }
-
     /// MF-05: a member's price is the supporting line under a total, never a second total.
     private func memberLine(_ lines: [FieldLine], currency: String) -> String? {
         // Lines the server already saved at the member price are not discounted a second time; when
@@ -1539,76 +1520,7 @@ struct InvoiceDetailView: View {
     }
 }
 
-/// One priced line, same type as the job's Invoice tab: 15/500 description over a 13pt
-/// "2 × $60.00" and the line total in mono. Space, not a line, sits between lines (v2).
-struct CommercialLineView: View {
-    let line: FieldLine
-    var divider = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-    var body: some View {
-        // At accessibility sizes the amount reads under the line, so the description keeps the full width.
-        let stacked = typeSize.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        layout {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(line.description).font(Theme.font(15, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("\(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency))")
-                    .font(Theme.font(15)).foregroundStyle(Theme.muted)
-            }
-            if !stacked { Spacer(minLength: 8) }
-            let total = line.quantity.multipliedReportingOverflow(by: line.unitPrice.amount)
-            if !total.overflow {
-                Text(money(total.partialValue, currency: line.unitPrice.currency))
-                    .moneyStyle(.line)
-            }
-        }
-        .foregroundStyle(Theme.foreground)
-        .padding(15)
-        .frame(maxWidth: stacked ? .infinity : nil, minHeight: 56, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// MF-01/MF-03/MF-04: the amount a screen is about, labelled, at the hero size. Zero reads muted.
-struct MoneyFigure: View {
-    let label: String
-    let cents: Int
-    let currency: String
-    /// Redesign phase 3: the staff document screens set the figure in semibold.
-    var strong = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(Theme.font(15)).foregroundStyle(Theme.muted)
-            // MF-06: a recorded payment rolls the balance down instead of swapping it.
-            Group {
-                if strong {
-                    Text(money(cents, currency: currency))
-                        .font(Font.custom("Inter-Regular", size: 34, relativeTo: .largeTitle).weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .contentTransition(.numericText())
-                } else {
-                    Text(money(cents, currency: currency)).moneyStyle(.hero)
-                }
-            }
-            .tracking(-0.5)
-            .foregroundStyle(cents == 0 ? Theme.muted : Theme.foreground)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: cents)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.updatesFrequently)
-    }
-}
-
 // MARK: - Document pieces (estimate and invoice detail)
-
-/// "Sent Jul 18" for a document's date chip; nil when the date doesn't parse.
-func documentDateChipText(_ verb: String, _ raw: String?) -> String? {
-    JobFiltering.date(raw).map { "\(verb) \(documentDate($0))" }
-}
 
 /// "Jul 18", with the year only when it isn't this year.
 func documentDate(_ date: Date) -> String {
@@ -1617,19 +1529,9 @@ func documentDate(_ date: Date) -> String {
         : date.formatted(.dateTime.month(.abbreviated).day().year())
 }
 
-/// A status's colour, used only for the dot beside its word.
 /// Paper 35C's step date: "Fri Jul 17", no comma.
 func documentWeekday(_ date: Date) -> String {
     "\(date.formatted(.dateTime.weekday(.abbreviated))) \(date.formatted(.dateTime.month(.abbreviated).day()))"
-}
-
-func documentStatusTint(_ status: String) -> Color {
-    switch status {
-    case "approved", "paid", "completed": Theme.success
-    case "sent", "issued", "open": Theme.warning
-    case "declined", "void", "canceled": Theme.destructive
-    default: Theme.muted
-    }
 }
 
 extension View {
@@ -1638,100 +1540,6 @@ extension View {
     func documentPanel() -> some View {
         clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .panelBackground(cornerRadius: Theme.cardRadius)
-    }
-}
-
-/// A section label, the lines on one panel with every description in full, then the totals in
-/// the amount column and an optional supporting line (a member's price) under the panel.
-/// v2 Evidence: name, quantity, then the two-decimal amount right-aligned and tabular. Space, not a
-/// rule, sets the totals apart.
-struct DocumentLinesSection: View {
-    let label: String
-    var note: String = ""
-    let lines: [FieldLine]
-    let totalLabel: String
-    let total: Int?
-    let currency: String
-    var extraRows: [(String, String)] = []
-    var memberLine: String? = nil
-    var onEdit: (() -> Void)? = nil
-    var editDisabled = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // The column hint only when the label fits beside it on one line; a long option name
-            // ("Option 1 · Full system replacement") keeps the row to itself instead of wrapping.
-            if let onEdit {
-                SectionHeader(title: label, count: lines.isEmpty ? nil : lines.count) {
-                    if !typeSize.isAccessibilitySize { editItemsButton(onEdit) }
-                }
-                if typeSize.isAccessibilitySize { editItemsButton(onEdit) }
-                if !lines.isEmpty && !typeSize.isAccessibilitySize {
-                    Text("Qty · Amount").font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .accessibilityHidden(true)
-                        .padding(.horizontal, 4).padding(.bottom, 2)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    SectionHeader(title: label, count: lines.isEmpty ? nil : lines.count) {
-                        if !lines.isEmpty && !typeSize.isAccessibilitySize {
-                            Text("Qty · Amount").font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    SectionHeader(title: label, count: lines.isEmpty ? nil : lines.count) { EmptyView() }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 2)
-            }
-            Well {
-                if !note.isEmpty {
-                    Text(note).font(Theme.font(15)).foregroundStyle(Theme.subtle)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, PaperCardMetrics.inset).padding(.top, 14).padding(.bottom, 4)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines) { line in EvidenceLineRow(line: line) }
-                }
-                .padding(.vertical, 6)
-                if lines.isEmpty {
-                    Text("No line items yet.").font(Theme.font(15)).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(PaperCardMetrics.inset)
-                }
-                if let total, !lines.isEmpty {
-                    VStack(spacing: 0) {
-                        EvidenceTotalRow(label: totalLabel, value: money(total, currency: currency), strong: extraRows.isEmpty)
-                        ForEach(Array(extraRows.enumerated()), id: \.offset) { index, row in
-                            EvidenceTotalRow(label: row.0, value: row.1, strong: index == extraRows.count - 1)
-                        }
-                    }
-                    .padding(.top, 10).padding(.bottom, 12)
-                }
-            }
-            if let memberLine {
-                Text(memberLine).font(Theme.font(14)).foregroundStyle(Theme.subtle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4).padding(.top, 8)
-            }
-        }
-    }
-
-    private func editItemsButton(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label("Edit items", systemImage: "pencil")
-                .font(Theme.font(14, weight: .medium))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.brandText)
-        .disabled(editDisabled)
-        .accessibilityHint("Opens the invoice editor")
-        .accessibilityIdentifier("invoice-detail-edit-items")
     }
 }
 
@@ -1800,67 +1608,6 @@ func paperDocumentGroups<T>(_ records: [T], status: KeyPath<T, String>, order: [
     let grouped = Dictionary(grouping: records) { $0[keyPath: status] }
     let keys = grouped.keys.sorted { (order.firstIndex(of: $0) ?? order.count, $0) < (order.firstIndex(of: $1) ?? order.count, $1) }
     return keys.map { ($0, grouped[$0] ?? []) }
-}
-
-/// Paper's document row, shaped like job and customer rows: the title over one muted line
-/// ("customer · EST-1A2B", reference in mono), the amount on the right. Lists grouped by
-/// status pass `showsStatus: false`, since the group header already says it.
-struct PaperDocumentRow: View {
-    enum Kind {
-        case estimate, invoice, billingSchedule
-
-        var symbol: String {
-            switch self {
-            case .estimate: "doc.text"
-            case .invoice: "doc.plaintext"
-            case .billingSchedule: "list.bullet.rectangle"
-            }
-        }
-    }
-
-    let kind: Kind
-    let reference: String
-    let title: String
-    let subtitle: String
-    let status: String
-    let amount: String?
-    var showsStatus = true
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.paperRowInset) private var inset
-
-    /// design 2026-10-30: the list row, no tile. Title, then who and the reference; on the right
-    /// the amount over the status word (or only the amount when the subtitle already says it).
-    var body: some View {
-        PaperListRow(title: title, subtitle: "\(subtitle) · \(reference)") {
-            VStack(alignment: .trailing, spacing: 4) {
-                if let amount { Text(amount).font(Theme.moneyFont(.line)).foregroundStyle(Theme.foreground) }
-                if showsStatus { StatusWord(documentStatus: status) }
-            }
-            .fixedSize()
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Document status as a word in a tinted chip (never colour alone).
-struct PaperStatusChip: View {
-    let status: String
-    var body: some View {
-        let tint: Color = switch status {
-        case "approved", "paid", "completed": Theme.success
-        case "sent", "issued", "open": Theme.warning
-        case "declined", "void", "canceled": Theme.destructive
-        default: Theme.muted
-        }
-        // MA-10: the word on the neutral well; the hue is a dot beside it, never the word itself.
-        HStack(spacing: 6) {
-            Circle().fill(tint).frame(width: 6, height: 6).accessibilityHidden(true)
-            Text(status == "issued" ? "Unpaid" : status.statusLabel)
-        }
-            .font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.foreground)
-            .padding(.horizontal, 10).frame(minHeight: Theme.chipHeight)
-            .background(Theme.fill, in: Capsule())
-    }
 }
 
 func money(_ cents: Int, currency: String) -> String {
@@ -2054,6 +1801,17 @@ extension View {
     }
 }
 
+/// The discount reason's length limit. The server trims, then refuses more than 200 UTF-16 units
+/// (JavaScript string length), so this counts the same way.
+enum InvoiceDiscountReason {
+    static let limit = 200
+    static let tooLongMessage = "A reason can be up to 200 characters; some symbols count as more than one. Your text is still here; shorten it before adding."
+
+    static func isTooLong(_ reason: String) -> Bool {
+        reason.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > limit
+    }
+}
+
 /// Web parity: discount a draft invoice. The amount and a reason the customer sees ("Discount —
 /// Loyalty"), checked here against the total so the server's refusal is the rare case.
 struct InvoiceDiscountSheet: View {
@@ -2113,7 +1871,10 @@ struct InvoiceDiscountSheet: View {
                             .textInputAutocapitalization(.sentences)
                             .submitLabel(.done)
                             .onSubmit { Task { await press() } }
-                            .onChange(of: reason) { _, _ in reasonProblem = nil }
+                            // A reason over the limit says so as soon as it is; anything else clears.
+                            .onChange(of: reason) { _, new in
+                                reasonProblem = InvoiceDiscountReason.isTooLong(new) ? InvoiceDiscountReason.tooLongMessage : nil
+                            }
                             .accessibilityLabel("Reason")
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
@@ -2165,6 +1926,7 @@ struct InvoiceDiscountSheet: View {
         guard let cents else { amountProblem = "Enter an amount, like 50.00."; return }
         guard cents <= total else { amountProblem = "A discount can\u{2019}t be more than the invoice total."; return }
         guard !trimmed.isEmpty else { reasonProblem = "Add a reason the customer will see, like Loyalty."; return }
+        guard !InvoiceDiscountReason.isTooLong(trimmed) else { reasonProblem = InvoiceDiscountReason.tooLongMessage; return }
         busy = true
         defer { busy = false }
         do {

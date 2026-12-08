@@ -274,6 +274,11 @@ struct PlaceCount: Equatable {
         value > 0 ? PlaceCount(text: PaperCount.badge(value), accent: true, spoken: spoken, tone: .badge) : nil
     }
     static let unread = PlaceCount(text: nil, accent: true, spoken: "Unread")
+    /// What is owed beside Money: whole dollars cut toward zero, the exact amount spoken.
+    static func due(_ cents: Int?) -> PlaceCount? {
+        guard let cents, cents > 0 else { return nil }
+        return PlaceCount(text: compactMoney(cents), spoken: "\(money(cents, currency: "USD")) due")
+    }
 }
 
 /// The trailing count of a place row (Paper v2 drawer).
@@ -374,12 +379,6 @@ final class DayMoney: ObservableObject {
         totalDue = InvoiceBalance.due(mine)
     }
 
-    /// Owed on these jobs' invoices; nil until the invoices have been read.
-    func toCollect(_ jobs: [Job]) -> Int? {
-        guard totalDue != nil else { return nil }
-        return jobs.reduce(0) { $0 + (dueByJob[$1.id] ?? 0) }
-    }
-
     /// Reads once per identity; `load` reads again (a pull to refresh).
     func loadIfNeeded(api: APIClient, organizationID: String?, identity: String) async {
         guard identity != self.identity || totalDue == nil else { return }
@@ -389,9 +388,11 @@ final class DayMoney: ObservableObject {
     func reset() { identity = ""; dueByJob = [:]; totalDue = nil }
 }
 
-/// Whole dollars for a count beside a place ("$1,240"); two decimals stay on records.
+/// Whole dollars for a count beside a place ("$1,240" for $1,240.99), cut toward zero so it never
+/// shows more than is owed. Under a dollar it shows the cents. Its spoken label says the exact amount.
 func compactMoney(_ cents: Int, currency: String = "USD") -> String {
-    (Double(cents) / 100).formatted(.currency(code: currency).precision(.fractionLength(0)))
+    guard cents <= -100 || cents >= 100 else { return money(cents, currency: currency) }
+    return Decimal(cents / 100).formatted(.currency(code: currency).precision(.fractionLength(0)))
 }
 
 // MARK: - The sidebar's list (phone drawer and iPad column)
@@ -537,7 +538,7 @@ struct PlacesList: View {
                         .contextMenu {
                             Button("Remove from favorites", role: .destructive) {
                                 guard recordFavorites.isBound(to: favoriteScope) else { return }
-                                recordFavorites.toggle(item.entry.kind, id: item.entry.id)
+                                recordFavorites.set(item.entry.kind, id: item.entry.id, favorite: false)
                             }
                         }
                         .accessibilityIdentifier("\(idPrefix)-favorite-record-\(item.entry.id)")
@@ -550,11 +551,6 @@ struct PlacesList: View {
                 }
             }
         }
-    }
-
-    private func toggleWorkspace(_ section: PlaceSection, expanded: Bool) {
-        if section == .work { workCollapsed = expanded }
-        else { workspaceExpansion[section] = !expanded }
     }
 
     private func place(_ item: MenuItem, prefix: String? = nil) -> some View {
@@ -744,39 +740,6 @@ struct RimmedButtonLabel: View {
     }
 }
 
-/// A row of numbers on the canvas, no cards (C-Today: "4 stops left · $1,240 to collect · 1 running
-/// late"). The number in tabular figures, its word under it. Stacks at accessibility sizes.
-struct NumbersRow: View {
-    struct Item: Identifiable {
-        let value: String
-        let label: String
-        var tint: Color = Theme.foreground
-        var spoken: String
-        var id: String { label }
-    }
-    let items: [Item]
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                                                  : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-        layout {
-            ForEach(items) { item in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.value).font(Theme.monoFont(22, weight: .medium)).tracking(-0.3)
-                        .foregroundStyle(item.tint)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    Text(item.label).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: typeSize.isAccessibilitySize ? nil : .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(item.spoken)
-            }
-        }
-    }
-}
-
 /// The quiet map strip: a drawn street grid (no tiles, no network) with the stop's pin, and a drive
 /// pill ("18 min · 6.2 mi") when the drive time is known. A reserved aspect so cards never jump.
 struct MapStrip: View {
@@ -829,46 +792,6 @@ struct MapStrip: View {
         guard let minutes else { return nil }
         guard let miles else { return "\(minutes) min drive" }
         return "\(minutes) min · \(miles.formatted(.number.precision(.fractionLength(1)))) mi"
-    }
-}
-
-/// A cluster row (C-Job "At this address", "Money"): the key in the marker grey, the value on the
-/// trailing edge; values in tabular figures where they are numbers. Space, not a card.
-struct ClusterRow: View {
-    let key: String
-    let value: String
-    var mono = false
-    var strong = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                                  : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        layout {
-            Text(key).font(Theme.font(14, weight: strong ? .medium : .regular))
-                .foregroundStyle(strong ? Theme.foreground : Theme.muted)
-            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
-            Text(value)
-                .font(mono ? Theme.monoFont(15, weight: strong ? .medium : .regular) : Theme.font(14, weight: strong ? .medium : .regular))
-                .foregroundStyle(Theme.foreground)
-                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A cluster's heading: 16 Medium, generous space above (C-Job `.h`).
-struct ClusterHeading: View {
-    let title: String
-    var body: some View {
-        Text(title).font(Theme.font(16, weight: .medium))
-            .foregroundStyle(Theme.foreground)
-            .padding(.top, 8).padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 

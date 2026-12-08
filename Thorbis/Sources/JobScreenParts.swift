@@ -3,8 +3,8 @@ import UIKit
 
 // The job screen's pieces (v2, Linear's issue detail on design.thorbis.com tokens): each section is
 // a grouped well under a 13 Medium label with its count, rows separated by space (no lines); status
-// as a word with its mark; quiet circles; the on-site toolkit; invoice lines with two-decimal money;
-// and a quiet activity timeline (no rail).
+// as a word with its mark; invoice lines with two-decimal money; and a quiet activity
+// timeline (no rail).
 
 extension ContainerValues {
     /// Set on a row inside a `JobPanel` to leave out the hairline under it (a caption that belongs
@@ -191,50 +191,6 @@ extension JobPanelRow where Trailing == EmptyView {
     }
 }
 
-/// A label and its value on one line ("Gate code   4417").
-struct JobPanelFact: View {
-    let label: String
-    let value: String
-    var mono = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        // A short value sits on the label's line; a long one (or any at accessibility sizes) reads
-        // under its label, left aligned, instead of a ragged right-aligned paragraph.
-        Group {
-            if typeSize.isAccessibilitySize {
-                stacked
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        labelText.fixedSize()
-                        Spacer(minLength: 8)
-                        valueText.lineLimit(1).fixedSize()
-                    }
-                    stacked
-                }
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 11)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var labelText: some View { Text(label).font(Theme.font(15)).foregroundStyle(Theme.muted) }
-    private var valueText: some View {
-        Text(value)
-            .font(mono ? Theme.monoFont(15, weight: .medium) : Theme.font(15))
-            .foregroundStyle(Theme.foreground)
-    }
-    private var stacked: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            labelText.fixedSize(horizontal: false, vertical: true)
-            valueText.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// A status as a word with a small dot in its colour; the colour never appears without the word.
 struct JobStatusWord: View {
     let word: String
@@ -247,34 +203,6 @@ struct JobStatusWord: View {
             Text(word).font(Theme.font(size, weight: .medium)).foregroundStyle(Theme.foreground)
         }
         .fixedSize()
-    }
-}
-
-/// A quiet 44pt circle with its word under it, for the header's Call, Text, Directions, Show customer.
-struct JobCircleLabel: View {
-    let title: String
-    let symbol: String
-    var enabled = true
-    /// The glyph and its circle grow with Dynamic Type (never under 44pt, capped so the row still fits).
-    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 17
-    @ScaledMetric(relativeTo: .body) private var circle: CGFloat = 44
-
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: min(glyph, 26), weight: .medium))
-                .foregroundStyle(Theme.foreground)
-                .frame(width: min(max(circle, 44), 64), height: min(max(circle, 44), 64))
-                .background(Theme.well, in: Circle())
-            Text(title)
-                .font(Theme.font(12, weight: .medium))
-                .foregroundStyle(Theme.subtle)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity)
-        .opacity(enabled ? 1 : 0.4)
-        .contentShape(Rectangle())
     }
 }
 
@@ -373,47 +301,6 @@ struct JobSectionRowLayout: Layout {
             subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
             x += width + spacing
         }
-    }
-}
-
-/// One tool on the on-site grid: an 84pt well tile, glyph over word.
-struct JobToolTile: View {
-    let title: String
-    let symbol: String
-    var enabled = true
-    var hint: String? = nil
-    let action: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
-    /// OnSite.dc.html: a 22pt glyph that grows with Dynamic Type.
-    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 22
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: min(glyph, 32), weight: .regular))
-                    .foregroundStyle(Theme.foreground)
-                    .frame(height: min(glyph, 32) + 4)
-                // The word wraps to a second line rather than shrinking (three, then two columns
-                // as text grows keep it whole); at accessibility sizes it takes the lines it needs.
-                Text(title)
-                    .font(Theme.font(13, weight: .medium))
-                    .foregroundStyle(Theme.foreground)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 4).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 84)
-            .panelBackground(cornerRadius: Theme.cardRadius)
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .disabled(!enabled)
-        .accessibilityLabel(title)
-        .accessibilityHint(hint ?? "")
-        .accessibilityIdentifier("job-tool-\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
     }
 }
 

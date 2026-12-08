@@ -476,7 +476,7 @@ final class JobEstimateHandoffModel: ObservableObject {
             let page: APIRead<JobEstimateLinkPage>
             do {
                 page = try await self.api.fieldJobEstimateLinkPage(self.scope.jobID, cursor: cursor, requireFresh: true, isCurrent: current)
-            } catch let problem as Problem where problem.status == nil && problem.title == "Network error" {
+            } catch let problem as Problem where problem.isConnectivityFailure {
                 // A scoped saved page is readable but cannot authorize a signature.
                 page = try await self.api.fieldJobEstimateLinkPage(self.scope.jobID, cursor: cursor, isCurrent: current)
             }
@@ -873,6 +873,13 @@ extension JobEstimateHandoffModel {
         if let batch { for key in batch.order { contexts[key]?.forgetUnsentSignature() } }
         batch?.discard(); batch = nil; batchSubscription = nil
     }
+
+    /// BYR-1844: the customer tapped Back on this screen. batchLive is false from now on, so the run
+    /// stops before the next estimate, and before this estimate's approval request if it has not gone
+    /// out yet. A signature upload already started may still finish. An approval already on its way is
+    /// not cancelled here; it ends as before (approved, or "needs confirmation" when onDisappear's
+    /// endBatch cancels it).
+    func leaveBatch() { batch?.discard() }
 
     /// Starts (or retries) the run once; a second tap while it runs does nothing.
     func startBatchRun() {

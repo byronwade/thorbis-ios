@@ -481,10 +481,6 @@ struct InvoiceLineEditorView: View {
         )
     }
 
-    private func priceBookQuantity(_ itemID: String) -> Int? {
-        editor.quantity(ofPriceBookItem: itemID)
-    }
-
     /// One more of a price book item; returns why it couldn't be added, or nil.
     private func addCatalogItem(_ item: PriceBookListItem) -> String? {
         guard !busy, canEdit, !editor.hasUnsupportedLineSources, canUsePriceBook,
@@ -611,15 +607,6 @@ struct InvoiceLineEditorView: View {
         .padding(.leading, symbol == nil ? 12 : 10).padding(.trailing, 12).frame(minHeight: 40)
         .background(Theme.card, in: Capsule())
         .accessibilityElement(children: .combine)
-    }
-
-    private func editorDetail(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text(label).foregroundStyle(Theme.muted)
-            Spacer(minLength: 12)
-            Text(value).foregroundStyle(Theme.foreground).multilineTextAlignment(.trailing)
-        }
-        .font(Theme.font(13)).padding(.vertical, 8)
     }
 
     private func save() async {

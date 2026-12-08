@@ -108,8 +108,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     let createdAt: Date
     let action: Action
     var state: State = .pending
-    /// Set when the command endpoint answered policy_superseded: the change is resent
-    /// through the REST route, which authorizes against current policy itself.
+    /// Set when the command endpoint answered policy_superseded, or refused a whole batch: the
+    /// change is resent through the REST route, which authorizes against current policy itself.
     var restOnly: Bool? = nil
     /// What the person saw when they made it, for Review ("Confirmed: Area cleaned up").
     var label: String? = nil
@@ -664,12 +664,78 @@ final class FieldOutbox: ObservableObject {
             persist()
             let answered = Set(result.outcomes.map(\.commandId))
             return batch.allSatisfy { answered.contains($0.id) } ? sent : nil
+        } catch let problem as Problem where Self.isRefusal(status: problem.status) {
+            // The server refused the whole batch before running any of it, so one bad entry would
+            // hold back the rest forever. Each REST route refuses only its own entry, with the
+            // server's words, so send these one by one there instead.
+            guard current() else { return nil }
+            for entry in batch {
+                guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { continue }
+                entries[index].restOnly = true
+                // An earlier batch holding this note may have reached the server before its answer
+                // was lost. The note route cannot spot a repeat, so it looks for the note first.
+                if case .note = entries[index].action {
+                    entries[index].attempted = true
+                    if entries[index].attemptedSince == nil { entries[index].attemptedSince = entries[index].createdAt }
+                }
+            }
+            persist()
+            return 0
         } catch {
-            return nil // No signal or a server error: everything stays queued.
+            return nil // No signal, a server error, 401, 408 or 429: everything stays queued.
         }
     }
 
+    /// A server answer that refuses the change itself: any 4xx except 401 (the session ended),
+    /// 408 (the body did not arrive in time) and 429 (too many requests). Those, a server error
+    /// and no answer at all mean try again later.
+    nonisolated static func isRefusal(status: Int?) -> Bool {
+        guard let status else { return false }
+        return (400..<500).contains(status) && status != 401 && status != 408 && status != 429
+    }
+
     private enum RESTResult { case sent, refused, stop }
+
+    /// What a look on the server for an earlier send of a note or follow-up found.
+    private enum EarlierSend {
+        case found, notFound
+        /// No live answer: no signal, 401, 408, 429, a server error, or the copy saved on this phone.
+        case unknown
+        /// The server refused the read itself for good, for example 403 after a role change or 404
+        /// because the job is gone. Sending the change would be refused the same way.
+        case refused(Problem)
+
+        init(lookupError error: Error) {
+            if let problem = error as? Problem, FieldOutbox.isRefusal(status: problem.status) { self = .refused(problem) }
+            else { self = .unknown }
+        }
+    }
+
+    /// Acts on what the look for an earlier send found. Nil means nothing is there yet, so send it.
+    private func settle(_ entry: OutboxEntry, after earlier: EarlierSend) -> RESTResult? {
+        switch earlier {
+        case .notFound:
+            return nil
+        case .found:
+            // An earlier send reached the server; it is done.
+            finish(entry.id)
+            persist()
+            return .sent
+        case .unknown:
+            // Keep it queued rather than risk sending it twice.
+            return .stop
+        case .refused(let problem):
+            // Refuse only this change, with the server's words, so the changes behind it are sent.
+            return refuse(entry.id, problem)
+        }
+    }
+
+    /// Marks a change refused with the server's words. Later changes to the same job wait for review.
+    private func refuse(_ id: String, _ problem: Problem) -> RESTResult {
+        reject(id, reason: problem.errorDescription ?? "The server refused this change.")
+        persist()
+        return .refused
+    }
 
     /// The server keeps a queued arrival estimate only when it is applied within five minutes of
     /// when it was captured (services/api OFFLINE_ETA_FRESHNESS_MS). REST replays follow the same rule.
@@ -702,8 +768,7 @@ final class FieldOutbox: ObservableObject {
                 if entry.attempted == true {
                     let earlier = await noteExists(payload, since: entry.lookupStart, actorID: entry.actorId, api: api)
                     guard current() else { return .stop }
-                    guard let earlier else { return .stop }
-                    if earlier { break }
+                    if let result = settle(entry, after: earlier) { return result }
                 }
                 markAttempted(entry.id)
                 _ = try await api.addFieldNote(payload.jobId, body: payload.body)
@@ -733,9 +798,7 @@ final class FieldOutbox: ObservableObject {
                 if entry.attempted == true {
                     let earlier = await followUpExists(payload, since: entry.lookupStart, actorID: entry.actorId, api: api)
                     guard current() else { return .stop }
-                    // Unknown (no live answer): keep it queued rather than risk sending it twice.
-                    guard let earlier else { return .stop }
-                    if earlier { break } // An earlier send reached the server; it is done.
+                    if let result = settle(entry, after: earlier) { return result }
                 }
                 markAttempted(entry.id)
                 guard let kind = FieldFollowUpRequest.Kind(rawValue: payload.kind) else {
@@ -763,19 +826,17 @@ final class FieldOutbox: ObservableObject {
         } catch {
             guard current() else { return .stop }
             if error.isConnectivityFailure { return .stop }
-            if let problem = error as? Problem, let status = problem.status, (400..<500).contains(status), status != 401, status != 429 {
-                let applied = status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
+            if let problem = error as? Problem, Self.isRefusal(status: problem.status) {
+                let applied = problem.status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
                 guard current() else { return .stop }
                 if applied {
                     finish(entry.id)
                     persist()
                     return .sent
                 }
-                reject(entry.id, reason: problem.errorDescription ?? "The server refused this change.")
-                persist()
-                return .refused
+                return refuse(entry.id, problem)
             }
-            return .stop // 5xx, 401, rate limit or a storage hiccup: try again later.
+            return .stop // 5xx, 401, 408, rate limit or a storage hiccup: try again later.
         }
     }
 
@@ -801,28 +862,33 @@ final class FieldOutbox: ObservableObject {
     }
 
     /// Whether the job already has this follow-up from this person, made at or after `earliest`
-    /// (`OutboxEntry.lookupStart`). Nil when there is no live answer: a failed read, or one
-    /// answered by the copy saved on this phone.
-    private func followUpExists(_ payload: OutboxEntry.FollowUpPayload, since earliest: Date, actorID: String, api: APIClient) async -> Bool? {
-        guard let records = try? await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldFollowUps(payload.jobId) }),
-              api.savedCopyDate("/v1/jobs/\(payload.jobId)/followups") == nil
-        else { return nil }
-        return records.contains { record in
+    /// (`OutboxEntry.lookupStart`). Unknown when there is no live answer: a failed read, or one
+    /// answered by the copy saved on this phone. Refused when the server refuses the read for good.
+    private func followUpExists(_ payload: OutboxEntry.FollowUpPayload, since earliest: Date, actorID: String, api: APIClient) async -> EarlierSend {
+        let records: [FieldFollowUpRecord]
+        do { records = try await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldFollowUps(payload.jobId) }) }
+        catch { return EarlierSend(lookupError: error) }
+        guard api.savedCopyDate("/v1/jobs/\(payload.jobId)/followups") == nil else { return .unknown }
+        let found = records.contains { record in
             record.kind == payload.kind && record.reason == payload.reason && record.nextAction == payload.nextAction &&
                 record.createdByUserId == actorID && (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
         }
+        return found ? .found : .notFound
     }
 
     /// Whether the job already has this note from this person, written at or after `earliest`
-    /// (`OutboxEntry.lookupStart`). Nil when there is no live answer.
-    private func noteExists(_ payload: OutboxEntry.NotePayload, since earliest: Date, actorID: String, api: APIClient) async -> Bool? {
-        guard let records = try? await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldNotes(payload.jobId) }),
-              api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil
-        else { return nil }
-        return records.contains { record in
+    /// (`OutboxEntry.lookupStart`). Unknown when there is no live answer. Refused when the server
+    /// refuses the read for good.
+    private func noteExists(_ payload: OutboxEntry.NotePayload, since earliest: Date, actorID: String, api: APIClient) async -> EarlierSend {
+        let records: [JobNoteRecord]
+        do { records = try await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldNotes(payload.jobId) }) }
+        catch { return EarlierSend(lookupError: error) }
+        guard api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil else { return .unknown }
+        let found = records.contains { record in
             record.body == payload.body && record.authorUserId == actorID &&
                 (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
         }
+        return found ? .found : .notFound
     }
 
     func pendingFollowUps(for jobID: String) -> [OutboxEntry] {

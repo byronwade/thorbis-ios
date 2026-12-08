@@ -25,6 +25,8 @@ import UserNotifications
 enum InvitationLink {
     /// The web page the invitation email links to (TanStack `ACCEPT_INVITATION_PATH`).
     static let webPath = "/accept-invitation"
+    /// Where the web app is mounted on its site (TanStack `APP_BASE_PATH`); the root is the public site.
+    static let webAppBase = "/app"
 
     static func id(from url: URL) -> String? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -64,11 +66,13 @@ enum InvitationLink {
         return ok ? value : nil
     }
 
-    /// Where the confirm-email link returns to: the web invitation page for this id, or nowhere
-    /// (Better Auth's own confirmation answer) without one.
-    static func verificationCallback(for id: String?) -> String? {
-        guard let id, validated(id) != nil else { return nil }
-        return "\(webPath)?id=\(id)"
+    /// Where the confirm-email link returns to, under the web app's base as the web page builds it
+    /// ("/app/accept-invitation?id=…"). Without an id, the web app's own start page: left out, Better
+    /// Auth would send the browser to "/", the public site.
+    static func verificationCallback(for id: String?) -> String {
+        guard let id, validated(id) != nil else { return webAppBase + "/" }
+        // A validated id is letters, digits, "-" and "_", which the web's encodeURIComponent keeps.
+        return "\(webAppBase)\(webPath)?id=\(id)"
     }
 }
 
@@ -81,7 +85,8 @@ struct InvitationDetails: Decodable, Equatable {
     let organizationName: String
     let inviterEmail: String?
     let email: String
-    let role: String
+    /// The server's column allows none; shown as `InvitationWords.role(nil)`.
+    let role: String?
     let expiresAt: String?
 }
 
@@ -89,7 +94,7 @@ struct InvitationDetails: Decodable, Equatable {
 struct UserInvitation: Decodable, Identifiable, Equatable {
     let id: String
     let email: String
-    let role: String
+    let role: String?
     let organizationId: String
     let organizationName: String?
     let status: String
@@ -109,8 +114,11 @@ enum InvitationRefusal: Equatable {
     case teamFull
     /// No session (signed out on another device, or expired).
     case signedOut
-    /// No signal or the server did not answer.
+    /// No answer arrived: no signal, or the server could not be reached.
     case unreachable
+    /// The server answered with a failure this screen has no step for (an outage, a conflict, a
+    /// rule it broke), in the words to show: the server's own, or the outage line.
+    case other(String)
 
     static let verifyCodes: Set<String> = [
         "EMAIL_VERIFICATION_REQUIRED_FOR_INVITATION",
@@ -118,8 +126,9 @@ enum InvitationRefusal: Equatable {
     ]
 
     static func from(_ error: Error) -> InvitationRefusal {
+        // Only a lost connection is blamed on the connection. A server answer never is.
         if error.isConnectivityFailure { return .unreachable }
-        guard let problem = error as? Problem else { return .unreachable }
+        guard let problem = error as? Problem else { return .other(error.plainMessage()) }
         if let code = problem.title {
             if verifyCodes.contains(code) { return .verifyEmail }
             if code == "ORGANIZATION_MEMBERSHIP_LIMIT_REACHED" { return .teamFull }
@@ -128,8 +137,14 @@ enum InvitationRefusal: Equatable {
         case 401: return .signedOut
         case 403: return .wrongAccount
         case 400, 404: return .gone
-        default: return .unreachable
+        default: return .other(error.plainMessage())
         }
+    }
+
+    /// True for a failure that has no step of its own, so it is said under the button instead.
+    var isOther: Bool {
+        if case .other = self { return true }
+        return false
     }
 
     var message: String {
@@ -140,14 +155,24 @@ enum InvitationRefusal: Equatable {
         case .teamFull: "This team is full. Ask whoever invited you to make room."
         case .signedOut: "Sign in again to answer this invitation."
         case .unreachable: "Thorbis could not be reached. Check your connection and try again."
+        case .other(let words): words
         }
     }
 }
 
 /// Words for an invitation's role and dates.
 enum InvitationWords {
-    static func role(_ role: String) -> String {
-        TeamInvitation.roles.first { $0.id == role }?.label ?? role.statusLabel
+    /// Said for an invitation that carries no role.
+    static let noRole = "Team member"
+
+    static func role(_ role: String?) -> String {
+        guard let role = role?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty else { return noRole }
+        return TeamInvitation.roles.first { $0.id == role }?.label ?? role.statusLabel
+    }
+
+    /// Whether the invitation names a role, so a sentence can say "as a Technician".
+    static func hasRole(_ role: String?) -> Bool {
+        !(role?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
     static func date(_ raw: String?) -> Date? { JobFiltering.date(raw) }
@@ -191,8 +216,7 @@ extension APIClient {
     }
 
     func sendInvitationVerificationEmail(email: String, invitationID: String?) async throws {
-        // A nil callbackURL is left out of the body.
-        struct Body: Encodable { let email: String; let callbackURL: String? }
+        struct Body: Encodable { let email: String; let callbackURL: String }
         let _: EmptyResponse = try await send("POST", "/api/auth/send-verification-email",
                                               body: Body(email: email, callbackURL: InvitationLink.verificationCallback(for: invitationID)),
                                               authed: false)
@@ -241,6 +265,9 @@ struct JoinTeamFlow: View {
     @State private var step: Step = .loading
     @State private var busy = false
     @State private var problem: String?
+    /// A name the server's rule refuses, in the web's words; shown in the card under the name.
+    @State private var nameProblem: String?
+    @FocusState private var nameFocused: Bool
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
@@ -297,7 +324,12 @@ struct JoinTeamFlow: View {
             JoinHeading(title: "Join the team", message: "This is how the office and customers see you")
                 .padding(.top, 14)
             JoinCard {
-                JoinTextField(label: "Full name", text: $name, placeholder: "Your name", content: .name)
+                JoinTextField(label: "Full name", text: $name, placeholder: "Your name", content: .name, focus: $nameFocused)
+                    .onChange(of: name) { _, _ in nameProblem = nil }
+                if let nameProblem {
+                    FieldProblem(message: nameProblem)
+                        .padding(.horizontal, PaperCardMetrics.inset).padding(.bottom, 12)
+                }
                 WellDivider()
                 JoinTextField(label: "Email", text: $email, placeholder: "you@company.com", content: .emailAddress)
             }
@@ -364,9 +396,11 @@ struct JoinTeamFlow: View {
 
     private func invitationLead(_ invitation: InvitationDetails) -> Text {
         let who = Text(invitation.inviterEmail ?? "Your team")
-        return who + Text(" invited you to ")
+        let lead = who + Text(" invited you to ")
             + Text(invitation.organizationName).foregroundStyle(Theme.foreground).fontWeight(.semibold)
-            + Text(" as a ")
+        // With no role the sentence ends at the company; the Role row below still says "Team member".
+        guard InvitationWords.hasRole(invitation.role) else { return lead + Text(".") }
+        return lead + Text(" as a ")
             + Text(InvitationWords.role(invitation.role)).foregroundStyle(Theme.foreground).fontWeight(.semibold)
             + Text(".")
     }
@@ -399,7 +433,7 @@ struct JoinTeamFlow: View {
         switch refusal {
         case .wrongAccount: "Different email address"
         case .gone, .teamFull: "Invitation unavailable"
-        case .unreachable: "Invitation not loaded"
+        case .unreachable, .other: "Invitation not loaded"
         case .verifyEmail: "Confirm your email"
         case .signedOut: "Sign in again"
         }
@@ -430,7 +464,7 @@ struct JoinTeamFlow: View {
                 .font(Theme.font(17)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
-            JoinCard { JoinNotificationsRow() }
+            JoinCard { JoinNotificationsRow(payments: PushNotifications.receivesPaymentAlerts(session)) }
                 .padding(.top, 28)
             Text("You can change these any time in Settings.")
                 .font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -463,6 +497,7 @@ struct JoinTeamFlow: View {
         HStack {
             PaperCircleButton(symbol: "chevron.left", label: "Back", size: 44, fill: Theme.card) {
                 problem = nil
+                nameProblem = nil
                 step = back
             }
             .disabled(busy)
@@ -545,7 +580,7 @@ struct JoinTeamFlow: View {
                 }
             case .refused(let refusal):
                 switch refusal {
-                case .unreachable:
+                case .unreachable, .other:
                     commit("Try again", id: "join-retry") { Task { await start() } }
                 case .wrongAccount, .signedOut:
                     commit("Sign out", id: "join-sign-out") { Task { await signOutAndRestart() } }
@@ -633,15 +668,24 @@ struct JoinTeamFlow: View {
 
     private func createAccountAndContinue() async {
         guard !busy else { return }
+        // Two problems can show here (the name's in the card, the rest under the password), so a
+        // new press clears both first; otherwise an old one would stay beside the new one.
+        problem = nil
+        nameProblem = nil
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !fullName.isEmpty else { problem = "Add your name."; return }
+        let fullName = NameRule.tidy(name)
+        if let refused = NameRule.check(fullName, kind: .person) {
+            nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
+        }
         guard address.contains("@") else { problem = "Add the email the invitation was sent to."; return }
         guard !password.isEmpty else { problem = "Create a password."; return }
         busy = true
         defer { busy = false }
         problem = nil
-        await session.signUp(name: fullName, email: address, password: password)
+        if let refused = await session.signUp(name: fullName, email: address, password: password) {
+            // The server refused the name: say it under the name, not again under the password.
+            nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
+        }
         await afterAccount()
     }
 
@@ -678,7 +722,7 @@ struct JoinTeamFlow: View {
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)
-            if refusal == .unreachable { problem = refusal.message } else { show(refusal) }
+            if refusal == .unreachable || refusal.isOther { problem = refusal.message } else { show(refusal) }
         }
     }
 
@@ -695,7 +739,8 @@ struct JoinTeamFlow: View {
             problem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            problem = InvitationRefusal.unreachable.message
+            // Connection words only when no answer came; otherwise what the server said.
+            problem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
         }
     }
 
@@ -963,7 +1008,7 @@ struct JoinWorkspaceView: View {
 
     private func sendVerification() async {
         guard let address = session.user?.email else { return }
-        // The confirm link returns to the invitation page; without a pasted id, to the plain page.
+        // The confirm link returns to the invitation page; without a pasted id, to the web app's start page.
         do {
             try await api.sendInvitationVerificationEmail(email: address, invitationID: pastedID)
             verificationSent = true
@@ -971,7 +1016,8 @@ struct JoinWorkspaceView: View {
             joinProblem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            joinProblem = InvitationRefusal.unreachable.message
+            // Connection words only when no answer came; otherwise what the server said.
+            joinProblem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
         }
     }
 }
@@ -1092,23 +1138,33 @@ private struct JoinTextField: View {
     @Binding var text: String
     let placeholder: String
     let content: UITextContentType
+    /// Lets the form move keyboard focus here (the name, after a name problem). Nil elsewhere.
+    var focus: FocusState<Bool>.Binding? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted).accessibilityHidden(true)
-            TextField(label, text: $text, prompt: .placeholder(placeholder))
-                .font(Theme.font(17, weight: .medium))
-                .foregroundStyle(Theme.foreground)
-                .textFieldStyle(.plain)
-                .textContentType(content)
-                .keyboardType(content == UITextContentType.name ? UIKeyboardType.default : UIKeyboardType.emailAddress)
-                .textInputAutocapitalization(content == UITextContentType.name ? TextInputAutocapitalization.words
-                                                                                : TextInputAutocapitalization.never)
-                .autocorrectionDisabled()
-                .accessibilityLabel(label)
+            if let focus {
+                field.focused(focus)
+            } else {
+                field
+            }
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+    }
+
+    private var field: some View {
+        TextField(label, text: $text, prompt: .placeholder(placeholder))
+            .font(Theme.font(17, weight: .medium))
+            .foregroundStyle(Theme.foreground)
+            .textFieldStyle(.plain)
+            .textContentType(content)
+            .keyboardType(content == UITextContentType.name ? UIKeyboardType.default : UIKeyboardType.emailAddress)
+            .textInputAutocapitalization(content == UITextContentType.name ? TextInputAutocapitalization.words
+                                                                            : TextInputAutocapitalization.never)
+            .autocorrectionDisabled()
+            .accessibilityLabel(label)
     }
 }
 
@@ -1134,6 +1190,8 @@ private struct JoinFactRow: View {
 
 /// 05C's Notifications row: Turn on asks iOS once; after that it says what iOS has.
 private struct JoinNotificationsRow: View {
+    /// Whether the person could be sent Payment received (from the session after joining).
+    let payments: Bool
     @State private var status: UNAuthorizationStatus?
 
     var body: some View {
@@ -1146,7 +1204,7 @@ private struct JoinNotificationsRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Notifications").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                Text("New jobs and changes").font(Theme.font(14)).foregroundStyle(Theme.muted)
+                Text(AlertWords.joinSummary(payments: payments)).font(Theme.font(14)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 8)
             trailing
@@ -1177,7 +1235,7 @@ private struct JoinNotificationsRow: View {
     private func turnOn() async {
         // Paper 71: the explainer first; its commit shows the system prompt. "Maybe later"
         // leaves the row as it was.
-        guard await PermissionPrimerPresenter.ask(.notifications, automatic: false) else {
+        guard await PermissionPrimerPresenter.ask(payments ? .notificationsWithPayments : .notifications, automatic: false) else {
             await refresh()
             return
         }

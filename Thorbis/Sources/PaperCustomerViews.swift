@@ -373,25 +373,6 @@ private struct CustomerBookRow: View {
     }
 }
 
-/// Initials on a quiet fill (Paper 47): 12 Semibold in the secondary ink, 32pt circle.
-private struct CustomerInitials: View {
-    let name: String
-
-    var body: some View {
-        Text(Self.initials(name))
-            .font(Theme.font(11, weight: .semibold)).foregroundStyle(Theme.subtle)
-            .frame(width: 32, height: 32)
-            .background(Theme.quietFill, in: Circle())
-            .dynamicTypeSize(...DynamicTypeSize.large)
-            .accessibilityHidden(true)
-    }
-
-    static func initials(_ name: String) -> String {
-        let words = name.split(whereSeparator: { $0 == " " || $0 == "-" }).filter { $0.first?.isLetter == true }
-        return words.prefix(2).compactMap { $0.first.map(String.init) }.joined().uppercased()
-    }
-}
-
 /// Paper 48N's hub rows, each a page about the customer.
 private enum CustomerHubPart: String, Hashable, Identifiable {
     case jobs, estimates, comms, property, equipment, membership, money, notes
@@ -1230,46 +1211,6 @@ struct CustomerDetailView: View {
         PaperDetailRow(label: title) { value().labelStyle(.titleOnly).tint(Theme.foreground) }
             .padding(.horizontal, PaperCardMetrics.inset)
     }
-    /// The customer's open job: what a dispatcher or tech opens a customer to find.
-    @ViewBuilder private var nextVisit: some View {
-        if let summary = JobFiltering.customerJobSummary(jobs, customerID: customer.id) {
-            let job = summary.job
-            // One heading and one word: "Open job", and "Late" when a booked visit's time has passed
-            // (never "Past scheduled time" above a row that says "Scheduled").
-            let late = ["scheduled", "dispatched"].contains(job.status) && (JobFiltering.date(job.scheduledFor).map { $0 < .now } ?? false)
-            VStack(alignment: .leading, spacing: 0) {
-                PaperSection(title: summary.openCount > 1 ? "Open jobs" : "Open job", count: summary.openCount > 1 ? summary.openCount : nil) {
-                    NavigationLink(value: job) {
-                        // The jobs row grammar: the street, the problem, when and who; the status word trails.
-                        JobRoomRow(job: job, street: street(for: job.locationId),
-                                   when: JobFiltering.date(job.scheduledFor).map { $0.visitLabel() } ?? "No time yet",
-                                   who: tech(job.assignedToUserId), late: late, titleLines: 2, inset: PaperCardMetrics.inset)
-                    }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityIdentifier("customer-next-visit")
-                } accessory: {
-                    if summary.openCount > 1 && !typeSize.isAccessibilitySize { seeAllJobs.padding(.vertical, -9) }
-                }
-                if summary.openCount > 1 && typeSize.isAccessibilitySize { seeAllJobs }
-            }
-        }
-    }
-
-    private var seeAllJobs: some View {
-        // The section label's own ink and size; 44 to tap.
-        Button { openPart = .jobs } label: {
-            Text("See all jobs").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
-                .frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityIdentifier("customer-see-all-jobs")
-    }
-
-    private func street(for locationID: String?) -> String? {
-        guard let locationID, let place = locations.first(where: { $0.id == locationID }) else { return nil }
-        return NextStopPlace(jobID: "", organizationID: "", customerID: "", address: place.address).firstLine
-    }
-
     /// Only the signed-in person can be named; other techs need the assignee roster (backend gap).
     private func tech(_ userID: String?) -> String? {
         guard let userID, userID == session.user?.id else { return nil }
@@ -1315,9 +1256,10 @@ struct CustomerDetailView: View {
         if let record, record.id == customer.id, let scope = ScopedRecordFavorites.currentScope(session: session, api: api),
            scope.organizationID.caseInsensitiveCompare(record.organizationId) == .orderedSame {
             let starred = favorites.isBound(to: scope) && favorites.entries.contains { $0.kind == .customer && $0.id == record.id.lowercased() }
+            // The row does what its words say: "Add" only adds and "Remove" only removes.
             items.append(ThorbisMenuItem(starred ? "Remove from favorites" : "Add to favorites", icon: starred ? "star.slash" : "star") {
                 favorites.bind(scope)
-                favorites.toggle(.customer, id: record.id)
+                favorites.set(.customer, id: record.id, favorite: !starred)
             })
         }
         if canEdit && !onPage {
@@ -2373,21 +2315,6 @@ struct CustomerDetailView: View {
     private func sectionTitle(_ title: String, count: Int? = nil) -> some View {
         HStack(spacing: 6) { Text(title).font(Theme.font(13, weight: .medium)); if let count { Text("\(count)").font(Theme.font(12)) } }.foregroundStyle(Theme.muted).padding(.bottom, 6)
     }
-    private func activityTimestamp(_ raw: String) -> String {
-        guard let date = JobFiltering.date(raw) else { return raw }
-        return ActivityStamp.abbreviated.localizedString(for: date, relativeTo: .now)
-    }
-    private func activitySymbol(for kind: String) -> String {
-        switch kind {
-        case "estimate": "doc.text"
-        case "job": "wrench.and.screwdriver"
-        case "invoice": "doc.plaintext"
-        case "payment": "dollarsign.circle"
-        case "contact": "person.crop.circle"
-        case "location": "mappin.and.ellipse"
-        default: "clock"
-        }
-    }
     private func detailRow(_ title: String, value: String) -> some View {
         // A short value sits beside its label; a long one (or large text) goes under it, so words
         // never break mid-word in a narrow right-aligned column.
@@ -2451,31 +2378,6 @@ struct CustomerDetailView: View {
     }
 }
 
-private struct CustomerContactIcon: View {
-    @Environment(\.openURL) private var openURL
-    @Environment(\.inboxEmail) private var inboxEmail
-    let value: String
-    let isPhone: Bool
-    let emailContext: String
-    var size: CGFloat = 30
-    private var url: URL? {
-        let address = isPhone ? value.filter { $0.isNumber || $0 == "+" } : value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        guard !address.isEmpty else { return nil }
-        return URL(string: (isPhone ? "tel:" : "mailto:") + address)
-    }
-    var body: some View {
-        if let url {
-            Button {
-                if isPhone { openURL(url) } else { inboxEmail(url, context: emailContext) }
-            } label: {
-                Image(systemName: isPhone ? "phone" : "envelope").font(Theme.font(size == 46 ? 17 : 13)).foregroundStyle(Theme.foreground)
-                    .frame(width: size, height: size).background(size == 46 ? Theme.card : Theme.fill, in: RoundedRectangle(cornerRadius: size == 46 ? 12 : 15, style: .continuous))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("\(isPhone ? "Call" : "Email") \(value)")
-        }
-    }
-}
-
 /// A customer's jobs in reading order: open ones by visit time (unscheduled last), then closed ones newest first.
 enum CustomerJobOrder {
     static func sorted(_ jobs: [Job]) -> [Job] {
@@ -2523,14 +2425,6 @@ private struct CustomerActivityMark {
     let symbol: String
     let ink: Color
     let fill: Color
-}
-
-@MainActor private enum ActivityStamp {
-    static let abbreviated: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter
-    }()
 }
 
 /// Paper 48A's "Recently archived customers" row: the archived list (48H), read the way the

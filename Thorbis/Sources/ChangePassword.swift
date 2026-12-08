@@ -59,13 +59,22 @@ enum PasswordChange {
         }
     }
 
-    /// What "Forgot?" says after asking for a reset link for the signed-in email.
-    static func resetMessage(status: Int?, email: String) -> String {
-        switch status {
-        case nil: return "We sent a reset link to \(email). It expires in 30 minutes."
+    /// What "Forgot?" says once the server took the request for a reset link.
+    static func resetSentMessage(email: String) -> String {
+        "We sent a reset link to \(email). It expires in 30 minutes."
+    }
+
+    /// What asking for a reset link says when it failed, on the sign-in screen and in this sheet.
+    /// Success has its own function, so no failure, not even one without a status, can read as
+    /// "sent". A lost connection says so first: it has no status to map.
+    static func resetFailureMessage(_ error: Error) -> String {
+        if error.isConnectivityFailure {
+            return (error as? Problem)?.detail ?? "This needs a connection. Try again when you have signal."
+        }
+        switch (error as? Problem)?.status {
         case 404: return "Password reset is unavailable here. Ask your workspace administrator for help."
         case 429: return "Too many requests. Please try again later."
-        default: return "We couldn't request a reset link. Please try again."
+        default: return "We couldn\u{2019}t request a reset link. Please try again."
         }
     }
 }
@@ -347,13 +356,11 @@ struct ChangePasswordSheet: View {
         defer { resetBusy = false }
         do {
             try await api.requestPasswordResetLink(email: email)
-            resetMessage = PasswordChange.resetMessage(status: nil, email: email)
+            resetMessage = PasswordChange.resetSentMessage(email: email)
         } catch is CancellationError {
             return
-        } catch let problem as Problem {
-            resetMessage = PasswordChange.resetMessage(status: problem.status ?? 0, email: email)
         } catch {
-            resetMessage = PasswordChange.resetMessage(status: 0, email: email)
+            resetMessage = PasswordChange.resetFailureMessage(error)
         }
     }
 

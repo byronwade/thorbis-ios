@@ -80,9 +80,10 @@ struct SignUpView: View {
 
     init(initialEmail: String = "") { _email = State(initialValue: initialEmail) }
 
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// The name as it is sent: tidied as the web tidies it (NameRule.tidy).
+    private var nameToSend: String { NameRule.tidy(name) }
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var dirty: Bool { !trimmedName.isEmpty || !password.isEmpty }
+    private var dirty: Bool { !nameToSend.isEmpty || !password.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -209,7 +210,10 @@ struct SignUpView: View {
 
     private func create() async {
         guard !busy else { return }
-        guard !trimmedName.isEmpty else { error = "Enter your name."; errorField = .name; focused = .name; return }
+        let toSend = nameToSend
+        if let problem = NameRule.check(toSend, kind: .person) {
+            error = NameRule.message(problem, kind: .person); errorField = .name; focused = .name; return
+        }
         guard trimmedEmail.contains("@"), trimmedEmail.contains(".") else {
             error = "Enter the email you’ll sign in with."; errorField = .email; focused = .email; return
         }
@@ -219,8 +223,10 @@ struct SignUpView: View {
         busy = true
         defer { busy = false }
         error = nil
-        await session.signUp(name: trimmedName, email: trimmedEmail, password: password)
-        if session.phase == .failed || session.phase == .signedOut {
+        let refused = await session.signUp(name: toSend, email: trimmedEmail, password: password)
+        if let refused {
+            error = NameRule.message(refused, kind: .person); errorField = .name; focused = .name
+        } else if session.phase == .failed || session.phase == .signedOut {
             error = Self.message(for: session.error)
         }
     }
@@ -396,7 +402,8 @@ struct CreateCompanyForm: View {
     @State private var confirmSignOut = false
     @FocusState private var focused: Bool
 
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// The name as it is sent: tidied as the web tidies a name (NameRule.tidy).
+    private var nameToSend: String { NameRule.tidy(name) }
 
     var body: some View {
         ScrollView {
@@ -487,16 +494,23 @@ struct CreateCompanyForm: View {
 
     private func create() async {
         guard !busy else { return }
-        guard !trimmed.isEmpty else { error = "Add your company’s name, like Wade Plumbing & Heating."; focused = true; return }
-        guard trimmed.count <= 120 else { error = "Use 120 characters or fewer."; return }
+        let toSend = nameToSend
+        if let problem = NameRule.check(toSend, kind: .company) {
+            error = NameRule.message(problem, kind: .company); focused = true; return
+        }
         busy = true
         defer { busy = false }
         error = nil
         do {
-            try await session.createCompany(name: trimmed)
+            try await session.createCompany(name: toSend)
         } catch is CancellationError {
         } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "The company was not created. Try again."
+            if let problem = (error as? Problem)?.nameRefusal(.company) {
+                self.error = NameRule.message(problem, kind: .company)
+                focused = true
+            } else {
+                self.error = (error as? LocalizedError)?.errorDescription ?? "The company was not created. Try again."
+            }
         }
     }
 }

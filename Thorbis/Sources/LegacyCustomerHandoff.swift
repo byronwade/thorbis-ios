@@ -93,11 +93,6 @@ final class LegacyCustomerPresenter: ObservableObject {
         active = handoff
         return true
     }
-    func completedDismissal(api: APIClient, session: SessionController) {
-        guard let (handoff, exit) = testRetiring else { return }
-        testRetiring = nil; handoff.lease.release()
-        if handoff.isCurrent(api: api, session: session) { handoff.onDismiss?(exit) }
-    }
     #endif
 
     #if DEBUG

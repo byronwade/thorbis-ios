@@ -160,17 +160,6 @@ struct AccountPageTitle: View {
     }
 }
 
-/// Paper's "Added" / "New" pill beside a row's chevron: 12 Semibold brand text on the brand surface.
-struct AccountRowPill: View {
-    let text: String
-
-    var body: some View {
-        Text(text).font(Theme.font(12, weight: .semibold)).foregroundStyle(Theme.brandText)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(Theme.brandSurface, in: Capsule())
-    }
-}
-
 /// The person at the top of Settings and Account and data: a 40pt brand circle with white
 /// initials, the name in 16 Medium, the email in 14 muted, and a chevron. 64 tall.
 struct AccountPersonRow: View {

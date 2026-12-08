@@ -38,6 +38,23 @@ final class MediaTransferTests: XCTestCase {
             XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
         }
     }
+    func testStorageUploadDropCountsAsNoSignal() async throws {
+        let session = URLProtocolFixture.session([.init(201, registration()), URLProtocolFixture.offline])
+        let transfer = MediaTransfer(api: APIClient(session: session, baseURL: "https://app.thorbis.com"), storageSession: session)
+        do {
+            _ = try await transfer.upload(jobID: jobID, clientAssetID: clientAssetID, kind: "photo", mime: "image/jpeg", originalFilename: "work.jpg", data: Data("hello".utf8))
+            XCTFail("Failed storage must never confirm")
+        } catch {
+            // The registration was answered, but the bytes never reached storage: no signal, so the
+            // photo or signature waits for one instead of being called failed.
+            XCTAssertTrue(error.isConnectivityFailure)
+            XCTAssertEqual(ProblemKind(error), .offline)
+            XCTAssertEqual(error.customerSentence(.sign), "Signing needs an internet connection. Try again when you have signal.")
+            let problem = try XCTUnwrap(error as? Problem)
+            XCTAssertEqual(problem.title, "Storage upload failed")
+            XCTAssertTrue(problem.transportFailure)
+        }
+    }
     func testStorageRecoveryExcludesRefusalUnsafeTargetsCollisionAndCancellation() {
         let failures: [Error] = [CancellationError(), Problem(title: "Unsafe storage URL", status: nil, detail: nil),
             Problem(title: "Client asset ID collision", status: nil, detail: nil), Problem(title: "Media not confirmed", status: nil, detail: nil)] + [400,401,403,409,422,429].map { Problem(title: "Storage upload failed", status: $0, detail: nil) }

@@ -192,6 +192,66 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertTrue(box.entries.isEmpty)
         XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands", "/v1/jobs/\(jobA)/notes"])
     }
+
+    func testAWholeBatchRefusalFallsBackToRESTAndRejectsOnlyTheBadEntry() async throws {
+        let box = outbox()
+        let first = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1))
+        let second = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Too long")), policyVersion: 1))
+
+        // An earlier batch may have landed before its answer was lost, so each note is looked for first.
+        await box.drain(api: api([
+            .init(400, #"{"title":"Bad Request","status":400,"detail":"invalid command batch"}"#),
+            .init(200, #"{"items":[]}"#), .init(201, noteJSON("Gate code 4417", at: Date())),
+            .init(200, #"{"items":[]}"#), .init(400, #"{"detail":"too long"}"#),
+        ]), useCommandEndpoint: true)
+
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, [
+            "/v1/commands", "/v1/jobs/\(jobA)/notes", "/v1/jobs/\(jobA)/notes", "/v1/jobs/\(jobB)/notes", "/v1/jobs/\(jobB)/notes",
+        ])
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST", "GET", "POST", "GET", "POST"])
+        XCTAssertNil(box.entries.first { $0.id == first.id }, "The good note is sent")
+        XCTAssertEqual(box.entries.first { $0.id == second.id }?.state, .rejected("too long"), "Only the bad note is refused")
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testAWholeBatchRefusalDoesNotPostANoteTheServerAlreadyHas() async throws {
+        let box = outbox()
+        box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1)
+
+        await box.drain(api: api([
+            .init(400, #"{"title":"Bad Request","status":400,"detail":"invalid command batch"}"#),
+            .init(200, #"{"items":[\#(noteJSON("Gate code 4417", at: Date()))]}"#),
+        ]), useCommandEndpoint: true)
+
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST", "GET"])
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testABatchRateLimitKeepsEverythingQueued() async throws {
+        let box = outbox()
+        box.enqueue(.note(.init(jobId: jobA, body: "First")), policyVersion: 1)
+        box.enqueue(.note(.init(jobId: jobB, body: "Second")), policyVersion: 1)
+
+        await box.drain(api: api([.init(429, #"{"title":"Too Many Requests","status":429,"detail":"Slow down."}"#)]), useCommandEndpoint: true)
+
+        XCTAssertEqual(box.pending.count, 2)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands"])
+        XCTAssertTrue(box.entries.allSatisfy { $0.restOnly == nil }, "Too many requests is not a refusal, so the batch route stays")
+    }
+
+    func testA408OnTheRESTRouteWaitsInsteadOfRefusing() async throws {
+        let box = outbox()
+        let step = try XCTUnwrap(box.enqueue(.progress(.init(jobId: jobA, to: "en_route")), policyVersion: 1))
+        let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1))
+
+        await box.drain(api: api([
+            .init(408, #"{"title":"Request Timeout","status":408,"detail":"request body was not received within 10000 ms"}"#),
+        ]), useCommandEndpoint: false)
+
+        XCTAssertEqual(box.entries.first { $0.id == step.id }?.state, .pending, "The body did not arrive in time; the step is not refused")
+        XCTAssertEqual(box.entries.first { $0.id == note.id }?.state, .pending, "The note is not held behind a refusal")
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1, "Replay stops and tries again later")
+    }
     private func waitForRequests(_ count: Int) async throws {
         for _ in 0..<200 {
             if URLProtocolFixture.recorded.count >= count { return }
@@ -374,6 +434,73 @@ final class FieldOutboxTests: XCTestCase {
         box.enqueue(.followUp(payload), policyVersion: 1, attemptedSince: started)
         await box.drain(api: api([.init(200, #"{"items":[\#(followUpJSON(at: started.addingTimeInterval(5)))]}"#)]), useCommandEndpoint: false)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testANoteWhoseLookupIsRefusedForGoodIsRejectedAndTheNextChangeIsSent() async throws {
+        let box = outbox()
+        let gone = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1, attemptedSince: Date()))
+        let next = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Parts ordered")), policyVersion: 1))
+
+        // The job was deleted, so the look for an earlier send is refused for good.
+        await box.drain(api: api([
+            .init(404, #"{"title":"Not Found","status":404,"detail":"Job not found"}"#),
+            .init(201, noteJSON("Parts ordered", at: Date())),
+        ]), useCommandEndpoint: false)
+
+        XCTAssertEqual(box.entries.first { $0.id == gone.id }?.state, .rejected("Job not found"), "The note says why it was not sent")
+        XCTAssertNil(box.entries.first { $0.id == next.id }, "The change behind it is sent in the same drain")
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobA)/notes", "/v1/jobs/\(jobB)/notes"])
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"], "The refused note is never posted")
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testAFollowUpWhoseLookupIsRefusedForGoodIsRejectedAndTheNextChangeIsSent() async throws {
+        let payload = OutboxEntry.FollowUpPayload(jobId: jobA, kind: "office_scheduling", reason: "Needs return visit", nextAction: "Call customer")
+        let box = outbox()
+        let refused = try XCTUnwrap(box.enqueue(.followUp(payload), policyVersion: 1, attemptedSince: Date()))
+        let next = try XCTUnwrap(box.enqueue(.followUp(.init(jobId: jobB, kind: "office_scheduling", reason: "Needs return visit",
+                                                              nextAction: "Call customer")), policyVersion: 1))
+
+        // The person's role changed, so the look for an earlier send is refused for good.
+        await box.drain(api: api([
+            .init(403, #"{"title":"Forbidden","status":403,"detail":"You can no longer see this job's follow-ups"}"#),
+            .init(201, followUpJSON(at: Date())),
+        ]), useCommandEndpoint: false)
+
+        XCTAssertEqual(box.entries.first { $0.id == refused.id }?.state, .rejected("You can no longer see this job's follow-ups"))
+        XCTAssertNil(box.entries.first { $0.id == next.id }, "The change behind it is sent in the same drain")
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobA)/followups", "/v1/jobs/\(jobB)/followups"])
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"], "The refused follow-up is never posted")
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testANoteLookupThatGetsAServerErrorKeepsEverythingWaiting() async throws {
+        let box = outbox()
+        let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1, attemptedSince: Date()))
+        let next = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Parts ordered")), policyVersion: 1))
+
+        await box.drain(api: api([
+            .init(503, #"{"title":"Service Unavailable","status":503,"detail":"Try again soon"}"#),
+            .init(201, noteJSON("Gate code 4417", at: Date())),
+        ]), useCommandEndpoint: false)
+
+        XCTAssertEqual(box.entries.first { $0.id == note.id }?.state, .pending, "No live answer: the note waits, it is not refused")
+        XCTAssertEqual(box.entries.first { $0.id == next.id }?.state, .pending, "The change behind it waits in order")
+        XCTAssertTrue(box.needsReview.isEmpty)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"], "No note is posted")
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobA)/notes"])
+    }
+
+    func testANoteLookupThatFindsNothingPostsTheNoteOnce() async throws {
+        let box = outbox()
+        box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1, attemptedSince: Date())
+
+        await box.drain(api: api([.init(200, #"{"items":[]}"#), .init(201, noteJSON("Gate code 4417", at: Date()))]), useCommandEndpoint: false)
+
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobA)/notes", "/v1/jobs/\(jobA)/notes"])
         XCTAssertTrue(box.entries.isEmpty)
     }
 

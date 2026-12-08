@@ -217,33 +217,3 @@ struct SalesProblemLine: View {
             .padding(.horizontal, 4)
     }
 }
-
-/// The address-style search on the card (46 tall, radius 14); it narrows the list under it.
-struct SalesSearchField: View {
-    @Binding var query: String
-    let prompt: String
-    let label: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.muted).accessibilityHidden(true)
-            TextField("", text: $query, prompt: .placeholder(prompt))
-                .font(Theme.font(16)).foregroundStyle(Theme.foreground)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .frame(minHeight: 46)
-                .accessibilityLabel(label)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}

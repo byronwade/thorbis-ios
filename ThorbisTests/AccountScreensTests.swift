@@ -16,6 +16,25 @@ final class AccountScreensTests: XCTestCase {
         XCTAssertNil(ProfileEdit.nameProblem("Ramon"))
     }
 
+    func testProfileNameFollowsTheServersRule() {
+        XCTAssertEqual(ProfileEdit.nameProblem("Ana\nSilva"), "Type your name again on one line. Some characters in it cannot be used.")
+        XCTAssertEqual(ProfileEdit.nameProblem(String(repeating: "a", count: 101)), "Use 100 characters or fewer for your name.")
+        XCTAssertNil(ProfileEdit.nameProblem(String(repeating: "\u{1F642}", count: 100)))
+        XCTAssertEqual(Array(ProfileEdit.clean("\u{202B}Ana\u{202C}").unicodeScalars), Array("Ana".unicodeScalars))
+    }
+
+    func testProfileShowsTheServersNameRefusal() {
+        func refusal(_ problem: String?) -> Problem {
+            Problem(title: "INVALID_PERSON_NAME", status: 400, detail: "x", code: "INVALID_PERSON_NAME", refusedNameProblem: problem)
+        }
+        let refusedWords = "Type your name again on one line. Some characters in it cannot be used."
+        XCTAssertEqual(ProfileEdit.serverNameMessage(refusal("too_long")), "Use 100 characters or fewer for your name.")
+        XCTAssertEqual(ProfileEdit.serverNameMessage(refusal("something_new")), refusedWords)
+        XCTAssertEqual(ProfileEdit.serverNameMessage(refusal(nil)), refusedWords)
+        XCTAssertNil(ProfileEdit.serverNameMessage(Problem(title: "USER_ALREADY_EXISTS", status: 422, detail: "x")))
+        XCTAssertNil(ProfileEdit.serverNameMessage(CancellationError()))
+    }
+
     func testProfileChangesIgnoreSurroundingSpaces() {
         XCTAssertFalse(ProfileEdit.hasChanges(original: "Ramon", edited: " Ramon "))
         XCTAssertTrue(ProfileEdit.hasChanges(original: "Ramon", edited: "Ramon Mendez"))
@@ -77,9 +96,24 @@ final class AccountScreensTests: XCTestCase {
     }
 
     func testResetLinkMessages() {
-        XCTAssertEqual(PasswordChange.resetMessage(status: nil, email: "a@b.co"), "We sent a reset link to a@b.co. It expires in 30 minutes.")
-        XCTAssertEqual(PasswordChange.resetMessage(status: 404, email: "a@b.co"),
+        XCTAssertEqual(PasswordChange.resetSentMessage(email: "a@b.co"), "We sent a reset link to a@b.co. It expires in 30 minutes.")
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: nil, status: 404, detail: nil)),
                        "Password reset is unavailable here. Ask your workspace administrator for help.")
+    }
+
+    func testResetLinkWithNoSignalSaysConnection() {
+        let lost = Problem(title: "Network error", status: nil,
+                           detail: "This needs a connection. Try again when you have signal.", transportFailure: true)
+        let words = PasswordChange.resetFailureMessage(lost)
+        XCTAssertEqual(words, "This needs a connection. Try again when you have signal.")
+        XCTAssertFalse(words.contains("We sent"), "A failure without a status must never read as sent")
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: nil, status: 429, detail: nil)),
+                       "Too many requests. Please try again later.")
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: nil, status: 500, detail: nil)),
+                       "We couldn’t request a reset link. Please try again.")
+        // A missing status that is not a lost connection (a local check) is not blamed on the signal.
+        XCTAssertEqual(PasswordChange.resetFailureMessage(Problem(title: "Bad API URL", status: nil, detail: nil)),
+                       "We couldn’t request a reset link. Please try again.")
     }
 
     // MARK: My notifications

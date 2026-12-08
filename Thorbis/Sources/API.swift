@@ -68,6 +68,14 @@ struct Items<T: Codable>: Codable {
     let nextCursor: String?
 }
 
+/// A list the app stopped reading while the server still had another page. Screens show `note`
+/// under such a list so it never looks complete when it is not.
+enum PartialList {
+    static func note(shown count: Int, of noun: String) -> String {
+        "Showing the first \(count.formatted()) \(noun). There are more."
+    }
+}
+
 /// The handful of optional reads a job screen makes that a role may not be allowed (403) or a
 /// server may not have (404). Once one is refused it is remembered for the sign-in (`scope` is
 /// the client's request generation, which changes with the session and workspace), so the screen
@@ -162,11 +170,26 @@ struct Problem: Codable, Error, LocalizedError {
     /// could not be found or connected to; `URLError.Code.neverLeavesThePhone` says where that is
     /// not certain). Never read from a response.
     var neverSent = false
+    /// The body's `problem` of a name refusal (INVALID_PERSON_NAME / INVALID_COMPANY_NAME). Never set
+    /// for any other answer.
+    var refusedNameProblem: String? = nil
+    /// True only where this app got no HTTP answer at all: the API client's send and the storage
+    /// upload. Never read from a response, so a server reply can never pass for no signal.
+    var transportFailure = false
     var errorDescription: String? { detail ?? title ?? "Request failed (\(status ?? 0))" }
 
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
     func names(_ path: String) -> Bool {
         errors?.contains { $0.path == path || $0.path?.hasPrefix(path + ".") == true } ?? false
+    }
+}
+
+extension Problem {
+    /// The name problem of a name refusal for `kind`, or nil. An unknown or missing `problem`
+    /// counts as refused_character, as the web does (person-name-field.ts serverNameRefusal).
+    func nameRefusal(_ kind: NameKind) -> NameProblem? {
+        guard code == kind.refusedCode else { return nil }
+        return refusedNameProblem.flatMap(NameProblem.init(rawValue:)) ?? .refusedCharacter
     }
 }
 
@@ -386,11 +409,26 @@ final class APIClient: ObservableObject {
     }
 
     struct EmptyResponse: Decodable { init(from decoder: Decoder) throws {} }
-    private struct AuthError: Decodable { let code: String?; let message: String? }
+    /// Better Auth's error body. `code` and `message` are read strictly, as before; `problem` (the
+    /// name rule's reason on a name refusal) leniently, so an odd `problem` never loses the other two.
+    private struct AuthError: Decodable {
+        let code: String?
+        let message: String?
+        let problem: String?
+
+        private enum Keys: String, CodingKey { case code, message, problem }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            code = try c.decodeIfPresent(String.self, forKey: .code)
+            message = try c.decodeIfPresent(String.self, forKey: .message)
+            problem = try? c.decodeIfPresent(String.self, forKey: .problem)
+        }
+    }
 
     private static func pageKey<R: Identifiable>(_ record: R) -> AnyHashable { AnyHashable(record.id) }
 
-    private func allPages<T: Codable>(_ path: String) async throws -> [T] {
+    func allPages<T: Codable>(_ path: String) async throws -> [T] {
         let generation = requestGeneration
         var all: [T] = []
         var cursor: String?
@@ -720,7 +758,7 @@ final class APIClient: ObservableObject {
                 ? (isGET ? "No connection. Check your signal and try again." : "This needs a connection. Try again when you have signal.")
                 : error.localizedDescription
             throw Problem(title: "Network error", status: nil, detail: detail,
-                          neverSent: (error as? URLError)?.code.neverLeavesThePhone == true)
+                          neverSent: (error as? URLError)?.code.neverLeavesThePhone == true, transportFailure: true)
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
@@ -733,7 +771,12 @@ final class APIClient: ObservableObject {
             }
             if let decoded = try? JSONDecoder().decode(AuthError.self, from: data),
                decoded.code != nil || decoded.message != nil {
-                throw Problem(title: decoded.code, status: code, detail: decoded.message)
+                // A name refusal keeps its code and the name rule's problem, so the form can show
+                // the problem under the name field. Every other answer is thrown as before.
+                let nameRefusal = decoded.code.map(NameKind.isRefusalCode) ?? false
+                throw Problem(title: decoded.code, status: code, detail: decoded.message,
+                              code: nameRefusal ? decoded.code : nil,
+                              refusedNameProblem: nameRefusal ? decoded.problem : nil)
             }
             throw Problem(title: "HTTP \(code)", status: code, detail: nil)
         }

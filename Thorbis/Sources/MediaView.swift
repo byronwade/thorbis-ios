@@ -82,7 +82,7 @@ struct JobMediaView: View {
     /// A server change in flight (tag, archive, a file being prepared). Never blocks the camera.
     @State private var busy = false
     /// Uploads running in the background. Capture, tagging and launch never wait on this.
-    @State private var draining = false
+    @State private var sends = MediaSendTurn()
     @State private var error: String?
     @StateObject private var preview = DocumentPreviewController()
     @State private var importDocument = false
@@ -569,7 +569,7 @@ struct JobMediaView: View {
                             .padding(.horizontal, 16).frame(minHeight: 44)
                             .background(Theme.quietFill, in: Capsule())
                             .buttonStyle(PressStyle())
-                            .disabled(draining || !canAdd)
+                            .disabled(sends.isSending || !canAdd)
                             .accessibilityIdentifier("job-media-send-now")
                     }
                 }
@@ -789,7 +789,7 @@ struct JobMediaView: View {
                 ThorbisMenu(items: [
                     ThorbisMenuItem("Try sending again", icon: "arrow.clockwise", subtitle: reason) { Task { await retryWaiting() } },
                 ], title: "Couldn’t send this photo", accessibilityLabel: "\(media.title), failed to send") { tile }
-                    .disabled(draining || !canAdd)
+                    .disabled(sends.isSending || !canAdd)
             } else {
                 tile
             }
@@ -997,18 +997,19 @@ struct JobMediaView: View {
         }
     }
 
-    /// Saves a photo's caption (the viewer's "Add caption"); true when the server kept it.
-    private func recaption(_ record: MediaAssetRecord, _ caption: String) async -> Bool {
-        guard canAdd, let scope = readScope, sourceScope == scope else { return false }
+    /// Saves a photo's caption (the viewer's "Add caption"): nil when the server kept it,
+    /// otherwise the words the sheet shows.
+    private func recaption(_ record: MediaAssetRecord, _ caption: String) async -> String? {
+        guard canAdd, let scope = readScope, sourceScope == scope else { return MediaCaptionWords.notSaved(nil) }
         do {
             let updated = try await api.tagFieldMedia(record.id, tags: record.tags, caption: caption)
             guard readScope == scope, sourceScope == scope, updated.id == record.id, records.contains(where: { $0.id == record.id }),
-                  updated.jobId == jobID, updated.organizationId == scope.organization else { return false }
+                  updated.jobId == jobID, updated.organizationId == scope.organization else { return MediaCaptionWords.notSaved(nil) }
             if let index = records.firstIndex(where: { $0.id == updated.id }) { records[index] = updated }
             error = nil
-            return true
+            return nil
         } catch {
-            return false
+            return MediaCaptionWords.notSaved(error)
         }
     }
 
@@ -1362,10 +1363,11 @@ struct JobMediaView: View {
 
     /// Sends everything saved for this job, in the background. Runs again while new photos arrive
     /// mid-send, stops at a failure or lost connection, and reloads the grid once at the end.
+    /// Send now stays off until this loop has returned, even when a session check changes the
+    /// scope mid-send, so a new loop never starts beside an upload still in flight.
     private func retryWaiting() async {
-        guard !Task.isCancelled, !draining, let scope = readScope, currentPendingContext != nil else { return }
-        draining = true
-        defer { if readScope == scope { draining = false } }
+        guard !Task.isCancelled, let scope = readScope, currentPendingContext != nil, let run = sends.begin() else { return }
+        defer { sends.end(run) }
         var sent = false
         var attempted = Set<String>()
         while !Task.isCancelled, readScope == scope, currentPendingContext != nil {

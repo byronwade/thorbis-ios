@@ -8,6 +8,15 @@ final class JobLiveActivityTests: XCTestCase {
         XCTAssertEqual(JobActivityLink.jobID(from: url), "00000000-0000-4000-8000-000000002214")
     }
 
+    func testJobLinkInCapitalsNamesTheServersSpelling() throws {
+        // Jobs are found by the server's id as text, which is lower case; an id with letters
+        // shows the difference, one of digits alone does not.
+        let url = try XCTUnwrap(URL(string: "thorbis://job/0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"))
+        XCTAssertEqual(JobActivityLink.jobID(from: url), "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+        XCTAssertEqual(JobActivityLink.jobID(from: try XCTUnwrap(URL(string: "thorbis://job/next"))), JobActivityLink.nextJob,
+                       "Not an id: left as it is")
+    }
+
     func testOtherLinksAreNotJobs() {
         XCTAssertNil(JobActivityLink.jobID(from: URL(string: "thorbis://document/abc")!))
         XCTAssertNil(JobActivityLink.jobID(from: URL(string: "thorbis://job/")!))

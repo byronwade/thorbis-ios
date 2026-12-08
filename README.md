@@ -77,16 +77,39 @@ Every such run is a warning on the job and is listed in its summary with the rea
 evidence is uploaded as `ios-ui-test-reruns-<shard>`, or `ios-ipad-ui-test-reruns-<shard>` for
 the iPad shards (BYR-1835). A failure without that evidence is never run again.
 
-Every UI shard, iPhone and iPad, also carries a temporary probe for BYR-1841, the first opening of
-Customer view on Estimates that holds the app's main thread for seconds at a time.
-`scripts/ci_hold_sampler.py` follows the app's own log of each request XCTest makes of the main
-thread, and when one has waited 5 s without being served it takes a 3 second stack sample of the
-app, and one more if the same hold is still going at 15 s, at most eight in a shard. Its log
-stream starts at the default level. If 300 s pass with no request line, it moves to info, and
-after 300 s more to debug, and it stays at the first level that delivers one. It does not change
-how a test passes or fails, or which test is run once more. It does add some load while it runs:
-a filtered log stream for the shard's first run, and, during a hold that has already lasted 5 s,
-a 3 s stack sample. It does not watch a test that is run once more by itself. The samples, a
-note beside each and a one-line summary (also printed in the job's log) are uploaded as
-`ios-ui-hold-samples-<shard>`, or `ios-ipad-ui-hold-samples-<shard>` for the iPad shards. It
-comes out again once BYR-1841 has its stack.
+The warm step of every UI shard ends with `scripts/ci-keyboard-warm.sh` (BYR-1843). On a fresh
+simulator the first keyboard starts the keyboard daemon (`kbd`) and its UI process (`InputUI`), and
+on a loaded runner both took up to 31 s to run, so the first typed word of the iPad search test
+landed past its 20 s wait three times. The script launches the app once more on the sign-up preview,
+which focuses a field by itself, so both should start before any test; the line says whether they
+did. It runs no test. It writes one line,
+`SETTING keyboard-warm: started yes|no|not known (kbd <s> s, InputUI <s> s; <reason>)`, to
+`treatment.txt` beside the CPU load record (its table repeats it), to the job log and to the step
+summary; the seconds are each process's age when first seen by name (spawn to first seen, not
+launchd's "running"). Output it cannot read gives "not known", never "yes". A "no" after a launch
+adds `kbd rows elsewhere <n>`, the kbd rows whose parent is not the simulator's launchd_sim; more
+than 0 means the script may have looked under the wrong parent. It never fails a job: every command
+has its own alarm, the script stops itself at 240 s, and it always exits 0. Judge it from the first
+run. A word's lateness is the job log's `t =` of the first step after the value wait minus the `t =`
+of its `Type` step. Keep it if "yes" shows on at least 7 shards, the iPad search test's word lands
+within 5 s, no shard's first typed word is over 10 s late and the warm step fails no job. Remove it
+if "no" with `kbd rows elsewhere 0` shows on 4 or more shards, the step fails or times out a job,
+or an iPad shard says "yes" and its first word is still over 20 s late. Lines that say "skipped" or
+"nothing was run" count as not decided. Otherwise it is not decided: one more run under the same
+rule, no third run.
+
+Every UI shard, passing or failing, also uploads `ios-ui-cpu-load-<shard>` (`ios-ipad-ui-cpu-load-<shard>`
+on the iPad) for BYR-1841: `cpu-load.txt` notes once a second the host's load and the CPU time used
+so far by the app (a new pid each launch), the test runner, xcodebuild and the simulator's busiest
+services, read with `ps` by pid and short name only (`scripts/ci_cpu_load.py` documents each line).
+Beside it, `cpu-load-table.txt`, also printed in the job log, lists every test step of 10 s or more and
+every first screen read after the Customer view tap with the share of one CPU the app used during it.
+That is the CPU time of all its threads together, so it can be over 100%, and 70% of one CPU can be
+two threads at 35% each. 70% or more ("working") shows that the app's threads together used at least
+0.7 s of CPU per second of the step, not which threads ran nor that the main thread was one of them;
+30% or less ("waiting") shows that they used at most 0.3 s of CPU per second of the step, so for most
+of the step no thread of the app was running (each was waiting for a CPU or blocked), and only
+together with a high "host busy" (how busy the runner's CPUs were) does it point to a CPU shortage.
+It is evidence, not a test, and comes out once that question is answered. In format 2 the record also
+names the simulator's other busy services and tells, for each diagnosticd and apsd, whether it runs on
+the host or in the simulator; the table then starts with a budget of the runner's busy CPU by service.

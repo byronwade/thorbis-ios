@@ -203,7 +203,7 @@ extension APIClient {
 
     private func requireLive(_ path: String) throws {
         guard savedCopyDate(path) == nil else {
-            throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.")
+            throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.", transportFailure: true)
         }
     }
 }

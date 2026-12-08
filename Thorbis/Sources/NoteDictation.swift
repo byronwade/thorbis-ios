@@ -183,23 +183,3 @@ struct QuickNotesRow: View {
         .accessibilityLabel("Quick notes")
     }
 }
-
-/// The mic beside the note field (Paper F7): a quiet circle on the field fill, brand blue with a
-/// white glyph while listening.
-struct DictateNoteButton: View {
-    let isListening: Bool
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: isListening ? "stop.fill" : "mic")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(isListening ? Color.white : Theme.foreground)
-                .frame(width: 44, height: 44)
-                .background(isListening ? Theme.brand : Theme.fill, in: Circle())
-                .symbolEffect(.pulse, isActive: isListening)
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(isListening ? "Stop dictation" : "Dictate note")
-        .accessibilityIdentifier("dictate-note")
-    }
-}

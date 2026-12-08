@@ -127,39 +127,6 @@ struct LearnDateRow: View {
     }
 }
 
-/// Paper 28 / 98's search: a 50-tall field on the card, radius 14, that narrows this page.
-struct LearnSearchField: View {
-    @Binding var query: String
-    let prompt: String
-    let label: String
-    let identifier: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.muted).accessibilityHidden(true)
-            TextField("", text: $query, prompt: .placeholder(prompt))
-                .font(Theme.font(16)).foregroundStyle(Theme.foreground)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .submitLabel(.search)
-                .frame(minHeight: 50)
-                .accessibilityLabel(label)
-                .accessibilityIdentifier(identifier)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 50)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
 /// The quiet line that says where these records live.
 struct LearnFootnote: View {
     let text: String

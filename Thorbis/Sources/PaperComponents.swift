@@ -1,26 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct ThorbisLogoLockup: View {
-    var markSize: CGFloat = 30
-    var wordmarkSize: CGFloat = 16
-
-    var body: some View {
-        HStack(spacing: markSize * 0.3) {
-            Image("ThorbisMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: markSize, height: markSize)
-                .accessibilityHidden(true)
-            Text("Thorbis")
-                .font(Theme.font(wordmarkSize, weight: .medium))
-                .foregroundStyle(Theme.foreground)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Thorbis")
-    }
-}
-
 /// The place-root header (redesign 2026-10-31, after Linear): a 34pt semibold title with round circles
 /// at top right (filter, then + on roots that opt in), then one muted subtitle line. On a phone's
 /// place root a 44-tall top row leads with the drawer's menu circle (after the Claude and ChatGPT
@@ -433,27 +413,6 @@ struct PaperTabs: View {
     }
 }
 
-/// The muted line above a page title. Only the reference ("JOB-2214") is mono so its digits
-/// line up; names and words read in the 13pt body face.
-struct PaperEyebrow: View {
-    var reference: String? = nil
-    var text: String? = nil
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        // At accessibility sizes the name goes under the reference instead of being cut to "Danielle…".
-        let stacked = typeSize.isAccessibilitySize && reference != nil && text != nil
-        let layout = stacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
-            if let reference { Text(reference).font(Theme.monoFont(12, weight: .medium)).fixedSize() }
-            if reference != nil, text != nil, !stacked { Text("·").font(Theme.font(13)) }
-            if let text { Text(text).font(Theme.font(13)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
-        }
-        .foregroundStyle(Theme.muted)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// A group's header in a list: the one section label (`PaperSectionLabel`), its count at the
 /// trailing edge, then an optional trailing action.
 struct PaperGroupHeader<Trailing: View>: View {
@@ -470,21 +429,6 @@ struct PaperGroupHeader<Trailing: View>: View {
 extension PaperGroupHeader where Trailing == EmptyView {
     init(title: String, count: Int? = nil) {
         self.init(title: title, count: count) { EmptyView() }
-    }
-}
-
-/// Job status as a mark whose shape (not only colour) carries meaning, plus a spoken word.
-struct StatusRing: View {
-    let status: String
-    var size: CGFloat = 16
-
-    var body: some View {
-        let (symbol, color) = statusIcon(status)
-        Image(systemName: symbol)
-            .font(.system(size: size, weight: .regular))
-            .foregroundStyle(color)
-            .frame(width: size + 6, height: size + 6)
-            .accessibilityLabel(status.statusLabel)
     }
 }
 
@@ -533,7 +477,7 @@ struct PaperMenuRow<Trailing: View>: View {
     var tint: Color = Theme.foreground
     /// A softly tinted mark, so a long menu scans by color after the word.
     var tile: Color? = nil
-    /// Inside a card the mark sits in an `IconTile` well, like every other card row.
+    /// Inside a card the row takes the card's inset and a neutral mark, like every other card row.
     var filled = false
     @ViewBuilder var trailing: Trailing
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -712,19 +656,6 @@ struct PaperSquareButton: View {
     let action: () -> Void
     var body: some View {
         PaperCircleButton(symbol: symbol, label: label, size: Theme.commitHeight, fill: Theme.card, action: action)
-    }
-}
-
-struct PaperSearchField: View {
-    @Binding var text: String
-    var prompt: String = "Search"
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-            TextField(prompt, text: $text, prompt: .placeholder(prompt)).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel("Clear search") }
-        }.font(Theme.font(16)).padding(.leading, 12).frame(minHeight: 44).background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).stroke(Theme.border)).padding(.horizontal, Theme.gutter).padding(.bottom, 12)
     }
 }
 
@@ -908,75 +839,6 @@ struct WaitingToSyncLabel: View {
     }
 }
 
-/// One row of the actions people reach for on a person or a place: call, text, email, drive.
-/// Used on the job and customer headers so the pattern is the same everywhere.
-struct PaperQuickActions: View {
-    var phone: String?
-    var email: String?
-    var directions: URL?
-    /// Who the number belongs to, for the Inbox conversation Text opens.
-    var name: String? = nil
-    var emailContext: String
-    @Environment(\.openURL) private var openURL
-    @Environment(\.inboxText) private var inboxText
-    @Environment(\.inboxEmail) private var inboxEmail
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var dialable: String? {
-        phone.map { $0.filter { $0.isNumber || $0 == "+" } }.flatMap { $0.count >= 7 ? $0 : nil }
-    }
-
-    var body: some View {
-        let dialable = dialable
-        let mail = email.flatMap { $0.contains("@") ? URL(string: "mailto:\($0)") : nil }
-        if dialable != nil || mail != nil || directions != nil {
-            if dynamicTypeSize.isAccessibilitySize {
-                row(dialable: dialable, mail: mail, stacked: false, vertical: true)
-            } else {
-                // At standard sizes, use the compact row while every label fits.
-                ViewThatFits(in: .horizontal) {
-                    row(dialable: dialable, mail: mail, stacked: false)
-                    row(dialable: dialable, mail: mail, stacked: true)
-                }
-            }
-        }
-    }
-
-    private func row(dialable: String?, mail: URL?, stacked: Bool, vertical: Bool = false) -> some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            if let dialable, let call = URL(string: "tel:\(dialable)"), let text = URL(string: "sms:\(dialable)") {
-                action("Call", symbol: "phone", label: "Call", stacked: stacked) { openURL(call) }
-                action("Text", symbol: "message", label: "Text", stacked: stacked) { inboxText(text, name: name, openURL: openURL) }
-            }
-            if let mail { action("Email", symbol: "envelope", label: "Email", stacked: stacked) { inboxEmail(mail, context: emailContext) } }
-            if let directions { action("Directions", symbol: "arrow.triangle.turn.up.right.diamond", label: "Directions in Maps", stacked: stacked) { openURL(directions) } }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func action(_ title: String, symbol: String, label: String, stacked: Bool, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            // Glyph then word: the same reach as a tile, in less height.
-            let layout = stacked ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))
-            layout {
-                // A fixed glyph box keeps every word on one baseline, whatever the symbol's height.
-                Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
-                    .frame(width: 22, height: 20)
-                Text(title).font(Theme.font(stacked ? 13 : 15, weight: .medium)).foregroundStyle(Theme.foreground)
-                    .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
-            }
-            .padding(.horizontal, stacked ? 4 : 10)
-            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : (stacked ? 6 : 0))
-            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: dynamicTypeSize.isAccessibilitySize ? nil : .infinity)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(label)
-    }
-}
-
 /// Lays chips out left to right and wraps to a new line when they run out of room.
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
@@ -1024,56 +886,6 @@ struct FlowRow: Layout {
     }
 }
 
-
-/// One "more" control for an editable line (MA-12): keeps the description wide instead of
-/// three icon buttons beside it.
-struct LineItemActions: View {
-    let name: String
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    let moveUp: () -> Void
-    let moveDown: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        var items: [ThorbisMenuItem] = []
-        if canMoveUp { items.append(ThorbisMenuItem("Move up", icon: "arrow.up") { moveUp() }) }
-        if canMoveDown { items.append(ThorbisMenuItem("Move down", icon: "arrow.down") { moveDown() }) }
-        items.append(ThorbisMenuItem("Remove line", icon: "trash", role: .destructive) { remove() })
-        return ThorbisMenu(items: items,
-                           accessibilityLabel: "Actions for \(name.isEmpty ? "line item" : name)") {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.muted)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-    }
-}
-
-/// A number field on a line: a 44-tall well so the thumb can hit it, readable mono type.
-struct LineNumberField: View {
-    let label: String
-    let placeholder: String
-    @Binding var text: String
-    var prefix: String?
-    var decimal = false
-    var width: CGFloat = 64
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let prefix { Text(prefix).font(Theme.monoFont(15)).foregroundStyle(Theme.muted) }
-            TextField(placeholder, text: $text, prompt: .placeholder(placeholder))
-                .keyboardType(decimal ? .decimalPad : .numberPad)
-                .font(Theme.monoFont(15, weight: .medium))
-                .multilineTextAlignment(.trailing)
-                .accessibilityLabel(label)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: width, height: 44)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-    }
-}
 
 /// The keyboard's Done bar floats over the screen above the keyboard, outside the keyboard safe
 /// area, so a focused field or row could sit under it and swallow taps. While the keyboard is up,
@@ -1246,112 +1058,6 @@ private struct PaperCardSlot: ViewModifier {
             .background(ThorbisPanelStyle(), in: UnevenRoundedRectangle(topLeadingRadius: first ? r : 0, bottomLeadingRadius: last ? r : 0,
                                                                bottomTrailingRadius: last ? r : 0, topTrailingRadius: first ? r : 0,
                                                                style: .circular))
-    }
-}
-
-/// The card's 1px rim for one slice: sides always, the top arc on the first slice and the bottom
-/// arc on the last, so a stack of slices reads as one panel with no rule between rows.
-private struct PaperCardSliceRim: Shape {
-    let first: Bool
-    let last: Bool
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let box = rect.insetBy(dx: 0.5, dy: 0.5)
-        let r = min(radius, box.width / 2, box.height / 2)
-        var path = Path()
-        // Leading side, bottom to top (through the bottom arc when last).
-        if last {
-            path.move(to: CGPoint(x: box.midX, y: box.maxY))
-            path.addArc(tangent1End: CGPoint(x: box.minX, y: box.maxY), tangent2End: CGPoint(x: box.minX, y: box.minY), radius: r)
-        } else {
-            path.move(to: CGPoint(x: box.minX, y: rect.maxY))
-        }
-        if first {
-            path.addArc(tangent1End: CGPoint(x: box.minX, y: box.minY), tangent2End: CGPoint(x: box.maxX, y: box.minY), radius: r)
-            path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.minY), tangent2End: CGPoint(x: box.maxX, y: box.maxY), radius: r)
-        } else {
-            path.addLine(to: CGPoint(x: box.minX, y: rect.minY))
-            path.move(to: CGPoint(x: box.maxX, y: rect.minY))
-        }
-        if last {
-            path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.maxY), tangent2End: CGPoint(x: box.minX, y: box.maxY), radius: r)
-            path.addLine(to: CGPoint(x: box.midX, y: box.maxY))
-        } else {
-            path.addLine(to: CGPoint(x: box.maxX, y: rect.maxY))
-        }
-        return path
-    }
-}
-
-/// A group of rows on one card, built lazily row by row.
-struct PaperCardList<Data: RandomAccessCollection, Row: View>: View where Data.Element: Identifiable {
-    let data: Data
-    @ViewBuilder var row: (Data.Element) -> Row
-
-    var body: some View {
-        let items = Array(data)
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-            row(item).paperCardSlot(first: index == 0, last: index == items.count - 1)
-        }
-    }
-}
-
-/// A rounded square holding a symbol: the leading mark on a row, so rows scan by shape and colour.
-/// Decorative; the row's words carry the meaning.
-struct IconTile: View {
-    let symbol: String
-    var tint: Color = Theme.foreground
-    var fill: Color = Theme.fill
-    static let size: CGFloat = 36
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: Self.size, height: Self.size)
-            .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
-/// A job's status as a tinted tile. The status word is always in the row beside it.
-struct StatusTile: View {
-    let status: String
-    /// A step saved on the phone and waiting to sync.
-    var pending = false
-
-    var body: some View {
-        let (symbol, color) = statusIcon(status)
-        IconTile(symbol: pending ? "clock.arrow.circlepath" : symbol,
-                 tint: pending ? Theme.warning : color == Theme.muted ? Theme.foreground : color,
-                 fill: Self.surface(status, pending: pending))
-    }
-
-    static func surface(_ status: String, pending: Bool = false) -> Color {
-        if pending { return Theme.warningSurface }
-        switch status {
-        case "completed": return Theme.successSurface
-        case "in_progress", "arrived", "paused": return Theme.warningSurface
-        case "en_route", "dispatched": return Theme.brandSurface
-        default: return Theme.fill
-        }
-    }
-}
-
-/// A document's kind as a tile tinted by its status (approved green, waiting amber, void red).
-struct DocumentTile: View {
-    let symbol: String
-    let status: String
-
-    var body: some View {
-        let (tint, fill): (Color, Color) = switch status {
-        case "approved", "paid", "completed": (Theme.success, Theme.successSurface)
-        case "sent", "issued", "open": (Theme.warning, Theme.warningSurface)
-        case "declined", "void", "canceled": (Theme.destructive, Theme.destructiveSurface)
-        default: (Theme.foreground, Theme.fill)
-        }
-        IconTile(symbol: symbol, tint: tint, fill: fill)
     }
 }
 
@@ -1741,34 +1447,6 @@ extension PaperSection where Accessory == EmptyView {
     }
 }
 
-/// A labelled quiet circle (Call, Text, Email, Directions): the 44pt field circle with its word under it.
-struct PaperLabeledCircle: View {
-    let symbol: String
-    let title: String
-    var accessibilityLabel: String? = nil
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Theme.foreground)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.fill, in: Circle())
-                    .overlay(Circle().strokeBorder(Theme.border.opacity(0.6), lineWidth: 1))
-                Text(title).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2).minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(accessibilityLabel ?? title)
-    }
-}
-
 // MARK: - Forms (design 2026-10-30): one column, the label above, the answer in a field well
 
 /// Paper v2 field: a filled box, radius 14, 50 tall, no rim and no inset shade. On a screen it is
@@ -1815,28 +1493,6 @@ struct PaperFormField<Content: View>: View {
             if let error { FieldProblem(message: error) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A tappable choice in a field well: a neutral glyph, the value (muted while unset).
-struct PaperChoiceWell: View {
-    let text: String
-    var symbol: String? = nil
-    var isSet = true
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let symbol {
-                Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                    .frame(width: 20).accessibilityHidden(true)
-            }
-            Text(text).font(Theme.font(16, weight: isSet ? .medium : .regular))
-                .foregroundStyle(isSet ? Theme.foreground : Theme.muted)
-                .lineLimit(2)
-            Spacer(minLength: 0)
-        }
-        .fieldWell()
-        .contentShape(Rectangle())
     }
 }
 

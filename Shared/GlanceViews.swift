@@ -242,24 +242,6 @@ struct NextStepButton: View {
     }
 }
 
-/// Driving → On site → Working as three short bars beside the status word.
-struct StepTrack: View {
-    let step: Int
-    let tint: Color
-    let empty: Color
-    private let names = ["Driving", "On site", "Working"]
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(names.indices, id: \.self) { index in
-                Capsule().fill(index <= step ? tint : empty).frame(width: 12, height: 4)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(step + 1) of 3, \(names[step])")
-    }
-}
-
 /// The expanded Dynamic Island's bottom region: street, problem and customer, access facts on
 /// site, then the next step.
 struct IslandExpandedBottom: View {

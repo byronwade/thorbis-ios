@@ -325,8 +325,11 @@ final class SessionController: ObservableObject {
 
     /// Owner registration (Better Auth `POST /api/auth/sign-up/email`). A new account has no
     /// workspace yet, so this lands on `.noWorkspace`, where the owner names their company.
-    func signUp(name: String, email: String, password: String) async {
-        guard !signingOut else { return }
+    /// Returns the name problem when the server refused the name (INVALID_PERSON_NAME) and this
+    /// request is still the current one, so the form can show it under the name field.
+    @discardableResult
+    func signUp(name: String, email: String, password: String) async -> NameProblem? {
+        guard !signingOut else { return nil }
         let requestGeneration = invalidate(next: .signedOut)
         defaults.set(true, forKey: Self.explicitSignOutKey)
         api.clearSessionCookies()
@@ -336,15 +339,20 @@ final class SessionController: ObservableObject {
                 "POST", "/api/auth/sign-up/email",
                 body: Registration(name: name, email: email, password: password), authed: false
             )
-            guard generation == requestGeneration else { return }
+            guard generation == requestGeneration else { return nil }
             await loadSession(generation: requestGeneration)
-            guard generation == requestGeneration else { return }
+            guard generation == requestGeneration else { return nil }
             if phase == .ready || phase == .choosingWorkspace || phase == .noWorkspace {
                 defaults.set(false, forKey: Self.explicitSignOutKey)
             }
         } catch {
+            let refused = (error as? Problem)?.nameRefusal(.person)
+            // Read before `fail`, which starts a new generation.
+            let current = generation == requestGeneration
             fail(error, generation: requestGeneration)
+            return current ? refused : nil
         }
+        return nil
     }
 
     /// Set when this phone just created a company, so the owner is walked through setup once.

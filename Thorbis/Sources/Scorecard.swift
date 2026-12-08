@@ -49,11 +49,6 @@ struct Scorecard: Codable, Equatable {
 
 /// The goal line under the hero: "of $10,000 · 82%" (TG-03). Nil with no goal.
 enum ScorecardGoal {
-    static func fraction(sold: Int?, goal: Int?) -> Double? {
-        guard let sold, let goal, goal > 0 else { return nil }
-        return Double(sold) / Double(goal)
-    }
-
     static func percent(_ bps: Int) -> String { "\(bps / 100)%" }
 
     static func line(sold: Int?, goal: Int?, currency: String) -> String? {

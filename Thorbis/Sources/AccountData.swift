@@ -69,6 +69,17 @@ enum AccountDeletionOutcome: Equatable {
         }
     }
 
+    /// The sign-in check failed. A lost connection says so before any status is read, because no
+    /// answer arrived and so there is no status to map; any other failure maps as above.
+    init(signInCheckFailure error: Error) {
+        let problem = error as? Problem
+        self = error.isConnectivityFailure
+            ? .failed(AccountDeletionOutcome.noConnection)
+            : AccountDeletionOutcome(signInCheck: problem?.status, code: problem?.code)
+    }
+
+    static let noConnection = "Nothing was deleted. Check your connection and try again."
+
     /// The deletion request's refusal (POST /v1/account-lifecycle/deletion-requests).
     /// 409 `reauthentication_required` means the password check ran out or was already used.
     init(status: Int?, detail: String?, code: String? = nil) {
@@ -136,7 +147,7 @@ struct AccountAndDataView: View {
                 // Paper 67 also draws Two-step verification and Download my data; the server has
                 // neither yet, so they are left out rather than shown as dead rows.
                 AccountGroup(title: "Your data") {
-                    NavigationLink { PrivacyPermissionsView().thorbisBackButton() } label: {
+                    NavigationLink { PrivacyPermissionsView(payments: PushNotifications.receivesPaymentAlerts(session)).thorbisBackButton() } label: {
                         AccountRow(glyph: .acctPerson, title: "Privacy and permissions", subtitle: "What we collect and why")
                     }
                     .buttonStyle(RowPressStyle())
@@ -342,13 +353,13 @@ struct DeleteAccountSheet: View {
         do {
             proof = try await api.reauthenticateAccount(password: password)
         } catch let problem as Problem {
-            outcome = AccountDeletionOutcome(signInCheck: problem.status, code: problem.code)
+            outcome = AccountDeletionOutcome(signInCheckFailure: problem)
             if outcome == .wrongPassword { password = ""; passwordFocused = true }
             return
         } catch is CancellationError {
             return
         } catch {
-            outcome = .failed("Nothing was deleted. Check your connection and try again.")
+            outcome = .failed(AccountDeletionOutcome.noConnection)
             return
         }
         do {

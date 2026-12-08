@@ -183,6 +183,32 @@ final class FieldAPITests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.last?.header("Cache-Control"), "no-cache")
     }
 
+    func testClientMarksATransportFailure() async throws {
+        for reply in [URLProtocolFixture.offline, URLProtocolFixture.timedOut] {
+            let client = APIClient(session: URLProtocolFixture.session([reply]), baseURL: "https://app.thorbis.com")
+            do {
+                _ = try await client.addFieldNote(jobID, body: "Gate code 4417")
+                XCTFail("Expected no answer")
+            } catch {
+                let problem = try XCTUnwrap(error as? Problem)
+                XCTAssertTrue(problem.transportFailure)
+                XCTAssertNil(problem.status)
+                XCTAssertTrue(error.isConnectivityFailure)
+            }
+        }
+        let client = APIClient(session: URLProtocolFixture.session([.init(500, #"{"title":"Internal Server Error","status":500,"detail":"Try again."}"#)]),
+                               baseURL: "https://app.thorbis.com")
+        do {
+            _ = try await client.addFieldNote(jobID, body: "Gate code 4417")
+            XCTFail("Expected the server's answer")
+        } catch {
+            let problem = try XCTUnwrap(error as? Problem)
+            XCTAssertFalse(problem.transportFailure, "A server answer is never a missing answer")
+            XCTAssertEqual(problem.status, 500)
+            XCTAssertFalse(error.isConnectivityFailure)
+        }
+    }
+
     func testJobMediaFirstPageDoesNotEagerlyFetchTheRest() async throws {
         let fixture = URLProtocolFixture.session([.init(200, #"{"items":[],"nextCursor":"next"}"#), .init(200, #"{"items":[]}"#)])
         let client = APIClient(session: fixture, baseURL: "https://app.thorbis.com")

@@ -139,27 +139,6 @@ struct OfficeContact: Equatable {
     @MainActor static func clearAll() { memory = [:] }
 }
 
-/// Two quiet circles, Call office and Text office, shown only when the workspace has a business
-/// phone this person can read. Drop it in a header or a toolkit row.
-struct OfficeContactActions: View {
-    /// Paper v2: header circles are 44.
-    var size: CGFloat = 44
-    @EnvironmentObject private var api: APIClient
-    @EnvironmentObject private var session: SessionController
-    @Environment(\.openURL) private var openURL
-    @State private var contact: OfficeContact?
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let contact, let call = contact.callURL, let text = contact.textURL {
-                PaperCircleButton(symbol: "phone", label: "Call the office, \(contact.phone)", size: size) { openURL(call) }
-                PaperCircleButton(symbol: "message", label: "Text the office, \(contact.phone)", size: size) { openURL(text) }
-            }
-        }
-        .task(id: session.activeOrganization?.id) { contact = await OfficeContact.load(api: api, session: session) }
-    }
-}
-
 #if DEBUG
 /// `--paper-preview-screen tool-scan | tool-checklist | tool-checklist-pick`: the on-site tools on
 /// fixed data. The scan shows the photo fallback (as in the simulator) with canned OCR lines.

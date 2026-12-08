@@ -456,12 +456,10 @@ struct PasswordResetRequestView: View {
             emailFocused = false
             resent = sent
             sent = true
-        } catch let problem as Problem where problem.status == 404 {
-            outcome = "Password reset is unavailable here. Ask your workspace administrator for help."
-        } catch let problem as Problem where problem.status == 429 {
-            outcome = "Too many requests. Please try again later."
+        } catch is CancellationError {
+            // The request was called off (the screen went away, or the sign-in changed mid-request): say nothing; another tap asks again.
         } catch {
-            outcome = "We couldn’t request a reset link. Please try again."
+            outcome = PasswordChange.resetFailureMessage(error)
         }
     }
 }
