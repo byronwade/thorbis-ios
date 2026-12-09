@@ -72,8 +72,8 @@ struct OfficeSlotReview: Decodable, Identifiable, Equatable, Sendable {
         self.status = status; self.createdAt = createdAt; self.resolutionKind = resolutionKind
     }
 
-    /// The source job's number as the app writes it everywhere ("JOB-2214").
-    var jobRef: String { "JOB-" + String(sourceJobId.suffix(4)).uppercased() }
+    /// The source job's number as the app writes it everywhere ("JOB-002214").
+    var jobRef: String { "JOB-" + RecordReference.tail(sourceJobId) }
 }
 
 /// One review read on its own (GET …/{id}). Stricter than a queue row: the server always sends a

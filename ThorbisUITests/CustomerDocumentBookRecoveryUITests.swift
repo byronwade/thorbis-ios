@@ -20,7 +20,7 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
         thorbisRevealInCustomerView(invoice, in: app)
         invoice.tap()
         XCTAssertTrue(app.staticTexts["customer-invoice-summary"].waitForExistence(timeout: 10))
-        choose("EST-2218", in: app)
+        choose("EST-002218", in: app)
         XCTAssertTrue(app.staticTexts["This copy needs a refresh before you can decide."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Review and sign"].exists)
         XCTAssertEqual(app.staticTexts["customer-document-position"].label, "1 of 4 documents")

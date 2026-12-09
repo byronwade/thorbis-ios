@@ -151,9 +151,9 @@ final class JobCommercialDocumentsTests: XCTestCase {
         let second = "00000000-0000-4000-8000-000000011234"
         let third = "00000000-0000-4000-8000-000000005678"
         let ids = [first, second, third]
-        XCTAssertEqual(JobInvoiceReferences.reference(for: first, among: ids), "INV-01234")
-        XCTAssertEqual(JobInvoiceReferences.reference(for: second, among: ids), "INV-11234")
-        XCTAssertEqual(JobInvoiceReferences.reference(for: third, among: ids), "INV-5678")
+        XCTAssertEqual(JobInvoiceReferences.reference(for: first, among: ids), "INV-001234")
+        XCTAssertEqual(JobInvoiceReferences.reference(for: second, among: ids), "INV-011234")
+        XCTAssertEqual(JobInvoiceReferences.reference(for: third, among: ids), "INV-005678")
     }
 
     func testInvoiceRecoveryNoticeStaysInOriginalAPIAndSavedCopyScope() {

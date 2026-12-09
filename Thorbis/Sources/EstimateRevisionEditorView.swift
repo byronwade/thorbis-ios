@@ -114,7 +114,7 @@ struct EstimateRevisionEditorView: View {
                 }
                 revisionFooter
             }
-            .environment(\.builderDocumentLabel, "EST-\(estimate.id.suffix(4).uppercased())")
+            .environment(\.builderDocumentLabel, "EST-\(RecordReference.tail(estimate.id))")
             .background(Theme.canvas)
             .paperPageGround()
             .foregroundStyle(Theme.foreground)
@@ -266,14 +266,14 @@ struct EstimateRevisionEditorView: View {
         }
     }
 
-    /// Paper 35: "Revise estimate" at 34 Bold, "EST-1042 · Danielle Marlowe · Revision 2" under it,
+    /// Paper 35: "Revise estimate" at 34 Bold, "EST-001042 · Danielle Marlowe · Revision 2" under it,
     /// the title field, then the status and customer pills.
     private var estimateHeading: some View {
         let customer = store.customerName(estimate.customerId)
         let status = DocumentStatus(estimateStatus: editor.estimate.status)
         return VStack(alignment: .leading, spacing: 0) {
             PaperPageTitle(title: editingDraft ? "Edit estimate" : "Revise estimate",
-                           subtitle: "EST-\(editor.estimate.id.suffix(4).uppercased()) \u{00B7} \(customer) \u{00B7} Revision \(editor.estimate.currentRevisionNumber ?? 0) \u{00B7} \(editingDraft ? "Edit draft" : "New replacement draft")",
+                           subtitle: "EST-\(RecordReference.tail(editor.estimate.id)) \u{00B7} \(customer) \u{00B7} Revision \(editor.estimate.currentRevisionNumber ?? 0) \u{00B7} \(editingDraft ? "Edit draft" : "New replacement draft")",
                            columnInset: PaperCardMetrics.margin)
             VStack(alignment: .leading, spacing: 6) {
                 // "Name", not "Title": it is what the customer reads beside the price.

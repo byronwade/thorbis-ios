@@ -4,7 +4,7 @@ import XCTest
 final class CustomerMoneyRowTests: XCTestCase {
     func testEstimateOptionsAreNotPresentedAsOnePrice() {
         let row = CustomerMoneyRow.estimate(PaperPreview.estimate)
-        XCTAssertEqual(row.reference, "EST-2218")
+        XCTAssertEqual(row.reference, "EST-002218")
         XCTAssertEqual(row.meta, "1 option")
         XCTAssertNil(row.amount)
         XCTAssertNil(row.amountNote)
@@ -13,7 +13,7 @@ final class CustomerMoneyRowTests: XCTestCase {
     func testInvoiceShowsTotalRatherThanBalanceAfterPartialPayment() throws {
         let invoice = try changingInvoice { $0["amountPaid"] = 10_000 }
         let row = CustomerMoneyRow.invoice(invoice)
-        XCTAssertEqual(row.reference, "INV-2209")
+        XCTAssertEqual(row.reference, "INV-002209")
         XCTAssertEqual(row.amount, money(34_000, currency: "USD"))
         XCTAssertEqual(row.amountNote, "Last known total")
         XCTAssertEqual(row.status.word, "Last known: Partly paid")

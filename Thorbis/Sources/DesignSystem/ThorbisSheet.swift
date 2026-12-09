@@ -38,7 +38,7 @@ struct ThorbisSheetHeaderAction {
 /// moves to the left, the title is centred at 17 Semibold and the commit pill sits on the right.
 struct ThorbisSheetHeader: View {
     let title: String?
-    /// One muted line under the title that names the thing ("AC not cooling · JOB-2214").
+    /// One muted line under the title that names the thing ("AC not cooling · JOB-002214").
     var subtitle: String? = nil
     var closeLabel = "Close"
     var onClose: (() -> Void)? = nil
@@ -301,7 +301,7 @@ struct ThorbisSheetScaffold<Content: View>: View {
 /// into the title row as a brand pill (Paper Edit photo) with the close on the left.
 struct ThorbisModalSheet<Content: View>: View {
     let title: String
-    /// One muted line under the title that names the thing ("AC not cooling · JOB-2214").
+    /// One muted line under the title that names the thing ("AC not cooling · JOB-002214").
     var subtitle: String? = nil
     var closeLabel = "Close"
     var onClose: (() -> Void)? = nil

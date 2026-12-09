@@ -60,7 +60,7 @@ struct Job: Codable, Identifiable, Hashable {
     var assignedToUserId: String? = nil
     var locationId: String? = nil
 
-    var shortRef: String { "JOB-" + String(id.suffix(4)).uppercased() }
+    var shortRef: String { "JOB-" + RecordReference.tail(id) }
 }
 
 struct Items<T: Codable>: Codable {

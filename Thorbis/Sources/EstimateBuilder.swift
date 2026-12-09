@@ -730,7 +730,7 @@ private struct BuilderDocumentLabelKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The document a builder's lines belong to ("EST-1058", "INV-2209"), for the full editor's
+    /// The document a builder's lines belong to ("EST-001058", "INV-002209"), for the full editor's
     /// subtitle (Paper TE1). Set by the builder screen; nil when the screen names none.
     var builderDocumentLabel: String? {
         get { self[BuilderDocumentLabelKey.self] }

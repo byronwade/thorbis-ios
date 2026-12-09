@@ -21,6 +21,14 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-09-six-digit-references",
+            date: "2026-12-09",
+            highlights: [
+                .init(symbol: "number", title: "One number for each job",
+                      detail: "Jobs, estimates and invoices show six digits, like JOB-E2A4C9, the same as on the web and the PDF."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-08-no-signal-saved-work",
             date: "2026-12-08",
             highlights: [

@@ -12,9 +12,9 @@ final class FinancialDocumentRowUITests: XCTestCase {
         XCTAssertTrue(invoice.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(invoice.isHittable)
         invoice.tap()
-        // Paper v2 (40C): the invoice's number pill reads "INV-2209", in the page, not the bar.
+        // Paper v2 (40C): the invoice's number pill reads "INV-002209", in the page, not the bar.
         let title = app.staticTexts["invoice-detail-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertEqual(title.label, "INV-2209")
+        XCTAssertEqual(title.label, "INV-002209")
     }
 }

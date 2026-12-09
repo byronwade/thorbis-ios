@@ -301,7 +301,7 @@ private struct CustomerEstimateBookPage: View {
                                 Text(title).font(Theme.customerFont(type.heading, weight: .medium))
                             }
                             estimateLines(receipt.lines, currency: receipt.currency, expectedTotal: receipt.totalAmount,
-                                          requireUSDCurrency: true, descriptionContext: "EST-\(estimate.id.suffix(4).uppercased())")
+                                          requireUSDCurrency: true, descriptionContext: "EST-\(RecordReference.tail(estimate.id))")
                         }
                     } else if estimate.status != "sent" || issued != nil {
                         if !issuedStructureValid {
@@ -309,7 +309,7 @@ private struct CustomerEstimateBookPage: View {
                                 .font(Theme.customerFont(type.body)).fixedSize(horizontal: false, vertical: true)
                         } else if options.isEmpty {
                             estimateLines(lines, currency: currency, expectedTotal: issued?.totalAmount,
-                                          descriptionContext: "EST-\(estimate.id.suffix(4).uppercased())")
+                                          descriptionContext: "EST-\(RecordReference.tail(estimate.id))")
                         } else {
                             if estimate.status == "approved" {
                                 Text("These are the quoted packages. The approved package selection isn't available here.")
@@ -319,9 +319,9 @@ private struct CustomerEstimateBookPage: View {
                                 Text(option.title).font(Theme.customerFont(type.body, weight: .semibold))
                                     .fixedSize(horizontal: false, vertical: true)
                                 if !option.description.isEmpty { ReadOnlyDocumentDescription(text: option.description, fontSize: type.body, access: readingAccess, customerFacing: true,
-                                                                                              accessibilityContext: "EST-\(estimate.id.suffix(4).uppercased()), package \(index + 1)") }
+                                                                                              accessibilityContext: "EST-\(RecordReference.tail(estimate.id)), package \(index + 1)") }
                                 estimateLines(option.lines, currency: option.currency, expectedTotal: option.totalAmount, requireUSDCurrency: true,
-                                              descriptionContext: "EST-\(estimate.id.suffix(4).uppercased()), package \(index + 1)")
+                                              descriptionContext: "EST-\(RecordReference.tail(estimate.id)), package \(index + 1)")
                             }
                         }
                     }
@@ -470,7 +470,7 @@ private struct CustomerInvoiceBookPage: View {
                         }
                         CustomerIncludedLabel(type: type)
                     CustomerIncludedLines(lines: invoice.lines, type: type, rows: customerAmountRows(amounts, currency: invoice.currency, invoice: invoice.status != "void"), readingAccess: readingAccess,
-                                          descriptionContext: "INV-\(invoice.id.suffix(4).uppercased())")
+                                          descriptionContext: "INV-\(RecordReference.tail(invoice.id))")
                     } else {
                         Text("These amounts couldn't be verified. Hand the device back to your technician.").font(Theme.customerFont(type.body))
                     }

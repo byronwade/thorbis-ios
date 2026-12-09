@@ -316,7 +316,7 @@ struct JobCustomerDocumentsView: View {
                     }
                     ForEach(Array(estimates.unavailableIDs.enumerated()), id: \.element) { index, id in
                         if index > 0 || !estimates.records.isEmpty { WellDivider() }
-                        CustomerHomeDocumentRow(title: "Estimate unavailable", reference: "EST-\(id.suffix(4).uppercased())",
+                        CustomerHomeDocumentRow(title: "Estimate unavailable", reference: "EST-\(RecordReference.tail(id))",
                                                 word: "Needs refresh", chevron: false)
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("customer-estimate-unavailable-\(id)")
@@ -328,7 +328,7 @@ struct JobCustomerDocumentsView: View {
         }
     }
 
-    /// Paper's estimate row: the name over "EST-1042 · Waiting for you", the amount, a chevron.
+    /// Paper's estimate row: the name over "EST-001042 · Waiting for you", the amount, a chevron.
     private func estimateRow(_ estimate: EstimateRecord, fresh: Bool) -> CustomerHomeDocumentRow {
         let facts = JobDocumentRow(estimate: estimate, fresh: fresh, customerFacing: true)
         let word = estimate.status == "sent" ? "Waiting for you" : estimate.status.statusLabel
@@ -338,7 +338,7 @@ struct JobCustomerDocumentsView: View {
                                        detail: facts.detail, amount: facts.amount)
     }
 
-    /// Paper's invoice row: the job's name over "INV-2209 · $340.00 due", the total, a chevron.
+    /// Paper's invoice row: the job's name over "INV-002209 · $340.00 due", the total, a chevron.
     private func invoiceRow(_ invoice: InvoiceRecord, fresh: Bool) -> CustomerHomeDocumentRow {
         let facts = JobDocumentRow(invoice: invoice, fresh: fresh, customerFacing: true)
         let word = invoice.status == "issued" ? (facts.detail ?? "Unpaid") : invoice.status.statusLabel
@@ -445,8 +445,8 @@ struct JobCustomerDocumentsView: View {
 
     private func reference(_ destination: CustomerJobPaper) -> String {
         switch destination {
-        case .estimate(let estimate): "EST-\(estimate.id.suffix(4).uppercased())"
-        case .invoice(let invoice, _): "INV-\(invoice.id.suffix(4).uppercased())"
+        case .estimate(let estimate): "EST-\(RecordReference.tail(estimate.id))"
+        case .invoice(let invoice, _): "INV-\(RecordReference.tail(invoice.id))"
         }
     }
 
@@ -702,7 +702,7 @@ private func customerSectionLabel(_ title: String) -> some View {
 }
 
 /// One document on Customer view's home (Paper "Customer view"): the name over
-/// "EST-1042 · Waiting for you", the amount at the trailing edge, then a chevron. The card it sits
+/// "EST-001042 · Waiting for you", the amount at the trailing edge, then a chevron. The card it sits
 /// on draws the surface and the hairlines. At accessibility sizes the amount drops under the name.
 private struct CustomerHomeDocumentRow: View {
     let title: String

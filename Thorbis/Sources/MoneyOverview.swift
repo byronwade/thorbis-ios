@@ -224,7 +224,7 @@ struct MoneyOverviewView: View {
     }
 
     /// Paper 54's "Get paid" card: who owes, biggest balance first. Each row is the customer over
-    /// "INV-8704 · sent Jun 15", with the balance over its word on the right; the word takes the
+    /// "INV-008704 · sent Jun 15", with the balance over its word on the right; the word takes the
     /// aging colour once the invoice is more than 30 days old. The open total sits beside the label.
     private var chasingList: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -262,9 +262,9 @@ struct MoneyOverviewView: View {
         }
     }
 
-    /// "INV-8704 · sent Jun 15"; the reference alone when the invoice carries no issue date.
+    /// "INV-008704 · sent Jun 15"; the reference alone when the invoice carries no issue date.
     private static func chaseLine(_ invoice: InvoiceRecord) -> String {
-        let reference = "INV-\(invoice.id.suffix(4).uppercased())"
+        let reference = "INV-\(RecordReference.tail(invoice.id))"
         guard let issued = JobFiltering.date(invoice.issuedAt) else { return reference }
         return "\(reference) \u{00B7} sent \(documentDate(issued))"
     }
@@ -364,7 +364,7 @@ struct MoneyOverviewView: View {
         }
     }
 
-    /// "INV-8704 · Danielle Marlowe" over "$2,480.00 · balance due", the age mark before it.
+    /// "INV-008704 · Danielle Marlowe" over "$2,480.00 · balance due", the age mark before it.
     private func tabletChaseRow(_ invoice: InvoiceRecord, due: Int, divider: Bool) -> some View {
         let bucket = Self.ageIndex(invoice)
         let tint = Self.tints[bucket]
@@ -373,7 +373,7 @@ struct MoneyOverviewView: View {
                 .overlay { Circle().fill(tint).frame(width: 8, height: 8) }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text("INV-\(invoice.id.suffix(4).uppercased()) \u{00B7} \(store.customerName(invoice.customerId))")
+                Text("INV-\(RecordReference.tail(invoice.id)) \u{00B7} \(store.customerName(invoice.customerId))")
                     .font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
                     .lineLimit(1)
                 Text("\(money(due, currency: invoice.currency)) \u{00B7} \(Self.balanceWord(invoice))")

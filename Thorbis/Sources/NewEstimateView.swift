@@ -145,7 +145,7 @@ struct NewEstimateView: View {
             }
             .keyboardDoneButton()
             .trackKeyboard($keyboardUp)
-            .environment(\.builderDocumentLabel, created.map { "EST-\($0.id.suffix(4).uppercased())" } ?? "New estimate")
+            .environment(\.builderDocumentLabel, created.map { "EST-\(RecordReference.tail($0.id))" } ?? "New estimate")
             .background(Theme.canvas)
             .paperPageGround()
             .foregroundStyle(Theme.foreground)
@@ -380,9 +380,9 @@ struct NewEstimateView: View {
         error = nil
     }
 
-    /// The line under the heading: the job it's for and who it's for ("JOB-2214 · Danielle Marlowe").
+    /// The line under the heading: the job it's for and who it's for ("JOB-002214 · Danielle Marlowe").
     private var subtitle: String? {
-        let parts = [jobID.map { "JOB-\($0.suffix(4).uppercased())" },
+        let parts = [jobID.map { "JOB-\(RecordReference.tail($0))" },
                      customerID.isEmpty ? nil : store.customerName(customerID)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
@@ -738,15 +738,15 @@ struct NewEstimateView: View {
                 requiresGroupDisclosure = groupResult == .missing && groupsMatter
                 guard creationScope == scope else { return }
                 if requiresManualReview {
-                    error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved, but its details differ from your submission. Ask your office to review it."
+                    error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved, but its details differ from your submission. Ask your office to review it."
                     return
                 }
                 if requiresGroupDisclosure {
-                    error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved without its item groups. Review this before continuing."
+                    error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved without its item groups. Review this before continuing."
                     return
                 }
                 if requiresLocationVerification {
-                    error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved with a different location. Retry to verify the job, or ask your office for help."
+                    error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved with a different location. Retry to verify the job, or ask your office for help."
                     return
                 }
             }
@@ -766,7 +766,7 @@ struct NewEstimateView: View {
                     }
                 } catch {
                     guard creationScope == scope else { return }
-                    self.error = "Estimate EST-\(estimate.id.suffix(4).uppercased()) was saved, but adding it to this job could not be confirmed. Retry or ask your office for help. Edit it after it is linked."
+                    self.error = "Estimate EST-\(RecordReference.tail(estimate.id)) was saved, but adding it to this job could not be confirmed. Retry or ask your office for help. Edit it after it is linked."
                     return
                 }
                 guard creationScope == scope else { return }

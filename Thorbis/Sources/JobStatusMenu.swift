@@ -10,7 +10,7 @@ import SwiftUI
 /// move closes the sheet, then runs. The cards and rows are its own (`JobStatusMenuPanel`).
 ///
 /// Optional, all defaulted:
-/// - `subtitle`: the muted line under the title (Paper: "JOB-2214 · AC not cooling").
+/// - `subtitle`: the muted line under the title (Paper: "JOB-002214 · AC not cooling").
 /// - `footnote`: one quiet sentence under the cards (Paper: "Danielle gets a text when you move to
 ///   Wrap up."). Pass it only when the server says so.
 /// - A row's `detail` (`ThorbisMenuItem.detail`) is its trailing value (a step's time, "Next",

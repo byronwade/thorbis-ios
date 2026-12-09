@@ -107,7 +107,7 @@ struct BillingSchedulesView: View {
                     ForEach(pair.1) { schedule in
                         NavigationLink(value: PaperRoute.billingSchedule(schedule.id)) {
                             MoneyListRow(title: store.customerName(schedule.customerId),
-                                         subtitle: "SOV-\(schedule.id.suffix(4).uppercased())\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
+                                         subtitle: "SOV-\(RecordReference.tail(schedule.id))\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
                                          status: schedule.status == "open" ? DocumentStatus(tone: .scheduled, word: "Open")
                                                                            : DocumentStatus(tone: .done, word: "Closed"),
                                          amount: money(schedule.total, currency: "USD"))
@@ -180,7 +180,7 @@ struct BillingScheduleDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         // The schedule's number and whether it is open ride the same quiet line.
-                        Text("\(scheduleName(progress.schedule)) \u{00B7} \(money(progress.schedule.total, currency: "USD")) \u{00B7} SOV-\(progress.schedule.id.suffix(4).uppercased())\(progress.schedule.status == "open" ? "" : " \u{00B7} Closed")")
+                        Text("\(scheduleName(progress.schedule)) \u{00B7} \(money(progress.schedule.total, currency: "USD")) \u{00B7} SOV-\(RecordReference.tail(progress.schedule.id))\(progress.schedule.status == "open" ? "" : " \u{00B7} Closed")")
                             .font(Theme.font(15)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -378,7 +378,7 @@ struct JobDepositSheet: View {
     /// sheet offers Paper 89's 25% and 50% chips and the balance left on completion; without it the
     /// amount is typed, as before.
     var estimateTotalCents: Int? = nil
-    /// Paper 89's second line ("EST-1042 · Danielle Marlowe"); the job's number when not given.
+    /// Paper 89's second line ("EST-001042 · Danielle Marlowe"); the job's number when not given.
     var subtitle: String? = nil
     var onCreated: (InvoiceRecord) -> Void = { _ in }
     @EnvironmentObject private var api: APIClient
@@ -412,7 +412,7 @@ struct JobDepositSheet: View {
             // arithmetic in one card, then what happens to it in 13 muted above the commit.
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PaperPageTitle(title: "Request a deposit", subtitle: subtitle ?? "JOB-\(jobID.suffix(4).uppercased())")
+                    PaperPageTitle(title: "Request a deposit", subtitle: subtitle ?? "JOB-\(RecordReference.tail(jobID))")
                     VStack(spacing: 16) {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text("$").font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)

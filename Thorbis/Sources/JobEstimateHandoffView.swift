@@ -54,10 +54,10 @@ private struct CustomerHandoffEstimateDetails: View {
                         }
                         if let option = revision.options?.first(where: { $0.id == receipt.optionId }), !option.description.isEmpty {
                             ReadOnlyDocumentDescription(text: option.description, fontSize: type.body, access: access,
-                                                        customerFacing: true, accessibilityContext: "Estimate EST-\(record.id.suffix(4).uppercased()), approved package")
+                                                        customerFacing: true, accessibilityContext: "Estimate EST-\(RecordReference.tail(record.id)), approved package")
                         }
                         lines(receipt.lines, currency: receipt.currency, total: receipt.totalAmount,
-                              context: "Estimate EST-\(record.id.suffix(4).uppercased()), approved work")
+                              context: "Estimate EST-\(RecordReference.tail(record.id)), approved work")
                     } else if record.status == "approved", unsigned {
                         Text("No signed customer receipt is available for this approval. Ask your technician for details.")
                             .font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
@@ -67,15 +67,15 @@ private struct CustomerHandoffEstimateDetails: View {
                                 Text(option.title).font(Theme.customerFont(type.body, weight: .medium))
                                 if !option.description.isEmpty {
                                     ReadOnlyDocumentDescription(text: option.description, fontSize: type.body, access: access,
-                                                                customerFacing: true, accessibilityContext: "Estimate EST-\(record.id.suffix(4).uppercased()), package \(index + 1)")
+                                                                customerFacing: true, accessibilityContext: "Estimate EST-\(RecordReference.tail(record.id)), package \(index + 1)")
                                 }
                                 lines(option.lines, currency: option.currency, total: option.totalAmount,
-                                      context: "Estimate EST-\(record.id.suffix(4).uppercased()), package \(index + 1)")
+                                      context: "Estimate EST-\(RecordReference.tail(record.id)), package \(index + 1)")
                             }
                         }
                     } else {
                         lines(revision.lines, currency: revision.currency, total: revision.totalAmount,
-                              context: "Estimate EST-\(record.id.suffix(4).uppercased())")
+                              context: "Estimate EST-\(RecordReference.tail(record.id))")
                     }
                 } else if revision != nil {
                     CustomerStateMessage(symbol: "lock", title: "This estimate needs a refresh",
@@ -90,7 +90,7 @@ private struct CustomerHandoffEstimateDetails: View {
             .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Theme.canvas).foregroundStyle(Theme.foreground)
-        .navigationTitle("EST-\(record.id.suffix(4).uppercased())")
+        .navigationTitle("EST-\(RecordReference.tail(record.id))")
         .accessibilityIdentifier("handoff-estimate-details")
         .task { await load() }
     }
@@ -375,7 +375,7 @@ struct JobEstimateHandoffView: View {
             }
             ForEach(model.unavailableIDs, id: \.self) { id in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("EST-\(id.suffix(4).uppercased()) · Unavailable").font(Theme.customerFont(type.body, weight: .medium))
+                    Text("EST-\(RecordReference.tail(id)) · Unavailable").font(Theme.customerFont(type.body, weight: .medium))
                     Text("Refresh to see this estimate before deciding.").font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -398,7 +398,7 @@ struct JobEstimateHandoffView: View {
                     }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(selected ? "Deselect" : "Select") \(record.title), EST-\(record.id.suffix(4).uppercased())")
+                .accessibilityLabel("\(selected ? "Deselect" : "Select") \(record.title), EST-\(RecordReference.tail(record.id))")
                 .accessibilityValue(selectionValue(record))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
                 .accessibilityIdentifier("handoff-select-\(record.id)")
@@ -456,7 +456,7 @@ struct JobEstimateHandoffView: View {
                             if !option.description.isEmpty {
                                 ReadOnlyDocumentDescription(text: option.description, fontSize: type.body,
                                                             access: selectionDescriptionAccess(for: record), customerFacing: true,
-                                                            accessibilityContext: "Estimate \((model.records.firstIndex(where: { $0.id == record.id }) ?? 0) + 1), EST-\(record.id.suffix(4).uppercased()), package \(index + 1)")
+                                                            accessibilityContext: "Estimate \((model.records.firstIndex(where: { $0.id == record.id }) ?? 0) + 1), EST-\(RecordReference.tail(record.id)), package \(index + 1)")
                                     .padding(.leading, 36)
                             }
                         }
@@ -500,7 +500,7 @@ struct JobEstimateHandoffView: View {
     private func estimateSummary(_ record: EstimateRecord, dimmed: Bool) -> some View {
         let facts = summaryFacts(record)
         let stacked = dynamicTypeSize.isAccessibilitySize
-        let reference = "EST-\(record.id.suffix(4).uppercased())"
+        let reference = "EST-\(RecordReference.tail(record.id))"
         let words = ([record.status == "sent" ? reference : "\(reference) \u{00B7} \(record.status.statusLabel)"] + facts.notes)
             .joined(separator: " \u{00B7} ")
         return HStack(alignment: .center, spacing: 12) {
@@ -600,10 +600,10 @@ struct JobEstimateHandoffView: View {
             Text("\(model.reviewed.count) separate estimates. You'll approve and sign each one.")
                 .font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
             ForEach(Array(model.reviewed.enumerated()), id: \.element.id) { index, item in
-                let reference = "Estimate \(index + 1), EST-\(item.id.suffix(4).uppercased())"
+                let reference = "Estimate \(index + 1), EST-\(RecordReference.tail(item.id))"
                 let option = item.revision.options?.first(where: { $0.id == item.optionID })
                 Text(item.revision.title).font(Theme.customerFont(type.heading, weight: .medium))
-                Text("EST-\(item.id.suffix(4).uppercased()) · Revision \(item.revision.revisionNumber)").font(Theme.customerMonoFont(type.small)).foregroundStyle(Theme.muted)
+                Text("EST-\(RecordReference.tail(item.id)) · Revision \(item.revision.revisionNumber)").font(Theme.customerMonoFont(type.small)).foregroundStyle(Theme.muted)
                 if model.contexts[item.key]?.outcome == .unknown { Text("Approval needs confirmation").font(Theme.customerFont(type.body)) }
                 else if model.contexts[item.key]?.outcome?.isApproved == true { Text("Approved").font(Theme.customerFont(type.body)) }
                 if let option {
@@ -690,7 +690,7 @@ struct JobEstimateHandoffView: View {
                 .font(Theme.customerFont(type.body)).accessibilityIdentifier("handoff-results-summary")
             ForEach(model.resultContexts.filter { $0.outcome?.isApproved != true }) { context in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("EST-\(context.reviewed.id.suffix(4).uppercased()) · \(context.reviewed.revision.title)").font(Theme.customerFont(type.body, weight: .medium))
+                    Text("EST-\(RecordReference.tail(context.reviewed.id)) · \(context.reviewed.revision.title)").font(Theme.customerFont(type.body, weight: .medium))
                     if context.running { ProgressView("Confirming this estimate…") }
                     else if case .approved? = context.outcome { Label("Approved", systemImage: "checkmark.circle") }
                     else if case .unknown? = context.outcome {
@@ -840,7 +840,7 @@ struct JobEstimateHandoffView: View {
     private func batchRow(_ item: JobEstimateReviewedItem) -> some View {
         let option = item.revision.options?.first(where: { $0.id == item.optionID })
         let amount = money(option?.totalAmount ?? item.revision.totalAmount, currency: option?.currency ?? item.revision.currency)
-        let reference = "EST-\(item.id.suffix(4).uppercased())"
+        let reference = "EST-\(RecordReference.tail(item.id))"
         let status = batchStatus(item)
         let detail = ([reference] + (option.map { [$0.title] } ?? []) + (status.map { [$0] } ?? [])).joined(separator: " \u{00B7} ")
         let stacked = dynamicTypeSize.isAccessibilitySize
@@ -961,7 +961,7 @@ struct JobEstimateHandoffView: View {
         if approved.count == model.reviewed.count { return ("All \(approved.count) estimates approved", []) }
         var lines: [String] = []
         for item in model.reviewed {
-            let reference = "EST-\(item.id.suffix(4).uppercased()) \(item.revision.title)"
+            let reference = "EST-\(RecordReference.tail(item.id)) \(item.revision.title)"
             if model.contexts[item.key]?.outcome?.isApproved == true { lines.append("\(reference): approved") }
             else if case .stopped(let reason)? = batch.states[item.key] { lines.append("\(reference): not approved. \(reason)") }
             else { lines.append("\(reference): not approved yet") }
@@ -1030,7 +1030,7 @@ struct JobEstimateHandoffView: View {
                     else { checkpointID = nil; reviewing = false }
                 })
                 .id(context.id)
-                .navigationTitle("EST-\(item.id.suffix(4).uppercased())")
+                .navigationTitle("EST-\(RecordReference.tail(item.id))")
                 .toolbar { ThorbisToolbarItem(placement: .topBarTrailing) { CustomerModeOwnerUnlockButton() } }
         } else {
             Text("Return to your estimates and refresh before deciding.").font(Theme.customerFont(type.body)).padding(Theme.gutter)

@@ -86,7 +86,7 @@ struct InvoiceLineEditorView: View {
                     withAnimation { proxy.scrollTo(id, anchor: .center) }
                 }
         }
-        .environment(\.builderDocumentLabel, "INV-\(invoice.id.suffix(4).uppercased())")
+        .environment(\.builderDocumentLabel, "INV-\(RecordReference.tail(invoice.id))")
         .background(Theme.canvas)
         .paperPageGround()
         .foregroundStyle(Theme.foreground)
@@ -127,7 +127,7 @@ struct InvoiceLineEditorView: View {
             if reopenMaterials { reopenMaterials = false; showMaterials = true }
         }) { SheetSurface {
             PriceBookCartPicker(
-                destination: "INV-\(invoice.id.suffix(4).uppercased())",
+                destination: "INV-\(RecordReference.tail(invoice.id))",
                 canUsePriceBook: canUsePriceBook,
                 unavailableReason: invoice.currency == "USD" ? nil : "Catalog selection requires a USD invoice.",
                 searchIdentifier: "invoice-catalog-search",
@@ -350,7 +350,7 @@ struct InvoiceLineEditorView: View {
             VStack(alignment: .leading, spacing: 0) {
                 detailRow("Customer", store.customerName(invoice.customerId))
                 if let job {
-                    detailRow("Job", "\(job.title) \u{00B7} JOB-\(job.id.suffix(4).uppercased())")
+                    detailRow("Job", "\(job.title) \u{00B7} JOB-\(RecordReference.tail(job.id))")
                         .overlay(alignment: .top) { WellDivider(leading: 0) }
                 }
             }
@@ -524,13 +524,13 @@ struct InvoiceLineEditorView: View {
                               sessionGeneration: expected.sessionGeneration, authority: expected.authority, force: force)
     }
 
-    /// Paper 40: "INV-2209 · From EST-1042" (and the revision), then pills for the status, the
+    /// Paper 40: "INV-002209 · From EST-001042" (and the revision), then pills for the status, the
     /// customer and the total. The bar keeps "Edit invoice" as the screen's title.
     private var invoiceEditorHeading: some View {
         let status = DocumentStatus(invoice: editor.invoice)
         let customer = store.customerName(invoice.customerId)
-        let source: String? = invoice.sourceEstimateId.map { "From EST-\($0.suffix(4).uppercased())" }
-        let pieces: [String?] = ["INV-\(invoice.id.suffix(4).uppercased())", source,
+        let source: String? = invoice.sourceEstimateId.map { "From EST-\(RecordReference.tail($0))" }
+        let pieces: [String?] = ["INV-\(RecordReference.tail(invoice.id))", source,
                                  "Revision \(editor.invoice.linesRevision)"]
         let parts = pieces.compactMap { $0 }
         return VStack(alignment: .leading, spacing: 16) {

@@ -615,7 +615,7 @@ struct CommsLocalThreadView: View {
         customer.flatMap { JobFiltering.customerJobSummary(work.jobs, customerID: $0.id)?.job }
     }
 
-    /// Paper 49C's job strip: the status dot, "AC not cooling · JOB-2214" (15 Semibold) over where
+    /// Paper 49C's job strip: the status dot, "AC not cooling · JOB-002214" (15 Semibold) over where
     /// the job stands (13 muted), a chevron. On a card, radius 16, 52 tall, 16 from the edges.
     private func jobStrip(_ job: Job) -> some View {
         let tone = StatusTone(jobStatus: job.status, hasTime: job.scheduledFor != nil)

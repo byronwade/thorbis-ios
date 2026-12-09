@@ -40,7 +40,7 @@ final class CustomerViewUITests: XCTestCase {
         XCTAssertTrue(invoice.waitForExistence(timeout: 10))
         reveal(invoice, in: app)
         invoice.tap()
-        XCTAssertTrue(app.navigationBars["INV-2209"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 10))
         capture(app, "Customer view invoice")
         back(app)
 
@@ -70,7 +70,7 @@ final class CustomerViewUITests: XCTestCase {
         let door = detailDoor(app)
         XCTAssertTrue(door.waitForExistence(timeout: 10)); door.tap()
         // Opened on this estimate inside the protected container, ready to decide.
-        XCTAssertTrue(app.navigationBars["EST-2218"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["EST-002218"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons.matching(identifier: "customer-mode-owner-exit").firstMatch.exists
                       || app.buttons["Technician: unlock to leave customer mode"].exists)
         capture(app, "Customer view estimate deep link")
@@ -92,7 +92,7 @@ final class CustomerViewUITests: XCTestCase {
         let door = app.buttons["Customer view"].firstMatch
         XCTAssertTrue(door.waitForExistence(timeout: 5))
         door.tap()
-        XCTAssertTrue(app.navigationBars["INV-2209"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 15))
         capture(app, "Customer view invoice deep link")
         ownerExit(app)
         XCTAssertTrue(app.buttons["Customer view, edit or open the PDF"].waitForExistence(timeout: 15))
@@ -133,12 +133,12 @@ final class CustomerViewUITests: XCTestCase {
         let door = detailDoor(app)
         XCTAssertTrue(door.waitForExistence(timeout: 10)); door.tap()
         // Starts on the estimate the technician tapped.
-        XCTAssertTrue(app.navigationBars["EST-2218"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["EST-002218"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
         // The job's second estimate is one step away.
         let next = app.buttons["Next document"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5)); next.tap()
-        XCTAssertTrue(app.navigationBars["EST-2238"].waitForExistence(timeout: 10), "The job's other estimate must be reachable")
+        XCTAssertTrue(app.navigationBars["EST-002238"].waitForExistence(timeout: 10), "The job's other estimate must be reachable")
         // Still locked: no staff control answers under Customer view.
         XCTAssertFalse(app.buttons["Job actions"].exists && app.buttons["Job actions"].isHittable)
         XCTAssertFalse(app.buttons["Show customer"].exists && app.buttons["Show customer"].firstMatch.isHittable)
@@ -165,11 +165,11 @@ final class CustomerViewUITests: XCTestCase {
         app.launch()
         let door = detailDoor(app)
         XCTAssertTrue(door.waitForExistence(timeout: 30)); door.tap()
-        XCTAssertTrue(app.navigationBars["EST-2218"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.navigationBars["EST-002218"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
         let next = app.buttons["Next document"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5)); next.tap()
-        XCTAssertTrue(app.navigationBars["EST-2238"].waitForExistence(timeout: 10), "The job's other estimate must be reachable")
+        XCTAssertTrue(app.navigationBars["EST-002238"].waitForExistence(timeout: 10), "The job's other estimate must be reachable")
         back(app)
         let estimates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "customer-estimate-"))
         XCTAssertGreaterThanOrEqual(estimates.count, 2, "Customer view lists every estimate on the job")

@@ -76,7 +76,7 @@ enum ReceiptFormat {
 
     static func month(_ start: Date) -> String { start.formatted(.dateTime.month(.wide).year()) }
 
-    /// "Parts · Nov 12 · JOB-2214"
+    /// "Parts · Nov 12 · JOB-002214"
     static func rowSubtitle(_ receipt: ReceiptRecord) -> String {
         [receipt.category.label, day(receipt.date), receipt.jobReference ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")

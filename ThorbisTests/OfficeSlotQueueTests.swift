@@ -33,7 +33,7 @@ final class OfficeSlotQueueTests: XCTestCase {
         let review = try XCTUnwrap(page.items.first)
         XCTAssertEqual(review.id, "018f0000-0000-7000-8000-000000000066")
         XCTAssertEqual(review.sourceJobId, "018f0000-0000-7000-8000-000000002214")
-        XCTAssertEqual(review.jobRef, "JOB-2214")
+        XCTAssertEqual(review.jobRef, "JOB-002214")
         XCTAssertEqual(review.customerId, "018f0000-0000-7000-8000-000000000004")
         XCTAssertEqual(review.serviceNeed, "Install the replacement part")
         XCTAssertEqual(review.technicianId, "018f0000-0000-7000-8000-000000000003")

@@ -433,7 +433,7 @@ struct CustomerEstimatePresentation: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 6)
             }
-            Text("EST-\(flow.estimate.id.suffix(4).uppercased())").font(Theme.font(15)).foregroundStyle(Theme.muted)
+            Text("EST-\(RecordReference.tail(flow.estimate.id))").font(Theme.font(15)).foregroundStyle(Theme.muted)
                 .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)

@@ -1738,7 +1738,7 @@ struct CustomerDetailView: View {
         return date < .now ? "Earlier" : "Upcoming"
     }
 
-    /// "JOB-2214 · 10:30 AM · Ramon M.": the number, when, and who.
+    /// "JOB-002214 · 10:30 AM · Ramon M.": the number, when, and who.
     private func openLine(_ job: Job) -> String {
         var parts = [job.shortRef]
         if let date = JobFiltering.date(job.scheduledFor) {
@@ -1748,12 +1748,12 @@ struct CustomerDetailView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// "INV-2209 · $340 due": the job's unpaid invoice, once the records have loaded.
+    /// "INV-002209 · $340 due": the job's unpaid invoice, once the records have loaded.
     private func openInvoiceLine(_ jobID: String) -> String? {
         guard let invoices = visibleRecords?.invoices.first(where: { $0.jobID == jobID })?.items else { return nil }
         for invoice in invoices where ["issued", "sent", "open", "overdue"].contains(invoice.status) {
             if let due = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)?.due, due > 0 {
-                return "INV-\(invoice.id.suffix(4).uppercased()) · \(summaryMoney(due, currency: invoice.currency)) due"
+                return "INV-\(RecordReference.tail(invoice.id)) · \(summaryMoney(due, currency: invoice.currency)) due"
             }
         }
         return nil
@@ -1926,7 +1926,7 @@ struct CustomerDetailView: View {
     private func billingInvoices(_ compiled: CustomerJobCompilation) -> [CustomerBillingInvoice] {
         func make(_ invoice: InvoiceRecord, title: String?) -> CustomerBillingInvoice {
             let amounts = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)
-            return CustomerBillingInvoice(id: invoice.id, reference: "INV-\(invoice.id.suffix(4).uppercased())", title: title,
+            return CustomerBillingInvoice(id: invoice.id, reference: "INV-\(RecordReference.tail(invoice.id))", title: title,
                                           status: invoice.status, total: amounts?.total, due: amounts?.due, paid: invoice.amountPaid, currency: invoice.currency,
                                           issuedAt: JobFiltering.date(invoice.issuedAt ?? invoice.createdAt), paidAt: JobFiltering.date(invoice.paidAt))
         }

@@ -856,11 +856,11 @@ struct JobDetailView: View {
         return paperLinesTotal(estimate.lines)
     }
 
-    /// Paper 89's second line: "EST-1042 · Danielle Marlowe".
+    /// Paper 89's second line: "EST-001042 · Danielle Marlowe".
     private var depositSubtitle: String? {
         guard let job, let estimateID = job.estimateId else { return nil }
         let customer = store.customerName(job.customerId)
-        let reference = "EST-\(estimateID.suffix(4).uppercased())"
+        let reference = "EST-\(RecordReference.tail(estimateID))"
         return customer == "Customer" ? reference : "\(reference) \u{00B7} \(customer)"
     }
 
@@ -993,7 +993,7 @@ struct JobDetailView: View {
         }
         if let job, showsBarTitle(job) {
             // Paper F2 to F4: out on the visit the bar carries the job, centred: its title at
-            // 17 Semibold over "Danielle Marlowe · JOB-2214" at 13 muted. The 34 Bold header is
+            // 17 Semibold over "Danielle Marlowe · JOB-002214" at 13 muted. The 34 Bold header is
             // left out there (`fullHeader`), so the steps lead the screen.
             ThorbisToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
@@ -1032,8 +1032,8 @@ struct JobDetailView: View {
             }
             ThorbisToolbarItem(placement: .topBarTrailing) {
                 // One quiet circle (Job.dc.html): Share job sits in the menu with the rest, so it is always there.
-                // Paper 21K: a bottom sheet titled "More" over "AC not cooling · JOB-2214". Out on the
-                // visit it is Paper F8: the job as the title, "JOB-2214 · customer" under it, the
+                // Paper 21K: a bottom sheet titled "More" over "AC not cooling · JOB-002214". Out on the
+                // visit it is Paper F8: the job as the title, "JOB-002214 · customer" under it, the
                 // "Full job details" card, a close circle and field mode's larger rows.
                 ThorbisMenu(items: moreMenuItems(job),
                             title: inField(job) ? menuTitle(job) : "More", accessibilityLabel: "Job actions",
@@ -1131,7 +1131,7 @@ struct JobDetailView: View {
         inField(job) && !typeSize.isAccessibilitySize
     }
 
-    /// Paper F2's second bar line: "Danielle Marlowe · JOB-2214".
+    /// Paper F2's second bar line: "Danielle Marlowe · JOB-002214".
     private func barSubtitle(_ job: JobRecord) -> String {
         let customer = store.customerName(job.customerId)
         return customer == "Customer" ? jobNumber(job) : "\(customer) \u{00B7} \(jobNumber(job))"
@@ -1181,13 +1181,13 @@ struct JobDetailView: View {
         return items
     }
 
-    /// "JOB-2214": the job's short number, as the header writes it.
-    private func jobNumber(_ job: JobRecord) -> String { "JOB-\(job.id.suffix(4).uppercased())" }
+    /// "JOB-002214": the job's short number, as the header writes it.
+    private func jobNumber(_ job: JobRecord) -> String { "JOB-\(RecordReference.tail(job.id))" }
 
     /// The job's name in a sheet's title or second line: its problem, else its street.
     private func menuTitle(_ job: JobRecord) -> String { job.title.isEmpty ? displayTitle(job) : job.title }
 
-    /// Paper 21K: "AC not cooling · JOB-2214". Paper F8 (on the visit): "JOB-2214 · Danielle Marlowe".
+    /// Paper 21K: "AC not cooling · JOB-002214". Paper F8 (on the visit): "JOB-002214 · Danielle Marlowe".
     private func menuSubtitle(_ job: JobRecord) -> String {
         guard inField(job) else { return "\(menuTitle(job)) \u{00B7} \(jobNumber(job))" }
         let customer = store.customerName(job.customerId)
@@ -1591,7 +1591,7 @@ struct JobDetailView: View {
         .accessibilityLabel("Job status, \((queued ?? job.status).statusLabel)")
     }
 
-    /// Paper 21L Job details: the problem as the 34 Bold title, "JOB-2214 · customer · street" under
+    /// Paper 21L Job details: the problem as the 34 Bold title, "JOB-002214 · customer · street" under
     /// it in 15 muted, then the property chips (status, which opens the status popover; when; who;
     /// the estimate). The map strip moved onto Overview and Call, Text and Directions into the bar.
     /// Rescheduling and assigning live in the ••• menu.
@@ -1611,7 +1611,7 @@ struct JobDetailView: View {
                     .padding(.bottom, barTitle ? 0 : 16)
             }
             if !barTitle {
-                // The shared record header: "JOB-2214 · Home  [Dispatched]", the problem, then when
+                // The shared record header: "JOB-002214 · Home  [Dispatched]", the problem, then when
                 // and where on one line. The badge opens the status sheet; a long press on the
                 // number copies the full ID (also in •••).
                 RecordHeader(reference: headerLines(eyebrowParts(job).joined(separator: " \u{00B7} ")),
@@ -1639,7 +1639,7 @@ struct JobDetailView: View {
         .padding(.bottom, 14)
     }
 
-    /// Paper 21's eyebrow: "JOB-2214 · Marlowe residence" (the job's number, then its place's name
+    /// Paper 21's eyebrow: "JOB-002214 · Marlowe residence" (the job's number, then its place's name
     /// when the place on file has one of its own).
     private func eyebrowParts(_ job: JobRecord) -> [String] {
         var parts = [jobNumber(job)]
@@ -3989,7 +3989,7 @@ struct JobDetailView: View {
                 }
             }
             ForEach(unavailable, id: \.self) { id in
-                JobDocumentRow(reference: "EST-\(id.suffix(4).uppercased())", title: "Estimate unavailable",
+                JobDocumentRow(reference: "EST-\(RecordReference.tail(id))", title: "Estimate unavailable",
                                status: "unavailable", amount: nil, fresh: false).asJobEstimateCard().onWell()
                     // A container keeps the id on the row itself; without one it lands on each text.
                     .accessibilityElement(children: .contain)
@@ -4189,7 +4189,7 @@ struct JobDetailView: View {
         }
     }
 
-    /// Paper 24: an invoice with a balance to collect is the balance card ("INV-2209 · Balance due",
+    /// Paper 24: an invoice with a balance to collect is the balance card ("INV-002209 · Balance due",
     /// its status pill, the balance at 34 Bold, then Collect payment). Any other invoice is Paper
     /// 23's row (the reference over "Paid · $524.88", a chevron). Either opens the invoice; its
     /// lines and totals fold out under it.
@@ -5017,7 +5017,7 @@ struct JobDetailView: View {
             jobConfirmed = true
             // Record before the follow-up requests below, while the identity is known to match.
             RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
-                                      subtitle: "JOB-\(loadedJob.id.suffix(4).uppercased()) · \(store.customerName(loadedJob.customerId))")
+                                      subtitle: "JOB-\(RecordReference.tail(loadedJob.id)) · \(store.customerName(loadedJob.customerId))")
             let locationContext = customerContext(loadedJob)
             if locationContext == nil || locationsContext != locationContext {
                 locations = []
