@@ -251,7 +251,7 @@ private struct IntroJobCard: View {
     var body: some View {
         IntroCard {
             VStack(alignment: .leading, spacing: 4) {
-                Text("JOB-2481 · HVAC").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                Text("JOB-002481 · HVAC").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                 Text("AC not cooling").font(Theme.font(22, weight: .bold)).foregroundStyle(Theme.foreground)
             }
             .padding(.bottom, 12)

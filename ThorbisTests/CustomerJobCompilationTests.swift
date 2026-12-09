@@ -561,7 +561,7 @@ final class CustomerJobCompilationTests: XCTestCase {
             linesRevision: 1, amountPaid: 0, currency: "USD", issuedAt: nil, paidAt: nil, voidedAt: nil,
             createdAt: "2026-07-01T12:00:00Z", updatedAt: "2026-07-01T12:00:00Z"
         )
-        XCTAssertEqual(CustomerRecordLabel.invoice(record), "INV-9000 · Issued")
+        XCTAssertEqual(CustomerRecordLabel.invoice(record), "INV-009000 · Issued")
         let sameStatus = InvoiceRecord(
             id: uid(9_001), organizationId: org, customerId: customer, jobId: jobA, createdByUserId: author,
             locationId: nil, scheduleId: nil, origin: "manual", sourceOperationKey: "op", sourceEstimateId: nil,

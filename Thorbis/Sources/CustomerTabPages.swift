@@ -102,7 +102,7 @@ extension CustomerTabLabel where Trailing == EmptyView {
 }
 
 /// One open job on the Jobs tab (Paper 48D "Today"): the problem (17 Semibold) over
-/// "JOB-2214 · 10:30 AM · Ramon M." with the status pill, then a hairline and the job's unpaid
+/// "JOB-002214 · 10:30 AM · Ramon M." with the status pill, then a hairline and the job's unpaid
 /// invoice beside "Open job".
 struct CustomerOpenJobCard: View {
     let job: Job

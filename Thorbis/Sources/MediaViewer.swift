@@ -144,8 +144,8 @@ struct MediaPhotoViewer: View {
                         .font(Theme.font(17, weight: .semibold)).foregroundStyle(.white)
                 }
                 if let record {
-                    // Paper 21S: "JOB-2214 · Today"; the job alone when the capture time wasn't recorded.
-                    let number = "JOB-\(record.jobId.suffix(4).uppercased())"
+                    // Paper 21S: "JOB-002214 · Today"; the job alone when the capture time wasn't recorded.
+                    let number = "JOB-\(RecordReference.tail(record.jobId))"
                     Text(dayWord(record).map { "\(number) \u{00B7} \($0)" } ?? number)
                         .font(Theme.font(13)).foregroundStyle(.white.opacity(0.65))
                 }

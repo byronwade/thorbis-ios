@@ -37,7 +37,7 @@ struct GlanceGallery: View {
                    signedOut: false, progress: .visit(2, of: 6))
     }
     private static var attributes: JobActivityAttributes {
-        JobActivityAttributes(jobID: "1", jobNumber: "JOB-2214", title: firstTitle,
+        JobActivityAttributes(jobID: "1", jobNumber: "JOB-002214", title: firstTitle,
                               customer: firstCustomer, address: firstStreet,
                               access: long ? "Gate code 4821# · Dog on site · Park on the street, not the drive" : "Gate code · Dog on site",
                               scheduledFor: Calendar.current.date(bySettingHour: 10, minute: 30, second: 0, of: .now)?

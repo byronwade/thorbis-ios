@@ -20,7 +20,7 @@ struct JobCalendarDraft: Equatable {
     var notes: String
 
     /// The short job reference people already see on the lock screen.
-    static func jobNumber(_ jobID: String) -> String { "JOB-\(jobID.suffix(4).uppercased())" }
+    static func jobNumber(_ jobID: String) -> String { "JOB-\(RecordReference.tail(jobID))" }
 
     /// Nil when the job has no valid scheduled time. The location is only the job's own verified
     /// service location; no site is inferred from the customer's other addresses.

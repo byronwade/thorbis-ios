@@ -171,11 +171,11 @@ struct ThorbisMenuModel {
 ///
 ///     // Paper 21K, the job's More sheet
 ///     ThorbisMenu(items: items, title: "More", accessibilityLabel: "Job actions",
-///                 presentation: .sheet, subtitle: "AC not cooling · JOB-2214") { label }
+///                 presentation: .sheet, subtitle: "AC not cooling · JOB-002214") { label }
 ///
 ///     // Paper F8, the field job menu
 ///     ThorbisMenu(items: items, title: job.title, accessibilityLabel: "Job actions",
-///                 subtitle: "JOB-2214 · Danielle Marlowe",
+///                 subtitle: "JOB-002214 · Danielle Marlowe",
 ///                 lead: ThorbisMenuItem("Full job details", icon: "doc.text",
 ///                                       subtitle: "Overview, money and activity") { openDetails() },
 ///                 closeCircle: true, fieldMode: true) { label }
@@ -196,7 +196,7 @@ struct ThorbisMenu<Label: View>: View {
     /// Popover or sheet (see `ThorbisMenuPresentation`). `.automatic` is a sheet only when one of
     /// the sheet-only parameters below is given.
     var presentation: ThorbisMenuPresentation = .automatic
-    /// Sheet only: a muted second line under the title (Paper 21K "AC not cooling · JOB-2214").
+    /// Sheet only: a muted second line under the title (Paper 21K "AC not cooling · JOB-002214").
     var subtitle: String? = nil
     /// Sheet only: one featured choice drawn as a brand card above the groups (Paper F8 "Full job
     /// details"): its `icon` in the brand tone, `title` at 17 Semibold, `subtitle` under it, a

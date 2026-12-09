@@ -955,7 +955,7 @@ struct RootView: View {
             RecentItems.shared.bind(actorID: session.user?.id ?? "preview", organizationID: session.activeOrganization?.id ?? "preview")
             RecentItems.shared.clear()
             RecentItems.shared.record(.customer, id: PaperPreview.customerID, title: "Danielle Marlowe", subtitle: "Customer")
-            RecentItems.shared.record(.job, id: PaperPreview.jobID, title: "AC not cooling", subtitle: "JOB-2214 · Danielle Marlowe")
+            RecentItems.shared.record(.job, id: PaperPreview.jobID, title: "AC not cooling", subtitle: "JOB-002214 · Danielle Marlowe")
             searchModel.opened()
             pushOnCurrent(SearchRoute())
             if PaperPreview.screen == "search-typed" { searchModel.query = "AC" }
@@ -964,9 +964,9 @@ struct RootView: View {
             RecentItems.shared.bind(actorID: session.user?.id ?? "preview", organizationID: session.activeOrganization?.id ?? "preview")
             RecentItems.shared.clear()
             RecentItems.shared.record(.customer, id: PaperPreview.customerID, title: "Danielle Marlowe", subtitle: "Customer")
-            RecentItems.shared.record(.job, id: PaperPreview.jobID, title: "AC not cooling", subtitle: "JOB-2214 · Danielle Marlowe")
+            RecentItems.shared.record(.job, id: PaperPreview.jobID, title: "AC not cooling", subtitle: "JOB-002214 · Danielle Marlowe")
             RecentItems.shared.recordSearch("water heater")
-            RecentItems.shared.recordSearch("INV-2240")
+            RecentItems.shared.recordSearch("INV-002240")
             RecentItems.shared.recordSearch("Petrov")
             primaryTab = .jobs
             if PaperPreview.screen == "search-offline" {
@@ -1022,7 +1022,7 @@ struct RootView: View {
             RecentItems.shared.bind(actorID: session.user?.id ?? "preview", organizationID: session.activeOrganization?.id ?? "preview")
             RecentItems.shared.clear()
             RecentItems.shared.record(.customer, id: "preview-customer-2", title: "Riverstone HVAC", subtitle: "Customer")
-            RecentItems.shared.record(.job, id: PaperPreview.jobID, title: "AC not cooling", subtitle: "JOB-2214")
+            RecentItems.shared.record(.job, id: PaperPreview.jobID, title: "AC not cooling", subtitle: "JOB-002214")
             if PaperPreview.screen == "bar-live" { PaperPreviewProtocol.simulateNoSignal = true; await session.revalidate() }
             outbox.enqueue(.note(.init(jobId: PaperPreview.jobID, body: "Gate code 4417.")), policyVersion: session.policyVersion ?? 1)
             outbox.enqueue(.note(.init(jobId: PaperPreview.jobID, body: "Replaced the capacitor.")), policyVersion: session.policyVersion ?? 1)
@@ -1106,7 +1106,7 @@ struct RootView: View {
             RecentItems.shared.record(.job, id: busy.id, title: busy.title, subtitle: busy.shortRef)
         }
         RecentItems.shared.record(.job, id: PaperPreview.jobID, title: store.jobs.first { $0.id == PaperPreview.jobID }?.title ?? "AC not cooling",
-                                  subtitle: "JOB-2214 · Danielle Marlowe")
+                                  subtitle: "JOB-002214 · Danielle Marlowe")
     }
     #endif
 

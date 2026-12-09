@@ -3,7 +3,7 @@ import XCTest
 
 final class NotificationsFeedTests: XCTestCase {
     private func notice(_ id: String, read: Bool, at: String? = "2026-11-17T17:00:00Z", job: String = "job-1") -> StaffNotice {
-        StaffNotice(id: id, jobId: job, title: "Dispatch assigned you a job", meta: "JOB-2231", at: at, read: read)
+        StaffNotice(id: id, jobId: job, title: "Dispatch assigned you a job", meta: "JOB-002231", at: at, read: read)
     }
 
     func testAPageReadTwiceShowsEachNoticeOnceWithTheNewerReadState() {

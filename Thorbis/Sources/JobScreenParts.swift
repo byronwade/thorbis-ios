@@ -737,7 +737,7 @@ struct JobInvoiceTotals: View {
     }
 }
 
-/// Paper 24's balance card, top half: "INV-2209 · Balance due" at 13 Semibold with the invoice's
+/// Paper 24's balance card, top half: "INV-002209 · Balance due" at 13 Semibold with the invoice's
 /// status on its tinted pill, then what is owed at 34 Bold. The card's Collect payment pill sits
 /// under it. One VoiceOver stop: reference, status, amount.
 struct JobInvoiceBalanceHeader: View {

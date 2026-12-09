@@ -5,7 +5,7 @@ struct InvoicePaymentLinkView: View {
     @ObservedObject var model: InvoicePaymentCollectionModel
     let payLink: FieldInvoicePayLink?
     let requestedBalanceCents: Int?
-    /// The invoice's number as the sheet that opened this shows it ("INV-2209").
+    /// The invoice's number as the sheet that opened this shows it ("INV-002209").
     let invoiceReference: String
     let customerName: String
     let isCreating: Bool

@@ -65,7 +65,7 @@ private struct ConfirmStatesGallery: View {
     var body: some View {
         let base = VStack(alignment: .leading, spacing: 12) {
             Text("Rooftop unit, Building B").font(Theme.font(28, weight: .bold))
-            Text("EST-1035 \u{00B7} Hollis Property Group \u{00B7} Draft").font(Theme.font(15)).foregroundStyle(Theme.muted)
+            Text("EST-001035 \u{00B7} Hollis Property Group \u{00B7} Draft").font(Theme.font(15)).foregroundStyle(Theme.muted)
             Spacer()
         }
         .padding(Theme.gutter).padding(.top, 40)
@@ -88,7 +88,7 @@ private struct ConfirmStatesGallery: View {
             base.thorbisConfirm("The file didn\u{2019}t download", message: "No connection. Check your signal and try again.",
                                 isPresented: $shown, actions: [])
         case "confirm-cancel":
-            base.thorbisConfirm("Cancel job", message: "JOB-2214 \u{00B7} AC not cooling", isPresented: $shown, cancelTitle: "Keep job",
+            base.thorbisConfirm("Cancel job", message: "JOB-002214 \u{00B7} AC not cooling", isPresented: $shown, cancelTitle: "Keep job",
                                 actions: [ThorbisConfirmAction("Cancel job", role: .destructive) {}])
         default:
             base.thorbisConfirm("Delete this receipt?", message: "It and its photo are removed from this phone. This can\u{2019}t be undone.",

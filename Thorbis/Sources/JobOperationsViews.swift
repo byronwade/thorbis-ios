@@ -336,7 +336,7 @@ struct JobCloseoutView: View {
                     JobFieldSteps(current: 3)
                         .padding(.top, 8).padding(.bottom, 22)
                 } else {
-                // Paper 83: the 34 Bold title, then "JOB-2214 · Marlowe residence" in 15 muted.
+                // Paper 83: the 34 Bold title, then "JOB-002214 · Marlowe residence" in 15 muted.
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isCompleted ? "Job complete" : "Wrap up this job")
                         .font(Theme.font(34, weight: .bold)).tracking(-0.85)
@@ -440,7 +440,7 @@ struct JobCloseoutView: View {
                                     .font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.top, 8)
                                 ForEach(recordedInvoiceIDsToRefresh, id: \.self) { id in
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text("Invoice \(id.suffix(4).uppercased())").font(Theme.font(15, weight: .medium))
+                                        Text("Invoice \(RecordReference.tail(id))").font(Theme.font(15, weight: .medium))
                                         Text(id).font(Theme.monoFont(12)).textSelection(.enabled)
                                     }.frame(minHeight: 44, alignment: .leading)
                                 }
@@ -566,8 +566,8 @@ struct JobCloseoutView: View {
         .sensoryFeedback(.success, trigger: completed)
         .thorbisConfirm("Complete this job?", isPresented: $confirmComplete,
                         actions: [ThorbisConfirmAction("Complete job") { Task { await complete() } }])
-        // Paper 21U: the sheet is named "Cancel job", with the job under it ("JOB-2214 · AC not cooling").
-        .thorbisConfirm("Cancel job", message: job.map { "JOB-\($0.id.suffix(4).uppercased()) \u{00B7} \($0.title)" },
+        // Paper 21U: the sheet is named "Cancel job", with the job under it ("JOB-002214 · AC not cooling").
+        .thorbisConfirm("Cancel job", message: job.map { "JOB-\(RecordReference.tail($0.id)) \u{00B7} \($0.title)" },
                         isPresented: $confirmCancel, cancelTitle: "Keep job",
                         actions: [ThorbisConfirmAction("Cancel job", role: .destructive) { Task { await cancel() } }])
     }
@@ -577,22 +577,22 @@ struct JobCloseoutView: View {
                                               : AnyLayout(HStackLayout(spacing: 12))
     }
 
-    /// Paper 83 subtitle: "JOB-2214 · Marlowe residence" (the street first when the opener knows it).
+    /// Paper 83 subtitle: "JOB-002214 · Marlowe residence" (the street first when the opener knows it).
     private var closeoutSubtitle: String {
-        let reference = "JOB-\(jobID.suffix(4).uppercased())"
+        let reference = "JOB-\(RecordReference.tail(jobID))"
         let customer = job.map { store.customerName($0.customerId) }
         if let place { return [place, customer, reference].compactMap { $0 }.joined(separator: " · ") }
         return [reference, customer].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Paper 83A's heading: what is still owed on the job's invoice ("$340.00") and which invoice
-    /// ("INV-2209 · Marlowe residence"), from the copy this phone last read. Nil when unknown.
+    /// ("INV-002209 · Marlowe residence"), from the copy this phone last read. Nil when unknown.
     private var unpaidBalance: (amount: String, reference: String)? {
         guard let invoices = JobDetailCache.invoices(jobID),
               let invoice = WrapUpList.billingInvoice(invoices),
               invoice.status == "issued",
               let due = TechJobFlow.due(invoice), due > 0 else { return nil }
-        let number = "INV-\(invoice.id.suffix(4).uppercased())"
+        let number = "INV-\(RecordReference.tail(invoice.id))"
         let customer = job.map { store.customerName($0.customerId) }
         return (amount: jobShortMoney(due, currency: invoice.currency),
                 reference: [number, customer].compactMap { $0 }.joined(separator: " · "))
@@ -617,7 +617,7 @@ struct JobCloseoutView: View {
     }
 
     /// Paper F5: the job in the bar, centred: its title at 17 Semibold over
-    /// "Danielle Marlowe · JOB-2214" at 13 muted. Paper 83's page keeps its own 34 Bold title.
+    /// "Danielle Marlowe · JOB-002214" at 13 muted. Paper 83's page keeps its own 34 Bold title.
     @ToolbarContentBuilder private var fieldToolbar: some ToolbarContent {
         if fieldMode {
             ThorbisToolbarItem(placement: .principal) {
@@ -658,9 +658,9 @@ struct JobCloseoutView: View {
         return title.isEmpty ? (place ?? "Wrap up") : title
     }
 
-    /// Paper F5's second bar line: "Danielle Marlowe · JOB-2214".
+    /// Paper F5's second bar line: "Danielle Marlowe · JOB-002214".
     private var fieldSubtitle: String {
-        let reference = "JOB-\(jobID.suffix(4).uppercased())"
+        let reference = "JOB-\(RecordReference.tail(jobID))"
         guard let job else { return reference }
         let customer = store.customerName(job.customerId)
         return customer == "Customer" ? reference : "\(customer) \u{00B7} \(reference)"
@@ -1505,7 +1505,7 @@ struct JobScheduleView: View {
             ScheduleTextComposer(recipient: textablePhone ?? "", message: customerMessage) { composing = false }
                 .ignoresSafeArea()
         }
-        .thorbisConfirm("Cancel job", message: "JOB-\(job.id.suffix(4).uppercased()) \u{00B7} \(job.title)",
+        .thorbisConfirm("Cancel job", message: "JOB-\(RecordReference.tail(job.id)) \u{00B7} \(job.title)",
                         isPresented: $confirmCancel, cancelTitle: "Keep job",
                         actions: [ThorbisConfirmAction("Cancel job", role: .destructive) { Task { await cancelVisit() } }])
     }
@@ -1605,9 +1605,9 @@ struct JobScheduleView: View {
                             }) { dismiss() }
     }
 
-    /// "JOB-2214 · now Tue Jul 21, 10:30 AM" (or "not scheduled yet").
+    /// "JOB-002214 · now Tue Jul 21, 10:30 AM" (or "not scheduled yet").
     private var visitSubtitle: String {
-        let reference = "JOB-\(job.id.suffix(4).uppercased())"
+        let reference = "JOB-\(RecordReference.tail(job.id))"
         if let current = JobFiltering.date(job.scheduledFor) {
             return "\(reference) · now \(current.visitLabel())"
         }
@@ -1906,7 +1906,7 @@ struct JobFollowUpsView: View {
 
     /// Paper 21H's second line: "AC not cooling · Danielle Marlowe"; the job's number until it loads.
     private var jobLine: String {
-        let number = "JOB-\(jobID.suffix(4).uppercased())"
+        let number = "JOB-\(RecordReference.tail(jobID))"
         guard let job = store.jobs.first(where: { $0.id == jobID }) else { return number }
         let customer = store.customerName(job.customerId)
         let parts = [job.title, customer == "Customer" ? "" : customer].filter { !$0.isEmpty }

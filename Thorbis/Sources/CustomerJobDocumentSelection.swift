@@ -13,8 +13,8 @@ enum CustomerJobDocumentID: Hashable, Identifiable {
 
     var reference: String {
         switch self {
-        case .estimate(let id): "EST-\(id.suffix(4).uppercased())"
-        case .invoice(let id): "INV-\(id.suffix(4).uppercased())"
+        case .estimate(let id): "EST-\(RecordReference.tail(id))"
+        case .invoice(let id): "INV-\(RecordReference.tail(id))"
         }
     }
 }

@@ -120,7 +120,7 @@ struct JobDocumentRow: View {
         return notes
     }
 
-    /// VoiceOver keeps the reference the row no longer draws: "EST-2218, Sent · Waiting on customer · 2 options".
+    /// VoiceOver keeps the reference the row no longer draws: "EST-002218, Sent · Waiting on customer · 2 options".
     private var estimateSpokenSubtitle: String {
         var parts: [String] = [statusWordText]
         if let message = estimateStatusMessage { parts.append(message) }
@@ -203,7 +203,7 @@ struct JobDocumentRow: View {
 
 extension JobDocumentRow {
     init(estimate: EstimateRecord, fresh: Bool, customerFacing: Bool = false) {
-        reference = "EST-\(estimate.id.suffix(4).uppercased())"
+        reference = "EST-\(RecordReference.tail(estimate.id))"
         title = estimate.title
         status = estimate.status
         // Whole alternatives are never added together or presented as add-ons.
@@ -239,7 +239,7 @@ extension JobDocumentRow {
     }
 
     init(invoice: InvoiceRecord, fresh: Bool, customerFacing: Bool = false, invoiceReference: String? = nil) {
-        reference = invoiceReference ?? "INV-\(invoice.id.suffix(4).uppercased())"
+        reference = invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
         title = invoice.isDeposit ? "Deposit" : "Invoice"
         status = invoice.status
         invoiceWord = DocumentStatus(invoice: invoice).word

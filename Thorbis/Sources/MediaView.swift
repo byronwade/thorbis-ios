@@ -218,7 +218,7 @@ struct JobMediaView: View {
             LegacyMediaRecoveryView(jobID: jobID, workspaceName: session.activeOrganization?.name ?? "Current workspace")
         } }
         .sheet(isPresented: $showAddDocument, onDismiss: { pendingDocumentSource?(); pendingDocumentSource = nil }) { SheetSurface {
-            MediaAddDocumentSheet(jobNumber: "JOB-\(jobID.suffix(4).uppercased())", canScan: tools.scan,
+            MediaAddDocumentSheet(jobNumber: "JOB-\(RecordReference.tail(jobID))", canScan: tools.scan,
                                   limitNote: MediaUploadWords.documentLimitNote(MediaLargeUploads.answer(origin: api.normalizedOrigin))) { source in
                 switch source {
                 case .scan: pendingDocumentSource = { showScanner = true }
@@ -1705,7 +1705,7 @@ enum JobPhotoDateGroups {
 }
 
 /// Paper 21W "Add document": a bottom sheet with Cancel and the title on one line, "Goes in
-/// Documents on JOB-2214" under them, then each way to add as its own radius-18 card: a 44pt tile
+/// Documents on JOB-002214" under them, then each way to add as its own radius-18 card: a 44pt tile
 /// (the scan's in brand), the name at 16 Semibold over what it does at 13 muted. Paper's "Type" and
 /// "Danielle can see it" are left out: a job file has no type or customer visibility on the server.
 struct MediaAddDocumentSheet: View {

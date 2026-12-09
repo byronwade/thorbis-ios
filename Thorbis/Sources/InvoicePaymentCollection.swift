@@ -385,7 +385,7 @@ struct InvoicePaymentsSection: View {
     let invoice: InvoiceRecord
     let onCollectPayment: () -> Void
     let onInvoiceUpdated: (InvoiceRecord) -> Void
-    /// The invoice's number as its own screen shows it ("INV-2192"); named on a payment's detail
+    /// The invoice's number as its own screen shows it ("INV-002192"); named on a payment's detail
     /// and its refund (Paper 39M, 39I, 39S). Left out there when the screen doesn't pass it.
     var invoiceReference: String? = nil
     @EnvironmentObject private var api: APIClient
@@ -788,7 +788,7 @@ private struct InvoicePaymentDetailSheet: View {
         FieldPaymentMethod(rawValue: refundModel.payment.method)?.displayName ?? refundModel.payment.method.statusLabel
     }
 
-    /// "INV-2192 · Nov 3, 2026, 4:18 p.m.": the invoice when this screen was told it, and when.
+    /// "INV-002192 · Nov 3, 2026, 4:18 p.m.": the invoice when this screen was told it, and when.
     private var headerLine: String {
         let when = paymentDate(refundModel.payment.recordedAt)
         guard let invoiceReference else { return when }
@@ -997,7 +997,7 @@ private struct InvoicePaymentRefundForm: View {
         return "This refund can't be started right now. Check your connection and your role, then try again."
     }
 
-    /// "INV-8790 · Card · paid $210.00": Paper 39I's line under the title.
+    /// "INV-008790 · Card · paid $210.00": Paper 39I's line under the title.
     private var paidLine: String {
         let method = FieldPaymentMethod(rawValue: model.payment.method)?.displayName ?? model.payment.method.statusLabel
         let paid = "\(method) \u{00B7} paid \(amountText)"
@@ -1262,7 +1262,7 @@ struct InvoicePaymentCollectionSheet: View {
          onFinishJob: (() -> Void)? = nil, onBookNextVisit: (() -> Void)? = nil) {
         self.model = model
         self.invoice = invoice
-        self.invoiceReference = invoiceReference ?? "INV-\(invoice.id.suffix(4).uppercased())"
+        self.invoiceReference = invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
         self.onFinishJob = onFinishJob
         self.onBookNextVisit = onBookNextVisit
         let cents = model.pendingRequest?.amount.amount ?? min(model.collectableCents ?? 0, 1_000_000_000_000)
@@ -1392,7 +1392,7 @@ struct InvoicePaymentCollectionSheet: View {
         }
     }
 
-    /// Paper 39: "INV-2209 · customer" in 15 muted over the amount in the largest Bold, centred.
+    /// Paper 39: "INV-002209 · customer" in 15 muted over the amount in the largest Bold, centred.
     private var amountHero: some View {
         VStack(spacing: 4) {
             Text("\(invoiceReference) \u{00B7} \(customerName)")

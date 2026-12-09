@@ -24,12 +24,12 @@ struct EstimatesView: View {
     @State private var showCreate = false
     /// iPad's toolbar already carries the one create +; the list doesn't add a second.
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// Title, customer or reference, so "EST-4F2A" or a customer's name finds it too.
+    /// Title, customer or reference, so "EST-004F2A" or a customer's name finds it too.
     private var visible: [EstimateRecord] {
         let query = search.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return records }
         return records.filter { record in
-            [record.title, store.customerName(record.customerId), "EST-\(record.id.suffix(4).uppercased())"]
+            [record.title, store.customerName(record.customerId), "EST-\(RecordReference.tail(record.id))"]
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         }
     }
@@ -136,10 +136,10 @@ struct EstimatesView: View {
     }
     private var activeFilter: RecordFilter? { showAll ? nil : filter }
 
-    /// "EST-2218 · Sent last week · AC repair": the row's one muted line.
+    /// "EST-002218 · Sent last week · AC repair": the row's one muted line.
     private func estimateLine(_ record: EstimateRecord) -> String {
         // Where it stands comes before the work, so a long title is what gets cut.
-        ["EST-\(record.id.suffix(4).uppercased())", estimateNote(record) ?? DocumentStatus(estimateStatus: record.status).word,
+        ["EST-\(RecordReference.tail(record.id))", estimateNote(record) ?? DocumentStatus(estimateStatus: record.status).word,
          record.title.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
     }
@@ -272,12 +272,12 @@ struct EstimateDetailView: View {
         return record.status == "draft" || record.status == "sent" || record.status == "declined"
     }
 
-    /// The shared record header: "EST-4F2A  [Sent]", what the estimate is for, then its price.
+    /// The shared record header: "EST-004F2A  [Sent]", what the estimate is for, then its price.
     /// Who it is for and the job it belongs to are the related row's pills.
     @ViewBuilder private func estimateHeader(_ record: EstimateRecord, currency: String) -> some View {
         let status = DocumentStatus(estimateStatus: record.status)
         let name = record.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        RecordHeader(reference: "EST-\(record.id.suffix(4).uppercased())",
+        RecordHeader(reference: "EST-\(RecordReference.tail(record.id))",
                      title: name.isEmpty ? "Estimate" : name, titleIdentifier: "document-title",
                      subtitle: estimateFigure(record, currency: currency)) {
             RecordStatusBadge(word: status.word, tone: status.tone)
@@ -300,7 +300,7 @@ struct EstimateDetailView: View {
         // Handed over straight from the job's next step, Back is the job: no pill for it.
         if session.can("job.view", feature: "jobs"), !presentsOnOpen,
            let jobID, let job = store.jobs.first(where: { $0.id == jobID }) {
-            links.append(RelatedLink(id: "estimate-job", title: "JOB-\(job.id.suffix(4).uppercased())", detail: job.title, hint: "Opens the job") {
+            links.append(RelatedLink(id: "estimate-job", title: "JOB-\(RecordReference.tail(job.id))", detail: job.title, hint: "Opens the job") {
                 // An estimate knows its job only when it was opened from it: the job is one step back.
                 dismiss()
             })
@@ -494,10 +494,10 @@ struct EstimateDetailView: View {
         return "Member price \(money(memberTotal, currency: currency)) · \(memberPricing.discountPercent)% off"
     }
 
-    /// Paper 35D's sheet heading: "EST-1039 · Nikolai Petrov".
+    /// Paper 35D's sheet heading: "EST-001039 · Nikolai Petrov".
     private var menuTitle: String {
         guard let record else { return "Estimate" }
-        return "EST-\(record.id.suffix(4).uppercased()) \u{00B7} \(store.customerName(record.customerId))"
+        return "EST-\(RecordReference.tail(record.id)) \u{00B7} \(store.customerName(record.customerId))"
     }
 
     /// Everything that isn't the next step: approve, decline, the PDF and the customer.
@@ -539,11 +539,11 @@ struct EstimateDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             if let record = record ?? savedCopy {
-                RecordBarTitle(title: record.title.isEmpty ? "EST-\(record.id.suffix(4).uppercased())" : record.title, shown: headerCollapsed)
+                RecordBarTitle(title: record.title.isEmpty ? "EST-\(RecordReference.tail(record.id))" : record.title, shown: headerCollapsed)
             }
             if record != nil {
                 ThorbisToolbarItem(placement: .topBarTrailing) {
-                    // Paper 35D: the page's own menu is a bottom sheet under "EST-1039 · Nikolai Petrov".
+                    // Paper 35D: the page's own menu is a bottom sheet under "EST-001039 · Nikolai Petrov".
                     ThorbisMenu(items: menuItems, title: menuTitle, accessibilityLabel: "Edit, approve or open the PDF",
                                 presentation: .sheet) {
                         PaperCircleLabel(symbol: "ellipsis", size: 44, fill: Theme.card)
@@ -871,9 +871,9 @@ struct InvoicesView: View {
         return (record.status == "issued" ? due : total).map { money($0, currency: record.currency) }
     }
 
-    /// "INV-2188 · issued 21 days ago · balance due", "INV-2190 · paid Jul 3", "INV-2204 · not sent".
+    /// "INV-002188 · issued 21 days ago · balance due", "INV-002190 · paid Jul 3", "INV-002204 · not sent".
     private func invoiceLine(_ record: InvoiceRecord) -> String {
-        var parts = ["INV-\(record.id.suffix(4).uppercased())"]
+        var parts = ["INV-\(RecordReference.tail(record.id))"]
         switch record.status {
         case "draft":
             parts.append("not sent")
@@ -955,7 +955,7 @@ struct InvoiceDetailView: View {
             && InvoiceRevisionWords.showsUnsignedNote(status: record.status, linesRevision: record.linesRevision, history: revisionHistory)
     }
 
-    /// "INV-2188 · Hollis Property Group" above the menu's rows (Paper 35D's heading, on invoices too).
+    /// "INV-002188 · Hollis Property Group" above the menu's rows (Paper 35D's heading, on invoices too).
     private var menuTitle: String {
         guard let record else { return "Invoice" }
         return "\(displayReference(record)) \u{00B7} \(store.customerName(record.customerId))"
@@ -1095,7 +1095,7 @@ struct InvoiceDetailView: View {
             }
             if record != nil {
                 ThorbisToolbarItem(placement: .topBarTrailing) {
-                    // Paper 35D ("Same menu on invoices"): a bottom sheet under "INV-2188 · Hollis Property Group".
+                    // Paper 35D ("Same menu on invoices"): a bottom sheet under "INV-002188 · Hollis Property Group".
                     ThorbisMenu(items: menuItems, title: menuTitle, accessibilityLabel: "Customer view, edit or open the PDF",
                                 presentation: .sheet) {
                         PaperCircleLabel(symbol: "ellipsis", size: 44, fill: Theme.card)
@@ -1201,12 +1201,12 @@ struct InvoiceDetailView: View {
         }
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
     }
-    /// Paper 40C: "INV-2188" with the status pill, the customer at 28 Bold (opens them), then the
+    /// Paper 40C: "INV-002188" with the status pill, the customer at 28 Bold (opens them), then the
     /// job it bills. There is no due date on an invoice record, so no "due" or "late" is worked out.
     @ViewBuilder private func invoiceHeader(_ record: InvoiceRecord) -> some View {
         let status = DocumentStatus(invoice: record)
         let job = record.jobId.flatMap { id in store.jobs.first(where: { $0.id == id }) }
-        // The shared record header: "INV-2209  [Unpaid]", then what it bills. Who it bills and the
+        // The shared record header: "INV-002209  [Unpaid]", then what it bills. Who it bills and the
         // job are the related row's pills. The reference carries the title's identifier; tests
         // read "Invoice 2209" from it.
         RecordHeader(reference: displayReference(record), referenceIdentifier: "invoice-detail-title",
@@ -1230,13 +1230,13 @@ struct InvoiceDetailView: View {
             links.append(RelatedLink(id: "invoice-customer-name", title: name, hint: "") {})
         }
         if session.can("job.view", feature: "jobs"), let job {
-            links.append(RelatedLink(id: "invoice-job", title: "JOB-\(job.id.suffix(4).uppercased())", hint: "Opens the job") {
+            links.append(RelatedLink(id: "invoice-job", title: "JOB-\(RecordReference.tail(job.id))", hint: "Opens the job") {
                 // Opened from that job, the job is one step back; anywhere else it is pushed.
                 if expectedJobScope?.jobID == job.id { dismiss() } else { openJob = job }
             })
         }
         if session.can("estimate.view", feature: "estimates"), let estimateID = record.sourceEstimateId {
-            links.append(RelatedLink(id: "invoice-estimate", title: "EST-\(estimateID.suffix(4).uppercased())", hint: "Opens the estimate") {
+            links.append(RelatedLink(id: "invoice-estimate", title: "EST-\(RecordReference.tail(estimateID))", hint: "Opens the estimate") {
                 openEstimateID = estimateID
             })
         }
@@ -1306,7 +1306,7 @@ struct InvoiceDetailView: View {
     }
 
     private func displayReference(_ invoice: InvoiceRecord) -> String {
-        invoiceReference ?? "INV-\(invoice.id.suffix(4).uppercased())"
+        invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
     }
 
     /// Paper 36's summary above the signature: each line's name, "2 × $60.00" under it when there
@@ -2017,7 +2017,7 @@ struct EstimateRevisionsView: View {
     @State private var error: String?
     @State private var opened: EstimateRevisionRecord?
 
-    private var reference: String { "EST-\(estimate.id.suffix(4).uppercased())" }
+    private var reference: String { "EST-\(RecordReference.tail(estimate.id))" }
     private var newest: EstimateRevisionRecord? { revisions.first }
 
     private func previous(of revision: EstimateRevisionRecord) -> EstimateRevisionRecord? {

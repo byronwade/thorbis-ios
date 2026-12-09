@@ -100,7 +100,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 5))
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2209"].tap()
+        app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
         XCTAssertTrue(sign.waitForExistence(timeout: 10))
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
@@ -108,7 +108,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         sign.tap()
         XCTAssertTrue(app.textFields["Your full name"].waitForExistence(timeout: 15), "Invoice signing did not open: \(app.debugDescription)")
         XCTAssertTrue(app.collectionViews["customer-document-pages"].waitForNonExistence(timeout: 5), "The review must replace the document pages")
-        XCTAssertTrue(app.navigationBars["INV-2209"].exists)
+        XCTAssertTrue(app.navigationBars["INV-002209"].exists)
     }
 
     func testDelayedInvoiceSignDoesNotReopenAfterLeavingDocumentBook() {
@@ -128,7 +128,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2209"].tap()
+        app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
         XCTAssertTrue(sign.waitForExistence(timeout: 15))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
@@ -165,7 +165,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2209"].tap()
+        app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
         XCTAssertTrue(sign.waitForExistence(timeout: 15))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
@@ -195,7 +195,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
         app.buttons["Choose a job document"].tap()
-        app.buttons["INV-2209"].tap()
+        app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
         XCTAssertTrue(sign.waitForExistence(timeout: 15))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
@@ -465,7 +465,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(estimate.waitForExistence(timeout: 10)); estimate.tap()
         XCTAssertTrue(app.buttons["Choose a job document"].waitForExistence(timeout: 10))
-        app.buttons["Choose a job document"].tap(); app.buttons["INV-2209"].tap()
+        app.buttons["Choose a job document"].tap(); app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
         XCTAssertTrue(sign.waitForExistence(timeout: 10)); sign.tap()
         XCTAssertTrue(app.textFields["Your full name"].waitForExistence(timeout: 10))
@@ -495,7 +495,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(estimate.waitForExistence(timeout: 10)); estimate.tap()
         XCTAssertTrue(app.buttons["Choose a job document"].waitForExistence(timeout: 10))
-        app.buttons["Choose a job document"].tap(); app.buttons["INV-2209"].tap()
+        app.buttons["Choose a job document"].tap(); app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
         XCTAssertTrue(sign.waitForExistence(timeout: 10))
         changeSampleStatuses(app)
@@ -550,7 +550,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         app.buttons["Next document"].tap()
         XCTAssertEqual(position.label, "4 of 4 documents")
         XCTAssertFalse(app.buttons["Next document"].isEnabled)
-        XCTAssertFalse(app.staticTexts["INV-2241"].exists)
+        XCTAssertFalse(app.staticTexts["INV-002241"].exists)
         XCTAssertFalse(app.staticTexts["Other job estimate"].exists)
         app.buttons["Previous document"].tap()
         XCTAssertEqual(position.label, "3 of 4 documents")

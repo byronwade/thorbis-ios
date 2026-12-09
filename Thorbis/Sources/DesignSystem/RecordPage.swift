@@ -24,7 +24,7 @@ struct RecordStatusBadge: View {
     }
 }
 
-/// The header every record page starts with: "JOB-2214  [Dispatched]", the title, one muted line.
+/// The header every record page starts with: "JOB-002214  [Dispatched]", the title, one muted line.
 /// Nothing else belongs here: chips, steps and links have their own homes (the bottom bar, `RelatedRow`).
 struct RecordHeader<Badge: View>: View {
     let reference: String
@@ -83,7 +83,7 @@ extension RecordHeader where Badge == EmptyView {
     }
 }
 
-/// One record a page links to: "Danielle Marlowe", "JOB-2214", "Estimates · 2", "Invoice · $340.00 due".
+/// One record a page links to: "Danielle Marlowe", "JOB-002214", "Estimates · 2", "Invoice · $340.00 due".
 struct RelatedLink: Identifiable {
     /// Also the pill's accessibility identifier.
     let id: String

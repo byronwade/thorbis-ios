@@ -80,7 +80,7 @@ extension Theme {
 struct DocumentListRowContent: View {
     let status: DocumentStatus
     let title: String
-    /// "Customer · EST-1A2B".
+    /// "Customer · EST-001A2B".
     var subtitle: String? = nil
     /// A quieter third line ("Sent 9 days ago").
     var meta: String? = nil

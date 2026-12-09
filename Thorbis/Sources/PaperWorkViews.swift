@@ -1547,7 +1547,7 @@ private struct WeekDayStrip: View {
 }
 
 /// A job in a Jobs card (Paper 20): the status circle (half-filled under way, an outline when
-/// booked, a filled check when done), the job in 16 Medium over "Customer · JOB-2214" or when, and
+/// booked, a filled check when done), the job in 16 Medium over "Customer · JOB-002214" or when, and
 /// the tech's initials at the trailing edge. Late and waiting-to-sync say so in words.
 private struct JobCardRow: View {
     let job: Job

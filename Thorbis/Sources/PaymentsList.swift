@@ -385,7 +385,7 @@ struct CompanyPaymentsView: View {
     private struct OpenedID: Identifiable, Hashable { let id: String }
 
     private func reference(_ payment: CompanyPayment) -> String? {
-        payment.invoiceID.isEmpty ? nil : "INV-\(payment.invoiceID.suffix(4).uppercased())"
+        payment.invoiceID.isEmpty ? nil : "INV-\(RecordReference.tail(payment.invoiceID))"
     }
 
     /// "Today", "Yesterday", then "Mon, Jul 19".
@@ -395,9 +395,9 @@ struct CompanyPaymentsView: View {
         return days <= 0 ? "Today" : days == 1 ? "Yesterday" : date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
-    /// "INV-2209 · Card", "INV-8819 · Card · refunded" (the day is the group's label).
+    /// "INV-002209 · Card", "INV-008819 · Card · refunded" (the day is the group's label).
     private func subtitle(_ payment: CompanyPayment) -> String {
-        // Paper 54A: "INV-8819 · Refund to Visa ending 7302". The record carries the method, not
+        // Paper 54A: "INV-008819 · Refund to Visa ending 7302". The record carries the method, not
         // the card or who took it, so a full refund reads "Refund to card".
         if wentBack(payment) {
             let to = payment.method.isEmpty ? "Refund" : "Refund to \(payment.methodPhrase)"

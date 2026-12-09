@@ -17,7 +17,7 @@ final class LegacyCustomerHandoffUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Collect payment"].waitForExistence(timeout: 30))
         let invoice = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(invoice.waitForExistence(timeout: 10))
-        XCTAssertTrue(invoice.label.contains("INV-2209"), invoice.label)
+        XCTAssertTrue(invoice.label.contains("INV-002209"), invoice.label)
     }
     func testInvoiceCustomerViewReturnsToItsSourceAfterAuthentication() {
         continueAfterFailure = false

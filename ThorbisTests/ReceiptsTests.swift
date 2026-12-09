@@ -32,7 +32,7 @@ final class ReceiptsTests: XCTestCase {
         let store = try ReceiptsStore(organizationID: orgA, userID: userA, directory: directory)
         XCTAssertTrue(store.receipts.isEmpty)
         let receipt = ReceiptRecord(merchant: "Ferguson Supply", date: day(2026, 11, 12), totalCents: 4680,
-                                    category: .parts, jobReference: "JOB-2214", note: "Capacitor")
+                                    category: .parts, jobReference: "JOB-002214", note: "Capacitor")
         try store.save(receipt)
 
         let reopened = try ReceiptsStore(organizationID: orgA, userID: userA, directory: directory)
@@ -138,12 +138,12 @@ final class ReceiptsTests: XCTestCase {
         let receipts = [
             ReceiptRecord(merchant: "Denny's, \"The Diner\"", date: day(2026, 11, 17), totalCents: 1820,
                           category: .meals, note: "Lunch\nwith crew"),
-            ReceiptRecord(merchant: "=SUM(A1)", date: day(2026, 11, 3), totalCents: 500, category: .other, jobReference: "JOB-2214"),
+            ReceiptRecord(merchant: "=SUM(A1)", date: day(2026, 11, 3), totalCents: 500, category: .other, jobReference: "JOB-002214"),
         ]
         let csv = ReceiptMath.csv(receipts, calendar: calendar)
         let lines = csv.components(separatedBy: "\r\n")
         XCTAssertEqual(lines[0], "Date,Merchant,Category,Total,Job,Note")
-        XCTAssertEqual(lines[1], "2026-11-03,'=SUM(A1),Other,5.00,JOB-2214,")
+        XCTAssertEqual(lines[1], "2026-11-03,'=SUM(A1),Other,5.00,JOB-002214,")
         XCTAssertTrue(csv.contains("2026-11-17,\"Denny's, \"\"The Diner\"\"\",Meals,18.20,,\"Lunch\nwith crew\""))
         XCTAssertTrue(csv.hasSuffix("\r\n"))
         XCTAssertEqual(ReceiptMath.plainAmount(5), "0.05")

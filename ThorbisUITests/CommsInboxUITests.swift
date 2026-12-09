@@ -308,6 +308,11 @@ final class CommsInboxUITests: XCTestCase {
         openCustomerEmail(app)
         let body = app.textFields["inbox-mail-body"]
         XCTAssertTrue(body.waitForExistence(timeout: 10)); body.tap(); body.typeText("Unfinished job note")
+        // The recovery copy is written in the same setter that updates the field, so the field
+        // showing every typed letter means the copy holds them too. typeText can return before
+        // the last keystrokes reach the binding; terminating then kept "Unfinished job " (run 48195577535).
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Unfinished job note"), object: body)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 5), .completed, "Every typed letter must reach the draft before the app is killed")
         app.terminate(); app.launch()
         openCustomerEmail(app)
         let restore = app.buttons["Restore email draft"]
