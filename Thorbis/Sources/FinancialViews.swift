@@ -206,6 +206,9 @@ struct EstimateDetailView: View {
     @StateObject private var customerWindowAnchor = CustomerWindowAnchor()
     @State private var memberPricing: MemberPricing?
     @State private var showPDF = false
+    /// "Email to customer" result: who it went to, shown under the header.
+    @State private var emailedTo: String?
+    @State private var emailing = false
     @State private var openCustomer: Customer?
     /// Whether the header has scrolled under the bar (the title joins the bar).
     @State private var headerCollapsed = false
@@ -221,6 +224,12 @@ struct EstimateDetailView: View {
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
                         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                }
+                if let emailedTo, error == nil {
+                    Label("Emailed to \(emailedTo). They can review and approve it from the link.", systemImage: "envelope")
+                        .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
                 if let record = record ?? savedCopy {
                     let isLive = self.record != nil
@@ -515,6 +524,14 @@ struct EstimateDetailView: View {
                                          icon: "checkmark.circle") { action = "Approve"; confirm = true })
             items.append(ThorbisMenuItem("Decline estimate", icon: "xmark.circle", role: .destructive) { action = "Decline"; confirm = true })
         }
+        // An issued revision goes to the customer's inbox with a link to review, choose and sign.
+        if record.status != "draft", let revision = record.currentRevisionNumber, revision > 0,
+           session.can("estimate.send", feature: "estimates") {
+            items.append(ThorbisMenuItem(emailing ? "Emailing…" : "Email to customer", icon: "envelope",
+                                         subtitle: "With a link to review and approve", isDisabled: emailing) {
+                Task { await emailToCustomer(revision: revision) }
+            })
+        }
         items.append(ThorbisMenuItem("View PDF", icon: "doc.text") { showPDF = true })
         // Paper 35B: every sent version, newest first. A draft that was never sent has none.
         let sentRevisions = record.currentRevisionNumber ?? 0
@@ -715,6 +732,23 @@ struct EstimateDetailView: View {
             error = nil
             if action != "Decline" { succeeded += 1 }
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+    /// Online only: the server decides the send against current authority and email setup.
+    private func emailToCustomer(revision: Int) async {
+        guard !emailing else { return }
+        emailing = true
+        defer { emailing = false }
+        do {
+            let sent = try await api.emailEstimate(id, revisionNumber: revision)
+            emailedTo = sent.recipientAddress
+            error = nil
+            succeeded += 1
+        } catch is CancellationError {} catch {
+            emailedTo = nil
+            self.error = error.isConnectivityFailure
+                ? "Emailing needs a connection. Try again when you're back online."
+                : error.localizedDescription
+        }
     }
     private func load() async {
         do {

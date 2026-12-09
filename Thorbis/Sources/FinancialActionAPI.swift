@@ -354,6 +354,16 @@ extension APIClient {
                               body: Body(expectedRevisionNumber: expectedRevisionNumber))
     }
 
+    struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }
+
+    /// POST /v1/estimates/{id}/email: the customer gets the estimate with a link to review and approve it.
+    /// One key per tap, so a retried request replays the recorded send instead of emailing twice.
+    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String = UUID().uuidString) async throws -> EstimateEmailSent {
+        struct Body: Encodable { let idempotencyKey: String; let revisionNumber: Int }
+        return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/email"),
+                              body: Body(idempotencyKey: idempotencyKey, revisionNumber: revisionNumber))
+    }
+
     func approveFieldEstimate(_ id: String, revisionNumber: Int, depositRequired: FieldMoney? = nil,
                               signature: FieldSignatureInput? = nil) async throws -> EstimateRecord {
         struct Body: Encodable { let revisionNumber: Int; let depositRequired: FieldMoney?; let signature: FieldSignatureInput? }
