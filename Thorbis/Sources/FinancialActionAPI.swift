@@ -364,6 +364,14 @@ extension APIClient {
                               body: Body(idempotencyKey: idempotencyKey, revisionNumber: revisionNumber))
     }
 
+    /// POST /v1/invoices/{id}/email: the customer gets the invoice with a link to view, download and pay it.
+    /// One key per tap, so a retried request replays the recorded send instead of emailing twice.
+    func emailInvoice(_ id: String, idempotencyKey: String = UUID().uuidString) async throws -> EstimateEmailSent {
+        struct Body: Encodable { let idempotencyKey: String }
+        return try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/email"),
+                              body: Body(idempotencyKey: idempotencyKey))
+    }
+
     func approveFieldEstimate(_ id: String, revisionNumber: Int, depositRequired: FieldMoney? = nil,
                               signature: FieldSignatureInput? = nil) async throws -> EstimateRecord {
         struct Body: Encodable { let revisionNumber: Int; let depositRequired: FieldMoney?; let signature: FieldSignatureInput? }

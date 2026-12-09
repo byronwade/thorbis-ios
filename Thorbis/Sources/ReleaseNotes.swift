@@ -26,6 +26,8 @@ enum ReleaseNotes {
             highlights: [
                 .init(symbol: "envelope", title: "Email an estimate to the customer",
                       detail: "From the estimate\u{2019}s menu. They get a link to see every line, choose an option and approve."),
+                .init(symbol: "creditcard", title: "Email an invoice to the customer",
+                      detail: "From the invoice\u{2019}s menu. They get a link to see the balance, download the PDF and pay by card."),
             ]
         ),
         ReleaseNote(
