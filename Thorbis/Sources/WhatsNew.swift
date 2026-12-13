@@ -100,7 +100,7 @@ struct WhatsNewSheetContent: Identifiable, Equatable {
     }
 }
 
-/// MA-20: build line, title, up to five highlights, the count of the rest, one ink Continue.
+/// MA-20: build line, title, up to five highlights, the count of the rest, one brand-blue “Got it” action.
 /// 2026-10-31: the highlights sit on one white panel over the cream ground, like every list.
 struct WhatsNewSheet: View {
     let content: WhatsNewSheetContent
