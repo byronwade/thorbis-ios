@@ -672,11 +672,12 @@ struct CustomerDetailView: View {
         .task { await load() }
         .task { await loadSmsConsent() }
         .task { await loadJobEmails() }
-        .task(id: customer.id) {
+        // Keyed on the switch too, so turning it on while the page is open fills the rows.
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
             guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
             pricing = try? await api.memberPricing(customer.id)
         }
-        .task(id: customer.id) {
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
             guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
             equipment = try? await api.customerEquipment(customer.id)
         }

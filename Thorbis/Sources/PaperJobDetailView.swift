@@ -2976,8 +2976,10 @@ struct JobDetailView: View {
                                            headerStreet: headerStreet(job) ?? job.title, accountAddress: fallbackAddress(job)?.address,
                                            factsShownFor: JobPropertyHistory.accessPlace(job: job, locations: customerLocations)?.id) { await loadLocations(job) }
             }
-            CustomerMembershipSection(customerID: job.customerId, editable: false, jobID: job.id)
-                .id("plan-\(planRevision)")
+            if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
+                CustomerMembershipSection(customerID: job.customerId, editable: false, jobID: job.id)
+                    .id("plan-\(planRevision)")
+            }
             followUpsPanel
             detailsGroup(job)
         }
@@ -5171,6 +5173,8 @@ struct JobDetailView: View {
 
     private func loadPricingAndEquipment(generation: UUID) async {
         guard let job else { return }
+        // Equipment, plans and member pricing are out of the alpha (BYR-2004) until the company has them.
+        guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
         // The plans on sale, only for someone who may add one to the customer.
         async let plansRead = MembershipAccess.canEditMemberships(session) ? (try? await api.membershipPlans()) : nil
         // The job's own service context first: a technician without customer.view may read it,
