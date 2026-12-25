@@ -124,6 +124,7 @@ struct SavedWorkSnapshot: Equatable {
             let symbol: String = switch entry.action {
             case .note: "note.text"
             case .followUp: "bell"
+            case .edit: "pencil"
             case .progress: "arrow.triangle.2.circlepath"
             case .acknowledgeCheck: "checklist"
             case .complete: "checkmark.circle"

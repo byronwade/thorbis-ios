@@ -658,13 +658,25 @@ struct EstimateDetailView: View {
                          approveEstimate: session.can("estimate.approve", feature: "estimates"))
     }
 
+    /// Issues the draft on screen. If someone changed it since, the new lines are shown and nothing is sent.
+    private func sendDraft(_ current: EstimateRecord) async throws -> EstimateRecord {
+        do {
+            return try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0,
+                                                   expectedUpdatedAt: current.updatedAt)
+        } catch let problem as Problem where problem.code == "stale_draft" {
+            await load()
+            throw Problem(title: "Estimate changed", status: problem.status,
+                          detail: "Someone changed this estimate since you opened it. Check it, then send it again.")
+        }
+    }
+
     /// Issues a draft (the revision the customer signs is frozen first), then opens customer mode.
     private func handToCustomer() async {
         guard let current = record else { return }
         if current.status == "draft" {
             busy = true
             defer { busy = false }
-            do { record = try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0) }
+            do { record = try await sendDraft(current) }
             catch is CancellationError { return } catch { self.error = error.localizedDescription; return }
         }
         await presentToCustomer()
@@ -720,7 +732,7 @@ struct EstimateDetailView: View {
         defer { busy = false }
         do {
             switch action {
-            case "Send": record = try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0)
+            case "Send": record = try await sendDraft(current)
             case "Approve":
                 guard let revision = current.currentRevisionNumber else { return }
                 record = try await api.approveFieldEstimate(id, revisionNumber: revision)

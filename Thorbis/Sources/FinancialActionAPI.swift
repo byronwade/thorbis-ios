@@ -348,10 +348,12 @@ extension APIClient {
         return "\(base)/\(id)\(suffix)"
     }
 
-    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int) async throws -> EstimateRecord {
-        struct Body: Encodable { let expectedRevisionNumber: Int }
+    /// `expectedUpdatedAt` is the draft as this phone shows it: a draft someone changed since then is
+    /// refused (409 `stale_draft`) instead of issued unseen.
+    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int, expectedUpdatedAt: String? = nil) async throws -> EstimateRecord {
+        struct Body: Encodable { let expectedRevisionNumber: Int; let expectedUpdatedAt: String? }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/send"),
-                              body: Body(expectedRevisionNumber: expectedRevisionNumber))
+                              body: Body(expectedRevisionNumber: expectedRevisionNumber, expectedUpdatedAt: expectedUpdatedAt))
     }
 
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }

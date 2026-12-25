@@ -77,7 +77,7 @@ enum HelpCatalog {
                 HelpStep(symbol: "checklist", text: "Tap Wrap up and tick off what is left: photos, note, approval, signature and payment."),
                 HelpStep(symbol: "checkmark.circle", text: "Tap Complete job."),
             ],
-            note: "Pause job, Reschedule, Running late and Can't start are in the job's ••• menu.",
+            note: "Pause job, Reschedule, Edit job, Running late and Can't start are in the job's ••• menu.",
             keywords: ["status", "arrived", "en route", "closeout", "close out", "finish", "complete", "pause"],
             related: ["payment-collect", "offline"]),
         HelpArticle(

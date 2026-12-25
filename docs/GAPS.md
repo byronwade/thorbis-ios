@@ -10,9 +10,17 @@ Web PR #1615 (BYR-1612) lets revise edit an unsent draft in place when the body 
 
 Approved estimates stay on the change-order path. Issued, paid, and void invoices do not accept line edits. Draft invoice lines still save through `POST /v2/invoices/{id}/lines`.
 
+## Editing a booked job
+
+`POST /v1/jobs/{id}` (`jobs.update`), `userId: null` on `/assign` and `scheduledFor: null` on `/schedule` come from web PR #1626. Edit job, "No one for now" and "Clear the time" use them. A server without them refuses the save, and the sheet keeps what was typed with the server's words.
+
+The address stays once the job has an estimate, an invoice or a billing schedule (409 `job_address_on_paper`), and it is never queued: only the server knows whether it is on paper, and a late refusal would hold back the other work done on the job. Titles and notes are queued as the `jobs.update` command.
+
+Clearing a time does not tell the customer. The confirm says so.
+
 ## Customer records compiled from jobs
 
-- A job has no list of contacts and no list of service locations. `JobRecord` has one optional `locationId`, and that id is the organization branch, not a service address. Contacts and service locations stay on the customer (`GET /v1/customers/{id}/contacts`, `GET /v1/customers/{id}/locations`).
+- A job has no list of contacts and no list of service locations. `JobRecord` has one optional `locationId`, and that id is one of the customer's service locations. Contacts and service locations stay on the customer (`GET /v1/customers/{id}/contacts`, `GET /v1/customers/{id}/locations`).
 - There is no customer-wide media, notes, or documents route. The customer profile loads each job (`GET /v1/jobs/{id}/notes`, `GET /v1/jobs/{id}/media`) and groups the rows. Documents are media whose kind is not `photo`.
 - Customer history (`GET /v1/customers/{id}/history`) emits `contact`, `location`, `estimate`, `job`, `invoice`, and `payment`. It does not emit calls, messages, or photos. A payment entry has no invoice id, so it cannot open a payment or an invoice.
 - Customer notes: none on the API's main branch. Web PR #1611 adds `GET` and `POST /v1/customers/{id}/notes`. Until it merges, the app keeps customer notes on this phone only (`CustomerNotesStore`).

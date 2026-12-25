@@ -159,6 +159,7 @@ struct JobDetailView: View {
     @State private var visitsLoaded = false
     @State private var bookingCall: BookingCallRecord?
     @State private var showAssign = false
+    @State private var showEditJob = false
     @State private var pauseReasonProblem: String?
     @State private var pauseNextProblem: String?
     /// Paper 21E: the reason chip picked in the pause sheet; the note under it adds to it.
@@ -534,6 +535,12 @@ struct JobDetailView: View {
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-reopen-confirm") {
                 try? await Task.sleep(for: .seconds(3))
                 confirmReopen = job.map(canReopen) == true
+                return
+            }
+            // `--paper-preview-edit-job`: Edit job opens over the job.
+            if ProcessInfo.processInfo.arguments.contains("--paper-preview-edit-job") {
+                try? await Task.sleep(for: .seconds(2))
+                showEditJob = true
                 return
             }
             // `--paper-preview-at-address`: Paper 21O opens over the job.
@@ -1055,6 +1062,7 @@ struct JobDetailView: View {
             transitions: availableTransitions(job).filter { nextStep != .transition($0) },
             canSchedule: session.can("job.assign", feature: "jobs"),
             canAssign: session.can("job.assign", feature: "jobs"),
+            canEditDetails: EditJob.canOffer(status: shownStatus(job), canEdit: session.can("job.edit", feature: "jobs")),
             canBillWithoutEstimate: invoicesLoaded && !invoicesFailed && invoices.isEmpty && (onSiteWrapsUp || nextStep != .createInvoice)
                 // The server makes the job's invoice at any stage (only a canceled job is refused).
                 && shownStatus(job) != "canceled" && session.can("invoice.create", feature: "invoicing"),
@@ -1271,6 +1279,7 @@ struct JobDetailView: View {
         // The visit's time moves and Assign (they were the header's clock and person chips).
         var moves = whenMenuItems(job)
         if canAssignHere(job) { moves.append(menuActionItem(.assign, job: job)) }
+        if menuGroups(job).contains(where: { $0.contains(.editDetails) }) { moves.append(menuActionItem(.editDetails, job: job)) }
         if !moves.isEmpty {
             moves[0].startsGroup = true
             items.append(contentsOf: moves)
@@ -1491,6 +1500,8 @@ struct JobDetailView: View {
             return ThorbisMenuItem("Email customer", icon: "envelope") { if let mail = customerEmail(job) { inboxEmail(mail, context: "job:\(job.id)") } }
         case .assign:
             return ThorbisMenuItem(job.assignedToUserId == nil ? "Assign technician" : "Reassign technician", icon: "person.crop.circle.badge.plus") { showAssign = true }
+        case .editDetails:
+            return ThorbisMenuItem("Edit job", icon: "pencil", subtitle: "Title, description and address") { showEditJob = true }
         case .billWithoutEstimate:
             return ThorbisMenuItem("Create invoice", icon: "doc.plaintext", subtitle: "Bill without an estimate", isDisabled: creatingInvoice) { run(.createInvoice) }
         case .deposit:
@@ -2512,6 +2523,13 @@ struct JobDetailView: View {
     /// The reopen confirm, the "add to invoice" confirm and the watchers behind them, each on its
     /// own clear host: kept off the body's modifier chain, which is at the type checker's limit.
     @ViewBuilder private var revisionFlowHosts: some View {
+        Color.clear
+            .sheet(isPresented: $showEditJob, onDismiss: { Task { await load() } }) { SheetSurface {
+                if let job {
+                    EditJobSheet(job: job, locations: customerLocations, hasEstimates: !jobEstimates.isEmpty,
+                                 hasInvoices: !invoices.isEmpty) { updated in self.job = updated }
+                }
+            } }
         Color.clear
             .thorbisConfirm("Reopen this job?", message: "It goes back to working, so you can add to it and finish it again.",
                             isPresented: $confirmReopen,
@@ -5013,7 +5031,7 @@ struct JobDetailView: View {
             guard loadedJob.id == jobId, loadedJob.organizationId == session.activeOrganization?.id else {
                 throw Problem(title: "Job could not be verified", status: nil, detail: nil)
             }
-            job = loadedJob
+            job = outbox.applyingEdits(to: loadedJob)
             jobConfirmed = true
             // Record before the follow-up requests below, while the identity is known to match.
             RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
@@ -5064,7 +5082,7 @@ struct JobDetailView: View {
             guard session.generation == generation else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
-                if job == nil { job = JobDetailCache.job(jobId) ?? listRecord() }
+                if job == nil { job = (JobDetailCache.job(jobId) ?? listRecord()).map { outbox.applyingEdits(to: $0) } }
                 if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
                 if job != nil { self.error = nil; return }
             } else if !jobConfirmed {
@@ -5218,7 +5236,7 @@ struct JobDetailView: View {
         let known: JobRecord?
         if let saved, let row { known = row.updatedAt > saved.updatedAt ? row : saved } else { known = saved ?? row }
         guard let known else { return }
-        job = known
+        job = outbox.applyingEdits(to: known)
         if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
     }
 

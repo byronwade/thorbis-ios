@@ -10,6 +10,8 @@ enum JobMenuAction: Hashable {
     case schedule
     case addToCalendar
     case assign
+    /// The title, the description and the address (`EditJobSheet`).
+    case editDetails
     case billWithoutEstimate
     case deposit
     case wrapUp
@@ -33,6 +35,8 @@ enum JobMenu {
         var transitions: [String] = []
         var canSchedule = false
         var canAssign = false
+        /// Not finished or canceled, and this person may edit the job.
+        var canEditDetails = false
         var canBillWithoutEstimate = false
         var canRequestDeposit = false
         /// Wrap up is in the bar once the money is settled (TF-09); then it leaves the menu.
@@ -61,6 +65,7 @@ enum JobMenu {
         if inputs.canSchedule { visit.append(.schedule) }
         if inputs.canAddToCalendar { visit.append(.addToCalendar) }
         if inputs.canAssign { visit.append(.assign) }
+        if inputs.canEditDetails { visit.append(.editDetails) }
         var money: [JobMenuAction] = []
         if inputs.canBillWithoutEstimate { money.append(.billWithoutEstimate) }
         if inputs.canRequestDeposit { money.append(.deposit) }

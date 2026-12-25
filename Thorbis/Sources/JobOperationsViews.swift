@@ -1191,6 +1191,8 @@ struct JobScheduleView: View {
     @State private var composing = false
     /// Paper 53B "Cancel visit".
     @State private var confirmCancel = false
+    /// "Clear the time": the job goes back to unscheduled.
+    @State private var confirmClear = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private let invalidLocalTimeMessage = "That local time does not exist on this date. Choose another date or time."
@@ -1251,8 +1253,44 @@ struct JobScheduleView: View {
             && job.allowedTransitions?.contains("canceled") == true
     }
 
+    private var canClearTime: Bool { canAssign && JobScheduleSelection.canClear(job) }
+
     var body: some View {
-        if compact { compactBody } else { fullBody }
+        Group { if compact { compactBody } else { fullBody } }
+            .thorbisConfirm("Clear this time?", message: "The job goes back to unscheduled. The customer isn\u{2019}t told, so let them know.",
+                            isPresented: $confirmClear, cancelTitle: "Keep time",
+                            actions: [ThorbisConfirmAction("Clear the time") { Task { await clearTime() } }])
+    }
+
+    /// The same quiet text button as "Cancel visit", in the plain ink: nothing is lost.
+    private var clearTimeButton: some View {
+        Button { confirmClear = true } label: {
+            Text("Clear the time").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(busy || saved)
+        .accessibilityHint("The job goes back to unscheduled")
+        .accessibilityIdentifier("schedule-clear-time")
+    }
+
+    /// Takes the time off the job (`POST /v1/jobs/{id}/schedule` with no time).
+    private func clearTime() async {
+        guard canClearTime, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let updated = try await api.scheduleFieldJob(job.id, request: JobScheduleSelection.clearRequest(for: job))
+            onSaved(updated)
+            _ = await store.refresh(api)
+            dismiss()
+        } catch is CancellationError {
+        } catch let problem as Problem where problem.status == 409 {
+            error = JobScheduleSelection.clearRefusal(problem)
+        } catch {
+            self.error = "Could not clear this time. \(error.localizedDescription)"
+        }
     }
 
     /// Paper 25: "Schedule" at 22 Bold with the close circle, the day chips, the windows, Save.
@@ -1327,6 +1365,7 @@ struct JobScheduleView: View {
                             .padding(.horizontal, Theme.gutter).padding(.top, 10)
                     }
                     if let error { ErrorBanner(message: error).padding(.top, 8) }
+                    if canClearTime { clearTimeButton.padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8) }
                 }
                 .padding(.bottom, 8)
             }
@@ -1348,7 +1387,7 @@ struct JobScheduleView: View {
             .padding(.horizontal, Theme.gutter).padding(.top, 12).padding(.bottom, 8)
         }
         .foregroundStyle(Theme.foreground)
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height(showsCustomTime ? 500 : 444), .large])
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height((showsCustomTime ? 500 : 444) + (canClearTime ? 52 : 0)), .large])
         .interactiveDismissDisabled(busy)
     }
 
@@ -1471,6 +1510,7 @@ struct JobScheduleView: View {
                             .padding(.horizontal, 4)
                     }
                     if let error { ErrorBanner(message: error).padding(.vertical, 8) }
+                    if canClearTime { clearTimeButton }
                     if canCancelVisit {
                         // Paper 53B: "Cancel visit" in 15 Medium red, centred, 44 tall.
                         Button { confirmCancel = true } label: {

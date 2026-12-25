@@ -79,4 +79,24 @@ enum JobScheduleSelection {
             expectedPrior: job.scheduledFor.map(FieldExpectedSchedule.at) ?? .unscheduled
         )
     }
+
+    /// Whether "Clear the time" shows. The server takes a time off only before a tech is sent.
+    static func canClear(_ job: JobRecord) -> Bool {
+        job.scheduledFor != nil && job.status == "scheduled"
+    }
+
+    /// Takes the time off, refused if someone moved the visit since this sheet read it.
+    static func clearRequest(for job: JobRecord) -> FieldScheduleRequest {
+        FieldScheduleRequest(scheduledFor: nil, expectedPrior: job.scheduledFor.map(FieldExpectedSchedule.at) ?? .unscheduled)
+    }
+
+    /// What the sheet says when the server refuses to clear the time.
+    static func clearRefusal(_ problem: Problem) -> String {
+        switch problem.code {
+        case "job_underway": "The tech is already on this job, so its time stays. Pause or cancel it instead."
+        case "job_closed": "This job is finished or canceled, so its time stays."
+        case "dispatch_changed", "schedule_changed": "The schedule changed. Close this sheet and reopen it to review the latest time."
+        default: problem.localizedDescription
+        }
+    }
 }
