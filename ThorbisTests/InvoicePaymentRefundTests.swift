@@ -75,6 +75,140 @@ final class InvoicePaymentRefundTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.count, 0)
     }
 
+    // The server counts a refund reason in code points after trimming (an emoji counts once),
+    // so the phone must too. One grin emoji is one code point and two UTF-16 units.
+    private let grin = "\u{1F600}"
+    // One family emoji is one Character but five code points (three emoji joined by two U+200D),
+    // so counting Characters instead of code points gives a different answer.
+    private let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+
+    func testTwoEmojiReasonIsRefusedBeforeAnyRefundRequest() async {
+        let client = APIClient(session: URLProtocolFixture.session([]), baseURL: "https://app.thorbis.com")
+        let model = makeModel(api: client)
+        model.updateReasonDraft(" " + String(repeating: grin, count: 2) + " ")
+
+        XCTAssertFalse(model.canSubmitRefund)
+        let completed = await model.submitRefund()
+
+        XCTAssertFalse(completed)
+        XCTAssertFalse(model.isSubmitting)
+        XCTAssertEqual(model.errorMessage, "Enter a refund reason between 3 and 2,000 characters.")
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 0)
+
+        do {
+            _ = try await client.refundFieldPayment(paymentID, reason: String(repeating: grin, count: 2))
+            XCTFail("Expected a two emoji reason to be refused before sending")
+        } catch let problem as Problem {
+            XCTAssertNil(problem.status)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 0)
+    }
+
+    func testRefundReasonIsCountedInCodePointsLikeTheServer() {
+        let model = makeModel()
+        let cases: [(String, Bool)] = [
+            (String(repeating: grin, count: 2), false),
+            (String(repeating: grin, count: 3), true),
+            (String(repeating: grin, count: 1_001), true),
+            (String(repeating: grin, count: 2_000), true),
+            (String(repeating: grin, count: 2_001), false),
+            (family, true),
+            (String(repeating: family, count: 400), true),
+            (String(repeating: family, count: 401), false),
+            (String(repeating: "a", count: 2), false),
+            (String(repeating: "a", count: 3), true),
+            (String(repeating: "a", count: 2_000), true),
+            (String(repeating: "a", count: 2_001), false),
+            ("  " + String(repeating: "a", count: 2_000) + "\n", true)
+        ]
+        for (text, fits) in cases {
+            let label = "\(text.unicodeScalars.count) code points, \(text.utf16.count) UTF-16 units"
+            XCTAssertEqual(FieldRefundReason.fits(text), fits, label)
+            model.updateReasonDraft(text)
+            XCTAssertEqual(model.canSubmitRefund, fits, label)
+        }
+    }
+
+    func testTwoThousandEmojiReasonIsSentWhole() async throws {
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, refundedPayment())]), baseURL: "https://app.thorbis.com")
+        let model = makeModel(api: client)
+        let longReason = String(repeating: grin, count: 2_000)
+        model.updateReasonDraft(longReason)
+
+        let completed = await model.submitRefund()
+
+        XCTAssertTrue(completed)
+        let requests = URLProtocolFixture.recorded.filter { $0.method == "POST" }
+        XCTAssertEqual(requests.count, 1)
+        let body = try XCTUnwrap(requests.first?.body)
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: String])?["reason"], longReason)
+    }
+
+    // The refund screen's words under the reason when its length is refused, and the counter under
+    // the field. Both count code points like FieldRefundReason, so an emoji counts once.
+    private let shortReasonWords = "Write why you're refunding, at least 3 characters, like \u{201C}Charged twice.\u{201D}"
+    private let longReasonWords = "Keep the reason under 2,000 characters."
+
+    private var tooShortReasons: [String] {
+        ["", "   ", "ab", String(repeating: grin, count: 2), " \n ab \n "]
+    }
+
+    private var fittingReasons: [String] {
+        [
+            "abc",
+            String(repeating: grin, count: 3),
+            String(repeating: "a", count: 2_000),
+            String(repeating: grin, count: 1_001),
+            String(repeating: grin, count: 2_000),
+            family,
+            String(repeating: family, count: 400),
+            "  " + String(repeating: "a", count: 2_000) + "\n"
+        ]
+    }
+
+    private var tooLongReasons: [String] {
+        [String(repeating: "a", count: 2_001), String(repeating: grin, count: 2_001), String(repeating: family, count: 401)]
+    }
+
+    private func lengthLabel(_ text: String) -> String {
+        "\(text.unicodeScalars.count) code points, \(text.utf16.count) UTF-16 units"
+    }
+
+    func testRefundScreenSaysTheShortWordsForAReasonUnderThreeCodePoints() {
+        for text in tooShortReasons {
+            XCTAssertEqual(InvoicePaymentRefundReasonWords.lengthProblem(text), shortReasonWords, lengthLabel(text))
+        }
+    }
+
+    func testRefundScreenSaysNoLengthWordsWhenTheReasonFits() {
+        for text in fittingReasons {
+            XCTAssertNil(InvoicePaymentRefundReasonWords.lengthProblem(text), lengthLabel(text))
+        }
+    }
+
+    func testRefundScreenSaysTheLongWordsForAReasonOverTwoThousandCodePoints() {
+        for text in tooLongReasons {
+            XCTAssertEqual(InvoicePaymentRefundReasonWords.lengthProblem(text), longReasonWords, lengthLabel(text))
+        }
+    }
+
+    func testRefundScreenLengthWordsFollowTheSharedCheck() {
+        for text in tooShortReasons + fittingReasons + tooLongReasons {
+            XCTAssertEqual(InvoicePaymentRefundReasonWords.lengthProblem(text) == nil, FieldRefundReason.fits(text), lengthLabel(text))
+        }
+    }
+
+    func testRefundCounterCountsTheTypedReasonInCodePoints() {
+        XCTAssertEqual(FieldRefundReason.typedCodePointCount("Charged twice"), 13)
+        XCTAssertEqual(FieldRefundReason.typedCodePointCount(grin), 1)
+        XCTAssertEqual(FieldRefundReason.typedCodePointCount(String(repeating: grin, count: 2_000)), 2_000)
+        XCTAssertEqual(FieldRefundReason.typedCodePointCount(family), 5)
+        // The counter shows the draft as typed: leading and trailing spaces and new lines count.
+        XCTAssertEqual(FieldRefundReason.typedCodePointCount("  ab \n"), 6)
+    }
+
     func testUncertainRefundIntentIsSavedBeforeRequestAndRestoredAfterFailure() async throws {
         let client = APIClient(session: URLProtocolFixture.session([
             .init(503, #"{"title":"Temporary failure","status":503,"detail":"Try again explicitly."}"#),

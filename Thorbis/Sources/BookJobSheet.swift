@@ -590,7 +590,7 @@ struct NewJobSheet: View {
                     .frame(minHeight: 36)
             }
             .disabled(busy)
-            if newName.trimmingCharacters(in: .whitespaces).count > 200 {
+            if !NewCustomerSave.nameFits(newName) {
                 FieldProblem(message: "Keep the name to 200 characters.")
             }
         }
@@ -841,7 +841,8 @@ struct NewJobSheet: View {
 
     private var newCustomerValid: Bool {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !name.isEmpty && name.count <= 200 && newPhone.count <= 30 && newAddress.count <= 500
+        return !name.isEmpty && NewCustomerSave.nameFits(name) && NewCustomerSave.phoneFits(newPhone)
+            && NewCustomerSave.addressFits(newAddress)
     }
 
     private var canBook: Bool {
@@ -892,8 +893,8 @@ struct NewJobSheet: View {
         titleProblem = title.isEmpty ? "Say what's wrong, like \u{201C}AC not cooling.\u{201D}" : nil
         timeProblem = canAssign && dayChoice != .notYet && when == nil ? "Pick an arrival time, or choose Not yet." : nil
         if callerProblem == nil, draft.customerID.isEmpty, addingCustomer {
-            if newPhone.count > 30 { callerProblem = "Keep the phone number to 30 characters." }
-            else if newAddress.count > 500 { callerProblem = "Keep the address to 500 characters." }
+            if !NewCustomerSave.phoneFits(newPhone) { callerProblem = "Keep the phone number to 30 characters." }
+            else if !NewCustomerSave.addressFits(newAddress) { callerProblem = "Keep the address to 500 characters." }
         }
         if callerProblem == nil, titleProblem == nil, timeProblem == nil, !draft.titleIsTooLong, !draft.notesAreTooLong {
             // Nothing in a field explains it: say so where the page's problems go.
@@ -1072,6 +1073,10 @@ struct NewJobSheet: View {
                 return
             }
             if session.can("job.view", feature: "jobs") { createdJobID = job.id } else { dismiss() }
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch {
+            // The server's words for the job's title, as the web shows them; the sheet has one error line.
+            // A refusal of the form never shows "validation failed:"; any other refusal keeps its own words.
+            self.error = NewCustomerSave.refusalMessage(error, field: "title")
+        }
     }
 }

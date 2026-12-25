@@ -645,6 +645,41 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertEqual(box.needsReview.count, 2)
     }
 
+    func testARefusedCompanyDetailKeepsTheServersWordsForItsValue() async throws {
+        let box = outbox()
+        let fact = try XCTUnwrap(box.enqueue(.organizationFact(.init(factKey: "legal_name", value: "", label: "Business name")), policyVersion: 1))
+
+        await box.drain(api: api([
+            .init(400, #"{"title":"Bad Request","status":400,"detail":"validation failed: value","errors":[{"path":"value","message":"Add the business name."}]}"#),
+        ]), useCommandEndpoint: true)
+
+        XCTAssertEqual(box.entries.first { $0.id == fact.id }?.state, .rejected("Add the business name."))
+    }
+
+    func testARefusedCompanyDetailWithWordsForAnotherFieldKeepsTodaysWords() async throws {
+        let box = outbox()
+        let fact = try XCTUnwrap(box.enqueue(.organizationFact(.init(factKey: "legal_name", value: "Wade", label: "Business name")), policyVersion: 1))
+
+        await box.drain(api: api([
+            .init(400, #"{"title":"Bad Request","status":400,"detail":"validation failed: body","errors":[{"path":"body","message":"Remove the hidden character."}]}"#),
+        ]), useCommandEndpoint: true)
+
+        XCTAssertEqual(box.entries.first { $0.id == fact.id }?.state, .rejected("validation failed: body"),
+                       "No words for the value: the server's detail stays")
+    }
+
+    func testARefusedChangeOfAnotherKindKeepsTodaysWords() async throws {
+        let box = outbox()
+        let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code")), policyVersion: 1))
+
+        await box.drain(api: api([
+            .init(400, #"{"title":"Bad Request","status":400,"detail":"validation failed: value","errors":[{"path":"value","message":"Add the business name."}]}"#),
+        ]), useCommandEndpoint: false)
+
+        XCTAssertEqual(box.entries.first { $0.id == note.id }?.state, .rejected("validation failed: value"),
+                       "Only a company detail reads the field's words")
+    }
+
     func testATimedOutPaymentThatAlreadyLandedIsClearedNotRefused() async throws {
         let box = outbox()
         box.enqueue(.payment(.init(invoiceId: invoice, jobId: jobA, amountCents: 48000, method: "cash", idempotencyKey: "cash-3")), policyVersion: 1)

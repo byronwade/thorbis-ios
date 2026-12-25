@@ -40,6 +40,22 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertFalse(json.contains("emails"))
     }
 
+    func testImportRowIsCutToTheServersUnitsOnAWholeCharacter() throws {
+        let grin = "\u{1F600}"
+        let mapping = CustomerImportMapping.guess(["Name", "Address", "Notes"])
+        let row = try XCTUnwrap(CustomerImportRow.from([String(repeating: grin, count: 150), String(repeating: grin, count: 260),
+                                                        String(repeating: grin, count: 1500)], mapping: mapping))
+        XCTAssertEqual(row.name, String(repeating: grin, count: 100))
+        XCTAssertEqual(row.addresses, [String(repeating: grin, count: 250)])
+        XCTAssertEqual(row.notes, String(repeating: grin, count: 1000))
+        // One unit over each limit, so a limit set one unit too high fails too.
+        let odd = try XCTUnwrap(CustomerImportRow.from(["a" + String(repeating: grin, count: 150), "a" + String(repeating: grin, count: 260),
+                                                        "a" + String(repeating: grin, count: 1500)], mapping: mapping))
+        XCTAssertEqual(odd.name, "a" + String(repeating: grin, count: 99))
+        XCTAssertEqual(odd.addresses, ["a" + String(repeating: grin, count: 249)])
+        XCTAssertEqual(odd.notes, "a" + String(repeating: grin, count: 999))
+    }
+
     func testChunksStayWithinBothServerLimits() {
         let light = CustomerImportRow(name: "A", phones: ["1"], emails: nil, addresses: nil, notes: nil)
         XCTAssertEqual(CustomerImportRow.chunks(Array(repeating: light, count: 250)).map(\.count), [100, 100, 50])

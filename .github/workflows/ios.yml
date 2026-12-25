@@ -29,14 +29,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Guard against stock SwiftUI controls
         run: ./scripts/lint-stock-controls.sh
-      - name: Check the UI test shards cover every class once
+      - name: Check the UI test shards cover every test once
         run: |
-          python3 scripts/ui_test_shards.py --shards 6 --check
-          python3 scripts/ui_test_shards.py --tablet --shards 2 --check
-      - name: Test the guard, the shard planner, the cancelled-tap rule and the CPU load record
+          python3 scripts/ui_test_shards.py --shards 4 --check
+          python3 scripts/ui_test_shards.py --tablet --shards 1 --check
+      - name: Test the guard, the shard planner, the re-run rule and the CPU load record
         run: python3 -m unittest -v scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
       - name: Test the keyboard warm-up
         run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm
+      - name: Check every path the app sends is on the web's route list
+        run: python3 scripts/ios_routes.py --check
+      - name: Test the route list check
+        run: python3 -m unittest -v scripts.tests.test_ios_routes
+      - name: Check no source file holds a raw hidden character
+        run: python3 scripts/hidden_characters.py --check
+      - name: Test the hidden character check
+        run: python3 -m unittest -v scripts.tests.test_hidden_characters
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
 
@@ -142,18 +150,18 @@ jobs:
     name: UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: build
     runs-on: macos-15
-    # Shards are balanced by test count, not time; the first run's slowest shards passed an hour.
-    # 120, not 90: phone shard 1 took 87 minutes on run 45609288937, three short of the old limit,
-    # and a job that runs out of time loses its results. Shards are split by test count, not by
-    # time (BYR-1897).
+    # Shards are balanced by measured seconds (scripts/ui_test_weights.tsv), and a class longer than
+    # one shard's share is cut by test. Four iPhone jobs and one iPad job fit the five macOS jobs this
+    # account runs at once, so no UI job waits for a runner (BYR-1897). 120, not 90: a job that runs
+    # out of time loses its results.
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # The split is by class and balanced by test count: scripts/ui_test_shards.py --list.
-        # Changing the number of entries here is the only edit needed to re-split, apart from
-        # the `--check` step in controls-lint.
-        shard: [1, 2, 3, 4, 5, 6]
+        # The split is by measured seconds: scripts/ui_test_shards.py --shards 4 --list.
+        # With the iPad entries these must stay at most five (the macOS jobs run at once). Change the
+        # two --check lines in controls-lint with them; a unit test compares them.
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -252,8 +260,8 @@ jobs:
           only_testing=$(python3 scripts/ui_test_shards.py --shards ${{ strategy.job-total }} --index ${{ matrix.shard }})
           simulator_id=$(scripts/ci-simulator-id.sh)
           # The tests, and one more run of a failed test only when the simulator's own log shows
-          # it cancelled that test's tap or did not deliver its key chord: scripts/ci-run-ui-tests.sh
-          # has the rule (BYR-1835, BYR-1843).
+          # it cancelled that test's tap, did not deliver its key chord, or never registered its
+          # launch in time: scripts/ci-run-ui-tests.sh has the rule (BYR-1835, BYR-1843, BYR-1945).
           # $only_testing is a list of -only-testing: arguments and must split on spaces.
           # shellcheck disable=SC2086
           scripts/ci-run-ui-tests.sh "$test_run" "$simulator_id" \
@@ -268,8 +276,8 @@ jobs:
           path: ${{ runner.temp }}/ThorbisUITests-${{ matrix.shard }}.xcresult
           if-no-files-found: ignore
           retention-days: 14
-      # Only a failed shard has these: the times and steps of each test, the simulator's
-      # cancelled-tap lines, the decision, and the times and result bundle of each test that was
+      # Only a failed shard has these: the times and steps of each test, the simulator's log
+      # lines the rule reads, the decision, and the times and result bundle of each test that was
       # run once more.
       - name: Save the evidence for any test run once more
         if: always()
@@ -318,7 +326,7 @@ jobs:
           echo "run=$run" >>"$GITHUB_OUTPUT"
 
   # The iPad layout (a sidebar, a list beside a detail column) is drawn by no iPhone test. This
-  # runs the UI test classes that have an iPad path on an iPad simulator, in two shards, when
+  # runs the UI test classes that have an iPad path on an iPad simulator, in one job, when
   # `ipad-scope` says the push can have changed their answer. It is its own check and is not yet
   # part of `UI tests` below: these tests had never run in CI before BYR-1843, and the first
   # runs are for reading. The warm-up is the iPhone job's, unchanged apart from the device.
@@ -327,15 +335,15 @@ jobs:
     needs: [build, ipad-scope]
     if: needs.ipad-scope.outputs.run == 'true'
     runs-on: macos-15
-    # 120, not 90: phone shard 1 took 87 minutes on run 45609288937, three short of the old limit,
-    # and a job that runs out of time loses its results. Shards are split by test count, not by
-    # time (BYR-1897).
+    # 120, not 90: a job that runs out of time loses its results. The iPad classes run as one job, so
+    # it and the four iPhone jobs fit the five macOS jobs run at once (BYR-1897). With one job its
+    # split does not depend on the weights.
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # The split: scripts/ui_test_shards.py --tablet --shards 2 --list.
-        shard: [1, 2]
+        # The split: scripts/ui_test_shards.py --tablet --shards 1 --list.
+        shard: [1]
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -415,8 +423,8 @@ jobs:
           [[ -n "$test_run" ]] || { echo "The build carries no .xctestrun file" >&2; exit 1; }
           only_testing=$(python3 scripts/ui_test_shards.py --tablet --shards ${{ strategy.job-total }} --index ${{ matrix.shard }})
           simulator_id=$(scripts/ci-simulator-id.sh iPad)
-          # As on the iPhone: one more run of a failed test only when the simulator cancelled
-          # its tap or did not deliver its key chord (scripts/ci-run-ui-tests.sh, BYR-1835, BYR-1843).
+          # As on the iPhone: one more run of a failed test only when the simulator cancelled its tap, did not deliver its
+          # key chord, or never registered its launch in time (scripts/ci-run-ui-tests.sh, BYR-1835, BYR-1843, BYR-1945).
           # $only_testing is a list of -only-testing: arguments and must split on spaces.
           # shellcheck disable=SC2086
           scripts/ci-run-ui-tests.sh "$test_run" "$simulator_id" \
@@ -449,7 +457,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # One check to require instead of six: green only when every shard passed.
+  # One check to require instead of four: green only when every shard passed.
   ui-tests:
     name: UI tests
     if: always()

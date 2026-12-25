@@ -160,6 +160,21 @@ enum InvitationRefusal: Equatable {
     }
 }
 
+/// Why a confirmation email was not sent, in the words of the join screens. Apart from the views so it is unit-tested.
+enum ConfirmationEmailWords {
+    static func notSent(_ error: Error) -> String {
+        // Connection words only when no answer came; then the 429 and 403 words; else what the server said.
+        if error.isConnectivityFailure { return InvitationRefusal.unreachable.message }
+        if let failure = error as? Problem, failure.status == 429 {
+            return "Too many confirmation emails were requested. Wait a few minutes, then try again."
+        }
+        if ProblemKind(error) == .forbidden {
+            return "The confirmation email could not be sent for this account. Ask whoever invited you to check the email address on the invitation."
+        }
+        return error.plainMessage()
+    }
+}
+
 /// Words for an invitation's role and dates.
 enum InvitationWords {
     /// Said for an invitation that carries no role.
@@ -735,12 +750,9 @@ struct JoinTeamFlow: View {
             try await api.sendInvitationVerificationEmail(email: address, invitationID: invitationID)
             step = .confirmEmail
             verificationSent = true
-        } catch let failure as Problem where failure.status == 429 {
-            problem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            // Connection words only when no answer came; otherwise what the server said.
-            problem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
+            problem = ConfirmationEmailWords.notSent(error)
         }
     }
 
@@ -1012,12 +1024,9 @@ struct JoinWorkspaceView: View {
         do {
             try await api.sendInvitationVerificationEmail(email: address, invitationID: pastedID)
             verificationSent = true
-        } catch let failure as Problem where failure.status == 429 {
-            joinProblem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            // Connection words only when no answer came; otherwise what the server said.
-            joinProblem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
+            joinProblem = ConfirmationEmailWords.notSent(error)
         }
     }
 }

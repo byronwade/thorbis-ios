@@ -35,6 +35,12 @@ enum ProfileEdit {
         clean(original) != clean(edited)
     }
 
+    /// Local words only for an empty or changed name: Save sends nothing for an unchanged one.
+    static func shownNameProblem(name: String, original: String, showErrors: Bool, server: String?) -> String? {
+        let checked = showErrors && (clean(name).isEmpty || hasChanges(original: original, edited: name))
+        return (checked ? nameProblem(name) : nil) ?? server
+    }
+
     /// Up to two letters from the name, or from the email when there is no name.
     static func initials(name: String, email: String?) -> String {
         let source = clean(name).isEmpty ? (email ?? "") : clean(name)
@@ -151,7 +157,7 @@ struct EditProfileSheet: View {
                     }
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier("edit-profile-name")
-                if let problem = (showErrors ? ProfileEdit.nameProblem(name) : nil) ?? serverNameProblem {
+                if let problem = ProfileEdit.shownNameProblem(name: name, original: original, showErrors: showErrors, server: serverNameProblem) {
                     FieldProblem(message: problem)
                 }
             }

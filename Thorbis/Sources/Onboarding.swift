@@ -717,7 +717,9 @@ final class CompanyDetailsModel: ObservableObject {
                 }
             } catch {
                 allSaved = false
-                fieldErrors[entry.factKey] = error.plainMessage(subject: "company details")
+                // The server's words for the value, as the web shows them under the field.
+                fieldErrors[entry.factKey] = (error as? Problem)?.message(for: "value")
+                    ?? error.plainMessage(subject: "company details")
             }
         }
         // Offline: keep what is on screen rather than reloading into an error.

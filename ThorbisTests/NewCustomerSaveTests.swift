@@ -231,4 +231,108 @@ final class NewCustomerSaveTests: XCTestCase {
         XCTAssertNil(NewJobSheet.chosenLocation(other, among: [place(home)], justCreated: true))
         XCTAssertNil(NewJobSheet.chosenLocation(nil, among: [place(home), place(other)], justCreated: false), "With several the CSR picks")
     }
+
+    // MARK: The limits count as the server counts them (customers.create: trim, then UTF-16 units)
+
+    private let grin = "\u{1F600}"
+
+    func testTheNameCountsUTF16UnitsAfterTrimming() {
+        XCTAssertTrue(NewCustomerSave.nameFits(String(repeating: grin, count: 100)), "100 emoji are 200 units")
+        XCTAssertFalse(NewCustomerSave.nameFits(String(repeating: grin, count: 101)), "101 emoji are 202 units; the server refuses them")
+        XCTAssertFalse(NewCustomerSave.nameFits("a" + String(repeating: grin, count: 100)), "201 units")
+        XCTAssertTrue(NewCustomerSave.nameFits(String(repeating: "a", count: 200)))
+        XCTAssertFalse(NewCustomerSave.nameFits(String(repeating: "a", count: 201)))
+        XCTAssertTrue(NewCustomerSave.nameFits("  " + String(repeating: "a", count: 200) + "  "), "The server trims before it counts")
+    }
+
+    func testThePhoneCountsUTF16UnitsAfterTrimming() {
+        XCTAssertTrue(NewCustomerSave.phoneFits(String(repeating: grin, count: 15)), "15 emoji are 30 units")
+        XCTAssertFalse(NewCustomerSave.phoneFits("a" + String(repeating: grin, count: 15)), "31 units")
+        XCTAssertFalse(NewCustomerSave.phoneFits(String(repeating: grin, count: 16)), "16 emoji are 32 units")
+        XCTAssertTrue(NewCustomerSave.phoneFits(String(repeating: "5", count: 30)))
+        XCTAssertFalse(NewCustomerSave.phoneFits(String(repeating: "5", count: 31)))
+        XCTAssertTrue(NewCustomerSave.phoneFits("  5551234567  " + String(repeating: " ", count: 20)),
+                      "34 characters typed, 10 sent: the server trims before it counts")
+    }
+
+    func testTheAddressCountsUTF16UnitsAfterTrimming() {
+        XCTAssertTrue(NewCustomerSave.addressFits(String(repeating: grin, count: 250)), "250 emoji are 500 units")
+        XCTAssertFalse(NewCustomerSave.addressFits("a" + String(repeating: grin, count: 250)), "501 units")
+        XCTAssertFalse(NewCustomerSave.addressFits(String(repeating: grin, count: 251)), "502 units")
+        XCTAssertTrue(NewCustomerSave.addressFits(String(repeating: "a", count: 500)))
+        XCTAssertFalse(NewCustomerSave.addressFits(String(repeating: "a", count: 501)))
+        XCTAssertTrue(NewCustomerSave.addressFits(" " + String(repeating: "a", count: 500) + "\n"), "The server trims before it counts")
+    }
+
+    func testTheReferralIsTrimmedThenCutToWholeCharactersWithin120Units() {
+        XCTAssertEqual(NewCustomerSave.cleanReferral(String(repeating: grin, count: 61)), String(repeating: grin, count: 60),
+                       "61 emoji are 122 units; the cut keeps 60 whole emoji")
+        XCTAssertEqual(NewCustomerSave.cleanReferral(String(repeating: grin, count: 60)), String(repeating: grin, count: 60))
+        XCTAssertEqual(NewCustomerSave.cleanReferral("a" + String(repeating: grin, count: 60)), "a" + String(repeating: grin, count: 59),
+                       "Never half an emoji")
+        XCTAssertEqual(NewCustomerSave.cleanReferral(String(repeating: "a", count: 121)), String(repeating: "a", count: 120))
+        XCTAssertEqual(NewCustomerSave.cleanReferral("   " + String(repeating: "a", count: 120)), String(repeating: "a", count: 120),
+                       "Leading spaces do not use up the limit")
+        XCTAssertEqual(NewCustomerSave.cleanReferral(String(repeating: "a", count: 119) + " b"), String(repeating: "a", count: 119),
+                       "A cut that ends on a space is trimmed again")
+        XCTAssertEqual(NewCustomerSave.cleanReferral("  Yelp  "), "Yelp")
+        XCTAssertNil(NewCustomerSave.cleanReferral("   "))
+        XCTAssertNil(NewCustomerSave.cleanReferral(""))
+    }
+
+    // MARK: A refused save never shows "validation failed:" (BYR-1958)
+
+    private func validation(_ errors: [ProblemIssue]?, detail: String = "validation failed: name: Invalid length",
+                             category: String? = "validation") -> Problem {
+        Problem(title: "validation", status: 400, detail: detail, category: category, errors: errors)
+    }
+
+    func testTheWordsForTheAskedFieldWin() {
+        let problem = validation([ProblemIssue(path: "phone", message: "Keep the phone number short."),
+                                  ProblemIssue(path: "name", message: "Use letters for the name.")])
+        XCTAssertEqual(NewCustomerSave.refusalMessage(problem, field: "name"), "Use letters for the name.")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(validation([ProblemIssue(path: "title", message: "Add a title.")]), field: "title"),
+                       "Add a title.")
+    }
+
+    func testARefusalOfAnotherFieldShowsThatFieldsWords() {
+        let problem = validation([ProblemIssue(path: "phone", message: "Keep the phone number short.")],
+                                 detail: "validation failed: phone: Keep the phone number short.")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(problem, field: "name"), "Keep the phone number short.")
+        let blankFirst = validation([ProblemIssue(path: "phone", message: "  "), ProblemIssue(path: "address", message: "Too long.")])
+        XCTAssertEqual(NewCustomerSave.refusalMessage(blankFirst, field: "name"), "Too long.", "An entry with no words counts as none")
+    }
+
+    func testAValidationRefusalWithNoWordsSaysCheckEachField() {
+        XCTAssertEqual(NewCustomerSave.refusalMessage(validation(nil), field: "name"), "Check each field above.")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(validation([]), field: "title"), "Check each field above.")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(validation(nil, category: nil), field: "name"), "Check each field above.",
+                       "The detail alone marks a validation refusal")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(validation(nil, detail: "request body is required"), field: "name"),
+                       "Check each field above.", "The category alone marks a validation refusal")
+    }
+
+    func testNoValidationRefusalShowsValidationFailed() throws {
+        let body = #"{"title":"validation","status":400,"category":"validation","detail":"validation failed: $: request body is required","errors":[{"path":"$","message":"request body is required"}]}"#
+        let decoded = try JSONDecoder().decode(Problem.self, from: Data(body.utf8))
+        let refusals = [validation(nil), validation([]), validation(nil, category: nil), decoded,
+                        validation([ProblemIssue(path: "phone", message: "Keep the phone number short.")])]
+        for problem in refusals {
+            for field in ["name", "title"] {
+                XCTAssertFalse(NewCustomerSave.refusalMessage(problem, field: field).contains("validation failed:"))
+            }
+        }
+        XCTAssertEqual(NewCustomerSave.refusalMessage(decoded, field: "name"), "request body is required")
+    }
+
+    func testARefusalThatIsNotValidationKeepsTodaysWords() throws {
+        let body = #"{"title":"authorization","status":403,"category":"authorization","detail":"customer.create is not allowed for this role"}"#
+        let forbidden = try JSONDecoder().decode(Problem.self, from: Data(body.utf8))
+        XCTAssertEqual(NewCustomerSave.refusalMessage(forbidden, field: "name"), forbidden.localizedDescription)
+        XCTAssertEqual(NewCustomerSave.refusalMessage(forbidden, field: "name"), "customer.create is not allowed for this role")
+        let conflict = Problem(title: "conflict", status: 409, detail: "That customer changed.", category: "conflict")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(conflict, field: "title"), "That customer changed.")
+        let offline = URLError(.notConnectedToInternet)
+        XCTAssertEqual(NewCustomerSave.refusalMessage(offline, field: "name"), offline.localizedDescription)
+    }
 }

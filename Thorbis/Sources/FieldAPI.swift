@@ -336,6 +336,20 @@ struct CustomerContactDraft {
         )
     }
 
+    /// A field whose text is longer than the server takes.
+    enum Field: Equatable { case name, role, phone }
+
+    /// The first field, in the order name, role, phone, whose text as the request sends it (`cleaned`) is over
+    /// the server's limit, counted in UTF-16 units as valibot's maxLength counts them: name 200 (nameSchema),
+    /// role 120 (labelSchema), phone 30 (phoneSchema), the same for adding and for changing a contact. A blank
+    /// role or phone is left out of the request, so it is never too long. Nil when every field fits.
+    var tooLongField: Field? {
+        if let name = Self.cleaned(name), !ServerTextLength.fitsUTF16(name, limit: 200) { return .name }
+        if let role = Self.cleaned(role), !ServerTextLength.fitsUTF16(role, limit: 120) { return .role }
+        if let phone = Self.cleaned(phone), !ServerTextLength.fitsUTF16(phone, limit: 30) { return .phone }
+        return nil
+    }
+
     private static func updateValue(_ value: String?) -> FieldContactPatch<String> {
         guard let cleaned = cleaned(value) else { return .clear }
         return .value(cleaned)

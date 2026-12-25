@@ -132,6 +132,71 @@ final class EditCustomerTests: XCTestCase {
         XCTAssertEqual(draft.serviceAddressError, "Enter the service address.")
     }
 
+    func testLimitsCountUTF16UnitsLikeTheServer() {
+        let grin = "\u{1F600}"
+        var draft = EditCustomerDraft(record: record(), locations: [location()])
+        draft.name = String(repeating: grin, count: 100)
+        XCTAssertNil(draft.nameError)
+        draft.name = String(repeating: grin, count: 101)
+        XCTAssertEqual(draft.nameError, "Keep the name to 200 characters.")
+        draft.phone = String(repeating: grin, count: 16)
+        XCTAssertEqual(draft.phoneError, "Keep the phone number to 30 characters.")
+        draft.serviceAddress = String(repeating: grin, count: 251)
+        XCTAssertEqual(draft.serviceAddressError, "Keep the address to 500 characters.")
+        draft.referralSource = String(repeating: grin, count: 60)
+        XCTAssertNil(draft.referralError)
+        draft.referralSource = String(repeating: grin, count: 61)
+        XCTAssertEqual(draft.referralError, "Keep this to 120 characters.")
+        draft.referralSource = String(repeating: grin, count: 101)
+        XCTAssertEqual(draft.referralError, "Keep this to 120 characters.")
+        draft.notes = String(repeating: grin, count: 1000)
+        XCTAssertNil(draft.notesError)
+        draft.notes = String(repeating: grin, count: 1001)
+        XCTAssertEqual(draft.notesError, "Keep notes to 2,000 characters.")
+        // One unit over each limit, so a limit set one unit too high fails too.
+        draft.name = "a" + String(repeating: grin, count: 100)
+        XCTAssertEqual(draft.nameError, "Keep the name to 200 characters.")
+        draft.phone = "a" + String(repeating: grin, count: 15)
+        XCTAssertEqual(draft.phoneError, "Keep the phone number to 30 characters.")
+        draft.serviceAddress = "a" + String(repeating: grin, count: 250)
+        XCTAssertEqual(draft.serviceAddressError, "Keep the address to 500 characters.")
+        draft.referralSource = "a" + String(repeating: grin, count: 60)
+        XCTAssertEqual(draft.referralError, "Keep this to 120 characters.")
+        draft.notes = "a" + String(repeating: grin, count: 1000)
+        XCTAssertEqual(draft.notesError, "Keep notes to 2,000 characters.")
+        // Exactly at each limit, so a limit set one unit too low fails too.
+        draft.phone = String(repeating: grin, count: 15)
+        XCTAssertNil(draft.phoneError)
+        draft.serviceAddress = String(repeating: grin, count: 250)
+        XCTAssertNil(draft.serviceAddressError)
+        // Plain letters at each limit: one unit each, so counting another unit fails here.
+        draft.phone = String(repeating: "5", count: 30)
+        XCTAssertNil(draft.phoneError)
+        draft.serviceAddress = String(repeating: "a", count: 500)
+        XCTAssertNil(draft.serviceAddressError)
+
+        var separate = EditCustomerDraft(record: record(address: nil), locations: [location()])
+        separate.billingSameAsService = false
+        separate.billingAddress = String(repeating: grin, count: 251)
+        XCTAssertEqual(separate.billingAddressError, "Keep the address to 500 characters.")
+        separate.billingAddress = "a" + String(repeating: grin, count: 250)
+        XCTAssertEqual(separate.billingAddressError, "Keep the address to 500 characters.")
+        separate.billingAddress = String(repeating: grin, count: 250)
+        XCTAssertNil(separate.billingAddressError)
+        separate.billingAddress = String(repeating: "a", count: 500)
+        XCTAssertNil(separate.billingAddressError)
+    }
+
+    func testArchiveReasonIsCutToTheServersUnitsOnAWholeCharacter() {
+        let grin = "\u{1F600}"
+        XCTAssertEqual(CustomerArchiveReason.text(.other, note: String(repeating: grin, count: 250)),
+                       "Other \u{00B7} \u{201C}" + String(repeating: grin, count: 245))
+        // 9 + 1 + 490 = 500 units exactly; the closing quote would make 501, so it is left out.
+        XCTAssertEqual(CustomerArchiveReason.text(.other, note: "a" + String(repeating: grin, count: 245)),
+                       "Other \u{00B7} \u{201C}a" + String(repeating: grin, count: 245))
+        XCTAssertEqual(CustomerArchiveReason.text(.duplicate, note: ""), "Duplicate record")
+    }
+
     func testRebasedRecordMeansNothingLeftToSend() {
         var draft = EditCustomerDraft(record: record(), locations: [])
         draft.name = "Danielle Ruiz"
