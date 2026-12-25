@@ -290,6 +290,7 @@ final class MediaLargeUploadTests: XCTestCase {
             let problem = try XCTUnwrap(error as? Problem)
             XCTAssertEqual(problem.title, MediaTransfer.storageUploadFailureTitle)
             XCTAssertEqual(problem.status, 403)
+            XCTAssertEqual(problem.localizedDescription, "The upload didn\u{2019}t go through. Try again.", "Storage's 403 is not about this person's role")
         }
         XCTAssertEqual(URLProtocolFixture.recorded.count, 2 * (MediaTransfer.maxRestartsPerAttempt + 1), "First try plus two restarts, then it stops")
     }

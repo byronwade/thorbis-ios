@@ -116,7 +116,7 @@ final class MediaTransfer {
         guard currentAuthority() else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw Problem(title: Self.storageUploadFailureTitle,
-                          status: (response as? HTTPURLResponse)?.statusCode, detail: nil)
+                          status: (response as? HTTPURLResponse)?.statusCode, detail: MediaUploadWords.notUploaded, wordsAreOurs: true)
         }
         guard currentAuthority() else { throw CancellationError() }
         let confirmed: MediaAssetRecord
@@ -235,7 +235,7 @@ final class MediaTransfer {
                 if http?.statusCode == 403 { needsFreshAddresses = true; break }
                 guard let http, (200..<300).contains(http.statusCode),
                       let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else {
-                    throw Problem(title: Self.storageUploadFailureTitle, status: http?.statusCode, detail: nil)
+                    throw Problem(title: Self.storageUploadFailureTitle, status: http?.statusCode, detail: MediaUploadWords.notUploaded, wordsAreOurs: true)
                 }
                 progress.etags[part.partNumber] = etag
                 onProgress(progress)
@@ -243,12 +243,12 @@ final class MediaTransfer {
             if needsFreshAddresses {
                 restarts += 1
                 guard restarts <= Self.maxRestartsPerAttempt else {
-                    throw Problem(title: Self.storageUploadFailureTitle, status: 403, detail: nil)
+                    throw Problem(title: Self.storageUploadFailureTitle, status: 403, detail: MediaUploadWords.notUploaded, wordsAreOurs: true)
                 }
                 continue
             }
             guard let confirmation = MediaParts.confirmation(uploadID: plan.uploadId, digest: digest, etags: progress.etags) else {
-                throw Problem(title: Self.storageUploadFailureTitle, status: nil, detail: nil)
+                throw Problem(title: Self.storageUploadFailureTitle, status: nil, detail: MediaUploadWords.notUploaded, wordsAreOurs: true)
             }
             let confirmed: MediaAssetRecord
             do {
@@ -300,7 +300,7 @@ final class MediaTransfer {
         try verify(generation)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw Problem(title: "Media download failed",
-                          status: (response as? HTTPURLResponse)?.statusCode, detail: nil)
+                          status: (response as? HTTPURLResponse)?.statusCode, detail: MediaUploadWords.notOpened, wordsAreOurs: true)
         }
         let fileSize = try FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber
         guard let fileSize, fileSize.intValue <= Self.maxPreviewBytes else {
