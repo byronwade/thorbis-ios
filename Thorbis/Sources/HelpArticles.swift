@@ -2,7 +2,8 @@ import Foundation
 
 // Help (Paper 98 "Help", 98A "Help article"). The articles ship inside the app and describe this
 // app as it is: each one was written from the screen it explains, and names buttons by the words
-// on them. There is no help desk behind this page, so there is no chat and no phone number.
+// on them. Help itself ends with the way to email support (HelpView, SupportReport); there is no
+// chat and no phone number, so no article promises one.
 // When a screen's words change, change the article that names them.
 
 struct HelpStep: Equatable {
