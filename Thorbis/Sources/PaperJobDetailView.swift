@@ -158,6 +158,14 @@ struct JobDetailView: View {
     /// True once visit history answered for this job, so an unread history is never shown as none.
     @State private var visitsLoaded = false
     @State private var bookingCall: BookingCallRecord?
+    /// The company's people by user id, for whoever may assign the job.
+    @State private var teamNames: [String: String] = [:]
+    /// Who did what on the job, newest first, from the server's audit trail; empty when it can't be read.
+    @State private var trail: [RecordActivityItem] = []
+    @State private var trailCursor: String?
+    @State private var trailLoadingMore = false
+    /// What happened to the job's invoices, by invoice, for people who may read their activity.
+    @State private var invoiceTrails: [String: [RecordActivityItem]] = [:]
     @State private var showAssign = false
     @State private var showEditJob = false
     @State private var pauseReasonProblem: String?
@@ -174,8 +182,13 @@ struct JobDetailView: View {
     @State private var cantStartNote: String?
     @State private var handoff: DeviceHandoff?
     /// The first page of the visit's photos (the strip on Overview, thumbnails in Activity).
-    @State private var mediaPhotos: [MediaAssetRecord] = []
+    @State private var mediaPhotosRead: [MediaAssetRecord] = []
+    /// A web photo the media list holds a copy of shows once, as the web photo.
+    private var mediaPhotos: [MediaAssetRecord] { JobWebPhotos.withoutCopies(mediaPhotosRead, web: webPhotos) }
     @State private var mediaHasMore = false
+    /// Photos the office added on the web, newest first (`JobWebPhotos`).
+    @State private var webPhotos: [JobPhotoRecord] = []
+    @State private var openedWebPhoto: LegacyCustomerPhoto?
     /// The server's closeout checklist, read while on site for "Before you wrap up". Nil hides it.
     @State private var closeout: FieldCloseout?
     /// The workspace's business phone, when this role can read it, for the on-site call circle.
@@ -310,7 +323,7 @@ struct JobDetailView: View {
                     tabBar(job)
                     // Paper 21A: Activity's filter chips stay over the photos, Photos chosen.
                     activityFilterChips.padding(.horizontal, 16).padding(.bottom, 8)
-                    JobMediaView(jobID: jobId, launch: $mediaLaunch)
+                    JobMediaView(jobID: jobId, launch: $mediaLaunch) { openedWebPhoto = $0 }
                 } else {
                     // At accessibility sizes, the full job header can be taller than the
                     // screen. Keep the section chooser reachable above the scrolling content.
@@ -618,9 +631,10 @@ struct JobDetailView: View {
         .thorbisDestination(isPresented: $showTime) {
             if let job {
                 JobTimeView(job: job, title: menuTitle(job),
-                            technician: assignedDisplayName(for: job).flatMap { $0 == "Assigned" ? nil : $0 })
+                            technician: people.name(job.assignedToUserId))
             }
         }
+        .thorbisDestination(item: $openedWebPhoto) { LegacyCustomerPhotoDetail(photo: $0) }
         .thorbisDestination(isPresented: $showFollowUps) {
             JobFollowUpsView(jobID: jobId, initialKind: followUpKind).onDisappear { Task { await loadFollowUps() } }
         }
@@ -1992,10 +2006,21 @@ struct JobDetailView: View {
         return job.status.statusLabel
     }
 
-    private func assignedDisplayName(for job: JobRecord) -> String? {
-        guard let assignedID = job.assignedToUserId else { return nil }
-        guard assignedID == session.user?.id, let name = session.user?.name, !name.isEmpty else { return "Assigned" }
-        return name
+    /// The names this phone knows: the signed-in person's, the roster's (for someone who may
+    /// assign) and those the job's notes carry.
+    private var people: TeamNames {
+        var known = teamNames
+        for note in notes {
+            if known[note.authorUserId] == nil, let name = note.authorName { known[note.authorUserId] = name }
+        }
+        return TeamNames(me: session.user?.id, myName: session.user?.name, known: known)
+    }
+
+    /// Who has the job, "Assigned" when someone has it but this phone was not told their name, and
+    /// "Unassigned" only when nobody does.
+    private func assigneeWords(for job: JobRecord) -> String {
+        guard let assignedID = job.assignedToUserId else { return "Unassigned" }
+        return people.name(assignedID) ?? "Assigned"
     }
 
     private var invoiceBalanceCents: Int? {
@@ -2646,6 +2671,7 @@ struct JobDetailView: View {
     @ViewBuilder private func fieldReference(_ job: JobRecord) -> some View {
         // Arrived, "Know before you knock" already carries the description.
         fieldDescriptionCard(job)
+        webPhotosPanel(job)
         if let bookingCall { JobBookingCallSection(call: bookingCall).id("job-booking-call") }
         if session.can("customer.view", feature: "core_crm") {
             let current = customerContext(job) != nil && customerContext(job) == contactsContext
@@ -2656,6 +2682,38 @@ struct JobDetailView: View {
                                    loaded: true, failed: false, customerID: job.customerId, jobID: job.id,
                                    customerName: linkedCustomer(job)?.name) { await loadContacts(job) }
             }
+        }
+    }
+
+    /// The pictures the office added on the web, beside why it sent the visit. Tap one to open it.
+    @ViewBuilder private func webPhotosPanel(_ job: JobRecord) -> some View {
+        if !webPhotos.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                JobPanelLabel(title: "Photos from the office", count: "\(webPhotos.count)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(webPhotos) { photo in
+                            Button { openedWebPhoto = LegacyCustomerPhoto(record: photo, jobID: job.id) } label: {
+                                Color.clear
+                                    .frame(width: 96, height: 96)
+                                    .overlay(LegacyCustomerThumbnail(record: photo, jobID: job.id))
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Photo from the office")
+                            .accessibilityHint("Opens the photo")
+                            .accessibilityIdentifier("job-web-photo-\(photo.id)")
+                        }
+                    }
+                    .padding(16)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panelBackground(cornerRadius: Theme.cardRadius)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("job-web-photos")
         }
     }
 
@@ -2701,6 +2759,7 @@ struct JobDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 accessCard(job)
                 descriptionCard(job)
+                webPhotosPanel(job)
                 // The call that booked the visit (who called, the recording, what was said) sits
                 // with why the office sent it. The server only returns it with call recording on.
                 if let bookingCall { JobBookingCallSection(call: bookingCall).id("job-booking-call") }
@@ -2787,7 +2846,7 @@ struct JobDetailView: View {
                     }
                     if liveMediaCountContext != nil, liveMediaCountContext == mediaCountContext, mediaCount != nil {
                         let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
-                        fieldSummaryRow("Photos", value: "\(mediaPhotos.count + waiting)\(mediaHasMore ? "+" : "")")
+                        fieldSummaryRow("Photos", value: "\(mediaPhotos.count + webPhotos.count + waiting)\(mediaHasMore ? "+" : "")")
                     }
                 }
                 .panelBackground(cornerRadius: Theme.cardRadius)
@@ -3263,15 +3322,15 @@ struct JobDetailView: View {
             // The customer and the address are the header's (the related pill and the line under
             // the title); Details keeps what the header does not say.
             if showsTechnicianRow(job) {
-                let assignee = assignedDisplayName(for: job).flatMap { $0 == "Assigned" ? nil : $0 }
+                let assignee = assigneeWords(for: job)
                 if canAssignHere(job) {
-                    Button { showAssign = true } label: { detailValueRow("Technician", value: assignee ?? "Unassigned", glyph: .jobUpDown) }
+                    Button { showAssign = true } label: { detailValueRow("Technician", value: assignee, glyph: .jobUpDown) }
                         .buttonStyle(RowPressStyle())
                         .accessibilityLabel(job.assignedToUserId == nil ? "Assign technician" : "Reassign technician")
-                        .accessibilityValue(assignee ?? "Unassigned")
+                        .accessibilityValue(assignee)
                         .accessibilityIdentifier("job-assignee")
                 } else {
-                    detailValueRow("Technician", value: assignee ?? (job.assignedToUserId == nil ? "Unassigned" : "Assigned"))
+                    detailValueRow("Technician", value: assignee)
                         .accessibilityElement(children: .combine)
                 }
             }
@@ -3611,7 +3670,7 @@ struct JobDetailView: View {
             return "Add to this job"
         }
         let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
-        let total = mediaPhotos.count + waiting
+        let total = mediaPhotos.count + webPhotos.count + waiting
         if total == 0 { return "None yet" }
         return "\(total)\(mediaHasMore ? "+" : "") added"
     }
@@ -4336,12 +4395,66 @@ struct JobDetailView: View {
                     JobPanelLabel(title: dayTitle(group.day))
                     JobPanel {
                         ForEach(Array(group.entries.enumerated()), id: \.element.id) { position, entry in
-                            timelineRow(entry, showsDay: false, isFirst: position == 0, isLast: position == group.entries.count - 1)
+                            VStack(alignment: .leading, spacing: 0) {
+                                timelineRow(entry, showsDay: false, isFirst: position == 0, isLast: position == group.entries.count - 1)
+                                if let offer = entry.offer { offerButton(offer) }
+                            }
                         }
                     }
                 }
             }
+            if trailCursor != nil, activityFilter == "All" || activityFilter == "Status" { earlierActivityButton }
         }
+        .task(id: "\(session.generation)|" + invoices.map(\.id).joined(separator: ",")) { await loadInvoiceTrails() }
+    }
+
+    /// What can be done about the entry above it, lined up with the entry's words.
+    private func offerButton(_ offer: TimelineOffer) -> some View {
+        Button { Task { await take(offer) } } label: { Text(offer.label).paperButton(.secondary, tone: .quiet) }
+            .buttonStyle(PressStyle())
+            .disabled(busy)
+            .padding(.leading, 60).padding(.trailing, 16).padding(.bottom, 14)
+            .accessibilityIdentifier("activity-offer-\(offer.id)")
+    }
+
+    /// Does what the server offered, once, then reads the job and its trail again so the entry and
+    /// the button both show what is true now.
+    private func take(_ offer: TimelineOffer) async {
+        guard !busy else { return }
+        if offer.requiresOnline, session.isOffline {
+            error = "\(offer.label) needs a signal. Try again when you\u{2019}re back online."
+            return
+        }
+        switch offer.step {
+        case .resumeJob(_, let pauseAuditID):
+            await progress(.resume(expectedPauseAuditId: pauseAuditID))
+        case .undoReschedule(let jobID, let sourceAuditID):
+            busy = true
+            defer { busy = false }
+            do {
+                job = try await api.undoFieldReschedule(jobID, sourceAuditId: sourceAuditID)
+                committed += 1
+                await load()
+                await store.refresh(api)
+                error = nil
+            } catch is CancellationError {} catch {
+                // Someone may have moved it since: show what the job says now beside the reason.
+                let reason = error.isConnectivityFailure ? "\(offer.label) needs a signal. Try again when you\u{2019}re back online."
+                                                         : error.localizedDescription
+                await loadTrail(generation: session.generation)
+                self.error = reason
+            }
+        }
+    }
+
+    /// The earlier part of a long job's trail.
+    private var earlierActivityButton: some View {
+        Button { Task { await loadEarlierTrail() } } label: {
+            Text("Load earlier activity").paperButton(.card, tone: .quiet, fills: true)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(trailLoadingMore)
+        .accessibilityIdentifier("activity-load-earlier")
     }
 
     private func activityDays(_ job: JobRecord) -> [(day: Date, entries: [TimelineEntry])] {
@@ -4370,7 +4483,7 @@ struct JobDetailView: View {
     private func timelineRow(_ entry: TimelineEntry, showsDay: Bool, isFirst: Bool = true, isLast: Bool = true,
                              inset: CGFloat = 16) -> some View {
         let content = timelineRowContent(entry, showsDay: showsDay, isFirst: isFirst, isLast: isLast, inset: inset)
-        if !entry.photos.isEmpty {
+        if !entry.photos.isEmpty || !entry.webPhotos.isEmpty {
             Button { openPhotos() } label: { content }
                 .buttonStyle(RowPressStyle())
                 .accessibilityHint("Opens the job's photos")
@@ -4396,7 +4509,7 @@ struct JobDetailView: View {
         // Paper 21B: the mark in a 32pt disc, what happened at 15 with its time at 13 on the same
         // line, then a note's words in a quiet bubble (radius 14) or the photos as 60pt tiles.
         let isNote = entry.subject.kind == "note"
-        return JobTimelineItem(kind: entry.subject.kind, title: entry.title, pending: entry.id.hasPrefix("queued-"),
+        return JobTimelineItem(kind: entry.subject.kind, title: entry.step ?? entry.title, pending: entry.id.hasPrefix("queued-"),
                                isFirst: isFirst, isLast: isLast, verticalPadding: 12, disc: true) {
             VStack(alignment: .leading, spacing: 8) {
                 layout {
@@ -4425,6 +4538,16 @@ struct JobDetailView: View {
                         ForEach(entry.photos.prefix(3)) { photo in
                             Color.clear.frame(width: 60, height: 60)
                                 .overlay(MediaThumbnail(record: photo))
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !entry.webPhotos.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(entry.webPhotos.prefix(3)) { photo in
+                            Color.clear.frame(width: 60, height: 60)
+                                .overlay(LegacyCustomerThumbnail(record: photo, jobID: jobId))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
@@ -4554,8 +4677,21 @@ struct JobDetailView: View {
         let subject: ActivityFeedSubject
         /// The day's photos, shown inline as thumbnails.
         var photos: [MediaAssetRecord] = []
+        /// The day's photos from the web, shown the same way.
+        var webPhotos: [JobPhotoRecord] = []
         /// The booking call: its recording and transcript live on Overview.
         var opensOverview = false
+        /// The bare status word its mark follows, when the title says more ("Arrived · Jorge Alvarez").
+        var step: String? = nil
+        /// What the server says can be done about this entry now ("Undo reschedule").
+        var offer: TimelineOffer? = nil
+    }
+
+    private struct TimelineOffer: Hashable {
+        let id: String
+        let label: String
+        let step: RecordActivityAction.Step
+        let requiresOnline: Bool
     }
 
     /// Everything that happened on the visit, newest first. `filter` is one of `activityFilters`;
@@ -4568,18 +4704,21 @@ struct JobDetailView: View {
                 let waiting = entry.state == .pending ? "Note · waiting to sync" : "Note · couldn't sync"
                 return TimelineEntry(id: "queued-\(entry.id)", title: waiting, body: payload.body, date: entry.createdAt, subject: ActivityFeedSubject(kind: "note", jobID: job.id))
             }
+            let names = people
             entries += notes.compactMap { record -> TimelineEntry? in
-                // Only the signed-in person can be named; other authors need the roster (BYR-1599).
-                let title = record.authorUserId == session.user?.id ? "Note · You" : "Note"
+                let title = JobTrail.title("Note", who: names.who(record.authorUserId))
                 return JobFiltering.date(record.createdAt).map { TimelineEntry(id: "note-\(record.id)", title: title, body: record.body, date: $0, subject: ActivityFeedSubject(kind: "note", subjectID: record.id, jobID: job.id)) }
             }
         }
         if filter == "All" || filter == "Status" {
-            entries += statusEvents(job).map { TimelineEntry(id: "status-\($0.0)", title: $0.0, body: nil, date: $0.1, subject: ActivityFeedSubject(kind: "status", jobID: job.id)) }
+            entries += trailEvents(job)
         }
         // Paper 21B's "Money" chip: what happened to the job's estimates.
         if filter == "All" || filter == "Money", session.can("estimate.view", feature: "estimates") {
             entries += jobEstimates.flatMap { estimateEvents($0, job: job) }
+        }
+        if filter == "All" || filter == "Money", session.can("invoice.view", feature: "invoicing") {
+            entries += invoices.flatMap { invoiceEvents($0, job: job) }
         }
         if filter == "All", let call = bookingCall, let started = JobFiltering.date(call.startedAt) {
             let minutes = call.durationSeconds.map { max(1, Int((Double($0) / 60).rounded())) }
@@ -4601,7 +4740,81 @@ struct JobDetailView: View {
                                              subject: ActivityFeedSubject(kind: "media", jobID: job.id), photos: photos))
             }
         }
+        if filter == "All" { entries += webPhotoEvents(job) }
         return entries.sorted { $0.date > $1.date }
+    }
+
+    /// One entry for each day the office added photos on the web, with who added them.
+    private func webPhotoEvents(_ job: JobRecord) -> [TimelineEntry] {
+        guard !webPhotos.isEmpty else { return [] }
+        let calendar = Calendar.current
+        let names = people
+        let byDay = Dictionary(grouping: webPhotos) { photo in
+            calendar.startOfDay(for: JobFiltering.date(photo.createdAt) ?? .distantPast)
+        }
+        return byDay.compactMap { day, photos -> TimelineEntry? in
+            guard let newest = photos.compactMap({ JobFiltering.date($0.createdAt) }).max() else { return nil }
+            let authors = Set(photos.map(\.authorUserId))
+            let words = "\(photos.count) \(photos.count == 1 ? "photo" : "photos") added on the web"
+            return TimelineEntry(id: "web-photos-\(day.timeIntervalSince1970)",
+                                 title: JobTrail.title(words, who: authors.count == 1 ? names.who(authors.first) : nil),
+                                 body: nil, date: newest, subject: ActivityFeedSubject(kind: "media", jobID: job.id), webPhotos: photos)
+        }
+    }
+
+    /// Each step of the visit with who did it, moves on the calendar, who it was given to and
+    /// follow-ups, from the server's trail. Steps the trail does not tell come from the job itself.
+    private func trailEvents(_ job: JobRecord) -> [TimelineEntry] {
+        let names = people
+        var lines: [JobTrailLine] = []
+        var entries: [TimelineEntry] = []
+        for item in trail {
+            guard let line = JobTrail.line(item, people: names), let date = JobTrail.date(item) else { continue }
+            lines.append(line)
+            let title = JobTrail.title(line.title, who: JobTrail.who(item, people: names))
+            entries.append(TimelineEntry(id: "trail-\(item.id)", title: title, body: line.detail, date: date,
+                                         subject: ActivityFeedSubject(kind: line.kind, jobID: job.id),
+                                         step: line.step, offer: offer(item, job: job)))
+        }
+        for (word, date) in JobTrail.stampsLeft(statusEvents(job), lines: lines) {
+            entries.append(TimelineEntry(id: "status-\(word)", title: word, body: nil, date: date,
+                                         subject: ActivityFeedSubject(kind: "status", jobID: job.id)))
+        }
+        return entries
+    }
+
+    /// The first thing the server offers about an entry that this app knows how to do.
+    private func offer(_ item: RecordActivityItem, job: JobRecord) -> TimelineOffer? {
+        for action in item.actions {
+            if let step = action.step(jobID: job.id) {
+                return TimelineOffer(id: action.id, label: action.label, step: step, requiresOnline: action.requiresOnline)
+            }
+        }
+        return nil
+    }
+
+    /// An invoice's own steps, and its payments where this person may read them.
+    private func invoiceEvents(_ invoice: InvoiceRecord, job: JobRecord) -> [TimelineEntry] {
+        let names = people
+        let told = invoiceTrails[invoice.id] ?? []
+        var entries: [TimelineEntry] = told.compactMap { item -> TimelineEntry? in
+            guard let line = JobTrail.moneyLine(item), let date = JobTrail.date(item) else { return nil }
+            let subject = ActivityFeedSubject(kind: line.kind, subjectID: item.related["payment"], jobID: job.id, invoiceID: invoice.id)
+            return TimelineEntry(id: "money-\(item.id)", title: JobTrail.title(line.title, who: JobTrail.who(item, people: names)),
+                                 body: line.detail, date: date, subject: subject)
+        }
+        let stamps: [(String, String?, Bool)] = [
+            ("Invoice created", invoice.createdAt, true),
+            ("Invoice issued", invoice.issuedAt, told.isEmpty),
+            ("Invoice paid", invoice.paidAt, told.isEmpty),
+            ("Invoice voided", invoice.voidedAt, told.isEmpty)
+        ]
+        for (title, raw, shown) in stamps where shown {
+            guard let date = JobFiltering.date(raw) else { continue }
+            entries.append(TimelineEntry(id: "invoice-\(invoice.id)-\(title)", title: title, body: nil, date: date,
+                                         subject: ActivityFeedSubject(kind: "invoice", jobID: job.id, invoiceID: invoice.id)))
+        }
+        return entries
     }
 
     private func activityCount(_ job: JobRecord) -> Int { timeline(job, filter: "All").count }
@@ -5171,11 +5384,64 @@ struct JobDetailView: View {
         // Independent reads, asked for together so the slowest one sets the wait, not their sum.
         async let followUpsRead: Void = loadFollowUps()
         async let mediaRead: Void = loadMediaCount()
+        async let webPhotosRead: Void = loadWebPhotos(generation: generation)
         async let closeoutRead: Void = loadCloseout()
         async let historyRead: Void = loadVisitsAndCall(generation: generation)
         async let customerRead: Void = loadPricingAndEquipment(generation: generation)
         async let officeRead: Void = loadOfficeContact(generation: generation)
+        async let trailRead: Void = loadTrail(generation: generation)
+        async let namesRead: Void = loadTeamNames(generation: generation)
         _ = await (followUpsRead, mediaRead, closeoutRead, historyRead, customerRead, officeRead)
+        _ = await (trailRead, namesRead, webPhotosRead)
+    }
+
+    /// Quiet, like the photo count: a failed read leaves what was there; the Photos screen says so.
+    private func loadWebPhotos(generation: UUID) async {
+        guard session.can("job.view", feature: "jobs"), let organization = session.activeOrganization?.id,
+              let loaded = try? await JobWebPhotos.load(jobId, organizationID: organization, api: api),
+              session.generation == generation else { return }
+        webPhotos = loaded
+    }
+
+    private func loadTeamNames(generation: UUID) async {
+        guard let names = await TeamNames.roster(api, session: session), session.generation == generation else { return }
+        teamNames = names
+    }
+
+    /// Who did what. Quiet: when it can't be read, Activity keeps the job's own time stamps.
+    private func loadTrail(generation: UUID) async {
+        guard let page = try? await api.recordActivity("job", id: jobId), session.generation == generation else { return }
+        trail = page.items
+        trailCursor = page.nextCursor
+    }
+
+    private func loadEarlierTrail() async {
+        guard let cursor = trailCursor, !trailLoadingMore else { return }
+        let generation = session.generation
+        trailLoadingMore = true
+        defer { trailLoadingMore = false }
+        do {
+            let page = try await api.recordActivity("job", id: jobId, cursor: cursor)
+            guard session.generation == generation, trailCursor == cursor else { return }
+            let seen = Set(trail.map(\.id))
+            trail += page.items.filter { !seen.contains($0.id) }
+            trailCursor = page.nextCursor == cursor ? nil : page.nextCursor
+        } catch is CancellationError {} catch {
+            guard session.generation == generation else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Payments and emails live on each invoice's own trail. Technicians are refused it, and then
+    /// the invoice's dates stand in.
+    private func loadInvoiceTrails() async {
+        guard session.can("invoice.view", feature: "invoicing") else { return }
+        let generation = session.generation
+        for invoice in invoices.prefix(8) {
+            guard let page = try? await api.recordActivity("invoice", id: invoice.id) else { continue }
+            guard session.generation == generation, !Task.isCancelled else { return }
+            invoiceTrails[invoice.id] = page.items
+        }
     }
 
     private func loadVisitsAndCall(generation: UUID) async {
@@ -5262,7 +5528,7 @@ struct JobDetailView: View {
             // A signature image is paperwork, not a job photo: it neither shows nor counts.
             let photos = loaded.items.filter { !$0.isSignature }
             mediaCount = loaded.nextCursor == nil ? "\(photos.count)" : "\(photos.count) loaded"
-            mediaPhotos = photos.filter { !$0.archived }
+            mediaPhotosRead = photos.filter { !$0.archived }
             mediaHasMore = loaded.nextCursor != nil
             mediaCountContext = context
         } catch { }

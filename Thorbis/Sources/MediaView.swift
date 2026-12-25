@@ -44,6 +44,8 @@ struct JobMediaView: View {
     let jobID: String
     /// One-shot capture request from the job screen; nil leaves the screen as it opens today.
     var launch: Binding<JobMediaLaunch?> = .constant(nil)
+    /// Opens a photo the office added on the web; the job screen owns that page.
+    var openWebPhoto: (LegacyCustomerPhoto) -> Void = { _ in }
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var pendingMedia: PendingMediaStore
@@ -59,6 +61,10 @@ struct JobMediaView: View {
     @State private var pageError: String?
     @State private var pageErrorScope: JobMediaReadScope?
     @State private var retryPage = false
+    /// Photos the office added on the web, and the scope they were read in.
+    @State private var webPhotos: [JobPhotoRecord] = []
+    @State private var webPhotosScope: JobMediaReadScope?
+    @State private var webPhotosFailed = false
     @State private var previewScope: JobMediaReadScope?
     @State private var previewRecord: MediaAssetRecord?
     @State private var selection: PhotosPickerItem?
@@ -140,7 +146,11 @@ struct JobMediaView: View {
     }
     private var visible: [MediaAssetRecord] {
         guard let scope = readScope, scope == sourceScope else { return [] }
-        return records.filter { !$0.archived && !$0.isSignature }
+        return JobWebPhotos.withoutCopies(records.filter { !$0.archived && !$0.isSignature }, web: shownWebPhotos)
+    }
+    private var shownWebPhotos: [JobPhotoRecord] {
+        guard let scope = readScope, scope == webPhotosScope else { return [] }
+        return webPhotos
     }
     private var hasMore: Bool { readScope != nil && readScope == sourceScope && nextCursor != nil }
     private var previewIsCurrent: Bool {
@@ -197,6 +207,7 @@ struct JobMediaView: View {
                 justCapturedRow
                 emptyStates
                 if showsPhotos { photoSections }
+                if filter == .all && !selecting { webPhotoSection }
                 if showsDocuments { documentSection }
                 loadMoreRow
                 // Paper 21A has no caption under the grid; only what happened to a clip is said.
@@ -387,7 +398,7 @@ struct JobMediaView: View {
     /// Documents) under Activity's own chips. A page keeps one chip row, so the stage is one
     /// "Show" control over the grid at every text size; the untagged warning stays beside it.
     @ViewBuilder private var selectorRow: some View {
-        if readScope != nil && !(allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && !hasMore) {
+        if readScope != nil && !(allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && shownWebPhotos.isEmpty && !hasMore) {
             let counts = photoCounts
             let documentCount = documents.count + waitingDocuments.count
             let large = dynamicTypeSize.isAccessibilitySize
@@ -436,13 +447,14 @@ struct JobMediaView: View {
         }
     }
 
-    /// Loaded photos by stage, the ones still on this phone included.
+    /// Loaded photos by stage, the ones still on this phone included. Photos from the web have no
+    /// stage and can't be given one here, so they count only toward all of them.
     private var photoCounts: (all: Int, before: Int, after: Int, untagged: Int) {
         let tags = allPhotos.map(\.tags) + waiting.filter { $0.kind == "photo" }.map(\.tags)
         let before = tags.filter { $0.contains("Before") }.count
         let after = tags.filter { $0.contains("After") }.count
         let untagged = tags.filter { !$0.contains("Before") && !$0.contains("After") }.count
-        return (tags.count, before, after, untagged)
+        return (tags.count + shownWebPhotos.count, before, after, untagged)
     }
 
     /// "1 untagged": the warning chip; tapping it shows only the photos with no stage.
@@ -634,7 +646,7 @@ struct JobMediaView: View {
 
     @ViewBuilder private var emptyStates: some View {
         // One empty state for the whole tab instead of two empty sections.
-        if allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && (currentPendingContext == nil || (pendingMedia.legacyCount == 0 && pendingMedia.storageWarning == nil)) && !loading && !hasMore && pageError == nil && readScope == sourceScope && readScope != nil {
+        if allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && shownWebPhotos.isEmpty && (currentPendingContext == nil || (pendingMedia.legacyCount == 0 && pendingMedia.storageWarning == nil)) && !loading && !hasMore && pageError == nil && readScope == sourceScope && readScope != nil {
             PaperEmptyState(symbol: "camera", title: "No photos yet",
                             message: canAdd ? "Take a before photo when you arrive. \(limitNote)" : nil)
         } else if !loading && showsPhotos && (!allPhotos.isEmpty || hasMore || !waiting.isEmpty) && photos.isEmpty && waitingPhotos.isEmpty {
@@ -686,6 +698,38 @@ struct JobMediaView: View {
                 }
             }
         }
+    }
+
+    /// What the office added on the web, on its own under the phone's photos: they can be opened,
+    /// not tagged or archived.
+    @ViewBuilder private var webPhotoSection: some View {
+        let shown = shownWebPhotos
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                JobPanelLabel(title: "Added on the web", count: "\(shown.count)")
+                LazyVGrid(columns: gridColumns, spacing: MediaGridMetrics.spacing) {
+                    ForEach(shown) { photo in webPhotoTile(photo) }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("job-media-web-photos")
+        }
+        if webPhotosFailed {
+            ErrorBanner(message: "Photos added on the web couldn\u{2019}t be loaded.") {
+                if let scope = readScope { await loadWebPhotos(scope) }
+            }
+            .padding(.horizontal, -16)
+        }
+    }
+
+    private func webPhotoTile(_ photo: JobPhotoRecord) -> some View {
+        Button { openWebPhoto(LegacyCustomerPhoto(record: photo, jobID: jobID)) } label: {
+            MediaTile(stage: nil, state: .stored) { LegacyCustomerThumbnail(record: photo, jobID: jobID) }
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Photo added on the web")
+        .accessibilityValue(JobFiltering.date(photo.createdAt).map(photoDayLabel) ?? "")
+        .accessibilityIdentifier("job-media-web-photo-\(photo.id)")
     }
 
     private func photoGroupLabel(_ group: JobPhotoDateGroups.Group, first: Bool) -> some View {
@@ -1098,6 +1142,7 @@ struct JobMediaView: View {
         loading = true
         loadingMore = false
         defer { if pageRequest == request { loading = false } }
+        async let web: Void = loadWebPhotos(scope)
         do {
             let page = try await api.fieldMediaPage(jobID)
             guard !Task.isCancelled, pageRequest == request, readScope == scope else { return }
@@ -1109,6 +1154,21 @@ struct JobMediaView: View {
         } catch {
             guard pageRequest == request, readScope == scope else { return }
             pageError = error.localizedDescription; pageErrorScope = scope; retryPage = false
+        }
+        await web
+    }
+
+    private func loadWebPhotos(_ scope: JobMediaReadScope) async {
+        do {
+            let loaded = try await JobWebPhotos.load(scope.job, organizationID: scope.organization, api: api)
+            guard readScope == scope else { return }
+            webPhotos = loaded
+            webPhotosScope = scope
+            webPhotosFailed = false
+        } catch is CancellationError {
+        } catch {
+            guard readScope == scope else { return }
+            webPhotosFailed = !JobWebPhotos.isQuiet(error)
         }
     }
 

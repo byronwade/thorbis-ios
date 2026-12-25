@@ -226,6 +226,8 @@ struct JobNoteRecord: Codable, Identifiable, Hashable, Sendable {
     let authorUserId: String
     let body: String
     let createdAt: String
+    /// Who wrote it, from servers that send the name with the note (a technician can't read the roster).
+    var authorName: String? = nil
 }
 
 /// Legacy photos are raw-byte uploads; this is only the metadata list record.

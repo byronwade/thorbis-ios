@@ -1484,6 +1484,29 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                  "createdAt": ISO8601DateFormatter().string(from: Date())],
             ] as [[String: Any]]]
         }
+        // A job's audit trail: who did what, and a move on the calendar that can still be undone.
+        if path.hasPrefix("/v1/activity/job/") {
+            guard PaperPreview.screen == "job-activity" else { return ["items": [Any]()] }
+            let job = PaperPreview.jobID
+            let jorge = "00000000-0000-4000-8000-000000008801"
+            let undo: [String: Any] = [
+                "id": "job.undoReschedule", "label": "Undo reschedule", "actionClass": "undo", "command": "jobs.undoReschedule",
+                "input": ["jobId": job, "sourceAuditId": "00000000-0000-4000-8000-000000009503"],
+                "request": ["method": "POST", "path": "/v1/jobs/\(job)/reschedule/undo",
+                            "body": ["sourceAuditId": "00000000-0000-4000-8000-000000009503"]] as [String: Any],
+                "confirmation": "none", "requiresReason": false, "requiresOnline": true
+            ]
+            return ["items": [
+                ["id": "00000000-0000-4000-8000-000000009503", "action": "job.scheduled", "description": "Appointment scheduled",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 20), "related": ["job": job],
+                 "changes": [["field": "scheduledFor", "from": today(hour: 8, minute: 0), "to": today(hour: 10, minute: 30)]], "actions": [undo]],
+                ["id": "00000000-0000-4000-8000-000000009502", "action": "job.assigned", "description": "job assigned",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 10), "related": ["job": job],
+                 "changes": [["field": "assignedToUserId", "from": "", "to": jorge]]],
+                ["id": "00000000-0000-4000-8000-000000009501", "action": "job.created", "description": "job created",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 0), "related": ["job": job]]
+            ] as [[String: Any]]]
+        }
         // An estimate's or invoice's audit trail.
         if path.hasPrefix("/v1/activity/") {
             return ["items": [
@@ -1525,9 +1548,9 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             let day: (Double) -> String = { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-$0 * 86_400)) }
             return ["resourceId": "payments", "items": [
                 ["id": "p1", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "34000",
-                 "payments.method": "card", "payments.status": "succeeded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],
+                 "payments.method": "card", "payments.status": "recorded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],
                 ["id": "p2", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": 12000,
-                 "payments.method": "cash", "payments.status": "succeeded", "payments.refunded_amount": 0, "payments.recorded_at": day(1)]],
+                 "payments.method": "cash", "payments.status": "recorded", "payments.refunded_amount": 0, "payments.recorded_at": day(1)]],
                 ["id": "p3", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "9500",
                  "payments.method": "card", "payments.status": "refunded", "payments.refunded_amount": "9500", "payments.recorded_at": day(6)]],
             ] as [[String: Any]]]
@@ -1843,6 +1866,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             waiting["sentAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10 * 86_400))
             return ["items": matchingCustomer(scaledDocuments([waiting]), queryItems: queryItems)]
         case "/v1/query":
+            // Only the price book has sample rows below: a question about anything else has none.
+            if let asked = queryItems.first(where: { $0.name == "resourceId" })?.value, asked != "price_book_items" {
+                return ["schemaVersion": 1, "resourceId": asked, "purpose": "collection", "localMode": "complete",
+                        "items": [[String: Any]](), "nextCursor": NSNull(), "planId": "paper-preview", "viewId": NSNull()] as [String: Any]
+            }
             if PaperPreview.screen == "price-book", ProcessInfo.processInfo.arguments.contains("--paper-preview-pricebook-long"),
                queryItems.first(where: { $0.name == "resourceId" })?.value == "price_book_items" {
                 let id = "00000000-0000-4000-8000-000000009201"
