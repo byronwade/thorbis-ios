@@ -268,6 +268,9 @@ final class MenuLayout: ObservableObject {
     private var companyJobTabs: [String] = []
     private var applying = false
     private var pendingUpload: Task<Void, Never>?
+    /// Why the company layout on screen is not saved for everyone yet. Cleared once it is saved, or
+    /// the saved one is read again.
+    @Published private(set) var saveProblem: Error?
     weak var api: APIClient?
 
     private struct Stored: Codable {
@@ -376,6 +379,28 @@ final class MenuLayout: ObservableObject {
 
     /// Owners editing the company layout: every change is saved for everyone after a short pause.
     func uploadCompanyLayout() {
+        guard source == .company, api != nil else { return }
+        pendingUpload?.cancel()
+        pendingUpload = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.sendCompanyLayout()
+        }
+    }
+
+    /// "Try again" after a save that didn't go through: sends the layout as it is on screen now.
+    func retryCompanySave() async {
+        pendingUpload?.cancel()
+        let send = Task { [weak self] in
+            guard let self else { return }
+            await self.sendCompanyLayout()
+        }
+        pendingUpload = send
+        await send.value
+    }
+
+    /// A save that fails leaves the changes on screen and says why. A newer change cancels this one.
+    private func sendCompanyLayout() async {
         guard source == .company, let api else { return }
         let body = CompanyMobileLayout(tabs: tabs.filter(MenuItem.companyTabs.contains).map(\.serverID) + ["more"],
                                        hiddenTabs: [],
@@ -385,13 +410,13 @@ final class MenuLayout: ObservableObject {
                                            .init(id: $0.serverID, hidden: hidden.contains($0))
                                        },
                                        jobTabs: companyJobTabs, version: nil, updatedAt: nil, updatedBy: nil)
-        pendingUpload?.cancel()
-        pendingUpload = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
+        do {
+            let saved: CompanyMobileLayout = try await api.send("POST", "/v1/organization/mobile-layout", body: body)
             guard !Task.isCancelled else { return }
-            if let saved: CompanyMobileLayout = try? await api.send("POST", "/v1/organization/mobile-layout", body: body) {
-                self?.apply(saved)
-            }
+            apply(saved)
+        } catch {
+            guard !Task.isCancelled else { return }
+            saveProblem = error
         }
     }
 
@@ -405,6 +430,7 @@ final class MenuLayout: ObservableObject {
         menuOrder = (layout.moreMenu ?? []).compactMap { MenuItem(serverTab: $0.id) }
         companyJobTabs = layout.jobTabs ?? []
         source = .company
+        saveProblem = nil
     }
 
     private func restorePhoneLayout() {
@@ -415,6 +441,7 @@ final class MenuLayout: ObservableObject {
         hidden = Set(stored?.hidden.compactMap(MenuItem.init(rawValue:)) ?? [])
         menuOrder = stored?.menu?.compactMap(MenuItem.init(rawValue:)) ?? []
         source = .phone
+        saveProblem = nil
     }
 
     private func changed() {
@@ -547,7 +574,15 @@ struct CustomizeMenuView: View {
 
     private var titleBlock: some View {
         // The list row places the block (its own insets); the shared title draws the words.
-        PaperPageTitle(title: "Menu and start screen", subtitle: "Make the menu yours", columnInset: Theme.gutter, top: 0)
+        VStack(alignment: .leading, spacing: 12) {
+            PaperPageTitle(title: "Menu and start screen", subtitle: "Make the menu yours", columnInset: Theme.gutter, top: 0)
+            if let problem = layout.saveProblem {
+                // Trying a refused permission again only refuses again.
+                let retry = ErrorBanner.Action(title: "Try again") { await layout.retryCompanySave() }
+                ErrorBanner(message: "This menu isn't saved for your company yet. \(problem.plainMessage())",
+                            action: ProblemKind(problem) == .forbidden ? nil : retry, outer: 0)
+            }
+        }
     }
 
     /// What the start-screen control shows as chosen: a place this role lost falls back to Automatic.

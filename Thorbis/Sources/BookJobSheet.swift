@@ -85,6 +85,8 @@ struct NewJobSheet: View {
     // Who's calling
     @State private var query = ""
     @State private var records: [CustomerRecord] = []
+    /// A list that didn't load says so where it would show, with Try again; it never looks empty.
+    @State private var recordsProblem: Error?
     /// A customer the server's phone lookup found for the typed number.
     @State private var phoneMatch: Customer?
     /// Names learned outside the lists (lookups, a customer created here).
@@ -100,6 +102,7 @@ struct NewJobSheet: View {
     // Where
     @State private var locations: [ServiceLocationRecord] = []
     @State private var locationsLoaded = false
+    @State private var locationsProblem: Error?
 
     // When
     enum DayChoice: Hashable { case notYet, today, tomorrow, pick }
@@ -112,6 +115,7 @@ struct NewJobSheet: View {
     // Who goes
     @State private var tech: FieldAssignee?
     @State private var people: [FieldAssignee] = []
+    @State private var peopleProblem: Error?
 
     /// The one key of this form's job, and of the customer added in it, the same on every try
     /// (`NewRecordKey`). A customer that was saved spends their key: the next one added gets a new one.
@@ -465,6 +469,7 @@ struct NewJobSheet: View {
                     if let callerProblem { FieldProblem(message: callerProblem) }
                     else { Text("Search by name, phone or street.").font(Theme.font(13)).foregroundStyle(Theme.muted) }
                 }
+                if let recordsProblem { loadProblem("The customer list didn't load.", recordsProblem) { await loadCustomers() } }
                 callerResults
             }
         }
@@ -652,6 +657,8 @@ struct NewJobSheet: View {
             } else if !canReadCustomers {
                 Text("Your role can't read customer addresses; the job is booked without one.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+            } else if let locationsProblem {
+                loadProblem("This customer's addresses didn't load.", locationsProblem) { await loadLocations() }
             } else if !locationsLoaded {
                 SkeletonRows(count: 1, inset: 0)
             } else if locations.isEmpty {
@@ -808,7 +815,9 @@ struct NewJobSheet: View {
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .disabled(busy || techSaved)
-            if people.isEmpty {
+            if let peopleProblem {
+                loadProblem("The team list didn't load.", peopleProblem) { await loadPeople() }
+            } else if people.isEmpty {
                 Text("Loading the team…").font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
             }
         }
@@ -960,26 +969,66 @@ struct NewJobSheet: View {
     }
 
     private func loadLists() async {
-        let generation = session.generation
-        async let roster: [FieldAssignee] = canAssign ? ((try? await api.fieldAssignees()) ?? []) : []
-        async let all: [CustomerRecord] = canReadCustomers ? ((try? await api.fieldCustomers()) ?? []) : []
-        let (team, customers) = await (roster, all)
-        guard session.generation == generation, !Task.isCancelled else { return }
-        let organizationID = session.activeOrganization?.id
-        people = team
-        records = customers.filter { $0.organizationId == organizationID }
+        async let team: Void = loadPeople()
+        async let customers: Void = loadCustomers()
+        _ = await (team, customers)
     }
 
+    private func loadPeople() async {
+        peopleProblem = nil
+        guard canAssign else { people = []; return }
+        let generation = session.generation
+        do {
+            let team = try await api.fieldAssignees()
+            guard session.generation == generation, !Task.isCancelled else { return }
+            people = team
+        } catch {
+            guard session.generation == generation, !Task.isCancelled else { return }
+            people = []
+            peopleProblem = error
+        }
+    }
+
+    private func loadCustomers() async {
+        recordsProblem = nil
+        guard canReadCustomers else { records = []; return }
+        let generation = session.generation
+        do {
+            let customers = try await api.fieldCustomers()
+            guard session.generation == generation, !Task.isCancelled else { return }
+            let organizationID = session.activeOrganization?.id
+            records = customers.filter { $0.organizationId == organizationID }
+        } catch {
+            guard session.generation == generation, !Task.isCancelled else { return }
+            records = []
+            recordsProblem = error
+        }
+    }
+
+    /// When the addresses can't be read, the place this form was opened for ("New job here") stays
+    /// on the job.
     private func loadLocations() async {
+        locationsProblem = nil
         let customerID = draft.customerID
         guard !customerID.isEmpty, canReadCustomers else { return }
         let generation = session.generation
         let organizationID = session.activeOrganization?.id
-        let places = (try? await api.fieldLocations(customerID)) ?? []
-        guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
-        locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID }
-        locationsLoaded = true
-        draft.locationID = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+        do {
+            let places = try await api.fieldLocations(customerID)
+            guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
+            locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID }
+            locationsLoaded = true
+            draft.locationID = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+        } catch {
+            guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
+            locationsProblem = error
+        }
+    }
+
+    /// What didn't load, why, and Try again. Trying a refused permission again only refuses again.
+    private func loadProblem(_ what: String, _ error: Error, retry: @escaping () async -> Void) -> some View {
+        ErrorBanner(message: "\(what) \(error.plainMessage())",
+                    action: ProblemKind(error) == .forbidden ? nil : ErrorBanner.Action(title: "Try again", run: retry), outer: 0)
     }
 
     /// The server's phone lookup for a typed number (7+ digits). Never blocks booking.
