@@ -10,8 +10,7 @@ func thorbisOpenJobMore(_ app: XCUIApplication, unless row: XCUIElement) {
     guard more.waitForExistence(timeout: 30) else { return }
     // The circle can exist a moment before it answers (the job still loading, a cover leaving).
     // Under Customer view it never answers, so the wait is short.
-    let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: more)
-    guard XCTWaiter.wait(for: [reachable], timeout: 3) == .completed else { return }
+    guard app.thorbisWaitToReach(more, timeout: 3) else { return }
     more.tap()
     // The menu is a bottom sheet: a long one opens at half height, its later rows below the fold.
     if row.waitForExistence(timeout: 5) { thorbisRevealJobMenuRow(row, in: app) }
@@ -22,7 +21,7 @@ func thorbisOpenJobMore(_ app: XCUIApplication, unless row: XCUIElement) {
 /// stepped over and the sheet is never flung away. The first drag up also grows a half-height sheet.
 @MainActor
 func thorbisRevealJobMenuRow(_ row: XCUIElement, in app: XCUIApplication) {
-    for _ in 0..<16 where row.exists && !row.isHittable {
+    for _ in 0..<16 where row.exists && !app.thorbisCanReach(row) {
         let up = row.frame.midY > app.frame.height * 0.3
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: up ? 0.7 : 0.4))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? -220 : 220)),
@@ -35,9 +34,7 @@ func thorbisRevealJobMenuRow(_ row: XCUIElement, in app: XCUIApplication) {
 @MainActor
 @discardableResult
 func thorbisWaitForStaffJob(_ app: XCUIApplication, timeout: TimeInterval = 20) -> Bool {
-    let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"),
-                                              object: app.buttons["Job actions"])
-    return XCTWaiter.wait(for: [reachable], timeout: timeout) == .completed
+    app.thorbisWaitToReach(app.buttons["Job actions"], timeout: timeout)
 }
 
 /// Customer view's row, found once its sheet is open (the Share circle's sheet; More in field mode).
@@ -86,8 +83,7 @@ func thorbisCustomerViewDoor(_ app: XCUIApplication) -> XCUIElement {
 func thorbisShowCustomerDoor(_ app: XCUIApplication) -> XCUIElement {
     // Owner 2026-11-21: Money's two customer rows are one, "Show to customer" (field mode's menu too).
     let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show to customer")).firstMatch
-    // A usable frame first: `isHittable` throws on iOS 26 when the activation point is invalid.
-    if app.thorbisUsableFrame(of: row) != nil, row.isHittable { return row }
+    if app.thorbisCanReach(row) { return row }
     guard app.buttons["Job actions"].waitForExistence(timeout: 30) else { return row }
     // Job details has its sections; field mode has none and keeps the row in More.
     guard app.buttons["job-section-money"].exists || app.buttons["job-section-chooser"].exists else {
@@ -98,7 +94,7 @@ func thorbisShowCustomerDoor(_ app: XCUIApplication) -> XCUIElement {
         let chooser = app.buttons["job-section-chooser"]
         if chooser.exists {
             if !chooser.label.contains("Money") {
-                for _ in 0..<5 where !chooser.isHittable { app.swipeDown(velocity: .slow) }
+                for _ in 0..<5 where !app.thorbisCanReach(chooser) { app.swipeDown(velocity: .slow) }
                 chooser.tap()
                 let money = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "Money", "job-section-chooser")).firstMatch
                 if money.waitForExistence(timeout: 5) { money.tap() }
@@ -120,9 +116,7 @@ func thorbisShowCustomerDoor(_ app: XCUIApplication) -> XCUIElement {
 func thorbisAssertStaffPageCovered(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     let staff = app.buttons["Job actions"]
     XCTAssertTrue(staff.waitForExistence(timeout: 10), "The staff job page stays under Customer view", file: file, line: line)
-    // A usable frame first: `isHittable` throws on iOS 26 when the activation point is invalid.
-    XCTAssertFalse(app.thorbisUsableFrame(of: staff) != nil && staff.isHittable,
-                   "Customer view covers the staff job page", file: file, line: line)
+    XCTAssertFalse(app.thorbisCanReach(staff), "Customer view covers the staff job page", file: file, line: line)
 }
 
 /// Scrolls the job page with short held drags until `element` sits clear of the bars, either way.
@@ -131,7 +125,7 @@ func thorbisRevealOnJobPage(_ element: XCUIElement, in app: XCUIApplication) {
     for _ in 0..<12 where element.exists {
         let frame = element.frame
         let top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : app.frame.minY + 100
-        if element.isHittable && frame.minY > top && frame.maxY < app.frame.height - 130 { return }
+        if frame.minY > top && frame.maxY < app.frame.height - 130 && app.thorbisCanReach(element) { return }
         let up = frame.midY > app.frame.height * 0.5
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.64 : 0.38))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.40 : 0.62))
@@ -165,7 +159,7 @@ func thorbisRevealInCustomerView(_ element: XCUIElement, in app: XCUIApplication
     XCTAssertTrue(element.waitForExistence(timeout: 10))
     let list = app.scrollViews["customer-job-documents-list"]
     let footer = app.buttons["Hand back to technician"].firstMatch
-    for _ in 0..<8 where !(element.isHittable && (!footer.exists || element.frame.maxY <= footer.frame.minY)) {
+    for _ in 0..<8 where !(app.thorbisCanReach(element) && (!footer.exists || element.frame.maxY <= footer.frame.minY)) {
         list.swipeUp(velocity: .slow)
     }
 }
@@ -174,14 +168,11 @@ func thorbisStableButton(_ app: XCUIApplication, _ identifier: String) -> XCUIEl
     let query = app.buttons.matching(identifier: identifier)
     let element = query.firstMatch
     XCTAssertTrue(element.waitForExistence(timeout: 15), "Missing \(identifier)")
-    func onScreenHittable() -> [XCUIElement] {
-        let bounds = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : app.frame
-        let foot: CGFloat = identifier.hasPrefix("job-section-") ? bounds.height - 150 : .greatestFiniteMagnitude
-        return query.allElementsBoundByIndex.filter { button in
-            guard button.exists, button.isEnabled else { return false }
-            guard let frame = app.thorbisUsableFrame(of: button) else { return false }
-            return frame.maxY <= foot
-        }
+    // Read once: the window does not change while a control settles.
+    let bounds = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : app.frame
+    let foot: CGFloat = identifier.hasPrefix("job-section-") ? bounds.height - 150 : .greatestFiniteMagnitude
+    func onScreen() -> (button: XCUIElement, frame: CGRect)? {
+        app.thorbisFirstEnabled(query, in: bounds, above: foot)
     }
     // Job tabs start under Overview's map and pin once scrolled; other screens can still be
     // settling. Look both ways with short held drags so momentum does not throw the control away.
@@ -190,25 +181,25 @@ func thorbisStableButton(_ app: XCUIApplication, _ identifier: String) -> XCUIEl
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.56 : 0.46))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
-    // `where` runs on every pass, and each query is slow: ask once per nudge, not once per pass.
-    var found = !onScreenHittable().isEmpty
-    for _ in 0..<10 where !found {
+    var seen = onScreen()
+    for _ in 0..<10 where seen == nil {
         let frame = element.frame
-        let tooHigh = frame.height.isFinite && frame.height > 1 && frame.midY.isFinite && frame.midY < app.frame.minY + 80
-        nudge(down: tooHigh); found = !onScreenHittable().isEmpty
+        let tooHigh = frame.height.isFinite && frame.height > 1 && frame.midY.isFinite && frame.midY < bounds.minY + 80
+        nudge(down: tooHigh); seen = onScreen()
     }
-    for _ in 0..<8 where !found { nudge(down: true); found = !onScreenHittable().isEmpty }
-    var previous: CGRect?
-    let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        guard let frame = onScreenHittable().first?.frame else { previous = nil; return false }
-        defer { previous = frame }
-        return previous == frame
-    }, object: app)
-    XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 10), .completed,
-                   "An enabled, unobscured \(identifier) must have stable geometry before a tap")
-    let matches = onScreenHittable()
-    XCTAssertFalse(matches.isEmpty, "\(identifier) is not hittable")
-    return matches[0]
+    for _ in 0..<8 where seen == nil { nudge(down: true); seen = onScreen() }
+    // Settled is the same frame in two looks in a row. A look took 6 s on a busy Mac while this
+    // asked for each fact on its own, so two of them did not fit the 10 s this used to wait (4 of
+    // December's UI failures). The longer limit costs time only when the control never settles.
+    let deadline = Date().addingTimeInterval(30)
+    while Date() < deadline {
+        usleep(300_000)
+        let now = onScreen()
+        if let now, now.frame == seen?.frame { return now.button }
+        seen = now
+    }
+    XCTFail("An enabled, unobscured \(identifier) must have stable geometry before a tap")
+    return seen?.button ?? element
 }
 
 /// Taps a stable control at its centre. XCTest's `.tap()` can still report "not hittable" when the
@@ -299,24 +290,23 @@ final class JobEstimateHandoffUITests: XCTestCase {
     private func visible(_ app: XCUIApplication, _ element: XCUIElement) {
         for _ in 0..<8 {
             let actions = ["handoff-review-selected", "handoff-submit-approval", "handoff-continue-signatures", "handoff-approve-selected", "handoff-batch-retry", "handoff-batch-done"].flatMap {
-                app.buttons.matching(identifier: $0).allElementsBoundByIndex.filter { $0.isHittable }
+                app.buttons.matching(identifier: $0).allElementsBoundByIndex.filter { app.thorbisCanReach($0) }
             }
             let bottom = actions.map { $0.frame.minY }.min() ?? app.frame.maxY - 40
             let top = app.navigationBars.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.frame.maxY }.max() ?? app.frame.minY + 70
-            if element.isHittable && element.frame.midY > top && element.frame.midY < bottom { return }
+            if app.thorbisCanReach(element) && element.frame.midY > top && element.frame.midY < bottom { return }
             if element.frame.midY <= top { app.swipeDown() } else { app.swipeUp() }
         }
         XCTFail("The intended control's tap point must be unobscured, not merely partially present")
     }
-    private func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 10) {
-        let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: timeout), .completed)
+    private func waitHittable(_ app: XCUIApplication, _ element: XCUIElement, timeout: TimeInterval = 10) {
+        XCTAssertTrue(app.thorbisWaitToReach(element, timeout: timeout), "\(element) can be reached")
     }
     /// After the authenticated hand-back the staff job is back in reach: its More circle answers
     /// and Money › Show estimates can be used again (the door was Money's pinned "Show customer").
     private func waitForStaffDoor(_ app: XCUIApplication, timeout: TimeInterval = 20) {
         XCTAssertTrue(thorbisWaitForStaffJob(app, timeout: timeout), "The staff job must answer again after the hand-back")
-        waitHittable(thorbisShowCustomerDoor(app))
+        waitHittable(app, thorbisShowCustomerDoor(app))
     }
     private func toggleSampleControls(_ app: XCUIApplication) {
         let actions = ["Change sample workspace shortly", "End sample session shortly", "Choose sample workspace shortly", "Interrupt next membership read", "Interrupt next signature upload", "Allow sample unlock", "Refresh sample receipt"]
@@ -455,7 +445,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         let rolledBack = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.scrollViews["job-estimate-handoff"])
         XCTAssertEqual(XCTWaiter.wait(for: [rolledBack], timeout: 15), .completed, "A swipe let go short of half way must not go back")
         XCTAssertTrue(app.navigationBars["EST-008101"].exists); XCTAssertTrue(app.staticTexts["Sample repair"].exists)
-        waitHittable(app.scrollViews["handoff-estimate-details"])
+        waitHittable(app, app.scrollViews["handoff-estimate-details"])
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let firstPrice = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "$190.00"), object: app.buttons["handoff-select-00000000-0000-4000-8000-000000008101"])
         let secondPrice = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "$320.00"), object: app.buttons["handoff-select-00000000-0000-4000-8000-000000008102"])
@@ -1565,7 +1555,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Welcome back"].isHittable)
         capture(app, "Actual signed-out branch stays protected after denied owner authentication")
         app.buttons["Allow sample unlock"].tap(); ownerExit(app).tap()
-        waitHittable(app.staticTexts["Welcome back"])
+        waitHittable(app, app.staticTexts["Welcome back"])
     }
     func testActualWorkspaceSelectionBranchKeepsProtectedOwner() {
         let app = open()
@@ -1579,7 +1569,7 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertFalse(app.buttons["handoff-select-00000000-0000-4000-8000-000000008101"].exists)
         capture(app, "Actual workspace-selection branch stays protected until owner authentication")
         ownerExit(app).tap()
-        waitHittable(app.navigationBars["Choose company"])
+        waitHittable(app, app.navigationBars["Choose company"])
     }
     /// A foreground or reconnect check that finds the same authority leaves Customer view as it was:
     /// the customer's selection stays and they can still review it (BYR-1833).
