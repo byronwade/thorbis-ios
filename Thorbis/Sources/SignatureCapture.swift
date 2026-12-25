@@ -191,7 +191,7 @@ struct SignatureCaptureSheet: View {
             .accessibilityHidden(true)
         }
         .frame(height: 200)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityLabel("Signature pad")
         .padding(.horizontal, PaperCardMetrics.margin)
         if let error {
@@ -236,7 +236,7 @@ struct SignatureCaptureSheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("Total").font(Theme.font(16, weight: .semibold))
                         Spacer(minLength: 8)
-                        Text(totalText).font(Theme.heading()).tracking(-0.56)
+                        Text(totalText).font(Theme.heading()).tracking(-0.36)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(Theme.foreground)

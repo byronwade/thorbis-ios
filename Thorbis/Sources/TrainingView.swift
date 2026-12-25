@@ -478,11 +478,7 @@ struct TrainingView: View {
                     Circle().fill(warm ? Theme.statusInProgress : Theme.destructive).frame(width: 8, height: 8)
                         .accessibilityHidden(true)
                 } trailing: {
-                    Text(label).font(Theme.font(13, weight: .semibold))
-                        .foregroundStyle(expiryColor(expiry))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10).frame(minHeight: 26)
-                        .background(warm ? Theme.warningSurface : Theme.destructiveSurface, in: Capsule())
+                    Text(label).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground).lineLimit(1)
                 }
             } else {
                 OnPhoneRow(title: credential.name, subtitle: expiry.needsAttention || line.isEmpty ? label : "\(line) \u{00B7} \(label)",
@@ -589,7 +585,7 @@ private struct TrainingCredentialDetail: View {
         let rows = facts(credential)
         return VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(credential.name).font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                Text(credential.name).font(Theme.font(34, weight: .bold)).tracking(-0.6)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(CredentialExpiry.label(expiresOn: credential.expiresOn, today: today))
@@ -607,7 +603,7 @@ private struct TrainingCredentialDetail: View {
                 PaperSection("Card") {
                     Image(uiImage: photo).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 320)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .padding(12)
                         .accessibilityLabel("Photo of the \(credential.name) card")
                 }
@@ -818,7 +814,7 @@ private struct TrainingCredentialEditor: View {
                 if let shown {
                     Image(uiImage: shown).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .accessibilityLabel("Photo of the card")
                 } else {
                     Text("No photo yet. A photo lets you show the card on site without your wallet.")

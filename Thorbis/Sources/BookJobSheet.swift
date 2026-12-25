@@ -285,9 +285,9 @@ struct NewJobSheet: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Text(String(workspace.prefix(1)).uppercased())
-                    .font(Theme.font(12, weight: .bold)).foregroundStyle(Color.white)
+                    .font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.foreground)
                     .frame(width: 22, height: 22)
-                    .background(Theme.brand, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
                 Text(workspace).font(Theme.font(14, weight: .semibold)).lineLimit(1)
             }
@@ -308,7 +308,7 @@ struct NewJobSheet: View {
     private var composerHead: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("", text: $draft.title, prompt: .placeholder("Water heater leaking"), axis: .vertical)
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .lineLimit(1...3)
                 .focused($focus, equals: .title)
                 .accessibilityLabel("Job title")
@@ -375,15 +375,10 @@ struct NewJobSheet: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 PaperIcon(symbol == "clock" ? .newJobClock : symbol == "person" ? .newJobPerson : .newJobAssignee,
-                          size: 14, color: isSet ? Theme.brandText : Theme.muted)
-                Text(title).font(Theme.font(14, weight: isSet ? .semibold : .medium))
-                    .foregroundStyle(isSet ? Theme.brandText : Theme.subtle)
-                    .lineLimit(1)
+                          size: 14, color: isSet ? Theme.foreground : Theme.muted)
+                Text(title).lineLimit(1)
             }
-            .padding(.horizontal, 14).frame(height: PaperControl.chipHeight)
-            .background(isSet ? Theme.brandTint : Theme.card, in: Capsule())
-            // 44pt to press; the chip itself stays Paper's 40.
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .choiceChip(isOn: isSet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(spoken)
@@ -821,9 +816,7 @@ struct NewJobSheet: View {
                 }
                 Spacer(minLength: 8)
                 if suggested {
-                    // Paper 53A: "Suggested" as a brand chip.
-                    Text("Suggested").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
-                        .padding(.horizontal, 10).frame(height: 26).background(Theme.brandSurface, in: Capsule())
+                    Text("Suggested").font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
                 }
                 if chosen {
                     Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
@@ -865,9 +858,9 @@ struct NewJobSheet: View {
                 CreamCircleLabel(symbol: savedJob == nil ? "arrow.up" : "arrow.clockwise", ink: true)
                     .opacity(busy ? 0 : 1)
                 if busy {
-                    ProgressView().tint(Color.white)
+                    ProgressView()
                         .frame(width: 44, height: 44)
-                        .background(Theme.brand, in: Circle())
+                        .tint(Theme.onInk).background(Theme.ink, in: Circle())
                 }
             }
             .opacity(allowed ? 1 : 0.4)

@@ -67,7 +67,7 @@ struct JobDocumentRow: View {
                 .frame(width: 20)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 if fresh {
                     statusLine(estimateNotes).font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -143,7 +143,7 @@ struct JobDocumentRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title == "Invoice" ? reference : "\(reference) · \(title)")
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16).monospacedDigit()
+                    .font(Theme.font(16, weight: .medium)).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                 if fresh {
                     statusLine([detail ?? amount].compactMap { $0 })

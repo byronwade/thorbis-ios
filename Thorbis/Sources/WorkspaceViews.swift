@@ -66,12 +66,13 @@ struct WorkspaceRevenueView: View {
             if let current, let previous, previous.collected > 0 {
                 let change = Double(current.collected - previous.collected) / Double(previous.collected) * 100
                 HStack(spacing: 5) {
-                    Image(systemName: change >= 0 ? "arrow.up" : "arrow.down").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: change >= 0 ? "arrow.up" : "arrow.down").font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(change >= 0 ? Theme.success : Theme.destructive)
                         .accessibilityHidden(true)
                     Text("\(abs(Int(change.rounded())))%").font(Theme.font(14, weight: .semibold)).monospacedDigit()
                     Text("vs \(monthName(previous.month, long: false))").font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
-                .foregroundStyle(change >= 0 ? Theme.success : Theme.destructive)
+                .foregroundStyle(Theme.foreground)
                 .accessibilityElement(children: .combine)
             }
             bars(months)
@@ -79,7 +80,7 @@ struct WorkspaceRevenueView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.bottom, 10)
 
         // Paper 59's two receivable cards. Each opens the invoices behind it.
@@ -469,7 +470,8 @@ struct WorkspacePriceBookView: View {
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 

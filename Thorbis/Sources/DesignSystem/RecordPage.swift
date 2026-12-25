@@ -5,22 +5,31 @@ import SwiftUI
 // most "+" and "•••"), then `RecordHeader` (small id and ONE status badge, the title, one muted
 // line), then `RelatedRow` (the records this one belongs with, one tap away, always in this spot).
 // Lists share `RecordListRow` and `RecordFilterChips`. This departs from the Paper file's separate
-// headers (21, 35C, 40C, 48N) on purpose; the type, colours and spacing are still Paper v2's.
+// headers (21, 35C, 40C, 48N) on purpose; the type, colours and spacing are the site's.
 
-/// A record's status as one small tinted word. A chevron when tapping it opens the status sheet.
+/// A record's status: a small mark in the hue and the word beside it (MA-10: the hue colours the mark,
+/// never the word or a pill). Where tapping it opens the status sheet it is a chip with a chevron, so it
+/// reads as something to press.
 struct RecordStatusBadge: View {
     let word: String
     let tone: StatusTone
     var opensMenu = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            Text(word).font(Theme.font(12, weight: .semibold)).foregroundStyle(tone.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if opensMenu { PaperIcon(.chevronDown, size: 10, color: tone.text).accessibilityHidden(true) }
+        if opensMenu {
+            HStack(spacing: 6) {
+                StatusDot(tone: tone)
+                Text(word).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                PaperIcon(.chevronDown, size: 10, color: Theme.muted).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: Theme.chipHeight)
+            .background(Theme.fill, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
+        } else {
+            StatusLabel(tone: tone, word: word, emphasis: .quiet)
         }
-        .padding(.horizontal, 8).padding(.vertical, 2)
-        .background(tone.surface, in: Capsule())
     }
 }
 
@@ -42,7 +51,7 @@ struct RecordHeader<Badge: View>: View {
         VStack(alignment: .leading, spacing: 2) {
             FlowRow(spacing: 8, lineSpacing: 4) {
                 if !reference.isEmpty {
-                    Text(reference).font(Theme.font(13, weight: .semibold)).monospacedDigit()
+                    Text(reference).font(Theme.font(13, weight: .medium)).monospacedDigit()
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel(referenceSpoken ?? reference)
@@ -51,7 +60,7 @@ struct RecordHeader<Badge: View>: View {
                 badge
             }
             // Three lines at most, like every page title; the whole title is read by VoiceOver.
-            Text(title).font(Theme.heading()).tracking(-0.56)
+            Text(title).font(Theme.heading()).tracking(-0.36)
                 .foregroundStyle(Theme.foreground)
                 .multilineTextAlignment(.leading)
                 .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
@@ -93,7 +102,7 @@ struct RelatedLink: Identifiable {
     let action: () -> Void
 }
 
-/// The records a page belongs with, as quiet pills directly under its header: the same place on a
+/// The records a page belongs with, as quiet chips directly under its header: the same place on a
 /// job, an estimate and an invoice, in the same order (customer, job, estimates, invoice). Only
 /// what exists is listed, never the page itself. Nothing is drawn when there is nothing to link.
 struct RelatedRow: View {
@@ -122,15 +131,17 @@ struct RelatedRow: View {
     @ViewBuilder private var pills: some View {
         ForEach(links) { link in
             Button(action: link.action) {
-                (Text(link.title).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.foreground)
-                 + Text(link.detail.map { " \u{00B7} \($0)" } ?? "").font(Theme.font(14)).foregroundStyle(Theme.muted))
+                (Text(link.title).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                 + Text(link.detail.map { " \u{00B7} \($0)" } ?? "").font(Theme.font(13)).foregroundStyle(Theme.muted))
                     .monospacedDigit()
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .frame(minWidth: 44, minHeight: 34)
-                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                    .frame(minWidth: 44, minHeight: PaperControl.chipHeight)
+                    // A capsule on one line; at large text the words wrap and the ends stay round.
+                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: PaperControl.chipHeight / 2, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: PaperControl.chipHeight / 2, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -152,7 +163,7 @@ struct RecordBarTitle: ToolbarContent {
         ThorbisToolbarItem(placement: .principal) {
             // Drawn only once the header is gone, so the page never holds its title twice.
             if shown {
-                Text(title).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
+                Text(title).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: max(120, UIScreen.main.bounds.width - 236))
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -253,7 +264,7 @@ struct RecordListRow: View {
                              : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         layout {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(15, weight: .medium))
                     .foregroundStyle(quiet ? Theme.subtle : Theme.foreground)
                     .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -268,7 +279,7 @@ struct RecordListRow: View {
             switch trailing {
             case .none: EmptyView()
             case .amount(let amount):
-                Text(amount).font(Theme.font(16, weight: .semibold)).monospacedDigit()
+                Text(amount).font(Theme.moneyFont(.row))
                     .foregroundStyle(quiet ? Theme.muted : Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .fixedSize(horizontal: !stacked, vertical: false)
@@ -278,7 +289,7 @@ struct RecordListRow: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
     }
 }

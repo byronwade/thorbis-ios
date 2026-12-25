@@ -362,7 +362,7 @@ struct PermissionPrimerView: View {
                         .frame(height: 28)
                         .accessibilityHidden(true)
                     Text(primer.title)
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 20)
@@ -378,7 +378,7 @@ struct PermissionPrimerView: View {
                     ForEach(Array(primer.points.enumerated()), id: \.offset) { index, point in
                         if index > 0 { WellDivider(leading: 46) }
                         HStack(spacing: 0) {
-                            Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
+                            Image(systemName: "checkmark").font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.muted)
                                 .frame(width: 30, alignment: .leading)
                                 .accessibilityHidden(true)

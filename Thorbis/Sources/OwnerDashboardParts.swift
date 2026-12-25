@@ -52,7 +52,7 @@ struct DashboardDeltaLine: View {
         HStack(alignment: .center, spacing: lead ? 5 : 4) {
             PaperIcon(delta.up ? .trendUp : .trendDown, size: 12, color: delta.up ? Theme.success : Theme.destructive)
             Text(delta.text).font(Theme.font(14, weight: lead ? .semibold : .medium))
-                .foregroundStyle(delta.up ? Theme.success : Theme.destructive)
+                .foregroundStyle(Theme.foreground)
             if let versus = delta.versus {
                 Text(versus).font(Theme.font(14)).foregroundStyle(Theme.muted)
             }
@@ -133,7 +133,7 @@ struct DashboardMarkRow: View {
             PaperIcon(glyph, size: 22, color: tint).frame(width: 34, alignment: .leading)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     if let subtitle {
                         Text(subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)

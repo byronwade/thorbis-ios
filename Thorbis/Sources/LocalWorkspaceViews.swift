@@ -558,7 +558,7 @@ private struct LocalVehicleDetail: View {
                 // Paper 88A: the answer at 16 Medium; a service coming due in the warning ink.
                 PaperDetailRow(label: fact.label) {
                     Text(fact.value).font(Theme.font(16, weight: .medium))
-                        .foregroundStyle(fact.due ? Theme.warning : Theme.foreground)
+                        .foregroundStyle(Theme.foreground)
                 }
                     .padding(.horizontal, PaperCardMetrics.inset).frame(minHeight: 52)
             }

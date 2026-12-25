@@ -237,7 +237,7 @@ struct SignOutSheet: View {
         .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(28)
+        .presentationCornerRadius(Theme.cardRadius)
     }
 
     private var content: some View {
@@ -260,7 +260,7 @@ struct SignOutSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
-                .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
@@ -339,8 +339,8 @@ private struct SettingsThemeChoice: View {
             VStack(spacing: 8) {
                 preview
                     .frame(maxWidth: .infinity).frame(height: 110)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                         .strokeBorder(chosen ? Theme.brand : Theme.border, lineWidth: chosen ? 2 : 1))
                 HStack(spacing: 6) {
                     if chosen {

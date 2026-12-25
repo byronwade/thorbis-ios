@@ -72,7 +72,7 @@ struct CompanyLogoPicker: View {
     }
 
     private func card(_ name: String, _ detail: String?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 14) {
                 Group {
@@ -82,8 +82,8 @@ struct CompanyLogoPicker: View {
                         Image(uiImage: logo).resizable().scaledToFit().padding(4)
                             .frame(width: 56, height: 56).background(Theme.fill, in: shape).clipShape(shape)
                     } else {
-                        Text(String(name.prefix(1)).uppercased()).font(Theme.font(26, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 56, height: 56).background(Theme.brand, in: shape)
+                        Text(String(name.prefix(1)).uppercased()).font(Theme.font(24, weight: .medium)).foregroundStyle(Theme.foreground)
+                            .frame(width: 56, height: 56).background(Theme.fill, in: shape)
                             .dynamicTypeSize(...DynamicTypeSize.large)
                     }
                 }
@@ -110,7 +110,7 @@ struct CompanyLogoPicker: View {
             if let error { InlineProblem(message: error).font(Theme.font(13)) }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 09: a 50pt tile (the logo, or a dashed + on the card) beside "Upload logo" and one
@@ -149,7 +149,7 @@ struct CompanyLogoPicker: View {
     }
 
     @ViewBuilder private var tile: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         if uploading {
             ProgressView()
                 .frame(width: 50, height: 50)
@@ -441,7 +441,7 @@ struct LogoCropEditor: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview on invoices")
     }
@@ -462,7 +462,7 @@ struct LogoCropEditor: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview in texts")
     }

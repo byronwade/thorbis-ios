@@ -120,7 +120,7 @@ struct ArrivalNudgeBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: arrive) {
-                    Text("I\u{2019}ve arrived").paperButton(.card, tone: .tinted)
+                    Text("I\u{2019}ve arrived").paperButton(.card, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(busy)

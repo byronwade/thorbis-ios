@@ -21,7 +21,7 @@ struct ThorbisToast: View {
                     Image(systemName: "checkmark.circle.fill")
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(Color.white, Theme.statusDone)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 22, weight: .medium))
                 } else {
                     Image(systemName: symbol)
                         .font(.system(size: 18, weight: .medium))

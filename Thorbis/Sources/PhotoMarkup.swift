@@ -181,10 +181,7 @@ struct PhotoMarkupView: View {
                 }
                 Spacer(minLength: 0)
                 Button { save() } label: {
-                    Text(saving ? "Saving…" : "Done").font(Theme.font(15, weight: .semibold)).foregroundStyle(Color.white)
-                        .padding(.horizontal, 18).frame(minHeight: 44)
-                        .background(Theme.brand.opacity(!model.hasStrokes || saving ? 0.5 : 1), in: Capsule())
-                        .contentShape(Capsule())
+                    Text(saving ? "Saving…" : "Done").paperButton(.secondary, tone: .ink)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(!model.hasStrokes || saving)
@@ -273,9 +270,9 @@ private struct MarkupToolButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
-                .foregroundStyle(selected ? Theme.brandText : Theme.subtle)
+                .foregroundStyle(selected ? Theme.foreground : Theme.subtle)
                 .frame(width: 44, height: 44)
-                .background(selected ? Theme.brandSurface : Theme.card, in: Circle())
+                .background(selected ? Theme.chosen : Theme.card, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())

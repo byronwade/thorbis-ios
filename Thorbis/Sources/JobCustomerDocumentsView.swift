@@ -109,7 +109,7 @@ struct JobCustomerDocumentsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(eyebrow).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(greeting).font(Theme.font(34)).tracking(-0.85)
+                            Text(greeting).font(Theme.font(34)).tracking(-0.6)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.top, 6)
                                 .accessibilityAddTraits(.isHeader)
@@ -831,11 +831,7 @@ private struct CustomerHandBackPill: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(Theme.foreground)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background(Theme.quietFill, in: Capsule())
-            .contentShape(Capsule())
+            .paperButton(.commit, tone: .quiet, fills: true)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Hand back to technician")

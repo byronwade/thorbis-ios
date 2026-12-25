@@ -46,7 +46,7 @@ struct MyNotificationsView: View {
                     Button { Task { await permissionTapped() } } label: {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 0) {
-                                Text("Notifications").font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                                Text("Notifications").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                 Text(AlertWords.summary(payments: PushNotifications.receivesPaymentAlerts(session))).font(Theme.font(14)).foregroundStyle(Theme.muted)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -71,7 +71,7 @@ struct MyNotificationsView: View {
                             PushNotifications.shared.setMorningDigest(next)
                         })) {
                             VStack(alignment: .leading, spacing: 0) {
-                                Text("Morning digest").font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                                Text("Morning digest").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                 Text("At 6:30: yesterday's collections, today's jobs and overdue invoices")
                                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
                                     .fixedSize(horizontal: false, vertical: true)

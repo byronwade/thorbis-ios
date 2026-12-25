@@ -275,7 +275,7 @@ private struct CustomerEstimateBookPage: View {
                         receiptActivation == activation && receiptAuthority?.isCurrent(api: api, session: session) == true &&
                         issued?.matchesDetails(for: estimate) == true) {
                         // Paper 38B / 38C: the document's name in the largest Bold, its status under it.
-                        Text(issued?.title ?? estimate.title).font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+                        Text(issued?.title ?? estimate.title).font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                             .accessibilityAddTraits(.isHeader)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
@@ -448,7 +448,7 @@ private struct CustomerInvoiceBookPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(invoice.isDeposit ? "Deposit invoice" : "Invoice")
-                        .font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+                        .font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("customer-invoice-summary")
                         .padding(.horizontal, 4)

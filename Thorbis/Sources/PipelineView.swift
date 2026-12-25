@@ -208,7 +208,7 @@ struct PipelineView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(PipelineMath.when(lead.updatedAt))
                             .font(Theme.font(13, weight: today ? .semibold : .regular))
-                            .foregroundStyle(today ? Theme.brandText : Theme.subtle)
+                            .foregroundStyle(today ? Theme.foreground : Theme.subtle)
                             .fixedSize()
                     }
                     let about = [lead.source ?? "", lead.need ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
@@ -237,7 +237,7 @@ struct PipelineView: View {
             if showsSteps {
                 FlowRow(spacing: 8, lineSpacing: 4) {
                     if let callURL = lead.callURL {
-                        rowPill("Call back", spoken: "Call \(lead.name)", fill: Theme.brand, ink: .white, weight: .semibold) { openURL(callURL) }
+                        rowPill("Call back", spoken: "Call \(lead.name)", fill: Theme.ink, ink: Theme.onInk, weight: .medium) { openURL(callURL) }
                     }
                     rowPill("Book a visit", spoken: "Mark a visit booked for \(lead.name)", fill: Theme.sidebarAccent,
                             ink: Theme.foreground, weight: .medium) {
@@ -254,7 +254,7 @@ struct PipelineView: View {
         Button(action: action) {
             Text(title).font(Theme.font(14, weight: weight)).foregroundStyle(ink)
                 .padding(.horizontal, 14).frame(minHeight: 36)
-                .background(fill, in: Capsule())
+                .background(fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -341,22 +341,14 @@ struct LeadDetailView: View {
         }
     }
 
-    private func chipSurface(_ stage: LeadStage) -> Color {
-        switch stage {
-        case .new, .visitBooked, .quoted: Theme.brandSurface
-        case .won: Theme.successSurface
-        case .lost: Theme.fill
-        }
-    }
-
     @ViewBuilder private func page(_ lead: LeadRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(lead.name).font(Theme.heading()).tracking(-0.56)
+            Text(lead.name).font(Theme.heading()).tracking(-0.36)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             FlowRow(spacing: 8, lineSpacing: 4) {
                 SalesStatusChip(text: lead.stage == .new ? "New lead" : lead.stage.label,
-                                ink: chipInk(lead.stage), surface: chipSurface(lead.stage))
+                                ink: chipInk(lead.stage))
                 Text([lead.need ?? "", PipelineMath.when(lead.updatedAt)].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

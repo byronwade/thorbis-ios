@@ -19,7 +19,7 @@ struct SavedSignatureView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Saved signature").font(Theme.font(28, weight: .bold)).tracking(-0.56)
+                    Text("Saved signature").font(Theme.font(28, weight: .bold)).tracking(-0.36)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Text("Your sign-off, kept on this phone").font(Theme.font(15)).foregroundStyle(Theme.muted)

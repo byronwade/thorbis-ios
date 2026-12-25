@@ -71,7 +71,7 @@ struct PlaceCalendarCard: View {
             .padding(.leading, 8).padding(.trailing, 2).padding(.bottom, 2)
             HStack(spacing: 0) {
                 ForEach(weekdays, id: \.self) { name in
-                    Text(name).font(.custom("Inter-Regular", fixedSize: 12).weight(.semibold))
+                    Text(name).font(.custom("Inter-Regular", fixedSize: 12).weight(.medium))
                         .foregroundStyle(Theme.subtleForeground)
                         .frame(maxWidth: .infinity, minHeight: 20)
                 }
@@ -109,10 +109,10 @@ struct PlaceCalendarCard: View {
         let can = allowed(day)
         return Button { choose(day) } label: {
             Text("\(calendar.component(.day, from: day))")
-                .font(Theme.font(16, weight: chosen || today ? .semibold : .regular))
-                .foregroundStyle(chosen ? Color.white : (today ? Theme.brandText : (can ? Theme.foreground : Theme.subtleForeground)))
+                .font(Theme.monoFont(15, weight: chosen || today ? .medium : .regular))
+                .foregroundStyle(chosen ? Theme.onInk : (today ? Theme.brandText : (can ? Theme.foreground : Theme.subtleForeground)))
                 .frame(width: 36, height: 36)
-                .background { if chosen { Circle().fill(Theme.brand) } }
+                .background { if chosen { Circle().fill(Theme.ink) } }
                 .overlay { if today && !chosen { Circle().strokeBorder(Theme.brandText, lineWidth: 1.5) } }
                 .frame(maxWidth: .infinity, minHeight: 40)
                 .contentShape(Rectangle())
@@ -177,7 +177,7 @@ struct PlaceDatePickerSheet: View {
         .background(Theme.background.ignoresSafeArea())
         .presentationDetents([.height(includesTime ? 520 : 450), .large])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(28)
+        .presentationCornerRadius(Theme.cardRadius)
     }
 }
 

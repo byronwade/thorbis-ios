@@ -213,7 +213,7 @@ struct PurchaseOrderDetailView: View {
             // Paper 41: "+ Add part" on its own card, with what it takes on the right.
             Button { lineDraft = PurchaseOrderLineDraft() } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                    Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
                         .accessibilityHidden(true)
                     Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
@@ -223,7 +223,7 @@ struct PurchaseOrderDetailView: View {
                 }
                 .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
@@ -366,7 +366,7 @@ struct PurchaseOrderDetailView: View {
                 Text(line.received >= line.quantity ? "Ordered \(line.quantity) \u{00B7} all received"
                      : line.received > 0 ? "\(line.received) of \(line.quantity) received" : "Ordered \(line.quantity)")
                     .font(Theme.font(14))
-                    .foregroundStyle(line.received > 0 && line.received < line.quantity ? Theme.warning : Theme.muted)
+                    .foregroundStyle(line.received > 0 && line.received < line.quantity ? Theme.foreground : Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

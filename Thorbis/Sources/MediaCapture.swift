@@ -127,7 +127,7 @@ struct MediaCaptureFlow: View {
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
 
             Image(uiImage: image).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, PaperCardMetrics.margin)
                 .accessibilityLabel("The photo you just took")
@@ -165,7 +165,8 @@ struct MediaCaptureFlow: View {
                 // Paper's note field: a 50pt card, radius 14, no rim.
                 .padding(.horizontal, 16)
                 .frame(minHeight: 50)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                 .accessibilityIdentifier("media-tag-caption")
             Button {
                 if dictation.isListening { dictation.stop() } else {
@@ -367,10 +368,11 @@ struct BurstCameraOverlay: View {
                             .background(.black.opacity(0.55), in: Circle())
                             .contentShape(Circle())
                     } else {
-                        Text("Done").font(Theme.font(16, weight: .semibold)).foregroundStyle(.white)
+                        // Over the live camera the commit is white with black words in both looks.
+                        Text("Done").font(Theme.font(15, weight: .medium)).foregroundStyle(.black)
                             .padding(.horizontal, 18).frame(minHeight: 44)
-                            .background(Theme.brand, in: Capsule())
-                            .contentShape(Capsule())
+                            .background(.white, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                            .contentShape(Rectangle())
                     }
                 }
                 .buttonStyle(PressStyle())
@@ -409,12 +411,12 @@ struct BurstCameraOverlay: View {
                 ForEach(MediaStageChoice.all, id: \.value) { choice in
                     let on = model.stage == choice.value
                     Button { model.stage = choice.value } label: {
-                        // Paper F7: the chosen stage on brand surface in brand text, the rest dark.
+                        // Over the live camera: the chosen stage is white with black words, the rest dark.
                         Text(choice.value == "Other" ? "No stage" : choice.label)
                             .font(Theme.font(16, weight: .semibold))
-                            .foregroundStyle(on ? Theme.brandText : Color.white)
+                            .foregroundStyle(on ? Color.black : Color.white)
                             .padding(.horizontal, 15).frame(minHeight: 48)
-                            .background(on ? Theme.brandSurface : Color.black.opacity(0.5), in: Capsule())
+                            .background(on ? Color.white : Color.black.opacity(0.5), in: Capsule())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityAddTraits(on ? .isSelected : [])
@@ -427,9 +429,9 @@ struct BurstCameraOverlay: View {
                     if let last = model.lastShot {
                         Image(uiImage: last).resizable().scaledToFill()
                             .frame(width: 52, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
                                     .strokeBorder(Color.white.opacity(0.4), lineWidth: 1.5)
                             }
                     }

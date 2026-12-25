@@ -87,7 +87,7 @@ private struct GuidedTourOverlay: View {
             .accessibilityHidden(true)
 
             if let hole {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                     .strokeBorder(Theme.brand, lineWidth: 2)
                     .frame(width: hole.width, height: hole.height)
                     .offset(x: hole.minX, y: hole.minY)
@@ -165,15 +165,15 @@ private struct GuidedTourOverlay: View {
                 Button {
                     if index >= tour.steps.count - 1 { onEnd() } else { index += 1 }
                 } label: {
-                    Text(index >= tour.steps.count - 1 ? "Done" : "Next").paperButton(.secondary, tone: .brand)
+                    Text(index >= tour.steps.count - 1 ? "Done" : "Next").paperButton(.secondary, tone: .ink)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityIdentifier("tour-next")
             }
         }
         .padding(18)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }

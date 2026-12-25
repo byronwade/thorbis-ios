@@ -384,7 +384,7 @@ struct ChecklistTemplatesView: View {
         return Button {
             withMotion { arranged = CloseoutPolicyRules.moving(check.key, by: offset, in: policy) }
         } label: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
                 .foregroundStyle(possible ? Theme.foreground : Theme.muted.opacity(0.5))
                 .frame(width: 36, height: 36)
                 .background(Theme.fill, in: Circle())

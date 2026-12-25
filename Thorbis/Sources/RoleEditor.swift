@@ -199,7 +199,7 @@ struct RoleEditorView: View {
                 else { grants[capability.id] = nil }
             })) {
                 // Paper 63: one line per permission in 16 Medium; what it means is read to VoiceOver.
-                Text(capability.label).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(capability.label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .tint(Theme.brand)

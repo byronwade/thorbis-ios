@@ -347,7 +347,7 @@ struct JobServerChecklistSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 (Text(item.label).font(Theme.font(16, weight: .medium))
                  + Text(item.required ? "  Needed" : "").font(Theme.font(13, weight: .medium)).foregroundColor(Theme.warning))
-                    .tracking(-0.16)
+                    
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if item.kind != .tick {
@@ -364,7 +364,7 @@ struct JobServerChecklistSheet: View {
             .padding(.vertical, 8)
             Spacer(minLength: 0)
             if canPhoto, !entry.completed {
-                Button { photoFor = item } label: { Text("Add photo").paperButton(.secondary, tone: .tinted) }
+                Button { photoFor = item } label: { Text("Add photo").paperButton(.secondary, tone: .quiet) }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Add a photo for \(item.label)")
             }

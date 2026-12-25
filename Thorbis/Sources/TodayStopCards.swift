@@ -426,7 +426,7 @@ private struct TodayStopCard<Commit: View>: View {
                     }
                 }
                 // Paper F1: the street at 28 Bold, tracked -0.02em.
-                Text(headline).font(Theme.heading()).tracking(-0.56)
+                Text(headline).font(Theme.heading()).tracking(-0.36)
                     .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -442,7 +442,6 @@ private struct TodayStopCard<Commit: View>: View {
             }
             if etaMinutes != nil || access != nil {
                 VStack(alignment: .leading, spacing: 10) {
-                    Rectangle().fill(Theme.hairline).frame(height: 1).padding(.bottom, 4)
                     if let etaMinutes {
                         TimelineView(.everyMinute) { context in
                             fact("clock", driveLine(minutes: etaMinutes, now: context.date), weight: .semibold, id: "today-stop-drive")

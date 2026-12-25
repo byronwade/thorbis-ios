@@ -158,7 +158,7 @@ private struct IntroPage<Illustration: View>: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 12) {
                 Text(title)
-                    .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                    .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -206,7 +206,7 @@ private struct IntroCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : .leading)
             .padding(.horizontal, 18)
             .padding(.top, top).padding(.bottom, bottom)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -221,12 +221,12 @@ private struct IntroTodayCard: View {
             }
             .padding(.bottom, 12)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Next job · 9:00 AM").font(Theme.font(13, weight: .semibold)).foregroundStyle(Color.white.opacity(0.8))
-                Text("AC not cooling — Rivera").font(Theme.font(16, weight: .semibold)).foregroundStyle(Color.white)
+                Text("Next job · 9:00 AM").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.onInk.opacity(0.75))
+                Text("AC not cooling, Rivera").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.onInk)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(Theme.brand, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             stop("10:30", "Maintenance · Patel", Theme.statusDone)
             stop("12:15", "Furnace install · Chen", Theme.brand)
             stop("2:00", "Estimate · Brooks", Theme.statusInProgress)
@@ -265,7 +265,7 @@ private struct IntroJobCard: View {
             fact("Property", "214 Rivera Ln, Unit B")
             fact("Invoice", "$1,240.00")
                 .padding(.bottom, 14)
-            Text("Create estimate").paperButton(.card, tone: .tinted, fills: true)
+            Text("Create estimate").paperButton(.card, tone: .quiet, fills: true)
                 .padding(.bottom, 8)
         }
     }
@@ -300,12 +300,12 @@ private struct IntroPaymentCard: View {
             }
             .padding(.bottom, 24)
             ZStack {
-                Circle().fill(Theme.brandSurface).frame(width: 104, height: 104)
-                Circle().fill(Theme.brand.opacity(0.18)).frame(width: 72, height: 72)
-                Circle().fill(Theme.brand).frame(width: 44, height: 44)
+                Circle().fill(Theme.fill).frame(width: 104, height: 104)
+                Circle().fill(Theme.chosen).frame(width: 72, height: 72)
+                Circle().fill(Theme.ink).frame(width: 44, height: 44)
                 if !tapToPayEnabled {
                     // The "Show a code to scan" row's glyph, white on the brand circle.
-                    PaperIcon(.payCode, size: 22, color: Color.white)
+                    PaperIcon(.payCode, size: 22, color: Theme.onInk)
                 }
             }
             Text(AppIntroCopy.paymentCaption(tapToPayEnabled: tapToPayEnabled)).font(Theme.font(14)).foregroundStyle(Theme.muted)

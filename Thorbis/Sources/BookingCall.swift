@@ -232,7 +232,7 @@ struct JobBookingCallSection: View {
                         // Paper 76: a summary the model wrote says so, in the brand's words colour.
                         if summary.source == "model" {
                             HStack(spacing: 6) {
-                                Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold))
+                                Image(systemName: "sparkles").font(.system(size: 12, weight: .medium))
                                     .accessibilityHidden(true)
                                 Text("AI summary").font(Theme.font(13, weight: .semibold))
                             }
@@ -287,12 +287,12 @@ struct JobBookingCallSection: View {
                 Button { Task { await player.toggle(api: api, path: path) } } label: {
                     // Paper 76: the play circle is the brand's, its glyph white.
                     ZStack {
-                        Circle().fill(Theme.brand)
+                        Circle().fill(Theme.ink)
                         if player.isLoading {
-                            ProgressView().tint(Color.white)
+                            ProgressView()
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 16, weight: .medium)).foregroundStyle(Color.white)
+                                .font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.onInk)
                         }
                     }
                     .frame(width: 44, height: 44)

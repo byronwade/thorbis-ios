@@ -216,7 +216,7 @@ private struct CustomerStatesGallery: View {
 private struct SheetStatesGallery: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("412 Birchwood Ln").font(Theme.font(30, weight: .medium)).tracking(-0.4)
+            Text("412 Birchwood Ln").font(Theme.font(30, weight: .medium)).tracking(-0.2)
             ThorbisMenu(items: StatesPreviewFixtures.statusPickerItems, title: StatesPreviewFixtures.statusPickerTitle,
                         opensOnAppear: true) {
                 RecordStatusBadge(word: "Dispatched", tone: .dispatched, opensMenu: true)

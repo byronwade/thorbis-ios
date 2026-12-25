@@ -278,7 +278,7 @@ struct MaterialAddedRow: View {
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(item.description).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(item.description).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(priceLine).font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -309,7 +309,7 @@ struct MaterialAddedRow: View {
                 .disabled(quantity >= MaterialsListParser.maximumQuantity)
                 .accessibilityLabel("One more \(item.description)")
             }
-            .background(Theme.fill, in: Capsule())
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .padding(.leading, PaperCardMetrics.inset).padding(.trailing, 12).padding(.vertical, 11)
         .accessibilityElement(children: .contain)
@@ -339,10 +339,10 @@ struct MaterialReviewRow: View {
                     .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("\u{201C}\(line.source)\u{201D}").font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    Text("\u{201C}\(line.source)\u{201D}").font(Theme.font(16, weight: .medium))
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(reason).font(Theme.font(14)).foregroundStyle(Theme.warning)
+                    Text(reason).font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -402,7 +402,7 @@ struct MaterialsChooseSheet: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
 
             let found = results
             if found.isEmpty {
@@ -419,7 +419,7 @@ struct MaterialsChooseSheet: View {
                         } label: {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(item.description).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                    Text(item.description).font(Theme.font(16, weight: .medium))
                                         .foregroundStyle(Theme.foreground)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Text("\(item.unit) · \(money(item.sellPrice.amount, currency: item.sellPrice.currency))")
@@ -617,8 +617,8 @@ struct MaterialsPasteView: View {
                 Text("Needs review").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                     .accessibilityAddTraits(.isHeader)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(review.count)").font(Theme.font(13, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Theme.warning)
+                Text("\(review.count)").font(Theme.font(13)).monospacedDigit()
+                    .foregroundStyle(Theme.muted)
             }
             .accessibilityElement(children: .combine)
             .frame(minHeight: 26)

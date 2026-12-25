@@ -52,7 +52,7 @@ struct PlaceSearchField<Filter: View>: View {
     @ViewBuilder var filter: Filter
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         HStack(spacing: 8) {
             PaperIcon(.search, size: 18, color: Theme.muted)
             ForEach(chips) { chip in PaperFilterChipButton(chip: chip) }
@@ -116,7 +116,7 @@ struct OnPhoneRow<Leading: View, Trailing: View>: View {
         HStack(alignment: .center, spacing: 12) {
             if let leadingWidth { leading.frame(width: leadingWidth) }
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(titleColor)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)

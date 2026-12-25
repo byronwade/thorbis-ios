@@ -116,13 +116,12 @@ struct CustomerOpenJobCard: View {
         let pill = HStack(spacing: 6) {
             StatusGlyph(tone: tone, label: job.status.statusLabel, size: 12)
             Text(tone == .inProgress && job.status != "paused" ? "Working" : job.status.statusLabel)
-                .font(Theme.font(13, weight: .semibold)).foregroundStyle(tone.text)
+                .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
         }
-        .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-        .background(tone.surface, in: Capsule())
+        .frame(minHeight: 24)
         let words = VStack(alignment: .leading, spacing: 0) {
             // Two lines beside the pill at most; the job opens with its whole title.
-            Text(job.title).font(Theme.font(17, weight: .semibold)).tracking(-0.17).foregroundStyle(Theme.foreground)
+            Text(job.title).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
             Text(line).font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -264,7 +263,7 @@ struct CustomerBalanceCard: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Balance").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                Text(balance).font(Theme.font(34, weight: .bold)).tracking(-0.68).foregroundStyle(Theme.foreground)
+                Text(balance).font(Theme.font(34, weight: .bold)).tracking(-0.36).foregroundStyle(Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text(line).font(Theme.font(14)).foregroundStyle(Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +271,7 @@ struct CustomerBalanceCard: View {
             .accessibilityElement(children: .combine)
             if let collectTitle {
                 Button(action: collect) {
-                    Text(collectTitle).paperButton(.card, tone: .brand, fills: true)
+                    Text(collectTitle).paperButton(.card, tone: .ink, fills: true)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Opens the invoice to take payment")

@@ -417,7 +417,7 @@ struct PropertyDetailView: View {
                     PaperIcon(Self.directionsGlyph, size: 14, color: Theme.brandText)
                     Text("Directions")
                 }
-                .paperButton(.secondary, tone: .tinted)
+                .paperButton(.secondary, tone: .quiet)
             }
             .buttonStyle(PressStyle())
             .accessibilityHint("Opens Maps")

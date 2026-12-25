@@ -181,7 +181,7 @@ struct PriceBookCartPicker: View {
                             ThorbisMenuItem(filter.title, isSelected: filter == kind) { kind = filter }
                         }, title: "Category", accessibilityLabel: "Category") {
                             PaperCircleLabel(symbol: "line.3.horizontal.decrease", size: 40,
-                                             fill: kind == .all ? Theme.fill : Theme.brandSurface)
+                                             fill: kind == .all ? Theme.fill : Theme.chosen)
                         }
                         .accessibilityValue(kind.title)
                         .sensoryFeedback(.selection, trigger: kind)
@@ -189,7 +189,8 @@ struct PriceBookCartPicker: View {
                 }
                 .padding(.leading, 12).padding(.trailing, canUsePriceBook ? 2 : 12)
                 .frame(minHeight: 48)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                 if typeSize.isAccessibilitySize {
                     PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.card, action: { dismiss() })
                 }

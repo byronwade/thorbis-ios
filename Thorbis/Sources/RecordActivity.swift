@@ -146,9 +146,6 @@ struct RecordActivitySection: View {
             }
             .padding(.trailing, 16).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .overlay(alignment: .top) {
-                if divided { Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true) }
-            }
         }
         .padding(.leading, 16)
         .accessibilityElement(children: .combine)

@@ -137,7 +137,7 @@ struct CompanyDetailsView: View {
     private func line(_ title: String, value: String?, warns: Bool = false, chevron: Bool = true) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(title).font(Theme.font(16)).foregroundStyle(Theme.foreground).fixedSize()
-            Text(value ?? "").font(Theme.font(16)).foregroundStyle(warns ? Theme.warning : Theme.muted)
+            Text(value ?? "").font(Theme.font(16)).foregroundStyle(warns ? Theme.foreground : Theme.muted)
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             if chevron { PaperIcon(.chevronRight, size: 16, color: Theme.muted).accessibilityHidden(true) }

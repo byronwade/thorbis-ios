@@ -42,7 +42,7 @@ struct PaperTabletSchedule: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Schedule").font(Theme.font(34, weight: .bold)).tracking(-0.68)
+                    Text("Schedule").font(Theme.font(34, weight: .bold)).tracking(-0.36)
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("schedule-title")
@@ -68,9 +68,10 @@ struct PaperTabletSchedule: View {
                     }
                     .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Search")
@@ -140,7 +141,7 @@ struct PaperTabletSchedule: View {
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .frame(width: 76, alignment: .leading)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(title.dashKeptWithWordBefore).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        Text(title.dashKeptWithWordBefore).font(Theme.font(16, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(2).multilineTextAlignment(.leading)
                         Text(detail).font(Theme.font(14))
@@ -149,14 +150,11 @@ struct PaperTabletSchedule: View {
                     }
                     .padding(.vertical, 11)
                     .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                    .overlay(alignment: .top) {
-                        if ruled { Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true) }
-                    }
                 }
                 .padding(.leading, 10).padding(.trailing, 8)
                 .opacity(job.status == "completed" ? 0.7 : 1)
                 .background {
-                    if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.brandSurface) }
+                    if selected { RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Theme.chosen) }
                 }
                 .contentShape(Rectangle())
             }

@@ -143,8 +143,8 @@ struct MoneyHomeView: View {
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .accessibilityElement(children: .combine)
@@ -162,7 +162,7 @@ struct MoneyHomeView: View {
             NavigationLink(value: PaperRoute.homeList(.unpaid)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Outstanding").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                    Text(money(receivable.balance, currency: "USD")).font(Theme.font(26, weight: .bold)).tracking(-0.52)
+                    Text(money(receivable.balance, currency: "USD")).font(Theme.font(26, weight: .bold)).tracking(-0.36)
                         .foregroundStyle(Theme.foreground).lineLimit(1).minimumScaleFactor(0.6)
                     if receivable.overdueBalance > 0 {
                         Text("\(money(receivable.overdueBalance, currency: "USD")) overdue").font(Theme.font(14)).foregroundStyle(Theme.destructive)
@@ -245,7 +245,7 @@ struct MoneyHomeView: View {
                         .lineLimit(1).minimumScaleFactor(0.5)
                     HStack(spacing: 5) {
                         PaperIcon(.trendUp, size: 12, color: Theme.success)
-                        Text("\(taken.count)").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.success)
+                        Text("\(taken.count)").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                         Text("payment\(taken.count == 1 ? "" : "s") in").font(Theme.font(14)).foregroundStyle(Theme.muted)
                         if refunded > 0 {
                             PaperIcon(.trendDown, size: 12, color: Theme.foreground).padding(.leading, 9)
@@ -257,8 +257,8 @@ struct MoneyHomeView: View {
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .accessibilityElement(children: .combine)
@@ -408,14 +408,14 @@ struct ReportsSummaryView: View {
             VStack(spacing: 0) {
                 ForEach(Array(content.lines.enumerated()), id: \.element.id) { index, line in
                     HStack(alignment: .center, spacing: 8) {
-                        Text(line.label).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        Text(line.label).font(Theme.font(16, weight: .medium))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let delta = DashboardDelta.percent(now: line.now, before: line.before) {
                             HStack(spacing: 3) {
                                 PaperIcon(delta.up ? .trendUp : .trendDown, size: 12, color: delta.up ? Theme.success : Theme.destructive)
                                 Text(delta.text).font(Theme.font(13, weight: .medium))
-                                    .foregroundStyle(delta.up ? Theme.success : Theme.destructive)
+                                    .foregroundStyle(Theme.foreground)
                             }
                             .frame(minWidth: 52, alignment: .leading)
                             .accessibilityElement(children: .ignore)

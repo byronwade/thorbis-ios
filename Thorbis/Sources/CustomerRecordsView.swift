@@ -215,7 +215,7 @@ struct CustomerRecordsView: View {
     private func mediaTileBody<Content: View>(stage: String?, caption: String?, large: Bool, @ViewBuilder image: () -> Content) -> some View {
         let after = stage == "After"
         let shape = RoundedRectangle(cornerRadius: large ? 16 : 14, style: .continuous)
-        return (after ? Theme.successSurface : Theme.card)
+        return Theme.card
             .aspectRatio(1, contentMode: .fit)
             .overlay { image().frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
             .overlay(alignment: .bottom) {
@@ -225,7 +225,7 @@ struct CustomerRecordsView: View {
             }
             .overlay(alignment: .topLeading) {
                 if let stage {
-                    Text(stage).font(Theme.font(large ? 12 : 11, weight: .semibold))
+                    Text(stage).font(Theme.font(12, weight: .medium))
                         .foregroundStyle(after ? Theme.card : Theme.foreground)
                         .padding(.horizontal, large ? 8 : 7).frame(height: large ? 22 : 20)
                         .background(after ? Theme.statusDone : Theme.background.opacity(0.7), in: Capsule())
@@ -234,7 +234,7 @@ struct CustomerRecordsView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if let caption {
-                    Text(caption).font(Theme.font(12)).foregroundStyle(after ? Theme.success : Theme.muted)
+                    Text(caption).font(Theme.font(12)).foregroundStyle(Theme.muted)
                         .lineLimit(1).padding(8)
                 }
             }
@@ -246,9 +246,8 @@ struct CustomerRecordsView: View {
         let added = JobFiltering.date(asset.capturedAt ?? asset.createdAt)
         return Button { openedRoute = .media(jobID: asset.jobId, assetID: asset.id) } label: {
             HStack(spacing: 12) {
-                PaperIcon(Self.fileGlyph, size: 18, color: Theme.brandText)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                PaperIcon(Self.fileGlyph, size: 18, color: Theme.muted)
+                    .frame(width: 24)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(asset.caption.flatMap { $0.isEmpty ? nil : $0 } ?? asset.originalFilename)
                         .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
@@ -261,8 +260,8 @@ struct CustomerRecordsView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(RowPressStyle())
         .disabled(asset.uploadState != "stored")
@@ -337,14 +336,14 @@ struct CustomerRecordsView: View {
                 .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8).padding(.vertical, 6)
             if let status {
-                Text(status).font(Theme.font(12)).foregroundStyle(Theme.warning)
+                StatusWord(text: status, tint: Theme.warning)
                     .padding(.horizontal, 8).padding(.bottom, 6)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .panelBackground(cornerRadius: 16)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .panelBackground(cornerRadius: Theme.cardRadius)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func mediaSection(_ title: String, total: Int, groups: [CustomerJobGroup<MediaAssetRecord>], symbol: String, incomplete: Bool = false) -> some View {
@@ -527,7 +526,7 @@ struct CustomerRecordsView: View {
                             Text(title).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
                         }
                         Text(incomplete ? "Partial" : "\(count)").font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                             .foregroundStyle(Theme.muted).accessibilityHidden(true)
                         Spacer(minLength: 0)
                     }

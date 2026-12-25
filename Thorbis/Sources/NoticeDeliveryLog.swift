@@ -97,33 +97,20 @@ private enum NoticeLogFilter: String, CaseIterable, Identifiable {
     }
 }
 
-/// Paper 96B: the status as a word in a small tinted pill at the row's trailing edge.
+/// How the notice went, as a word with its mark at the row's trailing edge.
 private struct NoticeOutcomePill: View {
     let text: String
     let tone: NoticeOutcomeTone
 
     var body: some View {
-        Text(text).font(Theme.font(13, weight: .semibold))
-            .foregroundStyle(word)
-            .lineLimit(1)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(surface, in: Capsule())
-            .fixedSize()
+        StatusWord(text: text, tint: mark)
     }
 
-    private var word: Color {
+    private var mark: Color? {
         switch tone {
-        case .good: return Theme.success
-        case .bad: return Theme.destructive
-        case .quiet: return Theme.subtle
-        }
-    }
-
-    private var surface: Color {
-        switch tone {
-        case .good: return Theme.successSurface
-        case .bad: return Theme.destructiveSurface
-        case .quiet: return Theme.fill
+        case .good: return Theme.statusDone
+        case .bad: return Theme.statusAttention
+        case .quiet: return nil
         }
     }
 }

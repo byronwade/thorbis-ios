@@ -318,7 +318,7 @@ struct DataPlateScannerSheet: View {
         ZStack(alignment: .topTrailing) {
             LiveDataPlateScanner { lines, barcodes in absorb(lines: lines, barcodes: barcodes) }
                 .frame(height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityLabel("Camera. Point it at the equipment tag.")
             if AVCaptureDevice.default(for: .video)?.hasTorch == true {
                 // Paper 21M: the light as a 44pt card circle.
@@ -405,12 +405,12 @@ struct DataPlateScannerSheet: View {
             HStack(spacing: 12) {
                 Text(title).font(Theme.font(15)).foregroundStyle(Theme.muted).frame(width: 64, alignment: .leading)
                 TextField(placeholder ?? title, text: text, prompt: .placeholder(placeholder ?? title))
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16).monospacedDigit()
+                    .font(Theme.font(16, weight: .medium)).monospacedDigit()
                     .textInputAutocapitalization(capitalization).autocorrectionDisabled()
                     .accessibilityLabel(title)
                     .accessibilityIdentifier("data-plate-\(title.lowercased())")
                 if !text.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.success).accessibilityHidden(true)
                 }
             }

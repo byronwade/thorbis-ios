@@ -60,10 +60,7 @@ struct LineDescriptionEditor: View {
                 if loaded { text = original }
                 dismiss()
             } label: {
-                Text("Cancel").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                    .padding(.horizontal, 16).frame(minHeight: 44)
-                    .background(Theme.card, in: Capsule())
-                    .contentShape(Capsule())
+                Text("Cancel").paperButton(.secondary, tone: .quiet)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("description-editor-cancel")
@@ -78,10 +75,7 @@ struct LineDescriptionEditor: View {
             Button {
                 dismiss()
             } label: {
-                Text("Done").font(Theme.font(16, weight: .semibold)).foregroundStyle(Color.white)
-                    .padding(.horizontal, 18).frame(minHeight: 44)
-                    .background(Theme.brand, in: Capsule())
-                    .contentShape(Capsule())
+                Text("Done").paperButton(.secondary, tone: .ink)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("description-editor-done")

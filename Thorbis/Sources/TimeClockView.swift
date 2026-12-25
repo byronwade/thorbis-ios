@@ -252,22 +252,18 @@ struct TimeClockValueRow: View {
     }
 }
 
-/// A status pill: a 7pt dot in the hue, then the words.
+/// A status: a 7pt dot in the hue, then the words.
 struct TimeClockStatusChip: View {
     let text: String
     let dot: Color
-    let ink: Color
-    let surface: Color
 
     var body: some View {
         HStack(spacing: 7) {
             Circle().fill(dot).frame(width: 7, height: 7).accessibilityHidden(true)
-            Text(text).font(Theme.font(13, weight: .semibold)).foregroundStyle(ink)
+            Text(text).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 10).padding(.vertical, 4)
-        .frame(minHeight: 26)
-        .background(surface, in: Capsule())
+        .frame(minHeight: 24)
     }
 }
 
@@ -435,9 +431,9 @@ struct TimeClockView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("You didn\u{2019}t clock out").font(Theme.font(16, weight: .semibold))
                 Text("Clocked in \(TimeClockWords.longDay(entry.clockIn)) at \(entry.clockIn.tradeTime). Set when you stopped so the day\u{2019}s hours are right.")
-                    .font(Theme.font(14))
+                    .font(Theme.font(13)).foregroundStyle(Theme.subtle)
             }
-            .foregroundStyle(Theme.warning)
+            .foregroundStyle(Theme.foreground)
             .fixedSize(horizontal: false, vertical: true)
             Button { sheet = .fix(entry) } label: {
                 Text("Fix clock-out").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
@@ -455,16 +451,16 @@ struct TimeClockView: View {
 
     private func chip(now: Date, active: TimeClockEntry?) -> TimeClockStatusChip {
         guard let active else {
-            return TimeClockStatusChip(text: "Clocked out", dot: Theme.muted, ink: Theme.subtle, surface: Theme.fill)
+            return TimeClockStatusChip(text: "Clocked out", dot: Theme.muted)
         }
         if TimeClockMath.isMissedClockOut(active, now: now) {
-            return TimeClockStatusChip(text: "No clock-out", dot: Theme.warning, ink: Theme.warning, surface: Theme.warningSurface)
+            return TimeClockStatusChip(text: "No clock-out", dot: Theme.warning)
         }
         if active.openBreak != nil {
-            return TimeClockStatusChip(text: "On break\(TimeClockWords.dot)unpaid", dot: Theme.warning, ink: Theme.warning, surface: Theme.warningSurface)
+            return TimeClockStatusChip(text: "On break\(TimeClockWords.dot)unpaid", dot: Theme.warning)
         }
         return TimeClockStatusChip(text: "Clocked in\(TimeClockWords.dot)since \(TimeClockWords.punch(active.clockIn, on: now))",
-                                   dot: Theme.success, ink: Theme.success, surface: Theme.successSurface)
+                                   dot: Theme.success)
     }
 
     private func hero(now: Date, active: TimeClockEntry?, today: TimeClockMath.Day?) -> some View {
@@ -509,7 +505,7 @@ struct TimeClockView: View {
     /// Paper 27: 52 Bold; 27C: 64 Bold with tabular digits while the break counts.
     private func heroFigure(_ figure: String, onBreak: Bool) -> some View {
         // Past the type ramp's 34, so asked for by size.
-        let font = Font.custom("Inter-Regular", size: onBreak ? 64 : 52, relativeTo: .largeTitle).weight(.bold)
+        let font = Font.custom("Inter-Regular", size: onBreak ? 48 : 40, relativeTo: .largeTitle).weight(.medium)
         return Text(figure).font(onBreak ? font.monospacedDigit() : font).tracking(onBreak ? -2.56 : -1.56)
             .lineLimit(1)
     }
@@ -636,7 +632,7 @@ struct TimeClockView: View {
                 .frame(minWidth: 52, alignment: .leading)
             Text(day.missedClockOut ? "No clock-out" : TimeClockWords.span(day))
                 .font(Theme.font(16, weight: .medium))
-                .foregroundStyle(day.missedClockOut ? Theme.warning : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(hours).font(Theme.font(16, weight: live ? .semibold : .medium))
@@ -787,7 +783,7 @@ struct TimeClockEntriesView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(TimeClockWords.longDay(entry.clockIn)).font(Theme.font(16, weight: .medium))
                 Text(parts.joined(separator: TimeClockWords.dot)).font(Theme.font(14))
-                    .foregroundStyle(missed ? Theme.warning : Theme.muted)
+                    .foregroundStyle(missed ? Theme.foreground : Theme.muted)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -866,7 +862,7 @@ struct TimeClockTimesheetView: View {
             HStack(alignment: .center, spacing: 12) {
                 if !name.isEmpty { InitialsAvatar(name: name, size: 44) }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(name.isEmpty ? "Timesheet" : name).font(Theme.heading()).tracking(-0.56)
+                    Text(name.isEmpty ? "Timesheet" : name).font(Theme.heading()).tracking(-0.36)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("timeclock-timesheet")
                     Text("Timesheet\(TimeClockWords.dot)\(TimeClockWords.shortRange(from: first.start, to: second.end.addingTimeInterval(-1)))")
@@ -942,7 +938,7 @@ struct TimeClockTimesheetView: View {
                 .frame(minWidth: 58, alignment: .leading)
             VStack(alignment: .leading, spacing: 0) {
                 if missed != nil {
-                    Text("No clock-out").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.warning)
+                    StatusWord(text: "No clock-out", tint: Theme.warning)
                     Text("Fix missed clock-out").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
                 } else {
                     HStack(alignment: .center, spacing: 6) {
@@ -956,12 +952,11 @@ struct TimeClockTimesheetView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(hours).font(Theme.font(15, weight: .semibold))
-                .foregroundStyle(missed != nil ? Theme.warning : (day.entries.isEmpty ? Theme.muted : Theme.foreground))
+                .foregroundStyle(day.entries.isEmpty && missed == nil ? Theme.muted : Theme.foreground)
                 .fixedSize().frame(minWidth: 52, alignment: .trailing)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: missed != nil ? 60 : 48, alignment: .leading)
-        .background(missed != nil ? Theme.warningSurface : Color.clear)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         if let missed {
@@ -1039,7 +1034,7 @@ struct TimeClockTimeOffView: View {
                 Text(TimeClockWords.timeOffRange(request)).font(Theme.font(16, weight: .medium))
                 Text("\(request.kind.label)\(TimeClockWords.dot)\(TimeClockWords.timeOffLength(request))")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                Text(TimeClockTimeOff.statusLabel).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.warning)
+                StatusWord(text: TimeClockTimeOff.statusLabel, tint: Theme.warning)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16).padding(.vertical, 12)

@@ -401,16 +401,10 @@ struct JobMediaView: View {
                 }, title: "Show", accessibilityLabel: "Show, \(filter.rawValue)") {
                     HStack(spacing: 6) {
                         Text("\(filter.rawValue) \u{00B7} \(stageCount(filter, counts: counts, documents: documentCount))")
-                            .font(Theme.font(14, weight: .medium)).monospacedDigit()
-                            .foregroundStyle(Theme.foreground)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .monospacedDigit().fixedSize(horizontal: false, vertical: true)
                         PaperIcon(.chevronDown, size: 12, color: Theme.muted).accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: PaperControl.chipHeight)
-                    .background(Theme.quietFill, in: Capsule())
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .choiceChip(isOn: true)
                 }
                 .accessibilityIdentifier("photo-filter-menu")
                 if counts.untagged > 0 || filter == .untagged { untaggedChip(counts.untagged) }
@@ -454,16 +448,9 @@ struct JobMediaView: View {
             HStack(spacing: 6) {
                 Circle().fill(Theme.warning).frame(width: 6, height: 6).accessibilityHidden(true)
                 Text("\(count) untagged")
-                    .font(Theme.font(14, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Theme.warning)
-                    .lineLimit(1)
+                    .monospacedDigit().lineLimit(1)
             }
-            .padding(.horizontal, 11)
-            .frame(minHeight: 40)
-            .background(Theme.warningSurface, in: Capsule())
-            .overlay { Capsule().strokeBorder(chosen ? Theme.warning : Color.clear, lineWidth: 1.5) }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .choiceChip(isOn: chosen)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Untagged")
@@ -565,9 +552,10 @@ struct JobMediaView: View {
                     Spacer(minLength: 8)
                     if pendingMedia.uploadingID == nil && !session.isOffline {
                         Button("Send now") { Task { await retryWaiting() } }
-                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
+                            .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                             .padding(.horizontal, 16).frame(minHeight: 44)
-                            .background(Theme.quietFill, in: Capsule())
+                            .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                             .buttonStyle(PressStyle())
                             .disabled(sends.isSending || !canAdd)
                             .accessibilityIdentifier("job-media-send-now")
@@ -599,9 +587,10 @@ struct JobMediaView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("OK") { self.importNotice = nil }
-                        .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
+                        .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(Theme.quietFill, in: Capsule())
+                        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                         .buttonStyle(PressStyle())
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
@@ -888,14 +877,14 @@ struct JobMediaView: View {
                     ThorbisMenuItem("No stage", icon: "tag.slash") { Task { await retagPicked(.other) } },
                 ], title: "Tag", accessibilityLabel: "Tag") {
                     HStack(spacing: 6) {
-                        Image(systemName: "tag").font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                        Image(systemName: "tag").font(.system(size: 14, weight: .medium)).accessibilityHidden(true)
                         if !compact { Text("Tag").lineLimit(1) }
                     }
                     .paperButton(.secondary, tone: .quiet)
                 }
                 .accessibilityIdentifier("job-media-tag-picked")
                 Button { Task { await sharePicked() } } label: {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.foreground)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -903,7 +892,7 @@ struct JobMediaView: View {
                 .accessibilityLabel("Share")
                 Button { confirmBulkArchive = true } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "trash").font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                        Image(systemName: "trash").font(.system(size: 14, weight: .medium)).accessibilityHidden(true)
                         if !compact { Text("Delete").font(Theme.font(15, weight: .semibold)).lineLimit(1) }
                     }
                     .foregroundStyle(Theme.destructive)
@@ -1752,7 +1741,7 @@ struct MediaAddDocumentSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
+        .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("media-add-document")
     }
 
@@ -1761,7 +1750,7 @@ struct MediaAddDocumentSheet: View {
             HStack(spacing: 14) {
                 mark()
                     .frame(width: 44, height: 44)
-                    .background(brand ? Theme.brandSurface : Theme.quietFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(Theme.font(16, weight: .semibold))
@@ -1773,8 +1762,8 @@ struct MediaAddDocumentSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
     }

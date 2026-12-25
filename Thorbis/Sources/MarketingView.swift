@@ -280,7 +280,7 @@ struct MarketingView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityIdentifier("marketing-review-card")
     }
 
@@ -295,7 +295,7 @@ struct MarketingView: View {
                 .interpolation(.none).resizable().scaledToFit()
                 .frame(maxWidth: 204)
                 .padding(18)
-                .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background(.white, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .accessibilityLabel("Review link QR code")
@@ -517,7 +517,7 @@ struct MarketingLeadSourcesView: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

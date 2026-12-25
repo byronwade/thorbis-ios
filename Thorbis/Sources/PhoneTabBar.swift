@@ -170,11 +170,11 @@ struct PhoneTabBar: View {
             if let openAccount {
                 roundButton(label: "Settings", id: "bar-account", action: openAccount) {
                     Text(initials.isEmpty ? "You" : initials)
-                        .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.subtle)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .dynamicTypeSize(...DynamicTypeSize.large)
                         .frame(width: 40, height: 40)
-                        .background(Theme.brandSurface, in: Circle())
+                        .background(Theme.fill, in: Circle())
                 }
             }
         }
@@ -199,7 +199,7 @@ struct PhoneTabBar: View {
 
     private func itemButton(title: String, glyph: PaperGlyph, active: Bool, dot: Bool, value: String?,
                             id: String, action: @escaping () -> Void) -> some View {
-        let ink = active ? Theme.brandText : Theme.muted
+        let ink = active ? Theme.foreground : Theme.muted
         return Button(action: action) {
             PaperIcon(glyph, size: 22, color: ink)
                 .frame(width: 28, height: 24)
@@ -212,7 +212,7 @@ struct PhoneTabBar: View {
                     }
                 }
                 .frame(width: 44, height: 44)
-                .background { if active { Circle().fill(Theme.brandSurface) } }
+                .background { if active { Circle().fill(Theme.chosen) } }
                 // The whole slot takes the tap, not just the circle.
                 .frame(maxWidth: .infinity, minHeight: Self.height)
                 .contentShape(Rectangle())

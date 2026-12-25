@@ -21,6 +21,18 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-25-calmer-look",
+            date: "2026-12-25",
+            highlights: [
+                .init(symbol: "circle.lefthalf.filled", title: "A calmer look, the same as the web",
+                      detail: "Cream in light, near black in dark, lighter type and no lines between rows. Everything is where it was."),
+                .init(symbol: "hand.tap", title: "One clear button on each screen",
+                      detail: "The main action is solid black or cream. Every other button is quiet beside it."),
+                .init(symbol: "circle.fill", title: "Status is a dot and a word",
+                      detail: "Color marks the dot only, so late, paid and waiting read the same in light, dark and sunlight."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [

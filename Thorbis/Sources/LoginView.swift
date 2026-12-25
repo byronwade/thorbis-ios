@@ -67,7 +67,7 @@ struct LoginView: View {
 
                     Text("Welcome back")
                         .font(Theme.font(34, weight: .bold))
-                        .tracking(-0.85)
+                        .tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 20)
@@ -165,7 +165,7 @@ struct LoginView: View {
                 // Paper 04: Log in sits 24 under the password, not pinned to the bottom edge.
                 Button { Task { await signIn() } } label: {
                     HStack(spacing: 8) {
-                        if busy { ProgressView().tint(.white) }
+                        if busy { ProgressView() }
                         Text("Log in")
                     }
                     .inkCommit()
@@ -321,7 +321,7 @@ struct PasswordResetRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResetMarkTile(symbol: "lock")
             Text("Forgot password?")
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
@@ -354,7 +354,7 @@ struct PasswordResetRequestView: View {
         // email, it says so under the field.
         Button { Task { await requestReset() } } label: {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 Text("Send reset link")
             }
             .inkCommit()
@@ -369,7 +369,7 @@ struct PasswordResetRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResetMarkTile(symbol: "envelope")
             Text("Check your email")
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
@@ -386,9 +386,7 @@ struct PasswordResetRequestView: View {
             .font(Theme.font(14, weight: .medium))
             .foregroundStyle(Theme.foreground)
             .lineLimit(1).truncationMode(.middle)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(Theme.card, in: Capsule())
+            .factChip()
             .padding(.top, 18)
         if let outcome {
             FieldProblem(message: outcome).padding(.top, 12)
@@ -464,16 +462,16 @@ struct PasswordResetRequestView: View {
     }
 }
 
-/// Paper 06/07: the 44pt brand-tinted tile that leads the reset screens (a lock, then an envelope).
+/// The 44pt quiet tile that leads the reset screens (a lock, then an envelope).
 private struct ResetMarkTile: View {
     let symbol: String
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(Theme.brand)
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(Theme.foreground)
             .frame(width: 44, height: 44)
-            .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .accessibilityHidden(true)
     }
 }

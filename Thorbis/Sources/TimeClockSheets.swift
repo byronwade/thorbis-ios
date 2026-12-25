@@ -158,8 +158,8 @@ struct TimeClockEntryEditor: View {
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.aiSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.aiBorder, lineWidth: 1) }
+                        .background(Theme.aiSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.aiBorder, lineWidth: 1) }
                         .padding(.top, 12)
                         .accessibilityElement(children: .combine)
                     }
@@ -240,9 +240,7 @@ struct TimeClockEntryEditor: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if missing {
-                Text("Missing").font(Theme.font(12, weight: .semibold)).foregroundStyle(Theme.destructive)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Theme.destructiveSurface, in: Capsule())
+                StatusWord(text: "Missing", tint: Theme.destructive)
             }
             PlaceTimeBox(text: text, label: label, identifier: identifier, action: action)
         }

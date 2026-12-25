@@ -495,8 +495,8 @@ struct InvoicePaymentsSection: View {
             if !model.isLoading, model.loadError == nil, model.historyComplete,
                model.paymentTotalCents != invoice.amountPaid {
                 Label("Payment history is still syncing with the invoice.", systemImage: "arrow.triangle.2.circlepath")
-                    .font(Theme.font(12))
-                    .foregroundStyle(Theme.warning)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 2)
                     .padding(.top, 10)
             }
@@ -795,15 +795,11 @@ private struct InvoicePaymentDetailSheet: View {
         return "\(invoiceReference) \u{00B7} \(when)"
     }
 
-    /// Paper 39M's status word on its tinted pill: 12 Semibold in the success text colour.
+    /// The payment's status: a dot in the hue and the word beside it.
     private var statusPill: some View {
         let refunded = refundModel.payment.status == .refunded
         let word = refunded ? "Refunded" : (refundModel.payment.method == "card" ? "Succeeded" : "Recorded")
-        return Text(word)
-            .font(Theme.font(12, weight: .semibold))
-            .foregroundStyle(refunded ? Theme.muted : Theme.success)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(refunded ? Theme.fill : Theme.successSurface, in: Capsule())
+        return StatusWord(text: word, tint: refunded ? nil : Theme.success)
     }
 
     /// A Paper 39M card row: the label in 16 on the left, its value in 16 muted on the right, 52 tall.
@@ -826,7 +822,7 @@ private struct InvoicePaymentDetailSheet: View {
             Spacer(minLength: 8)
             Text(money(net.amount, currency: net.currency))
                 .font(Theme.font(16, weight: .bold)).monospacedDigit()
-                .foregroundStyle(net.amount > 0 ? Theme.success : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
         }
         .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
@@ -1096,7 +1092,7 @@ private struct InvoicePaymentRefundForm: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 14)
                 Text("Refund issued")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                     .accessibilityAddTraits(.isHeader)
                 Text(model.payment.method == "card" ? "Back to the card in 5 to 10 days" : "Thorbis confirmed the full refund.")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -1456,7 +1452,7 @@ struct InvoicePaymentCollectionSheet: View {
                         .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
                     Text(money(full - amountCents, currency: invoice.currency))
-                        .font(Theme.font(17, weight: .bold)).monospacedDigit().foregroundStyle(Theme.warning)
+                        .font(Theme.font(17, weight: .bold)).monospacedDigit().foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .padding(.horizontal, PaperCardMetrics.inset)
@@ -1476,13 +1472,8 @@ struct InvoicePaymentCollectionSheet: View {
             amountError = nil
         } label: {
             Text("\(word) \(money(cents, currency: invoice.currency))")
-                .font(Theme.font(15, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(selected ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                .contentShape(Capsule())
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .choiceChip(isOn: selected)
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1563,7 +1554,7 @@ struct InvoicePaymentCollectionSheet: View {
                     .overlay(Circle().strokeBorder(paid ? Theme.statusDone : Theme.brand, lineWidth: 1.5))
                     .accessibilityHidden(true)
                 Text(selected ? tapToPayCardTitle : "Tap to Pay on iPhone")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                     .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1575,9 +1566,9 @@ struct InvoicePaymentCollectionSheet: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28).padding(.horizontal, 24)
-            .background(selected ? Theme.brandSurface : Theme.card,
-                        in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(selected ? Theme.chosen : Theme.card,
+                        in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(locked)
@@ -1693,7 +1684,7 @@ struct InvoicePaymentCollectionSheet: View {
                 .frame(width: 24, height: 24)
             HStack(spacing: 12) {
                 Text(title)
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    .font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1741,8 +1732,8 @@ struct InvoicePaymentCollectionSheet: View {
         VStack(spacing: 6) {
             if option == .tapToPay, case .failed(let message) = tapToPay?.phase {
                 Text(message)
-                    .font(Theme.font(12))
-                    .foregroundStyle(Theme.warning)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.center)
             }
             // Paper 39H: a record method says it charges nothing, over the commit.
@@ -1952,7 +1943,7 @@ struct InvoicePaymentCollectionSheet: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("payment-paid")
                     Text("Payment received")
-                        .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                        .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                         .foregroundStyle(Theme.foreground)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1975,7 +1966,7 @@ struct InvoicePaymentCollectionSheet: View {
                         if let balanceWord {
                             Text(balanceWord)
                                 .font(Theme.font(17, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(settled ? Theme.success : Theme.foreground)
+                                .foregroundStyle(Theme.foreground)
                                 .lineLimit(1)
                         }
                     }
@@ -2071,7 +2062,7 @@ struct InvoicePaymentCollectionSheet: View {
                 .font(Theme.font(14, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(Theme.brandText)
             Text(street ?? job.title)
-                .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
             Text(street == nil ? customer : "\(job.title) \u{00B7} \(customer)")
@@ -2096,15 +2087,15 @@ struct InvoicePaymentCollectionSheet: View {
                 Button { Task { await startNextStop(job) } } label: {
                     HStack(spacing: 10) {
                         if startingNextStop {
-                            ProgressView().tint(.white)
+                            ProgressView()
                         } else {
-                            Image(systemName: "location.fill").font(.system(size: 18, weight: .semibold))
+                            Image(systemName: "location.fill").font(.system(size: 18, weight: .medium))
                                 .accessibilityHidden(true)
                         }
                         Text(onMyWayTitle(job))
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .paperButton(.field, tone: .brand, fills: true)
+                    .paperButton(.field, tone: .ink, fills: true)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(startingNextStop)

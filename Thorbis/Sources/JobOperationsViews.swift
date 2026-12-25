@@ -339,7 +339,7 @@ struct JobCloseoutView: View {
                 // Paper 83: the 34 Bold title, then "JOB-002214 · Marlowe residence" in 15 muted.
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isCompleted ? "Job complete" : "Wrap up this job")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Text(closeoutSubtitle).font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -456,7 +456,7 @@ struct JobCloseoutView: View {
                         if let balance = unpaidBalance {
                             VStack(spacing: 4) {
                                 Text("Balance still due").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                                Text(balance.amount).font(Theme.font(34, weight: .bold)).tracking(-0.85).monospacedDigit()
+                                Text(balance.amount).font(Theme.font(34, weight: .bold)).tracking(-0.6).monospacedDigit()
                                     .lineLimit(1).minimumScaleFactor(0.6)
                                 Text(balance.reference).font(Theme.font(15)).foregroundStyle(Theme.muted)
                                     .multilineTextAlignment(.center)
@@ -606,14 +606,9 @@ struct JobCloseoutView: View {
          UnpaidReasonOption(code: "other", title: "Other")]
     }
 
-    /// A checklist item's own action: Paper's brand chip ("Now") with a 44pt target. Paper F5
-    /// draws it as a 48pt pill at 16 Semibold ("Add photo").
+    /// A checklist item's own action ("Now", "Add photo"): a quiet button, taller in field mode.
     private func actionPill(_ title: String) -> some View {
-        Text(title).font(Theme.font(fieldMode ? 16 : 13, weight: .semibold)).foregroundStyle(Theme.brandText)
-            .fixedSize()
-            .padding(.horizontal, fieldMode ? 16 : 10).frame(minHeight: fieldMode ? 48 : 26)
-            .background(Theme.brandSurface, in: Capsule())
-            .frame(minHeight: 44).contentShape(Rectangle())
+        Text(title).fixedSize().paperButton(fieldMode ? .card : .compact, tone: .quiet)
     }
 
     /// Paper F5: the job in the bar, centred: its title at 17 Semibold over
@@ -718,7 +713,7 @@ struct JobCloseoutView: View {
             } else {
                 Button { pressComplete() } label: {
                     HStack(spacing: 10) {
-                        if busy { ProgressView().tint(.white) }
+                        if busy { ProgressView() }
                         Text("Complete job")
                             .font(Theme.font(18, weight: .semibold))
                             .lineLimit(1).minimumScaleFactor(0.8)
@@ -1011,19 +1006,20 @@ private struct ScheduleDayTile: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Text(weekday).font(Theme.font(12, weight: .medium))
-                    .foregroundStyle(selected ? Color.white : Theme.muted)
+                    .foregroundStyle(selected ? Theme.subtle : Theme.muted)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if let number {
-                    Text(number).font(Theme.font(17, weight: selected ? .bold : .semibold)).monospacedDigit()
-                        .foregroundStyle(selected ? Color.white : Theme.foreground)
+                    Text(number).font(Theme.font(17, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Theme.foreground)
                 } else {
                     Image(systemName: "calendar").font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(selected ? Color.white : Theme.foreground)
+                        .foregroundStyle(Theme.foreground)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 62)
-            .background(selected ? Theme.brand : Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(selected ? Theme.chosen : Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(selected ? Theme.borderStrong : Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1051,7 +1047,7 @@ private struct UnpaidReasonRow: View {
                 }
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1280,16 +1276,10 @@ struct JobScheduleView: View {
                                 let on = showsCalendar || otherDay
                                 HStack(spacing: 6) {
                                     Text(otherDay ? date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) : "Pick date")
-                                        .font(Theme.font(14, weight: on ? .semibold : .medium))
-                                        .foregroundStyle(on ? Theme.brandText : Theme.foreground)
                                         .lineLimit(1)
-                                    PaperIcon(.chevronDown, size: 12, color: on ? Theme.brandText : Theme.muted)
+                                    PaperIcon(.chevronDown, size: 12, color: Theme.muted)
                                 }
-                                .padding(.leading, 14).padding(.trailing, 12)
-                                .frame(minHeight: 40)
-                                .background(on ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                                .choiceChip(isOn: on)
                             }
                             .buttonStyle(PressStyle())
                             .accessibilityLabel(otherDay ? "Pick date, \(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))" : "Pick date")
@@ -1304,7 +1294,7 @@ struct JobScheduleView: View {
                             .datePickerStyle(.graphical)
                             .tint(Theme.brand)
                             .padding(.horizontal, 8)
-                            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12)
                             .accessibilityLabel("Choose schedule date")
                     }
@@ -1317,8 +1307,8 @@ struct JobScheduleView: View {
                             compactRow(label: date.tradeTime, note: "Current time", selected: true, first: false) {}
                         }
                     }
-                    .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 14)
                     if !canSave {
                         Text("Your role can't schedule jobs. Ask your office to set the time.")
@@ -1335,10 +1325,10 @@ struct JobScheduleView: View {
             .disabled(busy)
             Button { Task { await save() } } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text(saved ? "Saved" : "Save")
                 }
-                .paperButton(.commit, tone: .brand, fills: true)
+                .paperButton(.commit, tone: .ink, fills: true)
                 .opacity(busy || saved || !canSave ? 0.5 : 1)
             }
             .buttonStyle(PressStyle())
@@ -1383,7 +1373,7 @@ struct JobScheduleView: View {
                 .accessibilityHidden(true)
                 HStack(spacing: 12) {
                     Text(label).font(Theme.font(16, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
+                        .foregroundStyle(Theme.foreground)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(note).font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
@@ -1510,17 +1500,16 @@ struct JobScheduleView: View {
                         actions: [ThorbisConfirmAction("Cancel job", role: .destructive) { Task { await cancelVisit() } }])
     }
 
-    /// Paper 53B: 32pt initials on the brand surface, "Assigned tech" in 16, the name and a chevron
-    /// in muted; 56 tall. Opens Assign a technician (53A).
+    /// 32pt initials, "Assigned tech", the name and a chevron in muted; 56 tall. Opens Assign a technician (53A).
     private var assignedTechRow: some View {
         Button { showAssign = true } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    Circle().fill(Theme.brandSurface)
+                    Circle().fill(Theme.fill)
                     if let assigneeName {
-                        Text(initials(assigneeName)).font(Theme.font(12, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        Text(initials(assigneeName)).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
                     } else {
-                        Image(systemName: "person").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        Image(systemName: "person").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.brandText)
                     }
                 }
                 .frame(width: 32, height: 32)
@@ -1557,7 +1546,7 @@ struct JobScheduleView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             }
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.top, 12).padding(.bottom, 14)
@@ -1698,7 +1687,7 @@ struct JobScheduleView: View {
             }
             .padding(.horizontal, PaperCardMetrics.inset)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(selected ? Theme.brandSurface : Color.clear)
+            .background(selected ? Theme.chosen : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())

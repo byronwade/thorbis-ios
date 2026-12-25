@@ -158,11 +158,11 @@ struct EquipmentEditor: View {
                                 .textInputAutocapitalization(.characters)
                             Button { scanning = true } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: "viewfinder").font(.system(size: 14, weight: .semibold))
+                                    Image(systemName: "viewfinder").font(.system(size: 14, weight: .medium))
                                         .accessibilityHidden(true)
                                     Text("Scan data plate").lineLimit(1)
                                 }
-                                .paperButton(.compact, tone: .tinted)
+                                .paperButton(.compact, tone: .quiet)
                             }
                             .buttonStyle(PressStyle())
                             .disabled(busy)
@@ -610,10 +610,7 @@ struct EquipmentUnitRow: View {
                          meta: serial, subtitleLines: 2) {
                 HStack(spacing: 12) {
                     if let word {
-                        Text(word)
-                            .font(Theme.font(14, weight: .medium))
-                            .foregroundStyle(expired ? Theme.muted : Theme.success)
-                            .lineLimit(1).fixedSize()
+                        StatusWord(text: word, tint: expired ? nil : Theme.success)
                     }
                     if chevron { PaperRowChevron() }
                 }
@@ -671,7 +668,7 @@ struct EquipmentDetailView: View {
         if let end = shown.warrantyEnd {
             let expired = end < Calendar.current.startOfDay(for: .now)
             rows.append(EquipmentFact(label: "Warranty until", value: end.formatted(date: .abbreviated, time: .omitted),
-                                      tint: expired ? Theme.muted : Theme.success))
+                                      tint: expired ? Theme.muted : Theme.foreground))
         }
         return rows
     }

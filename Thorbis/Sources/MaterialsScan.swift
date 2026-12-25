@@ -297,7 +297,7 @@ struct MaterialsScanView: View {
                 .allowsHitTesting(false)
         }
         .frame(height: 240)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityIdentifier("materials-viewfinder")
     }
 
@@ -319,7 +319,7 @@ struct MaterialsScanView: View {
                         .frame(width: 24, height: 24)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("No barcode?").font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        Text("No barcode?").font(Theme.font(16, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                         Text("Thorbis reads the label from a photo")
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -385,7 +385,7 @@ struct MaterialsScanView: View {
         }
         .padding(.leading, 14).padding(.trailing, 10)
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12)
     }
 

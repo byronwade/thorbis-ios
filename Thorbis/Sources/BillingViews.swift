@@ -176,7 +176,7 @@ struct BillingScheduleDetailView: View {
                     // it, the progress card, then the stages on one card. The schedule's number and
                     // whether it is open stay as one quiet word under the subtitle.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Billing schedule").font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        Text("Billing schedule").font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         // The schedule's number and whether it is open ride the same quiet line.
@@ -296,7 +296,7 @@ struct BillingScheduleDetailView: View {
         if !known {
             EmptyView()
         } else if remaining <= 0 {
-            Text("Billed").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.success)
+            StatusWord(text: "Billed", tint: Theme.success)
         } else if billed > 0 {
             Text("\(money(remaining, currency: "USD"))\u{00A0}left")
                 .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -489,14 +489,8 @@ struct JobDepositSheet: View {
     private func shareChip(_ title: String, spoken: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(Theme.font(14, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(isOn ? Theme.brandText : Theme.foreground)
-                .lineLimit(1).fixedSize()
-                .padding(.horizontal, 14)
-                .frame(minHeight: PaperControl.chipHeight)
-                .background(isOn ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .monospacedDigit().lineLimit(1).fixedSize()
+                .choiceChip(isOn: isOn)
         }
         .buttonStyle(PressStyle())
         .disabled(busy)
@@ -517,11 +511,10 @@ struct JobDepositSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(deposit.map { money(total - $0, currency: "USD") } ?? "\u{2014}")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44).monospacedDigit()
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             .padding(.top, 8)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
             .accessibilityElement(children: .combine)
         }
         .foregroundStyle(Theme.foreground)

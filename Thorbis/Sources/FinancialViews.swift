@@ -357,7 +357,7 @@ struct EstimateDetailView: View {
         }
         .padding(.vertical, 14).padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -385,7 +385,7 @@ struct EstimateDetailView: View {
             .accessibilityHidden(true)
             VStack(spacing: 0) {
                 Text(step.label).font(Theme.font(13, weight: .semibold))
-                    .foregroundStyle(isCurrent ? Theme.brandText : reached ? Theme.foreground : Theme.muted)
+                    .foregroundStyle(isCurrent || reached ? Theme.foreground : Theme.muted)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text(step.date.map { documentWeekday($0) } ?? "Not yet")
                     .font(Theme.font(12)).foregroundStyle(step.date == nil ? Theme.subtleForeground : Theme.muted)
@@ -1292,7 +1292,7 @@ struct InvoiceDetailView: View {
                 Text(label).font(Theme.font(13, weight: .semibold))
                     .foregroundStyle(overdue ? StatusTone.attention.text : Theme.muted)
                 Text(cents.map { money($0, currency: record.currency) } ?? "Unavailable")
-                    .font(Font.custom("Inter-Regular", size: 30, relativeTo: .largeTitle).weight(.bold)).tracking(-0.75)
+                    .font(Theme.font(30, weight: .medium)).tracking(-0.6)
                     .accessibilityIdentifier(cents == nil ? "invoice-invalid-total" : "document-figure")
                     .foregroundStyle(cents == 0 ? Theme.muted : Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -1756,7 +1756,7 @@ struct DocumentCardRow: View {
                              : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1805,9 +1805,7 @@ struct DocumentCardRow: View {
             if chip != nil || note != nil {
                 HStack(spacing: 6) {
                     if let chip {
-                        Text(chip.word).font(Theme.font(12, weight: .semibold)).foregroundStyle(chip.tone.text)
-                            .padding(.horizontal, 8).padding(.vertical, 2)
-                            .background(chip.tone.surface, in: Capsule())
+                        StatusWord(text: chip.word, tint: chip.tone.hue)
                     }
                     if let note {
                         Text(note).font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
@@ -1937,18 +1935,18 @@ struct InvoiceDiscountSheet: View {
     private func newTotalCard(_ off: Int, total: Int) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("New total").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.success)
+                Text("New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                 Text("Was \(money(total, currency: invoice.currency))").font(Theme.font(14))
                     .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(money(total - off, currency: invoice.currency))
-                .font(Theme.font(24, weight: .bold)).tracking(-0.4)
+                .font(Theme.font(24, weight: .bold)).tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -2128,7 +2126,7 @@ struct EstimateRevisionsView: View {
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Revision \(revision.revisionNumber) \u{00B7} \(money(revision.totalAmount, currency: revision.currency))")
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    .font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if !words.isEmpty {
@@ -2225,12 +2223,12 @@ struct EstimateRevisionsView: View {
         }
         let sign: String = delta > 0 ? "+" : (delta < 0 ? "\u{2212}" : "")
         return HStack(alignment: .center, spacing: 12) {
-            Text("\(verb) \(change.name)").font(Theme.font(16, weight: .medium)).tracking(-0.16)
+            Text("\(verb) \(change.name)").font(Theme.font(16, weight: .medium))
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(sign)\(money(abs(delta), currency: currency))").font(Theme.font(16, weight: .medium))
-                .foregroundStyle(delta > 0 ? Theme.success : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
                 .lineLimit(1).fixedSize()
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 8)

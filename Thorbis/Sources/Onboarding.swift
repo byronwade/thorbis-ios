@@ -93,7 +93,7 @@ struct SignUpView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         AccountBrandTile()
                         Text("Create your account")
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 20)
                             .accessibilityAddTraits(.isHeader)
@@ -163,7 +163,7 @@ struct SignUpView: View {
                     // Paper 05: Create account sits under the fields; only "Log in" stays at the bottom.
                     Button { Task { await create() } } label: {
                         HStack(spacing: 8) {
-                            if busy { ProgressView().tint(.white) }
+                            if busy { ProgressView() }
                             Text("Create account")
                         }
                         .inkCommit()
@@ -290,7 +290,7 @@ struct WorkspaceGateView: View {
                                         if opening == organization.id {
                                             ProgressView().controlSize(.small)
                                         } else if current {
-                                            Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold))
+                                            Image(systemName: "checkmark").font(.system(size: 17, weight: .medium))
                                                 .foregroundStyle(Theme.brandText)
                                                 .accessibilityLabel("Current")
                                         }
@@ -354,10 +354,10 @@ private struct WorkspaceChoiceRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
-                .font(Theme.font(14, weight: .bold))
-                .foregroundStyle(current ? Color.white : Theme.foreground)
+                .font(Theme.font(13, weight: .medium))
+                .foregroundStyle(Theme.foreground)
                 .frame(width: 28, height: 28)
-                .background(current ? Theme.brand : Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityHidden(true)
             Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .lineLimit(2)
@@ -412,13 +412,13 @@ struct CreateCompanyForm: View {
                     if firstCompany {
                         StepLabel(step: 2, of: 3)
                         Text(greeting)
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 6)
                             .accessibilityAddTraits(.isHeader)
                     } else {
                         Text("New company")
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .accessibilityAddTraits(.isHeader)
                     }
                     Text("What’s your company called? Customers see this name on estimates and invoices. You can change it later.")
@@ -469,7 +469,7 @@ struct CreateCompanyForm: View {
         .safeAreaInset(edge: .bottom) {
             Button { Task { await create() } } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text("Create company")
                 }
                 .inkCommit()
@@ -784,7 +784,7 @@ struct CompanyDetailsForm: View {
                 VStack(spacing: 6) {
                     Button { Task { await save() } } label: {
                         HStack(spacing: 8) {
-                            if model.saving { ProgressView().tint(.white) }
+                            if model.saving { ProgressView() }
                             Text("Save details")
                         }
                         .inkCommit(enabled: model.dirty && !model.saving)
@@ -979,7 +979,7 @@ struct CompanyFeaturesView: View {
                         Spacer()
                         Text(decision.enabled ? "On" : "Off")
                             .font(Theme.font(13, weight: .medium))
-                            .foregroundStyle(decision.enabled ? Theme.success : Theme.muted)
+                            .foregroundStyle(decision.enabled ? Theme.foreground : Theme.muted)
                     }
                     .frame(minHeight: 44)
                     .accessibilityElement(children: .combine)
@@ -1158,7 +1158,7 @@ struct BusinessSetupView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if presented { StepLabel(step: 3, of: 3).padding(.bottom, 4) }
                     Text(presented ? "Set up \(session.activeOrganization?.name ?? "your business")" : "Business settings")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if presented {

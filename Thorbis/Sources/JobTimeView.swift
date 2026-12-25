@@ -74,7 +74,7 @@ struct JobTimeView: View {
                         section("By technician") {
                             HStack(spacing: 12) {
                                 PaperInitials(name: technician).accessibilityHidden(true)
-                                Text(technician).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                Text(technician).font(Theme.font(16, weight: .medium))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Text(JobTimeSpans.words(total)).font(Theme.font(16)).foregroundStyle(Theme.muted)
@@ -141,7 +141,7 @@ struct JobTimeView: View {
     private func timeRow(_ label: String, value: String, dot: Color?, first: Bool, strong: Bool = false) -> some View {
         HStack(spacing: 10) {
             if let dot { Circle().fill(dot).frame(width: 10, height: 10).accessibilityHidden(true) }
-            Text(label).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+            Text(label).font(Theme.font(16, weight: .medium))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(value).font(Theme.font(16, weight: strong ? .semibold : .regular))
                 .foregroundStyle(strong ? Theme.foreground : Theme.muted)

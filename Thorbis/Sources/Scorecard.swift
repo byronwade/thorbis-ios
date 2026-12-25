@@ -195,7 +195,7 @@ struct RecordFilterBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(filter.title).paperButton(.compact, tone: .tinted)
+                Text(filter.title).paperButton(.compact, tone: .quiet)
                     .overlay(Capsule().strokeBorder(Theme.brand, lineWidth: 1.5))
                 Spacer(minLength: 8)
                 Button(action: clear) {

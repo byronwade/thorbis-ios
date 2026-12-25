@@ -746,8 +746,8 @@ enum CommsAvatarTone {
     var fill: Color {
         switch self {
         case .quiet: Theme.fill
-        case .unread: Theme.brandSurface
-        case .alert: Theme.warningSurface
+        case .unread: Theme.fill
+        case .alert: Theme.fill
         }
     }
 
@@ -815,7 +815,7 @@ struct CommsRowTitle: View {
             }
             if !stacked { Spacer(minLength: 8) }
             Text(time).font(Theme.font(13, weight: unread ? .semibold : .regular))
-                .foregroundStyle(unread ? Theme.brandText : Theme.subtleForeground)
+                .foregroundStyle(unread ? Theme.foreground : Theme.subtleForeground)
                 .fixedSize()
         }
     }
@@ -902,9 +902,9 @@ struct CommsNoticeRow: View {
         let time = relativeTime ? Self.relative(notice.at) : commsRowTime(notice.at)
         CommsRowShell(unread: unread) {
             Image(systemName: "bell").font(.system(size: 15, weight: .medium))
-                .foregroundStyle(unread ? Theme.brand : Theme.muted)
+                .foregroundStyle(unread ? Theme.foreground : Theme.muted)
                 .frame(width: 40, height: 40)
-                .background(unread ? Theme.brandSurface : Theme.fill, in: Circle())
+                .background(Theme.fill, in: Circle())
                 .accessibilityHidden(true)
         } content: {
             let head = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
@@ -952,7 +952,7 @@ struct CommsAvatar: View {
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
             if badge {
-                Image(systemName: symbol).font(.system(size: size * 0.22, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: size * 0.22, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .frame(width: size * 0.42, height: size * 0.42)
                     .background(Theme.card, in: Circle())

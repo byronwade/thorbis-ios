@@ -633,7 +633,7 @@ private struct ScheduleHero: View {
     private var text: URL? { JobReach(phone: place?.phone, email: nil).text }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         let stacked = typeSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 16) {
             NavigationLink(value: job) {
@@ -655,7 +655,7 @@ private struct ScheduleHero: View {
                         }
                     }
                     // Two lines at most: a long real title would otherwise make the card fill the screen.
-                    Text(job.title.dashKeptWithWordBefore).font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                    Text(job.title.dashKeptWithWordBefore).font(Theme.font(22, weight: .bold)).tracking(-0.2)
                         .foregroundStyle(Theme.foreground)
                         .multilineTextAlignment(.leading)
                         .lineLimit(stacked ? nil : 2)
@@ -858,13 +858,13 @@ struct TodayRow: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     // Beside the Schedule button the row is narrow, so the title may take a third line.
-                    Text(titleLine.dashKeptWithWordBefore).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    Text(titleLine.dashKeptWithWordBefore).font(Theme.font(16, weight: .medium))
                         .foregroundStyle(dimmed ? Theme.subtle : Theme.foreground)
                         .lineLimit(stacked ? nil : (schedule == nil ? 2 : 3))
                         .fixedSize(horizontal: false, vertical: true)
                     if !detail.isEmpty && !quiet {
                         Text(detail).font(Theme.font(14))
-                            .foregroundStyle(underWay && pendingStatus == nil ? Theme.warning : Theme.muted)
+                            .foregroundStyle(underWay && pendingStatus == nil ? Theme.foreground : Theme.muted)
                             .lineLimit(stacked ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
                         if let caveat {
@@ -1380,7 +1380,7 @@ struct JobsView: View {
                                 .accessibilityIdentifier("jobs-filter-date-to")
                         }
                         .font(Theme.font(16)).foregroundStyle(Theme.foreground).tint(Theme.brand)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .padding(.top, 10)
                         .onChange(of: dateFrom) { _, start in if dateTo < start { dateTo = start } }
                     }
@@ -1520,22 +1520,22 @@ private struct WeekDayStrip: View {
     }
 
     private func tile(_ day: Date, count: Int, today: Bool) -> some View {
-        // Paper 79: Saturday and Sunday read in the muted grey; today on brand at 24%.
-        let ink: Color = today ? Theme.brandText : (Calendar.current.isDateInWeekend(day) ? Theme.muted : Theme.foreground)
-        let dot: Color = count == 0 ? Color.clear : (today ? Theme.brandText : Theme.muted)
-        let ground: Color = today ? Theme.brandTint : Color.clear
+        // Saturday and Sunday read in the muted grey; today sits on the chosen fill.
+        let ink: Color = !today && Calendar.current.isDateInWeekend(day) ? Theme.muted : Theme.foreground
+        let dot: Color = count == 0 ? Color.clear : (today ? Theme.brand : Theme.muted)
+        let ground: Color = today ? Theme.chosen : Color.clear
         return Button { jump(day) } label: {
             VStack(spacing: 2) {
                 Text(day.formatted(.dateTime.weekday(.narrow)))
                     .font(Theme.font(13, weight: .semibold))
-                    .foregroundStyle(today ? Theme.brandText : Theme.muted)
+                    .foregroundStyle(today ? Theme.subtle : Theme.muted)
                 Text(day.formatted(.dateTime.day()))
-                    .font(Theme.font(17, weight: today ? .bold : .semibold)).monospacedDigit()
+                    .font(Theme.font(17, weight: .medium)).monospacedDigit()
                     .foregroundStyle(ink)
                 Circle().fill(dot).frame(width: 4, height: 4)
             }
             .frame(maxWidth: .infinity, minHeight: 64)
-            .background(ground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(ground, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -1722,7 +1722,7 @@ private struct ScheduleEmptyState: View {
                 .frame(width: 56, height: 56)
                 .background(Theme.card, in: Circle())
                 .accessibilityHidden(true)
-            Text(title).font(Theme.font(22, weight: .bold)).tracking(-0.44)
+            Text(title).font(Theme.font(22, weight: .bold)).tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1734,7 +1734,7 @@ private struct ScheduleEmptyState: View {
             }
             if let actionTitle {
                 Button(action: action) {
-                    Text(actionTitle).paperButton(.card, tone: .tinted)
+                    Text(actionTitle).paperButton(.card, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 .padding(.top, 14)

@@ -45,7 +45,7 @@ struct JobAddSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
+        .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("job-add-sheet")
     }
 
@@ -59,7 +59,7 @@ struct JobAddSheet: View {
                             PaperIcon(row.glyph, size: 22).frame(width: 24).accessibilityHidden(true)
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(row.title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                    Text(row.title).font(Theme.font(16, weight: .medium))
                                     Text(row.subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)
                                 }
                                 .multilineTextAlignment(.leading)
@@ -80,8 +80,8 @@ struct JobAddSheet: View {
                     .accessibilityIdentifier("job-add-\(row.id)")
                 }
             }
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 }

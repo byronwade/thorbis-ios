@@ -110,9 +110,9 @@ private struct TruckStockStepper: View {
 
     private func circle(_ glyph: PaperGlyph, label: String, tint: Bool, enabled: Bool, delta: Int) -> some View {
         Button { step(delta) } label: {
-            PaperIcon(glyph, size: 12, color: tint ? Theme.brandText : Theme.foreground)
+            PaperIcon(glyph, size: 12, color: Theme.foreground)
                 .frame(width: 44, height: 44)
-                .background(tint ? Theme.brandTint : Theme.quietFill, in: Circle())
+                .background(tint ? Theme.chosen : Theme.quietFill, in: Circle())
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.4)
         }
@@ -180,11 +180,11 @@ struct TruckStockView: View {
                 PaperIcon(.placeHex, size: 20, color: low ? Theme.warning : Theme.muted)
                     .frame(width: 34, alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(item.name).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text(item.name).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     if !subtitle.isEmpty {
-                        Text(subtitle).font(Theme.font(14)).foregroundStyle(low ? Theme.warning : Theme.muted)
+                        Text(subtitle).font(Theme.font(13)).foregroundStyle(low ? Theme.foreground : Theme.muted)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -369,7 +369,7 @@ private struct TruckStockItemView: View {
 
     private func figure(_ value: String, _ label: String, tint: Color = Theme.foreground) -> some View {
         VStack(spacing: 2) {
-            Text(value).font(Theme.font(34, weight: .bold)).tracking(-0.68).foregroundStyle(tint)
+            Text(value).font(Theme.font(34, weight: .bold)).tracking(-0.36).foregroundStyle(tint)
             Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -397,14 +397,12 @@ private struct TruckStockItemView: View {
         return VStack(alignment: .leading, spacing: 12) {
             // Paper 84B: the name in 28 Bold, then Low beside where the stock is.
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.name).font(Theme.heading()).tracking(-0.56)
+                Text(item.name).font(Theme.heading()).tracking(-0.36)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
                     if low {
-                        Text("Low").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.warning)
-                            .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-                            .background(Theme.warningSurface, in: Capsule())
+                        StatusWord(text: "Low", tint: Theme.warning)
                     }
                     Text("My truck \u{00B7} on this phone").font(Theme.font(15)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -432,17 +430,15 @@ private struct TruckStockItemView: View {
             pills {
                 if low {
                     Button { restock = true } label: {
-                        Text("Request \(needed) more").paperButton(.commit, tone: .brand, fills: true)
+                        Text("Request \(needed) more").paperButton(.commit, tone: .ink, fills: true)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityHint("Opens the restock list to share")
                     .accessibilityIdentifier("truckstock-request")
                 }
                 Button { counting = true } label: {
-                    Text("Fix count").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                        .frame(minWidth: 130, maxWidth: low && !typeSize.isAccessibilitySize ? 130 : .infinity, minHeight: 50)
-                        .background(Theme.quietFill, in: Capsule()).contentShape(Capsule())
+                    Text("Fix count").paperButton(.commit, tone: .quiet, fills: true)
+                        .frame(minWidth: 130, maxWidth: low && !typeSize.isAccessibilitySize ? 130 : .infinity)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityIdentifier("truckstock-fix-count")
@@ -656,7 +652,7 @@ private struct TruckStockEditor: View {
 
     private func countCircle(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.foreground)
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.foreground)
                 .frame(width: 36, height: 36)
                 .background(Theme.fill, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -758,8 +754,6 @@ private struct TruckRestockSheet: View {
             Text("Get \(TruckStockRules.amount(line.needed, unit: line.item.unit))")
                 .font(Theme.font(15, weight: .semibold))
                 .multilineTextAlignment(.trailing)
-                .padding(.horizontal, 16).frame(minHeight: 44)
-                .background(Theme.fill, in: Capsule())
         }
         .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)

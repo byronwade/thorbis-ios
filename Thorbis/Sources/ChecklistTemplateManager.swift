@@ -213,7 +213,7 @@ struct ServerChecklistTemplatesSection: View {
                 }
                 if offersStarters {
                     Button { confirmStarters = true } label: {
-                        PaperPillLabel(title: "Add the starter checklists", symbol: "plus", height: 48, tinted: true, busy: model.addingStarters)
+                        PaperPillLabel(title: "Add the starter checklists", symbol: "plus", height: 48, quiet: true, busy: model.addingStarters)
                     }
                     .buttonStyle(PressStyle())
                     .disabled(model.addingStarters)
@@ -374,7 +374,7 @@ private struct ChecklistTemplateEditor: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in step(index, item) }
                     if !archived, items.count < ChecklistRules.itemLimit {
                         Button(action: addStep) {
-                            PaperPillLabel(title: "Add a step", symbol: "plus", height: 48, tinted: true)
+                            PaperPillLabel(title: "Add a step", symbol: "plus", height: 48, quiet: true)
                         }
                         .buttonStyle(PressStyle())
                         .accessibilityIdentifier("checklist-template-add-step")
@@ -489,7 +489,7 @@ private struct ChecklistTemplateEditor: View {
     private func move(_ index: Int, by offset: Int, symbol: String, word: String) -> some View {
         let possible = items.indices.contains(index + offset)
         return Button { withMotion { items.swapAt(index, index + offset) } } label: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
                 .foregroundStyle(possible ? Theme.foreground : Theme.muted.opacity(0.5))
                 .frame(width: 36, height: 36).background(Theme.fill, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())

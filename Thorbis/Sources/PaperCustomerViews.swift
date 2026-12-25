@@ -287,8 +287,9 @@ struct CustomersView: View {
             filterMenu
         }
         .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 
@@ -2214,9 +2215,9 @@ struct CustomerDetailView: View {
         return Button { openPart = .comms } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "phone").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(missed ? Theme.destructive : Theme.brandText)
+                    .foregroundStyle(missed ? Theme.destructive : Theme.subtle)
                     .frame(width: 32, height: 32)
-                    .background(missed ? Theme.destructiveSurface : Theme.brandSurface, in: Circle())
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2253,13 +2254,13 @@ struct CustomerDetailView: View {
 
     private func activityMark(_ kind: String) -> CustomerActivityMark {
         switch kind {
-        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.successSurface)
-        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.warning, fill: Theme.warningSurface)
-        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.foreground, fill: Theme.fill)
-        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.foreground, fill: Theme.fill)
-        default: return CustomerActivityMark(symbol: "clock", ink: Theme.foreground, fill: Theme.fill)
+        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.fill)
+        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.subtle, fill: Theme.fill)
+        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.subtle, fill: Theme.fill)
+        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.subtle, fill: Theme.fill)
+        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.subtle, fill: Theme.fill)
+        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.subtle, fill: Theme.fill)
+        default: return CustomerActivityMark(symbol: "clock", ink: Theme.subtle, fill: Theme.fill)
         }
     }
 

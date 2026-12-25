@@ -126,8 +126,9 @@ struct HelpView: View {
             }
         }
         .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 2)
-        .frame(minHeight: 50)
-        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
     }
 
     private func articleRow(_ article: HelpArticle, showsCategory: Bool) -> some View {
@@ -164,7 +165,7 @@ struct HelpArticleView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(article.category).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
-                    Text(article.title).font(Theme.heading()).tracking(-0.56)
+                    Text(article.title).font(Theme.heading()).tracking(-0.36)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -231,10 +232,10 @@ struct HelpArticleView: View {
     private func stepRow(_ step: HelpStep, number: Int, last: Bool) -> some View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: step.symbol).font(.system(size: 26, weight: .regular))
-                .foregroundStyle(last ? Theme.success : Theme.brandText)
+                .foregroundStyle(last ? Theme.success : Theme.subtle)
                 .frame(width: 64, height: 64)
-                .background(last ? Theme.successSurface : Theme.brandSurface,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.fill,
+                            in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Step \(number)").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)

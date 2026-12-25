@@ -140,7 +140,7 @@ struct MoneyOverviewView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
             pair {
                 figure("Collected", paymentsComplete ? money(collected, currency: "USD") : "\u{2014}",
@@ -297,9 +297,7 @@ struct MoneyOverviewView: View {
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.4)
                     Text(unpaidCount == 0 ? "Nothing owed" : "\(unpaidCount) open invoice\(unpaidCount == 1 ? "" : "s")")
-                        .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.subtle)
-                        .padding(.horizontal, 12).frame(minHeight: 30)
-                        .background(Theme.fill, in: Capsule())
+                        .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 }
                 .padding(.leading, 4)
                 // Paper: the figure's lane is 300 wide and the three tiles share the rest.
@@ -374,7 +372,7 @@ struct MoneyOverviewView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text("INV-\(RecordReference.tail(invoice.id)) \u{00B7} \(store.customerName(invoice.customerId))")
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .lineLimit(1)
                 Text("\(money(due, currency: invoice.currency)) \u{00B7} \(Self.balanceWord(invoice))")
                     .font(Theme.monoFont(14)).foregroundStyle(bucket > 0 ? tint : Theme.muted)

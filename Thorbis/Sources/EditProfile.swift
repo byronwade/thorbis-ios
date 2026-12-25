@@ -124,10 +124,10 @@ struct EditProfileSheet: View {
     /// The initials circle. There is no photo upload for a person, so there is no Change photo.
     private var avatar: some View {
         Text(ProfileEdit.initials(name: name, email: session.user?.email))
-            .font(Theme.font(24, weight: .semibold))
-            .foregroundStyle(Theme.brandText)
-            .frame(width: 88, height: 88)
-            .background(Theme.brandSurface, in: Circle())
+            .font(Theme.font(24, weight: .medium))
+            .foregroundStyle(Theme.subtle)
+            .frame(width: 80, height: 80)
+            .background(Theme.fill, in: Circle())
             .dynamicTypeSize(...DynamicTypeSize.large)
             .accessibilityHidden(true)
             .frame(maxWidth: .infinity)

@@ -234,7 +234,7 @@ struct ChangePasswordSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if PasswordChange.bothMatch(newPassword, confirmation) {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.success)
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.success)
                         .frame(width: 24, height: 24)
                         .background(Theme.successSurface, in: Circle())
                         .accessibilityHidden(true)
@@ -297,7 +297,7 @@ struct ChangePasswordSheet: View {
     private func checkRow(_ title: String, met: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: met ? "checkmark" : "circle")
-                .font(.system(size: met ? 12 : 8, weight: .bold))
+                .font(.system(size: met ? 12 : 8, weight: .medium))
                 .foregroundStyle(met ? Theme.success : Theme.muted)
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)

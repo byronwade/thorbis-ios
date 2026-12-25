@@ -335,7 +335,7 @@ struct CustomerContactDetailView: View {
                             .dynamicTypeSize(...DynamicTypeSize.large)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(contact.name).font(Theme.font(28, weight: .bold)).tracking(-0.56)
+                            Text(contact.name).font(Theme.font(28, weight: .bold)).tracking(-0.36)
                                 .lineLimit(2).minimumScaleFactor(0.7)
                                 .foregroundStyle(Theme.foreground)
                                 .accessibilityAddTraits(.isHeader)
@@ -406,7 +406,7 @@ struct CustomerContactDetailView: View {
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 68)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
     }

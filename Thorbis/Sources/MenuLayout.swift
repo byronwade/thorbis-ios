@@ -509,7 +509,7 @@ struct CustomizeMenuView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
+        .listRowSeparatorTint(.clear)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
@@ -531,14 +531,14 @@ struct CustomizeMenuView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
+                .listRowSeparatorTint(.clear)
                 .scrollContentBackground(.hidden)
                 List {
                     menuSection
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
+                .listRowSeparatorTint(.clear)
                 .environment(\.editMode, .constant(editable ? .active : .inactive))
                 .scrollContentBackground(.hidden)
             }
@@ -732,7 +732,7 @@ struct NavigationChoiceView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
+        .listRowSeparatorTint(.clear)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)

@@ -207,7 +207,7 @@ struct SavedWorkReviewView: View {
             Button { startSync() } label: {
                 ZStack {
                     Text("Send now")
-                    if busy { HStack { ProgressView().tint(.white); Spacer() } }
+                    if busy { HStack { ProgressView(); Spacer() } }
                 }
                 .inkCommit()
             }
@@ -255,7 +255,7 @@ struct SavedWorkReviewView: View {
         NavigationLink(value: PaperRoute.job(group.jobID)) {
             HStack(spacing: 6) {
                 Text("Open job")
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
             }
             .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
             .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
@@ -321,7 +321,7 @@ struct SavedWorkReviewView: View {
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.
     @ViewBuilder private func recoveryButtons(_ row: SavedWorkRow) -> some View {
         Button { retryCommand(row.originalID) } label: {
-            Text("Retry").paperButton(.secondary, tone: .tinted)
+            Text("Retry").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Retry \(row.title)")

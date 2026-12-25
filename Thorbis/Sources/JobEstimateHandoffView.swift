@@ -332,7 +332,7 @@ struct JobEstimateHandoffView: View {
             #endif
             // Paper 38C: "Approve estimates" in the largest Bold, one quiet line under it.
             VStack(alignment: .leading, spacing: 2) {
-                Text("Approve estimates").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+                Text("Approve estimates").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(model.complete ? "Choose what you want done today" : model.loading ? "Loading estimates…" : model.canLoadMoreEstimates ? "More estimates are available for this job." : "Some estimates still need a refresh")
@@ -579,7 +579,7 @@ struct JobEstimateHandoffView: View {
                             .font(Theme.customerFont(type.body, weight: .semibold))
                         Spacer(minLength: 8)
                         Text(money(value.amount, currency: value.currency))
-                            .font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.44)
+                            .font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.2)
                             .lineLimit(1).minimumScaleFactor(0.6)
                     }
                     .accessibilityElement(children: .combine)
@@ -594,7 +594,7 @@ struct JobEstimateHandoffView: View {
 
     private var selectedReview: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Review selected work").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+            Text("Review selected work").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text("\(model.reviewed.count) separate estimates. You'll approve and sign each one.")
@@ -792,7 +792,7 @@ struct JobEstimateHandoffView: View {
         // A plain VStack: a lazy one froze at the largest text size.
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Approve estimates").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+                Text("Approve estimates").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Sign once for the \(model.reviewed.count) estimates below")
@@ -905,7 +905,7 @@ struct JobEstimateHandoffView: View {
                         .font(Theme.customerFont(type.body, weight: .semibold))
                     Spacer(minLength: 8)
                     Text(money(value.amount, currency: value.currency))
-                        .font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.44)
+                        .font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.2)
                         .lineLimit(1).minimumScaleFactor(0.6)
                 }
                 .accessibilityElement(children: .combine)

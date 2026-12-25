@@ -154,7 +154,7 @@ struct JobAtAddressView<Extras: View>: View {
     private func row(title: String, subtitle: String, first: Bool, chevron: Bool = false) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {

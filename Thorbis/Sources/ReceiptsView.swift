@@ -268,7 +268,7 @@ struct ReceiptsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             Button { share(chosen) } label: {
-                Text("Share CSV").paperButton(.secondary, tone: .brand)
+                Text("Share CSV").paperButton(.secondary, tone: .ink)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("receipts-share")
@@ -451,7 +451,7 @@ private struct ReceiptDetailView: View {
                 }
                 // Paper 46A: the total in 28 Bold, the merchant in 16 Semibold, then when.
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(ReceiptFormat.amount(receipt.totalCents)).font(Theme.heading()).tracking(-0.56)
+                    Text(ReceiptFormat.amount(receipt.totalCents)).font(Theme.heading()).tracking(-0.36)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Text(receipt.merchant).font(Theme.font(16, weight: .semibold))
@@ -460,7 +460,7 @@ private struct ReceiptDetailView: View {
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if receipt.imageFile != nil, photo == nil {
-                        Text("Photo not found on this phone").font(Theme.font(14)).foregroundStyle(Theme.warning)
+                        Text("Photo not found on this phone").font(Theme.font(13)).foregroundStyle(Theme.foreground)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -779,7 +779,7 @@ private struct ReceiptEditor: View {
             }
             .frame(width: 16, height: 16).padding(.top, 2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                Text(title).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(body).font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -787,7 +787,7 @@ private struct ReceiptEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("receipts-reading-note")
     }

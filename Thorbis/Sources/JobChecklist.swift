@@ -258,7 +258,7 @@ struct JobChecklistSheet: View {
             .accessibilityValue(isDone ? "Done" : "Not done")
             .accessibilityIdentifier("checklist-tick-\(item.id)")
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.label).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(item.label).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if let reading = item.reading {
@@ -284,7 +284,7 @@ struct JobChecklistSheet: View {
             if canPhoto {
                 // Paper 21F: "Add photo" as a brand chip on the row.
                 Button { photoFor = item } label: {
-                    Text("Add photo").paperButton(.secondary, tone: .tinted)
+                    Text("Add photo").paperButton(.secondary, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Add a photo for \(item.label)")

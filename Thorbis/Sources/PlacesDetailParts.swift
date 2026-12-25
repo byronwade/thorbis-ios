@@ -23,10 +23,10 @@ struct PlaceMetaPill: View {
     var body: some View {
         HStack(spacing: 6) {
             if let initials {
-                Text(initials).font(.custom("Inter-Regular", fixedSize: 11).weight(.semibold))
-                    .foregroundStyle(Theme.brandText)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.brandSurface, in: Circle())
+                Text(String(initials.prefix(1))).font(.custom("Inter-Regular", fixedSize: 12).weight(.medium))
+                    .foregroundStyle(Theme.subtle)
+                    .frame(width: 20, height: 20)
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
             } else if let glyph {
                 PaperIcon(glyph, size: 14, color: Theme.muted).accessibilityHidden(true)
@@ -34,10 +34,7 @@ struct PlaceMetaPill: View {
             Text(text).font(Theme.font(14, weight: .medium)).foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.leading, initials != nil ? 6 : (glyph != nil ? 10 : 12)).padding(.trailing, 12)
-        .padding(.vertical, 4)
-        .frame(minHeight: 40)
-        .background(Theme.card, in: Capsule())
+        .factChip(leading: initials != nil ? 4 : 10)
         .accessibilityElement(children: .combine)
     }
 }
@@ -52,14 +49,14 @@ struct PlaceSummaryTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(Theme.font(13)).foregroundStyle(warn ? Theme.warning : Theme.muted)
-            Text(value).font(Theme.font(22, weight: .bold))
-                .foregroundStyle(valueInk ?? (warn ? Theme.warning : Theme.foreground))
+            Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            Text(value).font(Theme.monoFont(24, weight: .medium))
+                .foregroundStyle(valueInk ?? Theme.foreground)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warn ? Theme.warningSurface : Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(warn ? Theme.warningSurface : Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

@@ -133,10 +133,7 @@ struct InboxLocalDraftView: View {
                              .compactMap { $0 }.joined(separator: " · "),
                          meta: message.scheduledAt.map { "Scheduled locally for \($0) · Will not auto-send" },
                          subtitleLines: 2) {
-                Text(queued ? "Queued" : "Draft")
-                    .font(Theme.font(14, weight: .medium))
-                    .foregroundStyle(queued ? Theme.warning : Theme.muted)
-                    .lineLimit(1).fixedSize()
+                StatusWord(text: queued ? "Queued" : "Draft", tint: queued ? Theme.warning : nil)
             }
             if !items.isEmpty {
                 ThorbisMenu(items: items, accessibilityLabel: "Options for the draft to \(message.recipient)") {

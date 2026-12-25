@@ -378,7 +378,7 @@ extension TeamView {
             if canManage {
                 Text(member.roleLabel)
                     .font(Theme.font(14, weight: owner ? .semibold : .medium))
-                    .foregroundStyle(owner ? Theme.brandText : Theme.subtle)
+                    .foregroundStyle(Theme.subtle)
             } else if let word = jobWord(member) {
                 Text(word.text).font(Theme.font(14, weight: .medium)).foregroundStyle(word.tint ?? Theme.subtle)
             }
@@ -414,7 +414,7 @@ extension TeamView {
                 TeamRoomRow(title: invitation.email, detail: TeamInviteCopy.sentLine(invitation),
                             avatar: TeamRosterAvatar(text: String(invitation.email.prefix(1)).uppercased(), style: .invited),
                             trailingInset: PaperCardMetrics.inset) {
-                    Text("Pending").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.warning)
+                    StatusWord(text: "Pending", tint: Theme.warning)
                 }
             }
             .buttonStyle(RowPressStyle())
@@ -479,14 +479,14 @@ private struct TeamRosterAvatar: View {
     let style: Style
 
     var body: some View {
-        let ink: Color = style == .owner ? Theme.brandText : (style == .invited ? Theme.muted : Theme.subtle)
+        let ink: Color = style == .invited ? Theme.muted : Theme.subtle
         let label = Text(text).font(Theme.font(12, weight: .semibold)).foregroundStyle(ink)
             .frame(width: 32, height: 32)
         Group {
             if style == .invited {
                 label.overlay(Circle().strokeBorder(Theme.muted, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
             } else {
-                label.background(style == .owner ? Theme.brandSurface : Theme.fill, in: Circle())
+                label.background(Theme.fill, in: Circle())
             }
         }
         .frame(width: 44, alignment: .leading)
@@ -532,7 +532,7 @@ private struct TeamRoomRow<Trailing: View>: View {
             if let avatar { avatar }
             layout {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .lineLimit(stacked && !Self.isAddress(title) ? nil : Self.isAddress(title) ? 1 : 2)
                         .addressFit(Self.isAddress(title))
                         .fixedSize(horizontal: false, vertical: true)
@@ -578,9 +578,7 @@ private struct TeamInviteDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 TeamDetailTitle(title: invitation.email) {
                     HStack(spacing: 8) {
-                        Text("Invite pending").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.warning)
-                            .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-                            .background(Theme.warningSurface, in: Capsule())
+                        StatusWord(text: "Invite pending", tint: Theme.warning)
                         if let sent = TeamInviteCopy.sentShort(invitation) {
                             Text(sent).font(Theme.font(15)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -606,7 +604,7 @@ private struct TeamInviteDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityElement(children: .combine)
                     TeamCard {
                         detailRow("Role", RolePickerSheet.name(for: invitation.role) ?? invitation.roleLabel)

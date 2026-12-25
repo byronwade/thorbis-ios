@@ -67,7 +67,7 @@ struct ScheduleMapView: View {
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
             .mapControls { MapUserLocationButton(); MapCompass() }
             .frame(height: 400)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay {
                 if !loaded {
                     Label("Finding today's stops…", systemImage: "mappin.and.ellipse")
@@ -111,7 +111,7 @@ struct ScheduleMapView: View {
             .font(Theme.font(selected ? 14 : 12, weight: selected ? .bold : .semibold))
             .foregroundStyle(selected ? Color.white : (done ? Theme.muted : Theme.foreground))
             .frame(width: selected ? 34 : 28, height: selected ? 34 : 28)
-            .background(Circle().fill(selected ? Theme.brand : Theme.card))
+            .background(Circle().fill(selected ? Theme.brandFill : Theme.card))
             .overlay(Circle().strokeBorder(selected ? Theme.foreground : Theme.border, lineWidth: selected ? 3 : 2))
             .shadow(color: .black.opacity(selected ? 0.25 : 0.18), radius: selected ? 5 : 4, y: selected ? 3 : 2)
             .animation(.snappy, value: selected)
@@ -133,13 +133,13 @@ struct ScheduleMapView: View {
             NavigationLink(value: stop.job) {
                 HStack(alignment: .center, spacing: 12) {
                     Text("\(stop.number)")
-                        .font(Theme.font(13, weight: .bold)).foregroundStyle(.white)
+                        .font(Theme.monoFont(13, weight: .medium)).foregroundStyle(.white)
                         .frame(width: 28, height: 28)
-                        .background(Theme.brand, in: Circle())
+                        .background(Theme.brandFill, in: Circle())
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(stop.job.title) \u{2014} \(customer)".dashKeptWithWordBefore)
-                            .font(Theme.font(17, weight: .semibold)).tracking(-0.17)
+                            .font(Theme.font(17, weight: .semibold))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -196,7 +196,7 @@ struct ScheduleMapView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// A 48pt circle on the field fill (Paper 80's Call and +).
