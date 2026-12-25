@@ -103,11 +103,37 @@ final class EditCustomerTests: XCTestCase {
         XCTAssertNil(try json(draft.customerUpdate)["address"])
     }
 
-    func testSeparateBillingAddressIsSaved() throws {
-        var draft = EditCustomerDraft(record: record(address: nil), locations: [location()])
+    func testASeparateBillingAddressGetsItsOwnLocation() throws {
+        var draft = EditCustomerDraft(record: record(address: "412 Birchwood Ln"), locations: [location()])
         draft.billingSameAsService = false
+        XCTAssertNil(draft.newBillingAddress, "Nothing typed yet")
         draft.billingAddress = "PO Box 1180"
-        XCTAssertEqual(try json(draft.customerUpdate)["address"] as? String, "PO Box 1180")
+        XCTAssertEqual(draft.newBillingAddress, "PO Box 1180")
+        XCTAssertNil(try json(draft.customerUpdate)["address"], "Techs are sent to the customer's own address")
+        XCTAssertTrue(draft.hasChanges)
+        let saved = draft.rebased(location: location("b1", kind: "billing", address: "PO Box 1180", notes: nil))
+        XCTAssertNil(saved.newBillingAddress, "A retry doesn't make it twice")
+        XCTAssertFalse(saved.hasChanges)
+    }
+
+    func testABillingAddressKeptOnTheCustomerMovesOffWhenItChanges() throws {
+        var draft = EditCustomerDraft(record: record(address: "PO Box 1180"), locations: [location()])
+        XCTAssertFalse(draft.billingSameAsService)
+        XCTAssertFalse(draft.hasChanges, "An unchanged one is left alone")
+        draft.billingAddress = "PO Box 2200"
+        XCTAssertEqual(try json(draft.customerUpdate)["address"] as? String, "412 Birchwood Ln")
+        let rebased = draft.rebased(record: record(address: "412 Birchwood Ln"))
+        XCTAssertEqual(rebased.newBillingAddress, "PO Box 2200")
+        XCTAssertTrue(rebased.customerUpdate.isEmpty)
+    }
+
+    func testTheCustomersAddressFollowsAMovedServiceAddress() throws {
+        let billing = location("b1", kind: "billing", address: "PO Box 1180", notes: nil)
+        var draft = EditCustomerDraft(record: record(address: "412 Birchwood Ln"), locations: [location(), billing])
+        draft.serviceAddress = "9 Elm St"
+        XCTAssertEqual(try json(draft.customerUpdate)["address"] as? String, "9 Elm St")
+        XCTAssertNil(draft.billingLocationEdit)
+        XCTAssertNil(draft.newBillingAddress)
     }
 
     func testABillingLocationTakesTheBillingAddress() throws {

@@ -1234,7 +1234,8 @@ struct JobScheduleView: View {
     }
 
     /// Paper 53B's text: "Hi Danielle, your AC visit with Wade's Plumbing moved to Wed Jul 22,
-    /// 10 AM–12 PM. Reply if that doesn't work." The window is the two hours the schedule saves.
+    /// 10 AM. Reply if that doesn't work." A first booking adds the end of its two-hour window; a
+    /// moved one keeps a window only the server knows, so the text names the start.
     private var customerMessage: String {
         let first = RunningLateDraft.greetingName(customer?.name, commercial: customer?.accountType == "commercial")
         let greeting = first.map { "Hi \($0)," } ?? "Hi,"
@@ -1242,7 +1243,9 @@ struct JobScheduleView: View {
         let with = company.isEmpty ? "" : " with \(company)"
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         var window = date.tradeTime
-        if let end = JobScheduleSelection.twoHourWindowEnd(from: date) { window += "\u{2013}\(end.tradeTime)" }
+        if job.scheduledFor == nil, let end = JobScheduleSelection.twoHourWindowEnd(from: date) {
+            window += "\u{2013}\(end.tradeTime)"
+        }
         let verb = job.scheduledFor == nil ? "is booked for" : "moved to"
         return "\(greeting) your \(job.title) visit\(with) \(verb) \(day), \(window). Reply if that doesn\u{2019}t work."
     }

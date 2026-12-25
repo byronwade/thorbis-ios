@@ -69,14 +69,18 @@ extension APIClient {
 /// Where each address lives:
 /// - Service address: the first service location when there is one, otherwise the customer's own
 ///   address (New customer keeps the service address there).
-/// - Billing address: a billing location when there is one; otherwise the customer's own address
-///   when a service location holds the service address. With neither, there is only one address,
-///   so "Billing same as service" is not offered.
+/// - Billing address: a billing location. Without one, saving a separate billing address makes one;
+///   it never goes on the customer's own address, because a job with no location of its own sends
+///   the tech there. Without a service location there is only one address, so "Billing same as
+///   service" is not offered.
+/// - The customer's own address keeps up with the service address when it held the same one.
 /// - Notes: the service location's notes. The customer record itself has no notes field.
 struct EditCustomerDraft: Equatable {
     enum AddressStore: Equatable {
         case customer
         case location(String)
+        /// No billing location yet: saving a separate billing address creates it.
+        case newBillingLocation
     }
 
     /// One location save: the new address (nil leaves it) and the notes when they changed.
@@ -138,7 +142,7 @@ struct EditCustomerDraft: Equatable {
 
     var billingStore: AddressStore? {
         if let originalBilling { return .location(originalBilling.id) }
-        return originalService == nil ? nil : .customer
+        return originalService == nil ? nil : .newBillingLocation
     }
 
     /// "Billing same as service" shows only when billing has somewhere of its own to live.
@@ -152,14 +156,31 @@ struct EditCustomerDraft: Equatable {
         return originalService == nil ? "" : (original.address ?? "")
     }
 
-    /// The billing address to store, or nil to leave it. Same as service keeps an empty billing
-    /// address empty (empty already means "same"); otherwise it follows the service address.
+    /// The billing address to store on its location, or nil to leave it. Same as service follows
+    /// the service address; without a billing location there is then nothing to store.
     var desiredBilling: String? {
         guard billingStore != nil else { return nil }
-        if billingSameAsService {
-            return Self.clean(originalBillingAddress).isEmpty ? nil : Self.clean(serviceAddress)
-        }
+        if billingSameAsService { return originalBilling == nil ? nil : Self.clean(serviceAddress) }
         return Self.clean(billingAddress)
+    }
+
+    /// The address of the billing location to create, or nil when none is needed. An address the
+    /// customer's record already held as billing stays there until the person changes it.
+    var newBillingAddress: String? {
+        guard billingStore == .newBillingLocation, let desired = desiredBilling, !desired.isEmpty,
+              !Self.same(desired, originalBillingAddress) else { return nil }
+        return desired
+    }
+
+    /// The customer's own address when a service location holds the service address. Techs are sent
+    /// there on a job with no location, so it holds the service address and never a new billing one.
+    private var ownAddress: String? {
+        guard let service = originalService, let own = original.address, !Self.clean(own).isEmpty else { return nil }
+        if Self.same(own, service.address) { return Self.clean(serviceAddress) }
+        // It holds something else. With no billing location that is the billing address, which moves
+        // off it once billing is the same as service or gets a location of its own.
+        let billingLeaves = originalBilling == nil && (billingSameAsService || newBillingAddress != nil)
+        return billingLeaves ? Self.clean(serviceAddress) : nil
     }
 
     // MARK: Validation (said under the field once Save is pressed)
@@ -222,8 +243,8 @@ struct EditCustomerDraft: Equatable {
         }
         if serviceStore == AddressStore.customer {
             update.address = Self.patch(serviceAddress, from: original.address)
-        } else if billingStore == AddressStore.customer, let billing = desiredBilling {
-            update.address = Self.patch(billing, from: original.address)
+        } else if let address = ownAddress, !address.isEmpty {
+            update.address = Self.patch(address, from: original.address)
         }
         return update
     }
@@ -244,7 +265,9 @@ struct EditCustomerDraft: Equatable {
         return LocationEdit(id: billing.id, address: desired, notesChanged: false, notes: nil)
     }
 
-    var hasChanges: Bool { !customerUpdate.isEmpty || serviceLocationEdit != nil || billingLocationEdit != nil }
+    var hasChanges: Bool {
+        !customerUpdate.isEmpty || serviceLocationEdit != nil || billingLocationEdit != nil || newBillingAddress != nil
+    }
 
     /// The full location body for `edit`, carrying every other stored value through: the update
     /// route writes each field it is given, so a missing one would be cleared. The map pin goes
@@ -270,6 +293,7 @@ struct EditCustomerDraft: Equatable {
         var copy = self
         if copy.originalService?.id == location.id { copy.originalService = location }
         if copy.originalBilling?.id == location.id { copy.originalBilling = location }
+        if copy.originalBilling == nil, location.kind == "billing" { copy.originalBilling = location }
         return copy
     }
 
@@ -314,7 +338,7 @@ final class EditCustomerModel: ObservableObject {
         }
     }
 
-    /// The customer record first, then the service and billing locations. Each is its own audited
+    /// The customer record first, a new billing location, then the locations it had. Each is its own audited
     /// write; the draft is rebased after each so a retry only sends what is still unsaved.
     /// Returns the saved record when everything went through.
     func save(api: APIClient) async -> CustomerRecord? {
@@ -327,6 +351,12 @@ final class EditCustomerModel: ObservableObject {
             if !update.isEmpty {
                 let record = try await api.saveCustomerEdit(customerID, request: update)
                 current = current.rebased(record: record)
+                draft = current
+            }
+            if let billing = current.newBillingAddress {
+                let saved = try await api.createFieldLocation(
+                    customerID, request: FieldLocationCreate(label: "Billing", kind: "billing", address: billing))
+                current = current.rebased(location: saved)
                 draft = current
             }
             let edits = [current.serviceLocationEdit, current.billingLocationEdit].compactMap { $0 }
