@@ -21,16 +21,17 @@ Clearing a time does not tell the customer. The confirm says so.
 ## Customer records compiled from jobs
 
 - A job has no list of contacts and no list of service locations. `JobRecord` has one optional `locationId`, and that id is one of the customer's service locations. Contacts and service locations stay on the customer (`GET /v1/customers/{id}/contacts`, `GET /v1/customers/{id}/locations`).
-- There is no customer-wide media, notes, or documents route. The customer profile loads each job (`GET /v1/jobs/{id}/notes`, `GET /v1/jobs/{id}/media`) and groups the rows. Documents are media whose kind is not `photo`.
+- There is no customer-wide route for job notes, media or documents. The customer profile loads each job (`GET /v1/jobs/{id}/notes`, `GET /v1/jobs/{id}/media`) and groups the rows. Documents are media whose kind is not `photo`.
 - Customer history (`GET /v1/customers/{id}/history`) emits `contact`, `location`, `estimate`, `job`, `invoice`, and `payment`. It does not emit calls, messages, or photos. A payment entry has no invoice id, so it cannot open a payment or an invoice.
-- Customer notes: none on the API's main branch. Web PR #1611 adds `GET` and `POST /v1/customers/{id}/notes`. Until it merges, the app keeps customer notes on this phone only (`CustomerNotesStore`).
+- Customer notes: none on the API's main branch. Web PR #1611 adds `GET` and `POST /v1/customers/{id}/notes` behind the `customer_notes` feature. With the feature on, the app reads and adds the company's notes (`CustomerServerNotes`); with it off, it keeps notes on this phone only (`CustomerNotesStore`). The POST has no idempotency key, so after an answer that got lost the app reads the notes again before it sends the same one twice.
 - `GET /v1/invoices?customerId=` can come back empty for a technician who can still read invoices on an assigned job. The profile also reads `GET /v1/jobs/{id}/invoices` and keeps the customer list when that route answers 404 or 405. Estimates and invoices are skipped entirely when the person lacks `estimate.view` or `invoice.view`.
 
 ## Activity
 
 - Calls have a log and a detail (`GET /v1/calls`, `GET /v1/calls/{id}`, `GET /v1/calls/{id}/recording`, `POST /v1/calls/{id}/link`). There is no text-message thread route: a message row opens the job or the contact only when that row already names one. A row that names neither stays closed.
 - Customer history payments do not include an invoice id, so those rows cannot open a payment or an invoice. A payment on an invoice's own activity does, because that screen already has both ids.
-- Customer history does not include photos, notes, calls, or messages. Job activity is notes and status changes. A photo opens only when a row already names the job and the file.
+- Job activity comes from `GET /v1/activity/job/{id}` with the job's notes and photos. The app names a coworker only when it has read the company's roster (`job.assign`) or the record carries the name, so a technician can see an entry without its writer's name. Of the actions the server offers for an entry it sends Undo reschedule and Resume job; an action that asks for a reason is not shown.
+- Customer history does not include photos, notes, calls, or messages. A photo opens only when a row already names the job and the file.
 
 ## Routes the app calls that are not on the API's main branch yet
 
@@ -42,7 +43,8 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 | `GET /v1/jobs/{id}/service-context` | #1608 (BYR-1599) | The job reads the customer, contacts and locations separately (`JobServiceContextLoader`). |
 | `GET`/`POST /v1/jobs/checklist-templates` and its `{templateId}`, `archive`, `restore` routes | #1617 (BYR-1599) | Checklists are hidden: the `job_checklists` feature is off. |
 | `GET`/`POST /v1/jobs/{id}/checklist-runs`, `.../answers`, `.../complete` | #1617 (BYR-1599) | Same as above. |
+| `GET`/`POST /v1/customers/{id}/notes` | #1611 (BYR-1609) | Customer notes are kept on this phone: the `customer_notes` feature is off. |
 | `POST /v1/jobs/{id}/reopen` | #1612 (BYR-1611) | Reopen is hidden: the `job_reopen` feature is off. |
 | `POST /v1/invoices/{id}/approved-estimates`, `GET /v1/invoices/{id}/revisions` | #1614 (BYR-1611) | Changing an issued invoice is hidden: the `invoice_revisions` feature is off. |
 
-Draft line edits (#1615) use a route that exists on main with an older contract. Customer notes (#1611) have no route on main yet, so the app keeps them on the phone. Both are described in their sections above.
+Draft line edits (#1615) use a route that exists on main with an older contract, as described above. Offer options on a new estimate saves the draft first and then edits it, so it needs #1615 too.

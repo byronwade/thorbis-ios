@@ -21,6 +21,22 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-25-see-the-whole-job",
+            date: "2026-12-25",
+            highlights: [
+                .init(symbol: "person.2", title: "See who has the job and who did what",
+                      detail: "The job names its tech, and Activity says who moved it, wrote a note or changed the time."),
+                .init(symbol: "photo.on.rectangle", title: "Photos the office added, on the job",
+                      detail: "Photos added to a job on the web now show with the ones taken on a phone."),
+                .init(symbol: "calendar", title: "Open any day on Schedule",
+                      detail: "Pick a day, past or coming, from the filter menu. A visit can also start and end at any time you set."),
+                .init(symbol: "clock", title: "Tell the customer when you\u{2019}ll arrive",
+                      detail: "On my way uses your drive time, or the time you pick, in the email the customer gets."),
+                .init(symbol: "questionmark.circle", title: "Write to Thorbis from Help",
+                      detail: "Email support, send feedback, or copy a report of what went wrong to send with it."),
+            ],
+            fixes: 9),
+        ReleaseNote(
             id: "2026-12-25-edit-booked-job",
             date: "2026-12-25",
             highlights: [
