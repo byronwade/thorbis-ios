@@ -334,6 +334,29 @@ private struct FinancialItems<T: Decodable>: Decodable {
     let nextCursor: String?
 }
 
+/// The key one "Email to customer" send keeps until the server confirms it. After a timeout or a dropped
+/// connection the email may already be on its way; trying again under the same key gets that send back
+/// instead of emailing the customer twice.
+struct DocumentEmailKey {
+    private var held: (document: String, key: String)?
+
+    /// The held key for this document, or a new one when none is held or the document (its revision) changed.
+    mutating func key(for document: String) -> String {
+        if let held, held.document == document { return held.key }
+        let key = UUID().uuidString
+        held = (document, key)
+        return key
+    }
+
+    /// The server confirmed the send, so the next tap is a new email.
+    mutating func sent() { held = nil }
+
+    /// Only a key the server says belongs to another send is dropped. Every other failure keeps it.
+    mutating func failed(_ error: Error) {
+        if (error as? Problem)?.code == "idempotency_key_reused" { held = nil }
+    }
+}
+
 struct FieldPaymentHistoryRead {
     let payments: [FieldPaymentRecord]
     let pages: [APIReadProvenance]
@@ -357,11 +380,19 @@ extension APIClient {
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }
 
     /// POST /v1/estimates/{id}/email: the customer gets the estimate with a link to review and approve it.
-    /// One key per tap, so a retried request replays the recorded send instead of emailing twice.
-    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String = UUID().uuidString) async throws -> EstimateEmailSent {
+    /// The caller holds the key (`DocumentEmailKey`), so a retry replays the recorded send instead of emailing twice.
+    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String) async throws -> EstimateEmailSent {
         struct Body: Encodable { let idempotencyKey: String; let revisionNumber: Int }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/email"),
                               body: Body(idempotencyKey: idempotencyKey, revisionNumber: revisionNumber))
+    }
+
+    /// POST /v1/invoices/{id}/email: the customer gets the invoice with a link to view, download and pay it.
+    /// The caller holds the key (`DocumentEmailKey`), so a retry replays the recorded send instead of emailing twice.
+    func emailInvoice(_ id: String, idempotencyKey: String) async throws -> EstimateEmailSent {
+        struct Body: Encodable { let idempotencyKey: String }
+        return try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/email"),
+                              body: Body(idempotencyKey: idempotencyKey))
     }
 
     func approveFieldEstimate(_ id: String, revisionNumber: Int, depositRequired: FieldMoney? = nil,

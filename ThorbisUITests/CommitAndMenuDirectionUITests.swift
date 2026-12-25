@@ -55,7 +55,8 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
                 defer { lastFrame = now }
                 return now == lastFrame
             }, object: select)
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, "The editor sheet settles before Kind is measured: \(select.frame)")
+            // Each sample re-reads the whole screen, which takes seconds on a busy runner; two that agree need room.
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 20), .completed, "The editor sheet settles before Kind is measured: \(select.frame)")
             let lowerHalf = select.frame.midY > app.windows.firstMatch.frame.midY
             select.tap()
             // Paper's price book also has a category tab with this name behind the sheet.
