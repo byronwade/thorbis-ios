@@ -49,6 +49,8 @@ jobs:
         run: python3 scripts/hidden_characters.py --check
       - name: Test the hidden character check
         run: python3 -m unittest -v scripts.tests.test_hidden_characters
+      - name: Test the TestFlight build
+        run: python3 -m unittest -v scripts.tests.test_testflight_ci
       - name: Check every text colour against the grounds it sits on
         run: python3 scripts/tests/contrast.py
 

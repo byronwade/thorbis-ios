@@ -14,7 +14,8 @@ rules live here.
   `https://app.thorbis.com`. A debug build can be pointed at an API on a loopback address with
   `THORBIS_API_URL`; nothing else is accepted.
 - CI (`.github/workflows/ios.yml`) builds the app and runs the unit and UI tests on every pull
-  request. TestFlight builds are cut on a Mac with `scripts/testflight.sh`.
+  request. TestFlight builds come from the TestFlight workflow on GitHub's Macs, or from a Mac with
+  `scripts/testflight.sh`; README.md has both.
 
 ## App-wide golden rules — required for every change
 

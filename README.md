@@ -26,6 +26,26 @@ API. Running the API locally is covered by `docs/runbooks/local-development.md` 
 
 ## TestFlight
 
+From GitHub, with no Mac: Actions > TestFlight > Run workflow, on `main`. It checks that the iOS
+checks passed on that commit, takes the next free build number from App Store Connect, archives on a
+GitHub Mac, lets Apple sign it, checks the signed file kept every entitlement, uploads that same file,
+and waits until App Store Connect lists it. The run's summary gives the build number and the commit.
+Turn off "Upload it" to do everything but the upload.
+
+It needs one key, added once by the owner:
+
+1. App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys: make a
+   key with Admin access, which signing in Apple's cloud needs, and download its `.p8` file. Apple
+   offers that file once.
+2. This repository's Settings > Environments: make `testflight`, and under deployment branches allow
+   only `main`.
+3. In that environment, add three secrets: `ASC_KEY_ID` (the key's ID), `ASC_ISSUER_ID` (above the
+   list of keys) and `ASC_KEY_P8` (the whole text of the file, with its BEGIN and END lines).
+
+This repository is public. The secrets stay out of it: only this workflow on `main` can read them, only
+people who can write to the repository can start it, and the step that runs other people's build tools
+and packages never sees them. To cut the key off, revoke it in App Store Connect.
+
 On a Mac signed in to Xcode with team T677262U5B, pick the next build number after the latest one
 in App Store Connect and run:
 
