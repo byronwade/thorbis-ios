@@ -21,6 +21,22 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-25-nothing-stuck",
+            date: "2026-12-25",
+            highlights: [
+                .init(symbol: "tray.and.arrow.up", title: "One stuck change won\u{2019}t hold other jobs",
+                      detail: "If a saved change can\u{2019}t send, only later work on that job waits. Cash and other jobs still go."),
+                .init(symbol: "text.bubble", title: "Problems explained in plain words",
+                      detail: "A refused payment, finish or save now says what\u{2019}s wrong, in dollars, and what to do next."),
+                .init(symbol: "person.2", title: "Customer names on every open job",
+                      detail: "Names now load for all of today\u{2019}s, upcoming and open jobs, however many you have."),
+                .init(symbol: "calendar", title: "See what happened to a follow-up",
+                      detail: "After a follow-up goes to the office, the job shows its booked date or why it was closed."),
+                .init(symbol: "clock.arrow.circlepath", title: "Activity you can read",
+                      detail: "Estimates and invoices list events like Approval link created and Discount added."),
+            ],
+            fixes: 4),
+        ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [
