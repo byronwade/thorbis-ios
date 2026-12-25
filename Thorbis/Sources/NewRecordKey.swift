@@ -36,6 +36,9 @@ enum TimeOrderedUUID {
 ///   and is shown that record, where they can change it. A new key there would make a second one.
 /// - A try the server refused, or one that never left the phone, made nothing, so it can't be the
 ///   record that comes back.
+/// - A server may instead refuse a try that says something else than the one it saved (409, "This was
+///   already saved with other details. Find it in the list before you create it again."). It makes
+///   nothing, and that sentence is shown as it is.
 /// - A server that doesn't know the header ignores it and makes a record for each try, as before.
 struct NewRecordKey<Facts: Equatable> {
     let value: String

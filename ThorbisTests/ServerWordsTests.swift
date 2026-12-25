@@ -112,7 +112,8 @@ final class ServerWordsTests: XCTestCase {
     func testASentenceWrittenForPeoplePassesThrough() {
         for detail in ["This photo was archived.", "The payment cannot be greater than the invoice balance.", "A plan has that name.",
                        "An open pay link is for a different amount. Try again after it expires.", "the job is locked for billing",
-                       "Send the receipt to danielle_marlowe@example.com first."] {
+                       "Send the receipt to danielle_marlowe@example.com first.",
+                       "This was already saved with other details. Find it in the list before you create it again."] {
             XCTAssertEqual(words(409, detail, title: "conflict"), detail)
         }
         XCTAssertEqual(words(409, nil, title: "This job changed"), "This job changed")
