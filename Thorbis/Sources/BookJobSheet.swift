@@ -263,10 +263,7 @@ struct NewJobSheet: View {
             .thorbisDestination(for: Job.self) { JobDetailView(jobId: $0.id) }
             .thorbisDestination(for: PaperRoute.self) { PaperRouteView(route: $0) }
         }
-        // Paper 75 draws New job on the canvas, so its card chips and pills stand off the ground
-        // (on a sheet's panel they are the same grey and disappear).
-        .environment(\.thorbisSheetCanvas, false)
-        .presentationBackground(Theme.background)
+        .paperPageGround()
         // A swipe never throws away what was typed (MA-16).
         .interactiveDismissDisabled(busy || (savedJob == nil && hasTypedAnything))
     }
@@ -285,14 +282,14 @@ struct NewJobSheet: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Text(String(workspace.prefix(1)).uppercased())
-                    .font(Theme.font(12, weight: .bold)).foregroundStyle(Color.white)
+                    .font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.foreground)
                     .frame(width: 22, height: 22)
-                    .background(Theme.brand, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
                 Text(workspace).font(Theme.font(14, weight: .semibold)).lineLimit(1)
             }
             .padding(.leading, 8).padding(.trailing, 12).frame(height: 44)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityLabel("New job in \(workspace)")
             .accessibilityAddTraits(.isHeader)
@@ -308,7 +305,7 @@ struct NewJobSheet: View {
     private var composerHead: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("", text: $draft.title, prompt: .placeholder("Water heater leaking"), axis: .vertical)
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .lineLimit(1...3)
                 .focused($focus, equals: .title)
                 .accessibilityLabel("Job title")
@@ -319,7 +316,7 @@ struct NewJobSheet: View {
                 FieldProblem(message: titleProblem)
             }
             TextField(text: $draft.notes,
-                      prompt: .placeholder("Add description \u{2014} what's the problem, where, anything the tech should know\u{2026}"),
+                      prompt: .placeholder("What's the problem, where, anything the tech should know\u{2026}"),
                       axis: .vertical) { Text("Job description") }
                 .font(Theme.font(16))
                 .lineLimit(1...8)
@@ -375,15 +372,10 @@ struct NewJobSheet: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 PaperIcon(symbol == "clock" ? .newJobClock : symbol == "person" ? .newJobPerson : .newJobAssignee,
-                          size: 14, color: isSet ? Theme.brandText : Theme.muted)
-                Text(title).font(Theme.font(14, weight: isSet ? .semibold : .medium))
-                    .foregroundStyle(isSet ? Theme.brandText : Theme.subtle)
-                    .lineLimit(1)
+                          size: 14, color: isSet ? Theme.foreground : Theme.muted)
+                Text(title).lineLimit(1)
             }
-            .padding(.horizontal, 14).frame(height: PaperControl.chipHeight)
-            .background(isSet ? Theme.brandTint : Theme.card, in: Capsule())
-            // 44pt to press; the chip itself stays Paper's 40.
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .choiceChip(isOn: isSet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(spoken)
@@ -637,7 +629,7 @@ struct NewJobSheet: View {
                 // A new customer: the typed address is saved with them, as their first property.
                 Text(newAddress.trimmingCharacters(in: .whitespaces).isEmpty
                      ? "Add an address above, or set it on the job later."
-                     : "\(newAddress.trimmingCharacters(in: .whitespaces)) — saved with the new customer.")
+                     : "\(newAddress.trimmingCharacters(in: .whitespaces)). Saved with the new customer.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 4)
             } else if !canReadCustomers {
@@ -821,9 +813,7 @@ struct NewJobSheet: View {
                 }
                 Spacer(minLength: 8)
                 if suggested {
-                    // Paper 53A: "Suggested" as a brand chip.
-                    Text("Suggested").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
-                        .padding(.horizontal, 10).frame(height: 26).background(Theme.brandSurface, in: Capsule())
+                    Text("Suggested").font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
                 }
                 if chosen {
                     Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
@@ -865,9 +855,9 @@ struct NewJobSheet: View {
                 CreamCircleLabel(symbol: savedJob == nil ? "arrow.up" : "arrow.clockwise", ink: true)
                     .opacity(busy ? 0 : 1)
                 if busy {
-                    ProgressView().tint(Color.white)
+                    ProgressView()
                         .frame(width: 44, height: 44)
-                        .background(Theme.brand, in: Circle())
+                        .tint(Theme.onInk).background(Theme.ink, in: Circle())
                 }
             }
             .opacity(allowed ? 1 : 0.4)

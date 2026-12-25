@@ -82,14 +82,13 @@ extension Error {
 
 /// The one empty-state grammar, centred, in three sizes that share one shape (mark, title,
 /// sentence, one action):
-/// - a screen with nothing in it (`prominent`, Paper 19 "Today (empty state)"): a 56pt circle with
-///   a 26pt muted glyph, a 22 Bold title 16 under it, one 15/20 muted sentence 6 under that, and
-///   the action 20 under that as Paper's tinted pill (48pt, brand at 24%, 16 Semibold brand text);
-/// - a screen that failed or is locked (`problem`, Paper 73C "Couldn't load" / 73D "No access"): a
-///   64pt circle (warning surface for a failure, neutral for a lock), 22 Bold title, 16/22 muted
-///   sentence, 12 between parts, and the action 24 under as the solid brand pill, full width, 50pt;
-/// - inside a card or a section of a record (neither flag): the same shape one step down (48pt
-///   circle, 17 Semibold title, 15 sentence) with Paper 48A's small tinted pill (44pt, 14 Semibold).
+/// - a screen with nothing in it (`prominent`): a 28pt muted mark, a 20/500 title 16 under it, one 15/20
+///   muted sentence 6 under that, and the action 20 under that as a quiet button (MA-14: one
+///   sentence and one bordered button that starts it);
+/// - a screen that failed or is locked (`problem`): the same, with the mark in the warning hue for a
+///   failure, and the action as the full-width ink commit, because trying again is the only thing to do;
+/// - inside a card or a section of a record (neither flag): the same shape one step down (22pt mark,
+///   15/500 title, 13 sentence) with a 44pt quiet button.
 /// The title is sentence case with no full stop; the sentence ends with one. `tint` is the place's
 /// mark colour; nil is Paper's neutral circle.
 struct PaperEmptyState: View {
@@ -119,40 +118,34 @@ struct PaperEmptyState: View {
         self.action = action
     }
 
-    private var markSize: CGFloat { (problem ? 64 : prominent ? 56 : 48) * min(scale, 1.5) }
+    private var markSize: CGFloat { (prominent ? 28 : 22) * min(scale, 1.5) }
 
     var body: some View {
         VStack(spacing: 0) {
             EmptyGlyph(symbol: symbol, glyph: glyph, tint: tint, size: markSize)
-                .padding(.bottom, problem ? 12 : prominent ? 16 : 14)
+                .padding(.bottom, prominent ? 16 : 12)
             Text(title)
-                .font(prominent ? Theme.font(22, weight: .bold) : Theme.font(17, weight: .semibold))
-                .tracking(prominent ? -0.44 : 0)
+                .font(Theme.font(prominent ? 20 : 15, weight: .medium))
+                .tracking(prominent ? -0.2 : 0)
                 .foregroundStyle(Theme.foreground)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let message, !message.isEmpty {
                 Text(message)
-                    .font(Theme.font(problem ? 16 : 15)).foregroundStyle(Theme.muted)
+                    .font(Theme.font(prominent ? 15 : 13)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 310)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, problem ? 12 : prominent ? 6 : 4)
+                    .padding(.top, prominent ? 6 : 4)
             }
             if let actionTitle, let action {
                 Button(action: action) {
                     if problem {
                         PaperPillLabel(title: actionTitle, height: 50)
                     } else if prominent {
-                        PaperPillLabel(title: actionTitle, height: 48, tinted: true, fills: false)
+                        PaperPillLabel(title: actionTitle, height: 48, quiet: true, fills: false)
                     } else {
-                        Text(actionTitle)
-                            .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44)
-                            .background(Theme.brandTint, in: Capsule())
-                            .contentShape(Capsule())
+                        Text(actionTitle).paperButton(.secondary, tone: .quiet)
                     }
                 }
                 .buttonStyle(PressStyle())
@@ -166,29 +159,26 @@ struct PaperEmptyState: View {
     }
 }
 
-/// The glyph of an empty, failed or locked state (Paper 19 / 73C / 73D): the symbol on a circle.
-/// With a hue the circle is that hue's pale surface; without one it is Paper's neutral circle (ink
-/// at 9%, which reads on the canvas and on a card) with a muted symbol. Decorative; the words
-/// carry the meaning.
+/// The glyph of an empty, failed or locked state: a thin muted mark on the page itself, with no tile
+/// behind it. With a hue only the mark takes it. Decorative; the words carry the meaning.
 struct EmptyGlyph: View {
     let symbol: String
     /// Paper's own glyph, drawn at the symbol's size in place of it.
     var glyph: PaperGlyph? = nil
     var tint: Color? = nil
-    var size: CGFloat = 48
+    var size: CGFloat = 28
 
     var body: some View {
         Group {
             if let glyph {
-                PaperIcon(glyph, size: size * 0.46, color: tint ?? Theme.muted)
+                PaperIcon(glyph, size: size, color: tint ?? Theme.muted)
             } else {
                 Image(systemName: symbol)
-                    .font(.system(size: size * 0.42, weight: .regular))
+                    .font(.system(size: size * 0.9, weight: .light))
                     .foregroundStyle(tint ?? Theme.muted)
             }
         }
-        .frame(width: size, height: size)
-        .background(tint.map { $0.opacity(0.16) } ?? Theme.quietFill, in: Circle())
+        .frame(minWidth: size, minHeight: size)
         .accessibilityHidden(true)
     }
 }
@@ -206,8 +196,8 @@ struct PaperInlineEmpty: View {
     }
 }
 
-/// The mark that leads a banner (Paper 73 / 74: offline, waiting to sync, a failed read): an 18pt
-/// glyph in the state's tone, no ground of its own; the strip behind it carries the tone.
+/// The mark that leads a banner (offline, waiting to sync, a failed read): an 18pt glyph in the
+/// state's tone. It is the only part of the strip that carries the hue.
 struct BannerGlyph: View {
     let symbol: String
     var tint: Color = Theme.muted
@@ -224,45 +214,34 @@ struct BannerGlyph: View {
 
 // MARK: - Banner
 
-/// What a banner is saying, which picks its colours (Paper 73 / 74).
+/// What a banner is saying, which picks its mark's colour.
 enum BannerTone {
     /// Something is wrong or waiting on the person: offline, a failed read, needs review.
     case warning
     /// A change that failed or was refused (a save the server turned down, a destructive step that
-    /// did not go through): Paper 48A "Service hold" and 73A "Rejected", the red surface with
-    /// destructive-text words. Connection and "try again" problems stay `warning` (Paper 73 / 73C).
+    /// did not go through). Connection and "try again" problems stay `warning`.
     case danger
     /// Something is going right: back online, sending.
     case success
     /// Neither: a locked area, a permission that is off, work saved on this phone.
     case quiet
 
-    var ink: Color {
+    /// The mark's hue. The words stay the body colour in every tone (MA-15).
+    var glyph: Color {
         switch self {
         case .warning: Theme.warning
         case .danger: Theme.destructive
         case .success: Theme.success
-        case .quiet: Theme.foreground
+        case .quiet: Theme.muted
         }
     }
-    var ground: Color {
-        switch self {
-        case .warning: Theme.warningSurface
-        case .danger: Theme.destructiveSurface
-        case .success: Theme.successSurface
-        case .quiet: Theme.fill
-        }
-    }
-    /// The glyph follows the words, except on the quiet strip where it steps back.
-    var glyph: Color { self == .quiet ? Theme.muted : ink }
 }
 
-/// The one banner grammar (Paper 73 "Offline pill" / 74 "Syncing pill"), used by every banner:
-/// a strip on the tone's surface, radius 14, at least 44 tall, 10 above and below, 14 leading,
-/// 10 trailing, 8 between parts; an 18pt glyph and the words in the tone's text colour
-/// (14 Semibold); and at most one trailing 24pt pill (13 Semibold on the tone at 18%) that holds
-/// a count ("3 queued") or the one way out ("Try again"). At accessibility sizes, or when the
-/// words are long, the pill drops under the words so they keep the width.
+/// The one banner grammar, used by every banner: a strip on the neutral fill, radius 12, at least 44
+/// tall, 10 above and below, 14 leading, 10 trailing, 10 between parts; an 18pt mark in the tone's hue,
+/// the words in the body colour (13/500, MA-15), and at most one trailing chip that holds a count
+/// ("3 queued") or the one way out ("Try again"). At accessibility sizes, or when the words are long,
+/// the chip drops under the words so they keep the width.
 struct PaperBannerStrip<Trailing: View>: View {
     let symbol: String
     let tone: BannerTone
@@ -275,10 +254,10 @@ struct PaperBannerStrip<Trailing: View>: View {
         let stack = stacked || typeSize.isAccessibilitySize
         let layout = stack ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-        HStack(alignment: stack ? .top : .center, spacing: 8) {
+        HStack(alignment: stack ? .top : .center, spacing: 10) {
             BannerGlyph(symbol: symbol, tint: tone.glyph)
             layout {
-                Text(text).font(Theme.font(14, weight: .semibold)).foregroundStyle(tone.ink)
+                Text(text).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 trailing
@@ -286,25 +265,42 @@ struct PaperBannerStrip<Trailing: View>: View {
         }
         .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(tone.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
     }
 }
 
-/// The banner's trailing pill (Paper 73 "3 queued"): 24pt, 13 Semibold, the tone at 18%.
+/// The banner's trailing chip ("3 queued", "Try again"): a 28-tall capsule on the panel with a 1px rim.
 struct BannerPill: View {
     let title: String
-    let tone: BannerTone
 
     var body: some View {
-        Text(title).font(Theme.font(13, weight: .semibold)).foregroundStyle(tone.ink)
+        Text(title).font(Theme.font(12, weight: .medium)).monospacedDigit().foregroundStyle(Theme.foreground)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 9).frame(minHeight: 24)
-            .background(tone.ink.opacity(tone == .quiet ? 0.09 : 0.18), in: Capsule())
+            .padding(.horizontal, 10).frame(minHeight: Theme.chipHeight)
+            .background(Theme.panel, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
     }
 }
 
 // MARK: - Errors and permissions
+
+/// MA-15: one line for something that did not save or is not filled in. The words stay body
+/// colour; only the mark is red.
+struct ProblemLine: View {
+    let message: String
+    var font: Font = Theme.font(13)
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.circle").font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.statusAttention)
+                .accessibilityHidden(true)
+            Text(message).font(font).foregroundStyle(Theme.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
 
 /// MA-15: errors name the exit. The words stay body colour, only the glyph is tinted, and when
 /// the screen can do something about it the strip offers one quiet action ("Try again",
@@ -321,13 +317,14 @@ struct ErrorBanner: View {
     var action: Action? = nil
     /// The action's accessibility identifier, where a test finds it by one.
     var actionIdentifier: String? = nil
-    /// Side margin; zero when the parent already pads its content.
-    var outer: CGFloat = Theme.gutter
+    /// Side margin, the same 16 as the cards and the offline banner; zero when the parent already pads
+    /// its content.
+    var outer: CGFloat = PaperCardMetrics.margin
     @State private var running = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(message: String, symbol: String = "exclamationmark.triangle", tint: Color = Theme.warning,
-         action: Action? = nil, actionIdentifier: String? = nil, outer: CGFloat = Theme.gutter) {
+         action: Action? = nil, actionIdentifier: String? = nil, outer: CGFloat = PaperCardMetrics.margin) {
         self.message = message
         self.symbol = symbol
         self.tint = tint
@@ -351,19 +348,19 @@ struct ErrorBanner: View {
     }
 
     var body: some View {
-        // Paper 73: a problem is the warning strip; a locked area or a permission that is off (the
-        // muted tint) is the quiet one; a failed save (`tint: Theme.destructive`) is Paper 48A's red
-        // strip. A long message keeps the full width, its action underneath.
+        // A problem carries the warning mark; a locked area or a permission that is off (the muted
+        // tint) the quiet one; a failed save (`tint: Theme.destructive`) the red one. A long message
+        // keeps the full width, its action underneath.
         let tone: BannerTone = tint == Theme.muted ? .quiet : tint == Theme.destructive ? .danger : .warning
         PaperBannerStrip(symbol: symbol, tone: tone, text: message, stacked: action != nil && message.count > 64) {
             if let action {
                 Button {
                     Task { running = true; await action.run(); running = false }
                 } label: {
-                    // The pill is Paper's 24pt; the touch target around it is 44.
-                    BannerPill(title: action.title, tone: tone)
+                    // The chip is 28 to the eye; the touch target around it is 44.
+                    BannerPill(title: action.title)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .padding(.vertical, -10)
+                        .padding(.vertical, -8)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(running)
@@ -483,6 +480,19 @@ struct SkeletonRows: View {
     private static func titleWidth(_ index: Int) -> CGFloat { [180, 150, 200, 160, 130, 170][index % 6] }
     private static func lineWidth(_ index: Int) -> CGFloat { [250, 270, 230, 240, 260, 220][index % 6] }
     private static func tailWidth(_ index: Int) -> CGFloat { [120, 100, 140, 110, 130, 90][index % 6] }
+}
+
+/// Loading rows on the panel the real rows arrive on, so a page keeps its shape while it loads. The
+/// caller gives it the page's margin, like the panel it stands in for.
+struct SkeletonPanel: View {
+    var count = 4
+    var leading = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+        SkeletonRows(count: count, leading: leading, inset: PaperCardMetrics.inset)
+            .background(Theme.panel, in: shape)
+    }
 }
 
 /// A slow breath (opacity 1 → 0.55) for loading placeholders. Off under Reduce Motion.

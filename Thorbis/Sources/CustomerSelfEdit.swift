@@ -394,7 +394,7 @@ struct CustomerCommitButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) } else if let icon { Image(systemName: icon) }
+                if busy { ProgressView() } else if let icon { Image(systemName: icon) }
                 Text(title).font(Theme.customerFont(CustomerModeStyle.body, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -402,9 +402,7 @@ struct CustomerCommitButton: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: .infinity)
             .frame(minHeight: sizeClass == .regular ? CustomerModeStyle.regularCommitHeight : CustomerModeStyle.commitHeight)
-            // Paper v2: the commit is a brand pill with white type.
-            .foregroundStyle(Color.white)
-            .background(Theme.brand, in: Capsule())
+            .commitGround(enabled: !busy)
         }
         .disabled(busy)
     }
@@ -547,7 +545,7 @@ struct CustomerModeContainer<Content: View>: View {
         VStack(spacing: 20) {
             Spacer()
             Image(systemName: "hand.wave").font(.system(size: 44)).foregroundStyle(Theme.brandText).accessibilityHidden(true)
-            Text("Thank you").font(Theme.customerFont(34, weight: .bold)).tracking(-0.85)
+            Text("Thank you").font(Theme.customerFont(34, weight: .bold)).tracking(-0.6)
                 .accessibilityAddTraits(.isHeader)
             Text("Please hand the device back to your technician.")
                 .font(Theme.customerFont(CustomerModeStyle.body)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
@@ -1143,7 +1141,7 @@ struct CustomerSelfEditForm: View {
                     .focused($focused)
                     .accessibilityLabel(label)
                 if let error {
-                    Text(error).font(Theme.customerFont(CustomerModeStyle.smallest)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: error, font: Theme.customerFont(CustomerModeStyle.smallest))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1156,8 +1154,9 @@ struct CustomerSelfEditForm: View {
         Button(action: action) {
             Text(title).font(Theme.customerFont(CustomerModeStyle.body, weight: .medium))
                 .frame(maxWidth: .infinity).frame(height: CustomerModeStyle.commitHeight)
-                .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
-                .background(selected ? Theme.brandSurface : Theme.card, in: Capsule())
+                .foregroundStyle(selected ? Theme.foreground : Theme.subtle)
+                .background(selected ? Theme.chosen : Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(selected ? Theme.borderStrong : Theme.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1189,7 +1188,7 @@ struct CustomerSelfEditReview: View {
                 Text("Check the last change").font(Theme.customerFont(24, weight: .medium))
                 Text("A previous request may have saved. Your other edits are kept on this device. Check the customer record before continuing.")
                     .font(Theme.customerFont(15)).foregroundStyle(Theme.muted)
-                if let message = model.saveError { Text(message).font(Theme.customerFont(13)).foregroundStyle(Theme.destructive) }
+                if let message = model.saveError { ProblemLine(message: message, font: Theme.customerFont(13)) }
                 if let evidence = model.recoveryEvidence {
                     Text("Current customer record").font(Theme.customerFont(17, weight: .medium))
                     Text(evidence.record.name).font(Theme.customerFont(15))
@@ -1255,7 +1254,7 @@ struct CustomerSelfEditReview: View {
         let changes = model.draft?.changeSummary ?? []
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Review changes").font(Theme.customerFont(34, weight: .bold)).tracking(-0.85)
+                Text("Review changes").font(Theme.customerFont(34, weight: .bold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
                 Text("These save to the customer's record and activity under your name.")
                     .font(Theme.customerFont(15)).foregroundStyle(Theme.muted)
@@ -1268,7 +1267,7 @@ struct CustomerSelfEditReview: View {
                 .padding(.horizontal, 16)
                 .panelBackground(cornerRadius: Theme.cardRadius)
                 if let saveError = model.saveError {
-                    Text(saveError).font(Theme.customerFont(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: saveError, font: Theme.customerFont(13))
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: 10))
                 }

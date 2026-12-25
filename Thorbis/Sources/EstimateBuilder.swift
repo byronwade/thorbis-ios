@@ -635,7 +635,7 @@ private struct PriceBookCatalogResultRow: View {
             .accessibilityHidden(true)
             Button(action: addItem) {
                 ZStack(alignment: .topTrailing) {
-                    PaperCircleLabel(symbol: "plus", size: 36, fill: quantity == nil ? Theme.fill : Theme.brandSurface)
+                    PaperCircleLabel(symbol: "plus", size: 36, fill: quantity == nil ? Theme.fill : Theme.chosen)
                     if let quantity {
                         Text("\(quantity)")
                             .font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Theme.onInk)
@@ -686,7 +686,7 @@ private struct PriceBookCatalogResultRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ZStack(alignment: .topTrailing) {
-                        PaperCircleLabel(symbol: "plus", size: 44, fill: quantity == nil ? Theme.fill : Theme.brandSurface)
+                        PaperCircleLabel(symbol: "plus", size: 44, fill: quantity == nil ? Theme.fill : Theme.chosen)
                         if let quantity {
                             Text("\(quantity)")
                                 .font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Theme.onInk)
@@ -791,7 +791,7 @@ struct BuilderLineRow: View {
     private var closeLineButton: some View {
         Button(action: toggle) {
             // Paper 35A: Done on the brand surface.
-            Text("Done").paperButton(.secondary, tone: .tinted)
+            Text("Done").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Close line")
@@ -826,12 +826,12 @@ struct BuilderLineRow: View {
             Button(action: toggle) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name.isEmpty ? "Describe this item" : name)
-                        .font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        .font(Theme.font(16, weight: .medium))
                         .foregroundStyle(name.isEmpty ? Theme.muted : Theme.foreground)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(detailText).font(Theme.font(14)).monospacedDigit()
-                        .foregroundStyle(priceText == nil ? Theme.warning : Theme.muted)
+                        .foregroundStyle(priceText == nil ? Theme.foreground : Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if let note {
                         Text(note).font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -898,7 +898,7 @@ struct BuilderLineRow: View {
             .accessibilityLabel(expanded ? "One more" : "Increase quantity")
             .accessibilityValue("\(quantityValue)")
         }
-        .background(Theme.quietFill, in: Capsule())
+        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .fixedSize()
         .sensoryFeedback(.selection, trigger: quantity)
     }
@@ -963,7 +963,7 @@ struct BuilderLineRow: View {
                     }
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Theme.brand, lineWidth: focus.wrappedValue == .description(lineID) ? 1.5 : 0))
                     VStack(alignment: .leading, spacing: 0) {
@@ -983,7 +983,7 @@ struct BuilderLineRow: View {
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(width: stacked || typeSize >= .xxLarge ? nil : 104, alignment: .leading)
                     .frame(maxWidth: stacked || typeSize >= .xxLarge ? .infinity : nil, minHeight: 50, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Theme.brand, lineWidth: focus.wrappedValue == .price(lineID) ? 1.5 : 0))
                 }
@@ -1023,7 +1023,7 @@ struct BuilderLineRow: View {
                 }
             }
             .padding(10)
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .padding(.bottom, 12)
             #if DEBUG
             .task {
@@ -1315,16 +1315,17 @@ struct EstimateBuilderSection<Header: View>: View {
     private var addItemField: some View {
         Button(action: addItem) {
             HStack(spacing: 8) {
-                PaperIcon(.plusLight, size: 18, color: Theme.brandText)
+                PaperIcon(.plusLight, size: 18, color: Theme.muted)
                 Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 8)
                 if let addItemNote {
                     Text(addItemNote).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 48)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(disabled || lines.count >= [EstimateRevisionLineDraft].maximumLines)
@@ -1410,7 +1411,7 @@ struct EstimateBuilderSection<Header: View>: View {
                                              lineActionsLeading: lineActionsLeading, removed: removed)
                     Button(action: addItem) {
                         HStack(spacing: 10) {
-                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
+                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                             Text("Add item").font(Theme.font(16, weight: .medium))
                             Spacer(minLength: 0)
                         }
@@ -1650,18 +1651,18 @@ struct EstimateDiscountSheet: View {
     private func newTotalCard(subtotal: Int, off: Int) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("New total").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.success)
+                Text("New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                 Text("Was \(money(subtotal, currency: "USD"))").font(Theme.font(14)).monospacedDigit()
                     .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(money(subtotal - off, currency: "USD"))
-                .font(Theme.font(24, weight: .bold)).monospacedDigit().tracking(-0.4)
+                .font(Theme.font(24, weight: .bold)).monospacedDigit().tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

@@ -229,7 +229,7 @@ struct RootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(Theme.background.ignoresSafeArea())
+            .background(Theme.canvas)
         }
         .sheet(isPresented: $createMenuOpen, onDismiss: {
             let run = pendingCreate

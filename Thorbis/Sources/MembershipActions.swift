@@ -124,7 +124,7 @@ struct CancelMembershipView: View {
                 Task { await cancel() }
             } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text("Cancel membership")
                 }
                 .dangerCommit()

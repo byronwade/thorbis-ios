@@ -361,15 +361,15 @@ struct JoinTeamFlow: View {
             closeBar
             HStack(spacing: 10) {
                 Text(InvitationWords.initial(invitation.organizationName))
-                    .font(Theme.font(17, weight: .bold)).foregroundStyle(Color.white)
+                    .font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
                     .frame(width: 36, height: 36)
-                    .background(Theme.brand, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .accessibilityHidden(true)
                 Text(invitation.organizationName).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
             }
             .padding(.top, 40)
             Text("You're invited")
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .foregroundStyle(Theme.foreground)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -397,11 +397,11 @@ struct JoinTeamFlow: View {
     private func invitationLead(_ invitation: InvitationDetails) -> Text {
         let who = Text(invitation.inviterEmail ?? "Your team")
         let lead = who + Text(" invited you to ")
-            + Text(invitation.organizationName).foregroundStyle(Theme.foreground).fontWeight(.semibold)
+            + Text(invitation.organizationName).foregroundStyle(Theme.foreground).fontWeight(.medium)
         // With no role the sentence ends at the company; the Role row below still says "Team member".
         guard InvitationWords.hasRole(invitation.role) else { return lead + Text(".") }
         return lead + Text(" as a ")
-            + Text(InvitationWords.role(invitation.role)).foregroundStyle(Theme.foreground).fontWeight(.semibold)
+            + Text(InvitationWords.role(invitation.role)).foregroundStyle(Theme.foreground).fontWeight(.medium)
             + Text(".")
     }
 
@@ -448,14 +448,14 @@ struct JoinTeamFlow: View {
     private func joined(_ organization: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(systemName: "checkmark")
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(Theme.success)
                 .frame(width: 64, height: 64)
                 .background(Theme.successSurface, in: Circle())
                 .accessibilityHidden(true)
                 .padding(.top, 56)
             Text(welcomeTitle)
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -606,7 +606,7 @@ struct JoinTeamFlow: View {
     private func commit(_ title: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 Text(title)
             }
             .inkCommit()
@@ -781,7 +781,7 @@ struct JoinWorkspaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Join another workspace")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -799,7 +799,7 @@ struct JoinWorkspaceView: View {
                     foundCard(found).padding(.top, 10)
                     Button { Task { await join(id: found.id, organizationID: found.organizationId) } } label: {
                         HStack(spacing: 8) {
-                            if joining == found.id { ProgressView().tint(.white) }
+                            if joining == found.id { ProgressView() }
                             Text("Join \(found.organizationName)")
                         }
                         .inkCommit()
@@ -851,17 +851,17 @@ struct JoinWorkspaceView: View {
         }
         .padding(.leading, 16).padding(.trailing, 6)
         .frame(minHeight: 54)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(linkFocused ? Theme.brand : Color.clear, lineWidth: 1.5))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+            .strokeBorder(linkFocused ? Theme.brand : Theme.border, lineWidth: linkFocused ? 1.5 : 1))
     }
 
     private func foundCard(_ invitation: InvitationDetails) -> some View {
         HStack(spacing: 12) {
             Text(InvitationWords.initial(invitation.organizationName))
-                .font(Theme.font(16, weight: .bold)).foregroundStyle(Theme.brandText)
+                .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                 .frame(width: 40, height: 40)
-                .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(invitation.organizationName).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
@@ -871,7 +871,7 @@ struct JoinWorkspaceView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -1059,19 +1059,16 @@ struct InvitationLinkEntry: View {
                     Button {
                         if let pasted = UIPasteboard.general.string { link = pasted }
                     } label: {
-                        Text("Paste").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.foreground)
-                            .padding(.horizontal, 14).frame(height: 40)
-                            .background(Theme.fill, in: Capsule())
-                            .frame(minHeight: 44).contentShape(Rectangle())
+                        Text("Paste").paperButton(.compact, tone: .quiet)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("invite-link-paste")
                 }
                 .padding(.leading, 16).padding(.trailing, 6)
                 .frame(minHeight: 54)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(focused ? Theme.brand : Color.clear, lineWidth: 1.5))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                    .strokeBorder(focused ? Theme.brand : Theme.border, lineWidth: focused ? 1.5 : 1))
                 .padding(.top, 18)
                 if let problem { FieldProblem(message: problem).padding(.horizontal, 4).padding(.top, 8) }
             }
@@ -1108,7 +1105,7 @@ private struct JoinHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -1128,7 +1125,7 @@ private struct JoinCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

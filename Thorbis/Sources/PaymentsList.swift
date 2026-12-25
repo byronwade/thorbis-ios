@@ -292,7 +292,7 @@ struct CompanyPaymentsView: View {
                                     subtitle: subtitle(payment),
                                     divider: index > 0,
                                     compact: true,
-                                    amountTint: wentBack(payment) ? Theme.destructive : Theme.foreground)
+                                    amountTint: wentBack(payment) ? Theme.muted : Theme.foreground)
                 }
                 .buttonStyle(RowPressStyle())
                 .disabled(payment.invoiceID.isEmpty)
@@ -340,14 +340,14 @@ struct CompanyPaymentsView: View {
                 .padding(.horizontal, 4).padding(.top, 20).padding(.bottom, 8)
             VStack(spacing: 0) {
                 summaryRow("Collected", money(collectedCents, currency: "USD"), tint: Theme.foreground, divider: false)
-                summaryRow("Refunds", refundText, tint: refundCents > 0 ? Theme.destructive : Theme.foreground, divider: true)
+                summaryRow("Refunds", refundText, tint: Theme.foreground, divider: true)
                 if !kept.isEmpty {
                     summaryRow("Average payment", money(collectedCents / kept.count, currency: "USD"),
                                tint: Theme.foreground, divider: true)
                 }
             }
             .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 

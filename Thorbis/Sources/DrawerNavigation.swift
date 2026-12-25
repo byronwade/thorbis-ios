@@ -177,10 +177,10 @@ struct AppDrawer: View {
             ThorbisMenu(items: workspaceItems, title: "Switch workspace", accessibilityLabel: "Workspace, \(title)") {
                 HStack(spacing: 10) {
                     Text(String(title.prefix(1)).uppercased())
-                        .font(Theme.font(14, weight: .bold)).foregroundStyle(.white)
+                        .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                         .dynamicTypeSize(...DynamicTypeSize.large)
                         .frame(width: 28, height: 28)
-                        .background(Theme.brand, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .accessibilityHidden(true)
                     // A long company name wraps to a second line rather than ending in "…".
                     Text(title).font(Theme.font(17, weight: .semibold))
@@ -214,7 +214,7 @@ struct AppDrawer: View {
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -227,7 +227,7 @@ struct AppDrawer: View {
     @ViewBuilder private func newCircle(_ create: PaperCreateAction) -> some View {
         let circle = PaperIcon(.plusLight, size: 18)
             .frame(width: 44, height: 44)
-            .background(Theme.card, in: Circle())
+            .background(Theme.panel, in: Circle())
         if !create.choices.isEmpty {
             ThorbisMenu(items: create.choices.map { choice in
                 ThorbisMenuItem(choice.title, icon: choice.symbol, isDisabled: !choice.enabled, action: choice.run)
@@ -264,10 +264,10 @@ struct AppDrawer: View {
         Button(action: openSettings) {
             HStack(alignment: .center, spacing: 12) {
                 Text(personInitials)
-                    .font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
+                    .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.subtle)
                     .dynamicTypeSize(...DynamicTypeSize.large)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.brandSurface, in: Circle())
+                    .frame(width: 36, height: 36)
+                    .background(Theme.fill, in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text(personName).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
@@ -279,9 +279,6 @@ struct AppDrawer: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-            .overlay(alignment: .top) {
-                Rectangle().fill(Theme.hairline).frame(height: 1).padding(.horizontal, 16).accessibilityHidden(true)
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())

@@ -109,7 +109,7 @@ struct JobCustomerDocumentsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(eyebrow).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(greeting).font(Theme.font(34)).tracking(-0.85)
+                            Text(greeting).font(Theme.font(34)).tracking(-0.6)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.top, 6)
                                 .accessibilityAddTraits(.isHeader)
@@ -197,10 +197,12 @@ struct JobCustomerDocumentsView: View {
                             .toolbar {
                                 ThorbisToolbarItem(placement: .topBarTrailing) {
                                     Button { Task { await unlock() } } label: {
-                                        Image(systemName: "lock").font(.system(size: 20))
-                                            .frame(width: CustomerModeStyle.target, height: CustomerModeStyle.target)
+                                        // The same quiet circle as every other customer page's lock.
+                                        PaperCircleLabel(symbol: "lock", size: 44, fill: Theme.fill)
+                                            .frame(minWidth: CustomerModeStyle.target, minHeight: CustomerModeStyle.target)
                                             .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(PressStyle())
                                     .accessibilityLabel("Technician: unlock to leave customer mode")
                                     .disabled(unlocking)
                                 }
@@ -209,9 +211,12 @@ struct JobCustomerDocumentsView: View {
                     .toolbar {
                         ThorbisToolbarItem(placement: .topBarTrailing) {
                             Button { Task { await unlock() } } label: {
-                                Image(systemName: "lock").font(.system(size: 20))
-                                    .frame(width: CustomerModeStyle.target, height: CustomerModeStyle.target)
-                            }.accessibilityLabel("Technician: unlock to leave customer mode")
+                                PaperCircleLabel(symbol: "lock", size: 44, fill: Theme.fill)
+                                    .frame(minWidth: CustomerModeStyle.target, minHeight: CustomerModeStyle.target)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Technician: unlock to leave customer mode")
                         }
                     }
             } else {
@@ -707,7 +712,7 @@ private func customerSectionLabel(_ title: String) -> some View {
 private struct CustomerHomeDocumentRow: View {
     let title: String
     let reference: String
-    /// The document's state as a word; `tint` colours it (Paper draws "Waiting for you" in the warning word colour).
+    /// The document's state as a word; with a `tint` it is waiting on the customer and reads in ink.
     let word: String
     var tint: Color? = nil
     var detail: String? = nil
@@ -741,7 +746,7 @@ private struct CustomerHomeDocumentRow: View {
         let quiet = Theme.font(14)
         var line = Text("\(reference) \u{00B7} ").font(quiet).foregroundStyle(Theme.muted)
             + Text(word).font(Theme.font(14, weight: tint == nil ? .regular : .medium))
-                .foregroundStyle(tint ?? Theme.muted)
+                .foregroundStyle(tint == nil ? Theme.muted : Theme.foreground)
         if let detail, !detail.isEmpty {
             line = line + Text(" \u{00B7} \(detail)").font(quiet).foregroundStyle(Theme.muted)
         }
@@ -831,11 +836,7 @@ private struct CustomerHandBackPill: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(Theme.foreground)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background(Theme.quietFill, in: Capsule())
-            .contentShape(Capsule())
+            .paperButton(.commit, tone: .quiet, fills: true)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Hand back to technician")

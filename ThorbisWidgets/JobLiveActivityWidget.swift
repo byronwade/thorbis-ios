@@ -43,7 +43,7 @@ struct JobLiveActivityWidget: Widget {
                     .accessibilityLabel(context.state.shortLabel)
             } compactTrailing: {
                 ElapsedText(since: context.state.since)
-                    .font(WidgetInk.number(14, weight: .semibold, relativeTo: .footnote))
+                    .font(WidgetInk.number(14, weight: .medium, relativeTo: .footnote))
                     .foregroundStyle(WidgetInk.Island.text)
                     .frame(maxWidth: 52)
             } minimal: {

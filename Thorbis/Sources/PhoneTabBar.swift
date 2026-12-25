@@ -160,7 +160,7 @@ struct PhoneTabBar: View {
             }
             .padding(.horizontal, 4)
             .frame(height: Self.height)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .overlay { Capsule().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 12, y: 8)
             .accessibilityElement(children: .contain)
@@ -170,11 +170,11 @@ struct PhoneTabBar: View {
             if let openAccount {
                 roundButton(label: "Settings", id: "bar-account", action: openAccount) {
                     Text(initials.isEmpty ? "You" : initials)
-                        .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.subtle)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .dynamicTypeSize(...DynamicTypeSize.large)
                         .frame(width: 40, height: 40)
-                        .background(Theme.brandSurface, in: Circle())
+                        .background(Theme.fill, in: Circle())
                 }
             }
         }
@@ -187,7 +187,7 @@ struct PhoneTabBar: View {
         Button(action: action) {
             content()
                 .frame(width: Self.height, height: Self.height)
-                .background(Theme.card, in: Circle())
+                .background(Theme.panel, in: Circle())
                 .overlay { Circle().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }
                 .contentShape(Circle())
         }
@@ -199,20 +199,20 @@ struct PhoneTabBar: View {
 
     private func itemButton(title: String, glyph: PaperGlyph, active: Bool, dot: Bool, value: String?,
                             id: String, action: @escaping () -> Void) -> some View {
-        let ink = active ? Theme.brandText : Theme.muted
+        let ink = active ? Theme.foreground : Theme.muted
         return Button(action: action) {
             PaperIcon(glyph, size: 22, color: ink)
                 .frame(width: 28, height: 24)
                 .overlay(alignment: .topTrailing) {
                     if dot {
                         Circle().fill(Theme.brand).frame(width: 8, height: 8)
-                            .padding(1.5).background(Theme.card, in: Circle())
+                            .padding(1.5).background(Theme.panel, in: Circle())
                             .offset(x: 4, y: -2)
                             .accessibilityHidden(true)
                     }
                 }
                 .frame(width: 44, height: 44)
-                .background { if active { Circle().fill(Theme.brandSurface) } }
+                .background { if active { Circle().fill(Theme.chosen) } }
                 // The whole slot takes the tap, not just the circle.
                 .frame(maxWidth: .infinity, minHeight: Self.height)
                 .contentShape(Rectangle())

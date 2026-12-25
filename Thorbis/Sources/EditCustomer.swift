@@ -562,8 +562,8 @@ struct EditCustomerSheet: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// A label above its answer (13 muted over 17 Medium), typed in place; the problem under it.
@@ -786,7 +786,7 @@ struct ArchiveCustomerView: View {
             }
             Button { Task { await archive() } } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text("Archive customer")
                 }
                 .inkCommit()
@@ -893,8 +893,9 @@ struct ArchivedCustomersView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 

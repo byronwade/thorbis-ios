@@ -110,7 +110,7 @@ struct RoleEditorView: View {
                 if let nameProblem { FieldProblem(message: nameProblem).padding(.horizontal, Theme.gutter).padding(.top, 2) }
 
                 if catalog == nil && error == nil {
-                    SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                    SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16)
                 }
                 // One card per thing a permission touches, a switch on each row.
                 ForEach(groups, id: \.0) { resource, capabilities in
@@ -199,7 +199,7 @@ struct RoleEditorView: View {
                 else { grants[capability.id] = nil }
             })) {
                 // Paper 63: one line per permission in 16 Medium; what it means is read to VoiceOver.
-                Text(capability.label).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(capability.label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .tint(Theme.brand)

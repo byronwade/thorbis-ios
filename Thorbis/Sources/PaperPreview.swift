@@ -703,7 +703,7 @@ enum PaperPreview {
 
     @MainActor static var banner: some View {
         Text(isJobEstimateHandoff ? "LOCAL TEST · SAMPLE APPROVALS ONLY" : "DESIGN PREVIEW · SAMPLE DATA · READ ONLY")
-            .font(.system(size: 9, weight: .semibold)).tracking(0.4)
+            .font(.system(size: 9, weight: .medium)).tracking(0.4)
             .foregroundStyle(Color.orange).frame(maxWidth: .infinity).padding(.vertical, 3)
             .background(Color.black)
             .accessibilityLabel("Design preview. Sample data. Read only. No network connection.")

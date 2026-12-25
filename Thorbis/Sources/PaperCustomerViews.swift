@@ -287,8 +287,9 @@ struct CustomersView: View {
             filterMenu
         }
         .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 
@@ -1133,7 +1134,7 @@ struct CustomerDetailView: View {
         Button(action: action) {
             PaperIcon(symbol == "phone" ? .handset : .bubble, size: 18)
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: Circle())
+                .background(Theme.panel, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -1409,7 +1410,7 @@ struct CustomerDetailView: View {
             .disabled(!canEdit || jobEmailsSaving || session.isOffline)
             .accessibilityHint("Booking, schedule and cancel emails to this customer")
             if let jobEmailsError {
-                Text(jobEmailsError).font(Theme.font(12)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: jobEmailsError)
             }
         }
         .font(Theme.font(15))
@@ -1486,7 +1487,7 @@ struct CustomerDetailView: View {
     }
 
     private func mutationError(_ message: String, id: String) -> some View {
-        Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
+        ProblemLine(message: message)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .accessibilityIdentifier(id)
@@ -1847,9 +1848,7 @@ struct CustomerDetailView: View {
                         if index > 0 { WellDivider(leading: 16) }
                         Button { openedRoute = .invoice(invoice.id) } label: {
                             CustomerFigureRow(title: invoice.heading, line: invoice.line(),
-                                              lineColor: invoice.isOpen ? Theme.warning : Theme.muted,
                                               figure: invoice.isVoid ? nil : invoice.total.map { summaryMoney($0, currency: invoice.currency) },
-                                              figureColor: invoice.status == "paid" ? Theme.success : Theme.foreground,
                                               figureWeight: invoice.isOpen ? .semibold : .medium)
                         }
                         .buttonStyle(RowPressStyle())
@@ -2214,9 +2213,9 @@ struct CustomerDetailView: View {
         return Button { openPart = .comms } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "phone").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(missed ? Theme.destructive : Theme.brandText)
+                    .foregroundStyle(missed ? Theme.destructive : Theme.subtle)
                     .frame(width: 32, height: 32)
-                    .background(missed ? Theme.destructiveSurface : Theme.brandSurface, in: Circle())
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2253,13 +2252,13 @@ struct CustomerDetailView: View {
 
     private func activityMark(_ kind: String) -> CustomerActivityMark {
         switch kind {
-        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.successSurface)
-        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.warning, fill: Theme.warningSurface)
-        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.foreground, fill: Theme.fill)
-        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.foreground, fill: Theme.fill)
-        default: return CustomerActivityMark(symbol: "clock", ink: Theme.foreground, fill: Theme.fill)
+        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.fill)
+        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.subtle, fill: Theme.fill)
+        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.subtle, fill: Theme.fill)
+        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.subtle, fill: Theme.fill)
+        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.subtle, fill: Theme.fill)
+        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.subtle, fill: Theme.fill)
+        default: return CustomerActivityMark(symbol: "clock", ink: Theme.subtle, fill: Theme.fill)
         }
     }
 
@@ -2443,7 +2442,7 @@ private struct RecentlyArchivedCustomersPage: View {
                 ScrollView { ErrorBanner(message: error, outer: PaperCardMetrics.margin).padding(.top, 12) }
                     .background(Theme.canvas)
             } else {
-                ScrollView { SkeletonRows(count: 4, leading: false, inset: PaperCardMetrics.inset).paperCardMargin().padding(.top, 12) }
+                ScrollView { SkeletonPanel(count: 4).paperCardMargin().padding(.top, 12) }
                     .background(Theme.canvas)
             }
         }

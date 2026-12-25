@@ -89,7 +89,7 @@ private struct SearchRouteContent: View {
     /// Paper 76: the field on the card (radius 14, 46 tall, 12 in), an 18pt glass in ink once
     /// words are in it, and the brand rim while it is being typed in.
     private var field: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return HStack(spacing: 8) {
             PaperIcon(.search, size: 18, color: model.query.isEmpty ? Theme.muted : Theme.foreground)
             TextField("Search or ask", text: $model.query, prompt: .placeholder("Search or ask"))
@@ -114,7 +114,7 @@ private struct SearchRouteContent: View {
         }
         .padding(.leading, 12).padding(.trailing, model.query.isEmpty ? 12 : 4)
         .frame(minHeight: 46)
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .overlay { if fieldFocused || !model.query.isEmpty { shape.strokeBorder(Theme.brand, lineWidth: 1.5) } }
     }
 }

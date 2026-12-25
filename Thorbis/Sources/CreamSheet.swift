@@ -261,15 +261,15 @@ struct PlaceCount: Equatable {
     var accent = false
     /// What VoiceOver reads as the row's value.
     var spoken: String
-    /// Paper v2: how the count is drawn — a plain number, a warning ("2 overdue"), a good word
-    /// ("2h 14m" on the clock) or the brand badge (unread messages).
+    /// How the count is drawn: a plain number, a warning ("2 overdue") or a good word ("2h 14m" on the
+    /// clock) beside its mark, or the accent badge (unread messages).
     enum Tone: Equatable { case plain, warning, success, badge }
     var tone: Tone = .plain
 
     static func number(_ value: Int, spoken: String) -> PlaceCount? {
         value > 0 ? PlaceCount(text: PaperCount.text(value), spoken: spoken) : nil
     }
-    /// Unread messages: Paper's filled brand badge with the number.
+    /// Unread messages: the filled accent badge with the number.
     static func badge(_ value: Int, spoken: String) -> PlaceCount? {
         value > 0 ? PlaceCount(text: PaperCount.badge(value), accent: true, spoken: spoken, tone: .badge) : nil
     }
@@ -281,7 +281,7 @@ struct PlaceCount: Equatable {
     }
 }
 
-/// The trailing count of a place row (Paper v2 drawer).
+/// The trailing count of a place row.
 struct PlaceCountLabel: View {
     let count: PlaceCount
 
@@ -289,21 +289,28 @@ struct PlaceCountLabel: View {
         if let text = count.text {
             switch count.tone {
             case .badge:
-                Text(text).font(Theme.font(12, weight: .bold)).foregroundStyle(.white)
+                Text(text).font(Theme.monoFont(12, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
-                    .background(Theme.brand, in: Capsule())
+                    .background(Theme.brandFill, in: Capsule())
                     .fixedSize()
-            case .warning:
-                Text(text).font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.warning).lineLimit(1).fixedSize()
-            case .success:
-                Text(text).font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.success).lineLimit(1).fixedSize()
+            case .warning: marked(text, Theme.warning)
+            case .success: marked(text, Theme.success)
             case .plain:
-                Text(text).font(Theme.monoFont(14)).foregroundStyle(count.accent ? Theme.brandText : Theme.subtleForeground)
+                Text(text).font(Theme.monoFont(13)).foregroundStyle(count.accent ? Theme.brandText : Theme.subtleForeground)
                     .lineLimit(1).fixedSize()
             }
         } else if count.accent {
             DrawerDot()
         }
+    }
+
+    /// The hue colours the mark; the figure stays quiet (MA-10).
+    private func marked(_ text: String, _ hue: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(hue).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(text).font(Theme.monoFont(13)).foregroundStyle(Theme.subtle).lineLimit(1)
+        }
+        .fixedSize()
     }
 }
 
@@ -463,7 +470,7 @@ struct PlacesList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Paper v2: the role's places as flat rows; a heading only above the second group.
+            // The role's places as flat rows; a heading only above the second group.
             let listed = sections.sections.filter { ![.pinned, .customized, .phone].contains($0.kind) }
             ForEach(Array(listed.enumerated()), id: \.element.id) { index, section in
                 if section.kind.hasHeading { heading(section.kind == .more ? "Everything else" : section.kind.rawValue) }
@@ -617,7 +624,7 @@ struct PlacesList: View {
     }
 }
 
-/// A place's mark in a row (Paper v2): an 18pt line icon, never filled.
+/// A place's mark in a row: an 18pt line icon, never filled.
 struct PlaceRowIcon: View {
     let symbol: String
     let tint: Color
@@ -638,10 +645,10 @@ struct PlaceRowIcon: View {
     }
 }
 
-/// One place (Paper v2 drawer row): an 18pt line icon in the secondary grey, the word at 16 Medium
-/// and the count at the trailing edge, 14 apart, 40 tall. The place showing sits on the sidebar
-/// accent (radius 12) with its icon in brand text and its word in 16 Semibold.
-/// `tint` is kept so call sites compile; Paper draws every icon in the same grey.
+/// One place: an 18pt line icon in the secondary grey, the word at 15/500 and the count at the trailing
+/// edge, 14 apart. The place showing sits on the neutral fill (radius 12) with its icon in ink; the
+/// weight never changes, so the list holds still. `tint` is kept so call sites compile; every icon is
+/// the same grey.
 struct PlaceRow: View {
     let title: String
     let symbol: String
@@ -656,10 +663,10 @@ struct PlaceRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 14) {
-                PlaceRowIcon(symbol: symbol, tint: here ? Theme.brandText : Theme.subtle, filled: false)
+                PlaceRowIcon(symbol: symbol, tint: here ? Theme.foreground : Theme.subtle, filled: false)
                 Text(title)
-                    .font(Theme.font(16, weight: here ? .semibold : .medium))
-                    .foregroundStyle(Theme.foreground)
+                    .font(Theme.font(15, weight: .medium))
+                    .foregroundStyle(here ? Theme.foreground : Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if let count { PlaceCountLabel(count: count) }
@@ -667,7 +674,7 @@ struct PlaceRow: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .background {
-                if here { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.sidebarAccent) }
+                if here { RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Theme.sidebarAccent) }
             }
             // A 40pt row still takes a 44pt touch: the target reaches 2pt past the row each way.
             .contentShape(Rectangle().inset(by: min(0, (height - 44) / 2)))
@@ -683,8 +690,8 @@ struct PlaceRow: View {
 
 // MARK: - Controls
 
-/// A round control on the canvas (Paper v2 header circles): 44pt on the card, no rim. `ink` is the
-/// create circle: brand blue with a white glyph.
+/// A round control on the canvas (the header's circles): 44pt on the card. `ink` is the create circle:
+/// the commit's ink with an inverse glyph.
 struct CreamCircleLabel: View {
     let symbol: String
     var size: CGFloat = 44
@@ -695,48 +702,49 @@ struct CreamCircleLabel: View {
 
     var body: some View {
         Group {
-            // Paper's own mark wherever it draws one (share, search, back, "…", call, message), so
+            // The app's own mark wherever it draws one (share, search, back, "…", call, message), so
             // this circle and `PaperCircleLabel` never draw the same button two ways.
             if let glyph = glyph ?? PaperGlyph.chrome(symbol: symbol) {
                 PaperIcon(glyph, size: size >= 44 ? glyphSize : min(glyphSize, size >= 40 ? 18 : 16),
-                          color: ink ? .white : Theme.foreground)
+                          color: ink ? Theme.onInk : Theme.foreground)
             } else {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: ink ? .semibold : .medium))
-                    .foregroundStyle(ink ? Color.white : Theme.foreground)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(ink ? Theme.onInk : Theme.foreground)
             }
         }
             .frame(width: size, height: size)
-            .background(ink ? Theme.brand : Theme.card, in: Circle())
+            .background(ink ? Theme.ink : Theme.card, in: Circle())
             .frame(width: max(44, size), height: max(44, size))
             .contentShape(Circle())
     }
 }
 
-/// Call, Text, Directions: a labelled rimmed button (radius 10, 44 tall) that lifts a step off the
-/// sheet, 12pt from its neighbour. Disabled fades it and keeps the word.
+/// Call, Text, Directions: a labelled quiet button (radius 12, a 1px rim), 12pt from its neighbour.
+/// Disabled fades it and keeps the word.
 struct RimmedButtonLabel: View {
     let title: String
     let symbol: String
     var enabled = true
-    /// Paper's field stop card (F1) draws these pills 52 tall with a 17 Semibold word.
-    var height: CGFloat = 50
-    var size: CGFloat = 16
+    /// The field stop card draws these 52 tall with a 17/500 word.
+    var height: CGFloat = 48
+    var size: CGFloat = 15
     @Environment(\.thorbisPressed) private var pressed
     /// The glyph grows with the word beside it.
     @ScaledMetric(relativeTo: .subheadline) private var glyph: CGFloat = 15
 
-    /// Paper v2: a pill on the field fill, the glyph and a 16 Semibold word, 50 tall.
     var body: some View {
-        HStack(spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+        HStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: glyph, weight: .medium)).accessibilityHidden(true)
-            Text(title).font(Theme.font(size, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(Theme.font(size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(Theme.foreground.opacity(enabled ? 1 : 0.4))
         .padding(.horizontal, 12).padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: height)
-        .background(Theme.fill.opacity(pressed ? 0.7 : 1), in: Capsule())
-        .contentShape(Capsule())
+        .background(Theme.quietFill.opacity(pressed ? 0.7 : 1), in: shape)
+        .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+        .contentShape(shape)
     }
 }
 
@@ -779,7 +787,7 @@ struct MapStrip: View {
                     .font(Theme.monoFont(12, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Theme.card, in: Capsule())
+                    .background(Theme.panel, in: Capsule())
                     .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 1)
                     .padding(10)
             }

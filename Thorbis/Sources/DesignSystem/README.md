@@ -9,42 +9,38 @@ Linear's mobile app sets the layout grammar; design.thorbis.com is the law for t
 controls, forms, words, places and states ("Linear grammar. Not Linear dress"). The full rules are
 at the top of `docs/design/ios-golden-rules.md`. Later passes must follow these:
 
-- **Palette (Paper v2, 16 November 2026):** Paper's tokens. Dark: canvas `#1F1F1F`, card
-  `#232323`, sidebar `#141414`, type `#EDEDED`. Light: canvas `#FAF9F6`, card `#FFFFFF`, sidebar
-  `#F3F2EE`, type `#1A1A1A`. `Theme.field` is the sunk well under a field or select; `Theme.fill`
-  is a chip or circle; `Theme.sidebar` / `sidebarAccent` are the drawer and its chosen place. One
-  electric blue, `#2F6AFF` (`Theme.brand`; Paper's `#2F6BFF`, one shade off so white type on it
-  holds 4.5:1), for selected, focus, switches and the one live thing. The web keeps its own accent.
-  `Theme.ai*` is Paper's purple, for AI help only. Place marks: `markOlive`, `markForest`,
-  `markPumpkin`, `markBurnt`, `markAccent`. `python3 scripts/tests/contrast.py` reports 0
-  failures (4.5:1 text, 3:1 marks, both themes, Increase Contrast).
-- **Type:** Inter 400 to 700 (`Theme.allowed()` maps heavy and black to bold). Paper's sizes
-  (`Theme.onRamp`): captions 12, labels 13 (section labels Semibold), subtitles 14, body 15, rows
-  16, a centred sheet title 17 Semibold, sub-heads 20, a leading sheet title 22 Bold
-  (`PaperSheetTitle`), totals 24, record titles 28 / 30, and every screen title 34 Bold. Asked for
-  by name: `Theme.heading()` 28 Bold, `Theme.display()` 44 Bold (the one figure a screen is
-  about), `Theme.paymentAmountFont()` 52 Bold; the money hero (`Theme.moneyFont(.hero)`) is 30 on a
-  phone and 34 on iPad. Customer-facing views use `Theme.customerFont` (the older ramp) to keep
-  their 17pt / 56pt floors.
+- **Palette (site values, 25 December 2026):** dark canvas `#0A0A0A`, panel `#171717`, type
+  `#F7F4EE`; light canvas `#F7F4EE`, panel `#FDFCFA`, type `#201B14`. `Theme.field` is the sunk
+  well under a field or select; `Theme.fill` is a chip or circle; `Theme.chosen` is whatever is
+  selected; `Theme.sidebar` / `sidebarAccent` are the drawer and its chosen place. One accent
+  (`Theme.brand`, `#3561C9` light and `#4E7DE8` dark; `Theme.brandFill` under white type) marks
+  links, focus, switches, checks, counts and the one live thing. It never fills a commit or a
+  selection. Place marks: `markOlive`, `markForest`, `markPumpkin`, `markBurnt`, `markAccent`.
+  `python3 scripts/tests/contrast.py` reports 0 failures (4.5:1 text, 3:1 marks, both themes,
+  Increase Contrast).
+- **Type:** Inter 400 and 500 (`Theme.allowed()` maps anything heavier to 500) on 12, 13, 15, 17,
+  20, 24 and 30 (`Theme.onRamp`): captions 12, labels and second lines 13, rows and body 15, a
+  commit, a section or a sheet title 17, a record title 24, a place's title 30. By name:
+  `Theme.heading()`, `Theme.display()` (the one figure a screen is about) and
+  `Theme.paymentAmountFont()`. Customer-facing views use `Theme.customerFont` (their own ramp) to
+  keep their 17pt / 56pt floors.
 - **Depth:** Rest (planar sheets and panels), Sink (`fieldWell()`, `ThorbisSelect`,
-  `ThorbisSheetGroup`: one step darker, inset, 1px rim), the commit (`.inkCommit()` /
-  `.dangerCommit()`: a brand-blue pill, or the same pill in `destructiveFill`, 50 tall, white 16
-  Semibold; pressed, the fill dims; disabled, it fades), Overlay (`ThorbisMenu` popovers and
-  sheet menus). No fifth.
-- **Separators (Paper v2):** `WellDivider` and `ThorbisSheetDivider` draw a hairline between rows
-  inside one grouped card, inset to the row text. Never between cards or under a heading;
-  `PaperCard` has no rim; no coloured side rails.
+  `ThorbisSheetGroup`: one step darker, inset, 1px rim), Lift (the commit: `.inkCommit()` /
+  `.dangerCommit()`, ink or red, 50 tall, radius 12, 17/500; pressed, it sinks 1px; disabled, it
+  fades), Overlay (`ThorbisMenu` popovers and sheet menus). No fifth.
+- **No separators:** space and the panel separate rows. `WellDivider` and `ThorbisSheetDivider`
+  draw nothing and stay only so call sites read the same. No coloured side rails.
 - **Status is a word:** `StatusLabel` (a small `StatusMark` in the hue, then the word). Rows lead
   with the street; the status word sits at the trailing edge (`JobRoomRow`, `MoneyListRow`,
   `CustomerListRowContent`, search) or in the subtitle (`DocumentListRowContent`). Never a
-  coloured glyph without its word. A record's header carries one `RecordStatusBadge`: the word in
-  the status's text colour on its surface.
+  coloured glyph without its word. The hue is on the mark; the word stays body colour and its
+  ground neutral. A record's header carries one `RecordStatusBadge`.
 - **Modals:** `ThorbisModalSheet` — a clean system sheet on the panel (`thorbisSheetPresentation`,
-  no Liquid Glass), `ThorbisSheetHeader` (by default a 22 Bold title on the left with one 15pt
+  no Liquid Glass), `ThorbisSheetHeader` (by default a 20/500 title on the left with one 15pt
   muted line and a 44pt close circle on the right; with a header pill or a header commit, the close
-  moves left and the title is centred at 17 Semibold; `ThorbisSheetCloseStyle` picks Cancel under
+  moves left and the title is centred at 17/500; `ThorbisSheetCloseStyle` picks Cancel under
   the commit, the circle or the pill), content grouped by space with 20pt padding, fields as sunk
-  wells (`ThorbisSheetField`: label, well, one slot for help or the error), one blue commit in the
+  wells (`ThorbisSheetField`: label, well, one slot for help or the error), one ink commit in the
   pad. Never pre-disable the commit; when it must be
   off, `commitDisabledReason` / `PaperActionBar(disabledReason:)` says why.
 - **Every sheet is on the panel:** a sheet that shows a whole screen (Settings, an invoice's lines,
@@ -57,10 +53,9 @@ at the top of `docs/design/ios-golden-rules.md`. Later passes must follow these:
   UI (share, Safari, Quick Look, Mail, Calendar, Contacts, camera and scanner covers) and customer
   mode covers stay as they are.
 - **Popovers and sheet menus:** `ThorbisMenu` is an anchored `.popover` with compact adaptation:
-  the card tone, 56pt rows (a leading mark, the word at 16 Medium, a hairline between rows from the
-  word), a check on the current value, destructive rows last, a 120ms fade. Row menus, status,
+  the panel, 48pt rows (a leading mark, the word at 15/500, no lines between rows), a check on the current value, destructive rows last, a 120ms fade. Row menus, status,
   selects and filters use it. A page's own ••• menu is a bottom sheet (`presentation: .sheet`,
-  `ThorbisMenuCard`, Paper 21K / F8): its choices in 20-radius cards on `Theme.fill`.
+  `ThorbisMenuCard`, Paper 21K / F8): its choices in 14-radius cards on `Theme.fill`.
 - **Motion:** `Theme.selectionSpring` is now a 120ms ease-out (name kept); no bounce or stagger on
   routine work; haptics stay.
 - **In-between states (phase 4, still current):** empty states name the one action
@@ -105,19 +100,21 @@ carry Paper's own values; build screens from them before writing a one-off.
 | Paper element | Use | Where |
 |---------------|-----|-------|
 | Any Paper icon, from its SVG path data | `PaperIcon(.menu, size: 20, color:)`, `PaperGlyph` (add new glyphs as `static let`) | `PaperIcon.swift` |
-| Place header: menu circle with dot, blue +, 34 Bold title, muted subtitle | `PaperHeader(title:subtitle:showsCreate:)` | `../PaperComponents.swift` |
+| Place header: menu circle with dot, ink +, 30/500 title, muted subtitle | `PaperHeader(title:subtitle:showsCreate:)` | `../PaperComponents.swift` |
 | Search field with filter chips and the filter circle | `PaperSearchBar(placeholder:chips:) { PaperFilterCircle(active:) }` + `PaperFilterChip` | `PaperPrimitives.swift` |
 | Segments (Today / Week / Map) | `PaperTabs(options:selection:)`, `labelSize: 13` on a record | `../PaperComponents.swift` |
 | Group label with count | `PaperCardLabel(title:count:)` or `countText: "4 jobs"` | `PaperPrimitives.swift` |
-| One card of rows | `PaperRowsCard { rows }` with `WellDivider(leading:)` between rows | `PaperPrimitives.swift` |
-| The blue pill / its tinted twin | `PaperPillLabel(title:glyph:height:tinted:)` | `PaperPrimitives.swift` |
-| Any other pill button (ramp: field 60 / commit 50 / card 48 / secondary 44 / compact 36; tones brand, tinted, quiet, danger, dangerQuiet) | `PaperButtonLabel(title:glyph:symbol:size:tone:fills:busy:)` or `.paperButton(_:tone:fills:)` on a custom label | `PaperPrimitives.swift` |
+| One card of rows | `PaperRowsCard { rows }`  | `PaperPrimitives.swift` |
+| The ink button / its quiet twin | `PaperPillLabel(title:glyph:height:quiet:)` | `PaperPrimitives.swift` |
+| Any other button (ramp: field 60 / commit 50 / card 48 / secondary 44 / compact 36; tones ink, quiet, danger, dangerQuiet) | `PaperButtonLabel(title:glyph:symbol:size:tone:fills:busy:)` or `.paperButton(_:tone:fills:)` on a custom label | `PaperPrimitives.swift` |
 | A row's chevron | `PaperChevron()` | `PaperPrimitives.swift` |
 | Quiet 48pt round button (call, message) | `PaperRoundButton(glyph:label:action:)`, `PaperRoundLabel` | `PaperPrimitives.swift` |
 | Avatar chip (initials) | `PaperInitials(name:size:)` / `InitialsAvatar` | `PaperPrimitives.swift`, `StatusGlyph.swift` |
 | Status glyph (ring, half, check) | `StatusGlyph(tone:label:pending:size:)` | `StatusGlyph.swift` |
 | Sheet chips and sort segments | `PaperChoiceChip`, `PaperSheetSegments` | `PaperPrimitives.swift` |
-| Fills | `Theme.quietFill` (ink 9%), `Theme.brandTint` (brand 24%), `Theme.borderStrong`, `Theme.subtleForeground` | `PaperPrimitives.swift` |
+| A pressable chip (filter, day, preset) | `.choiceChip(isOn:)` | `PaperPrimitives.swift` |
+| A plain fact under a title | `.factChip()` | `PaperPrimitives.swift` |
+| Fills | `Theme.quietFill` (ink 8%), `Theme.chosen` (the selected step), `Theme.borderStrong`, `Theme.subtleForeground` | `PaperPrimitives.swift` |
 | Times | `date.clockTime` "10:30 AM", `date.visitLabel()` "Today, 2:30 PM" | `../PaperWorkViews.swift`, `../Theme.swift` |
 
 ## What to reach for
@@ -136,16 +133,16 @@ carry Paper's own values; build screens from them before writing a one-off.
 | A record page's header (reference, badge, title, one muted line) | `RecordHeader` | `RecordPage.swift` |
 | Person's initials circle | `InitialsAvatar` | `StatusGlyph.swift` |
 | Place mark (soft hue, outline at rest, fill when here) | `PlaceMark(filled:)` | `StatusGlyph.swift` |
-| One grouped card of rows, a hairline between them | `Well` + `WellDivider` | `StatusGlyph.swift` |
+| One grouped card of rows | `Well` | `StatusGlyph.swift` |
 | Job row on a list (street, problem · customer, when · who, status word) | `JobRoomRow` | `ListRoomRows.swift` |
-| A list's group label, loading rows, empty room | `ListGroupLabel`, `ListRoomSkeleton`, `ListRoomEmpty` | `ListRoomRows.swift` |
+| A list's loading rows, empty room | `ListRoomSkeleton`, `ListRoomEmpty` | `ListRoomRows.swift` |
 | Customer row (initials, name, where, open job's status) | `CustomerListRowContent` | `ListRows.swift` |
 | Search row's kind glyph (status, initials, place mark) | `SearchGlyph` | `ListRows.swift` |
 | Estimate / invoice status as a glyph tone and word (no new `StatusTone` cases) | `DocumentStatus` | `DocumentRows.swift` |
-| Estimate / invoice row (glyph, title, who · reference, semibold amount) | `DocumentListRowContent` | `DocumentRows.swift` |
+| Estimate / invoice row (glyph, title, who · reference, amount) | `DocumentListRowContent` | `DocumentRows.swift` |
 | Estimate / invoice row on a v2 list (name, one line, amount over the status word) | `MoneyListRow` | `MoneyRoom.swift` |
 | A line item, and the totals under the lines | `EvidenceLineRow`, `EvidenceTotalRow` | `MoneyRoom.swift` |
-| Semibold tabular amount (staff screens; customer mode keeps `moneyFont`) | `Theme.amountFont(_:)` | `DocumentRows.swift` |
+| Tabular amount (staff screens; customer mode keeps `moneyFont`) | `Theme.amountFont(_:)` | `DocumentRows.swift` |
 | Old `PaperSection`/`PaperCard` drawn as header + well | `.environment(\.paperGroupedWells, true)` | `PaperComponents.swift` |
 | Section header with count | `SectionHeader` | `../Theme.swift` |
 | Linear text tabs (plain words, well pill) | `PaperTabs(textTabs: true)` | `../PaperComponents.swift` |
@@ -165,7 +162,7 @@ carry Paper's own values; build screens from them before writing a one-off.
 | Banner (offline, failed read, permission; Paper 73 / 74 strip) | `ErrorBanner`, `OfflineBanner`, `PermissionNotice`, `ListErrorRow` (all draw `PaperBannerStrip`) | `ThorbisStates.swift` |
 | Inline "nothing here" line, spinner with words | `PaperInlineEmpty`, `ThorbisLoadingLine` | `ThorbisStates.swift` |
 | Selectable chip | `ThorbisChipToggle` / `ThorbisChipGroup` | `ThorbisSheet.swift` |
-| Empty state (tinted glyph, title, sentence, action) | `PaperEmptyState(tint:)`, `EmptyGlyph` | `ThorbisStates.swift` |
+| Empty state (glyph, title, sentence, action) | `PaperEmptyState(tint:)`, `EmptyGlyph` | `ThorbisStates.swift` |
 | Loading list / rows | `SkeletonList`, `SkeletonRows`, `SkeletonPulse` | `ThorbisStates.swift` |
 | Banner glyph (offline, sync, error strips) | `BannerGlyph` | `ThorbisStates.swift` |
 | Confirmation toast (saved, undo) | `ThorbisToast` | `ThorbisToast.swift` |
@@ -187,8 +184,7 @@ element with `.rowSwipeAccessibility(actions)`. Job rows use `JobSwipeRow` (`../
 ## ThorbisMenu
 
 An anchored popover that grows from its trigger, on the card tone (our panel replaces Liquid
-Glass). An optional 13pt caption, 56pt rows with a leading mark in a fixed column (`status:` shows the status mark), the word at 16 Medium, a hairline between rows
-from the word, a check on the current value, `.destructive` rows last in the danger tone. A page's
+Glass). An optional 13pt caption, 48pt rows with a leading mark in a fixed column (`status:` shows the status mark), the word at 15/500, no lines between rows, a check on the current value, `.destructive` rows last in the danger tone. A page's
 own ••• menu passes `presentation: .sheet` and is a bottom sheet (`ThorbisMenuCard`). A chosen
 row's action runs after the menu has gone, so it may present a sheet.
 
@@ -206,9 +202,8 @@ ThorbisMenu(items: [
 
 Building blocks for a filter/display sheet: `ThorbisSheetScaffold` (grabber + optional title +
 close circle), `ThorbisSheetGroup` (a rounded well) with `ThorbisSheetRow` (value + chevron-updown,
-opens a `ThorbisMenu`), `ThorbisSheetToggleRow`, and `ThorbisChipGroup`. Put a
-`ThorbisSheetDivider()` where rows meet (a hairline inset to the row text, as `WellDivider`
-draws). `DisplayOptions` is a reusable grouping/ordering value model.
+opens a `ThorbisMenu`), `ThorbisSheetToggleRow`, and `ThorbisChipGroup`. Rows need no
+divider between them. `DisplayOptions` is a reusable grouping/ordering value model.
 
 ```swift
 .sheet(isPresented: $showDisplay) {
@@ -216,7 +211,6 @@ draws). `DisplayOptions` is a reusable grouping/ordering value model.
         ThorbisSheetGroup {
             ThorbisSheetRow(label: "Grouping", value: opts.grouping.label,
                             options: DisplayOptions.Grouping.allCases.map(\.label)) { opts.setGrouping($0) }
-            ThorbisSheetDivider()
             ThorbisSheetToggleRow(label: "Show completed", isOn: $opts.showCompleted)
         }
     }
@@ -238,9 +232,9 @@ ThorbisSegmented(options: [("residential", "Residential"), ("commercial", "Comme
 ## ThorbisConfirm (confirmationDialog)
 
 `.thorbisConfirm` presents the one confirm card (Paper P4): 342pt wide, centred over a 45% scrim,
-radius 28, the question as a 20 Bold title that names the thing, one 15pt muted line that says
-what happens, then 50pt pills: Cancel on the left, the action on the right (red when
-`.destructive`, brand otherwise). The red pill repeats the verb alone ("Delete", "Remove",
+radius 14, the question as a 17/500 title that names the thing, one 15pt muted line that says
+what happens, then 50pt buttons: Cancel on the left, the action on the right (red when
+`.destructive`, ink otherwise). The red button repeats the verb alone ("Delete", "Remove",
 "Discard", "Archive"). Several actions stack with Cancel last. `actions: []` is a notice with one
 "OK"; `reason:` adds one required or optional field; `fields:` edits bound values; `cancelTitle:`
 renames Cancel where the action is itself a cancel ("Keep job"). Never use `.alert`.

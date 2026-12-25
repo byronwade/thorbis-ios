@@ -384,7 +384,7 @@ struct LocalWorkspaceView: View {
                                  : nil)
                 VStack(alignment: .leading, spacing: 0) {
                     if let error = actionError ?? model.error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
                     }
                     if section == .equipment {
@@ -419,7 +419,7 @@ struct LocalWorkspaceView: View {
                             .id(model.revision)
                         }
                     } else if model.error == nil {
-                        SkeletonRows(count: 3, leading: false, inset: 0).paperCardMargin()
+                        SkeletonPanel(count: 3).paperCardMargin()
                     }
                     // With the shared book showing, units are added where they belong: on the customer.
                     Text(sharedEquipment ? (section == .equipment ? "Add or edit a unit on its customer\u{2019}s page; it shows here for the whole team."
@@ -432,7 +432,7 @@ struct LocalWorkspaceView: View {
                 .padding(.bottom, 24)
             }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: identityKey) {
             editor = nil
@@ -558,7 +558,7 @@ private struct LocalVehicleDetail: View {
                 // Paper 88A: the answer at 16 Medium; a service coming due in the warning ink.
                 PaperDetailRow(label: fact.label) {
                     Text(fact.value).font(Theme.font(16, weight: .medium))
-                        .foregroundStyle(fact.due ? Theme.warning : Theme.foreground)
+                        .foregroundStyle(Theme.foreground)
                 }
                     .padding(.horizontal, PaperCardMetrics.inset).frame(minHeight: 52)
             }
@@ -573,7 +573,7 @@ private struct LocalVehicleDetail: View {
         return VStack(alignment: .leading, spacing: 20) {
             PaperPageTitle(title: draft.required("name"), subtitle: line, columnInset: PaperCardMetrics.margin)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             }
@@ -627,7 +627,7 @@ private struct LocalVehicleDetail: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if draft != nil {
@@ -687,7 +687,7 @@ private struct LocalWorkspaceEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                     }
@@ -700,7 +700,7 @@ private struct LocalWorkspaceEditor: View {
                         }
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     }
                     ForEach(section.editorCards.indices, id: \.self) { cardIndex in
                         LocalEditorCard(section: section, keys: section.editorCards[cardIndex].keys,
@@ -717,7 +717,7 @@ private struct LocalWorkspaceEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private var footnote: String {
@@ -767,7 +767,7 @@ private struct LocalEditorCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 

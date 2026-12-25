@@ -45,10 +45,9 @@ struct MembershipPlanBody: View {
             FlowChips {
                 HStack(spacing: 6) {
                     Circle().fill(Theme.statusDone).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text("Active").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.success)
+                    Text("Active").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                 }
-                .padding(.horizontal, 12).frame(minHeight: 40)
-                .background(Theme.successSurface, in: Capsule())
+                .factChip()
                 if let price = Self.price(sold) { chip(price) }
                 if let renews = membership.renewsOn.flatMap(EquipmentRecord.day) {
                     chip("Renews \(renews.formatted(.dateTime.month(.abbreviated).year()))", clock: true)
@@ -64,7 +63,7 @@ struct MembershipPlanBody: View {
                             PaperIcon(Self.checkGlyph, size: 18, color: Theme.success)
                                 .background(Theme.successSurface, in: Circle())
                                 .frame(width: 34, alignment: .leading)
-                            Text(benefit).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                            Text(benefit).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -100,8 +99,7 @@ struct MembershipPlanBody: View {
             if clock { PaperIcon(Self.clockGlyph, size: 14, color: Theme.muted) }
             Text(text).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
         }
-        .padding(.horizontal, 12).frame(minHeight: 40)
-        .background(Theme.card, in: Capsule())
+        .factChip()
     }
 
     /// "$29/mo", "$290/yr", or the price over its own cadence.

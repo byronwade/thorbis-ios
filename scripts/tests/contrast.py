@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contrast check for Theme.swift tokens on the grounds they sit on (v2: design.thorbis.com tokens).
+"""Contrast check for Theme.swift tokens on the grounds they sit on (design.thorbis.com's palette).
 
 Reads the hex values straight out of Thorbis/Sources/Theme.swift, so it checks what ships.
 Run: python3 scripts/tests/contrast.py  (exit 1 on any failure)
@@ -11,9 +11,6 @@ tokens = {}
 for m in re.finditer(r"static let (\w+) = adaptive\(light: 0x(\w+), dark: 0x(\w+)(?:, highLight: 0x(\w+), highDark: 0x(\w+))?\)", src):
     name, l, d, hl, hd = m.groups()
     tokens[name] = {"light": l, "dark": d, "highLight": hl or l, "highDark": hd or d}
-# Brand is one fixed hex in both themes (`Color(hex:)`, not `adaptive`).
-brand = re.search(r"static let brand = Color\(hex: 0x(\w+)\)", src).group(1)
-tokens["brand"] = {m: brand for m in ["light", "dark", "highLight", "highDark"]}
 for m in re.finditer(r"static let (\w+) = (\w+)\n", src):
     if m.group(2) in tokens: tokens[m.group(1)] = tokens[m.group(2)]
 
@@ -28,24 +25,23 @@ def ratio(a, b):
 
 grounds = ["background", "card", "fill", "field"]
 checks = {
-    "foreground": grounds + ["surface", "selectedSegment", "brandSurface", "warningSurface", "successSurface", "destructiveSurface"],
+    "foreground": grounds + ["surface", "selectedSegment", "chosen", "warningSurface", "successSurface", "destructiveSurface"],
     # The job's "Before you go in" banner sets its notes and caveat on the warning surface.
     # No segmented control puts muted words on the chosen segment: all five draw it with
     # foreground and the others with subtle, so selectedSegment is checked for foreground only.
-    "muted": grounds + ["surface", "warningSurface"],
+    # A chosen row keeps its second line in muted, so muted is checked on the chosen ground.
+    "muted": grounds + ["surface", "chosen", "warningSurface"],
     # The unchosen segments of every segmented control sit on the track.
-    "subtle": grounds + ["surface", "warningSurface", "segmentTrack"],
+    "subtle": grounds + ["surface", "chosen", "warningSurface", "segmentTrack"],
     # Coloured words sit on every ground too: a ••• sheet menu draws its rows (Cancel job in
     # destructive, links in brandText) on fill, and a select or field sets them on field.
-    "brandText": grounds + ["brandSurface"],
+    "brandText": grounds + ["chosen", "statusDispatchedSurface"],
     "success": grounds + ["successSurface"],
     "warning": grounds + ["warningSurface"],
     "destructive": grounds + ["destructiveSurface"],
     "statusScheduledText": grounds + ["statusScheduledSurface"],
     "statusInvoicedText": grounds + ["statusInvoicedSurface"],
     "onInk": ["foreground"],
-    # Paper v2: the drawer / iPad sidebar and its chosen place; the AI accent as text.
-    "ai": grounds + ["aiSurface"],
 }
 for t in ["foreground", "muted", "subtle"]:
     checks[t] = checks[t] + ["sidebar", "sidebarAccent"]
@@ -65,7 +61,7 @@ for mode in ["light", "dark", "highLight", "highDark"]:
 glyphs = {
     "statusUnscheduled": "fill",
     "statusScheduled": "statusScheduledSurface",
-    "statusDispatched": "brandSurface",
+    "statusDispatched": "statusDispatchedSurface",
     "statusInProgress": "warningSurface",
     "statusDone": "successSurface",
     "statusAttention": "destructiveSurface",
@@ -93,21 +89,36 @@ for mode in ["light", "dark"]:
             fails += not ok
             row.append(f"{g} {r:.2f}{'' if ok else ' FAIL'}")
         print(f"  {mode:5} {n:12} " + " | ".join(row))
-# White type on a fill: the blue commit and pills (brand), a destructive commit or badge, the
-# white square on the voice note's Stop circle (destructiveFill), and a photo's After pill
-# (successFill).
-for fill in ["brand", "destructiveFill", "successFill"]:
+# The accent as a mark on its own (a focus ring, a radio, the check on a chosen row): non-text 3:1.
+print("== accent marks, non-text 3:1 (background | card | field | chosen)")
+for mode in ["light", "dark"]:
+    row = []
+    for g in ["background", "card", "field", "chosen"]:
+        r = ratio(tokens["brand"][mode], tokens[g][mode])
+        ok = r >= 3
+        fails += not ok
+        row.append(f"{g} {r:.2f}{'' if ok else ' FAIL'}")
+    # A white check on the accent disc.
+    r = ratio("FFFFFF", tokens["brand"][mode])
+    ok = r >= 3
+    fails += not ok
+    row.append(f"white check {r:.2f}{'' if ok else ' FAIL'}")
+    print(f"  {mode:5} " + " | ".join(row))
+# White type on a fill: an unread count (brandFill), a destructive commit or badge, the white
+# square on the voice note's Stop circle (destructiveFill), and a photo's After pill (successFill).
+# The commit is ink: `onInk` on `foreground` above.
+for fill in ["brandFill", "destructiveFill", "successFill"]:
     print(f"== white on {fill}")
     for mode in ["light", "dark"]:
         r = ratio("FFFFFF", tokens[fill][mode])
         ok = r >= 4.5
         fails += not ok
         print(f"  {mode:5} {r:.2f}{'' if ok else ' FAIL'}")
-# Paper v2: a field is ink at 9% over the card, so it always reads apart from the card it sits on
-# (darker in light, lighter in dark). It must never be the card's own tone.
-print("== field reads apart from the card")
+# Sink: a field sits one step darker than the panel it is in, in both themes, and never at the
+# panel's own tone.
+print("== field sinks below the card")
 for mode in ["light", "dark"]:
-    ok = abs(lum(tokens["field"][mode]) - lum(tokens["card"][mode])) > 0.004
+    ok = lum(tokens["card"][mode]) - lum(tokens["field"][mode]) > 0.003
     fails += not ok
     print(f"  {mode:5} field {tokens['field'][mode]} vs card {tokens['card'][mode]}{'' if ok else ' FAIL'}")
 print("FAILURES:", fails)
