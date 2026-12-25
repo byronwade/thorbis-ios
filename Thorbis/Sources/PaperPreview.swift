@@ -535,6 +535,14 @@ enum PaperPreview {
         return box
     }
 
+    /// `--paper-preview-update-needed`: the office wants a newer build, for the update sheet and
+    /// its row in Settings.
+    @MainActor static func updateGate() -> AppUpdateGate {
+        let gate = AppUpdateGate(defaults: defaults(), build: "100")
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-update-needed") { gate.heard("101") }
+        return gate
+    }
+
     @MainActor static func mediaStore() -> PendingMediaStore {
         let root = savedWorkRoot() ?? FileManager.default.temporaryDirectory.appendingPathComponent("ThorbisPreviewMedia", isDirectory: true)
         let args = ProcessInfo.processInfo.arguments

@@ -26,6 +26,8 @@ enum ReleaseNotes {
             highlights: [
                 .init(symbol: "checkmark.circle", title: "Complete no longer gets stuck",
                       detail: "A photo that can never be sent stays on this phone with the reason. The job still completes."),
+                .init(symbol: "arrow.down.circle", title: "Thorbis says when to update",
+                      detail: "If your version gets too old for the office, a short note opens TestFlight. Saved work stays safe."),
             ]
         ),
         ReleaseNote(

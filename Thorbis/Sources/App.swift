@@ -16,6 +16,7 @@ struct ThorbisApp: App {
     @StateObject private var outbox: FieldOutbox
     @StateObject private var menuLayout = MenuLayout()
     @StateObject private var whatsNew: WhatsNew
+    @StateObject private var appUpdate: AppUpdateGate
     @State private var publicEstimateToken: String?
     /// Paper 05A–05C: an invitation being accepted, from a link or the login screen's paste.
     @ObservedObject private var pendingInvitation = PendingInvitation.shared
@@ -141,9 +142,13 @@ struct ThorbisApp: App {
         #if DEBUG
         PerfProbe.runDateBenchmark()
         _whatsNew = StateObject(wrappedValue: PaperPreview.enabled ? WhatsNew(defaults: PaperPreview.defaults()) : WhatsNew())
+        let appUpdate = PaperPreview.enabled ? PaperPreview.updateGate() : AppUpdateGate()
         #else
         _whatsNew = StateObject(wrappedValue: WhatsNew())
+        let appUpdate = AppUpdateGate()
         #endif
+        api.onMinimumBuild = { [weak appUpdate] in appUpdate?.heard($0) }
+        _appUpdate = StateObject(wrappedValue: appUpdate)
         _api = StateObject(wrappedValue: api)
         _store = StateObject(wrappedValue: store)
         _session = StateObject(wrappedValue: session)
@@ -235,6 +240,7 @@ struct ThorbisApp: App {
             }
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)
+            .environmentObject(appUpdate)
             .font(Theme.font(15))
             .foregroundStyle(Theme.foreground)
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
@@ -342,6 +348,7 @@ final class Store: ObservableObject {
     }
     /// Latched when a link, notification or Live Activity asked for a record this launch, since
     /// RootView clears the request as soon as it opens it. What's new waits for the next launch.
+    /// `AppUpdatePrompt` clears it in the background, so each return to the app is judged afresh.
     var openedForRecord = false
     /// Bumped by the "Show my schedule" shortcut; RootView switches to Schedule.
     @Published var requestedSchedule = 0 {

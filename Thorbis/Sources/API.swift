@@ -259,6 +259,8 @@ final class APIClient: ObservableObject {
     /// Reads this sign-in was refused, so a job screen does not ask again on every open.
     private var refusedReads = RefusedReads()
     var onUnauthorized: (() -> Void)?
+    /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
+    var onMinimumBuild: ((String) -> Void)?
 
     /// Called when the session's authority changes within one sign-in, so a read refused under
     /// the old capabilities or features is asked again.
@@ -763,6 +765,9 @@ final class APIClient: ObservableObject {
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
+            onMinimumBuild?(minimum)
+        }
         if code == 401, authed { onUnauthorized?() }
         guard (200..<300).contains(code) else {
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
