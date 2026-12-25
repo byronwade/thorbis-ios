@@ -89,6 +89,10 @@ struct OutboxRetry: Codable, Equatable {
         min(max(5, due.timeIntervalSince(now) + 1), max(longestWait, OutboxPhotoHold.askAfter) + 1)
     }
 
+    /// The question before the person discards work the server never answered for: it can already
+    /// be there, so adding it a second time is the risk.
+    static let discardWarning = "This phone stops trying to send this change. Thorbis may already have it, so check before you add it again. Later changes to this job can then go."
+
     var reason: String {
         "Thorbis tried \(failures) times and couldn\u{2019}t save this. It\u{2019}s safe on this phone, and we keep trying. Later changes to this job wait for it."
     }

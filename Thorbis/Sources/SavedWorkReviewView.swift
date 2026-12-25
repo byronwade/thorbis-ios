@@ -102,7 +102,7 @@ struct SavedWorkReviewView: View {
                         message: { request in
                             request.refused
                                 ? "Only this phone's refused change is removed. The server stays unchanged; later eligible changes can retry."
-                                : "This phone stops trying to send this change. Later changes to this job can then go."
+                                : OutboxRetry.discardWarning
                         },
                         actions: { request in
                             [ThorbisConfirmAction("Discard", role: .destructive) {

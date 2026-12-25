@@ -67,6 +67,10 @@ final class OutboxRetryRuleTests: XCTestCase {
         XCTAssertEqual(OutboxRetry.sleep(until: start.addingTimeInterval(86_400), from: start), 30 * 60 + 1, "The clock was set back a day")
     }
 
+    func testDiscardingWorkTheServerMayHaveSaysSo() {
+        XCTAssertTrue(OutboxRetry.discardWarning.contains("Thorbis may already have it"))
+    }
+
     func testAFinishedJobAsksAboutItsPhotosAfterHalfAnHourThenEveryFifteenMinutes() {
         var hold = OutboxPhotoHold(at: start)
         XCTAssertFalse(hold.shouldAsk(at: start.addingTimeInterval(29 * 60), personAsked: false))
