@@ -40,7 +40,7 @@ final class JobSavedViewsTests: XCTestCase {
                               code: nil, category: "authorization")
         XCTAssertNil(JobSavedViewsBook.loadProblem(refused))
         let down = Problem(title: "Server error", status: 500, detail: "Something went wrong", code: nil, category: nil)
-        XCTAssertEqual(JobSavedViewsBook.loadProblem(down), "Could not load saved views. Something went wrong")
+        XCTAssertEqual(JobSavedViewsBook.loadProblem(down), "Could not load saved views. Thorbis couldn\u{2019}t answer just now. Try again in a minute.")
         XCTAssertNotNil(JobSavedViewsBook.loadProblem(URLError(.notConnectedToInternet)))
     }
 

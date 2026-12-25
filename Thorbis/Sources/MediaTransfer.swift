@@ -138,7 +138,7 @@ final class MediaTransfer {
     /// 502 and 504 from the API mean its storage is not answering: said plainly, nothing lost.
     private static func plain(_ error: Error) -> Error {
         guard let problem = error as? Problem, let status = problem.status, status == 502 || status == 504 else { return error }
-        return Problem(title: storageUnavailableTitle, status: status, detail: MediaUploadWords.storageDown)
+        return Problem(title: storageUnavailableTitle, status: status, detail: MediaUploadWords.storageDown, wordsAreOurs: true)
     }
 
     private func tooBigForNow() -> Problem {

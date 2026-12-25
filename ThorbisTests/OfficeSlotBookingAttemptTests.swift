@@ -439,10 +439,10 @@ final class OfficeSlotBookingAttemptTests: XCTestCase {
         XCTAssertEqual(OfficeSlotBookingAttempt.answer(for: Problem(title: "conflict", status: 409, detail: "office review is already closed", category: "conflict")),
                        .refused("office review is already closed"))
         XCTAssertEqual(OfficeSlotBookingAttempt.answer(for: Problem(title: "authorization", status: 403, detail: "not permitted: job.assign (no_grant)", category: "authorization")),
-                       .refused("not permitted: job.assign (no_grant)"))
+                       .refused("Your role can\u{2019}t do this. Ask your office for access."))
         XCTAssertEqual(OfficeSlotBookingAttempt.answer(for: Problem(title: "validation", status: 400, detail: "invalid office appointment request", category: "validation")),
                        .refused("invalid office appointment request"))
-        XCTAssertEqual(OfficeSlotBookingAttempt.answer(for: Problem(title: "not found", status: 404, detail: nil, category: "not_found")), .refused("not found"))
+        XCTAssertEqual(OfficeSlotBookingAttempt.answer(for: Problem(title: "not found", status: 404, detail: nil, category: "not_found")), .refused("This was moved or deleted. Go back and refresh."))
         for status in [408, 429, 500, 502, 503] {
             XCTAssertEqual(OfficeSlotBookingAttempt.answer(for: Problem(title: "x", status: status, detail: "y")), .noAnswer, "\(status)")
         }

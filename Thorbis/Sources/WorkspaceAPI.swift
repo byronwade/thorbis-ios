@@ -72,8 +72,7 @@ enum PriceBookLoadError {
             if problem.title == "Invalid API response" || problem.title == "Invalid Price Book response" {
                 return friendly
             }
-            if let detail = problem.detail, !detail.isEmpty { return detail }
-            if let title = problem.title, !title.isEmpty { return title }
+            return problem.localizedDescription
         }
         let raw = error.localizedDescription
         if raw.contains("correct format") || raw.contains("couldn’t be read") || raw.contains("couldn't be read") {

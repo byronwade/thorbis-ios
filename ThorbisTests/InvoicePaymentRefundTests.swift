@@ -248,7 +248,7 @@ final class InvoicePaymentRefundTests: XCTestCase {
         _ = await model.submitRefund()
 
         XCTAssertEqual(model.intent?.state, .draft)
-        XCTAssertEqual(model.errorMessage, "Thorbis refused this refund: validation failed: reason: Invalid length")
+        XCTAssertEqual(model.errorMessage, "Thorbis refused this refund: Check the reason and try again.")
         XCTAssertEqual(try store.load(actorID: actorID, organizationID: organizationID, paymentID: paymentID)?.state, .draft)
         XCTAssertEqual(model.reasonDraft, reason)
     }
@@ -316,7 +316,7 @@ final class InvoicePaymentRefundTests: XCTestCase {
         _ = await model.submitRefund()
 
         XCTAssertEqual(model.intent, FieldPaymentRefundIntent(reason: reason, state: .draft))
-        XCTAssertEqual(model.errorMessage, "Thorbis refused this refund: cannot refund payment in status refunded")
+        XCTAssertEqual(model.errorMessage, "Thorbis refused this refund: This payment is refunded now, so that can\u{2019}t be done. Refresh to see the latest.")
         XCTAssertEqual(try store.load(actorID: actorID, organizationID: organizationID, paymentID: paymentID),
                        FieldPaymentRefundIntent(reason: reason, state: .draft))
     }

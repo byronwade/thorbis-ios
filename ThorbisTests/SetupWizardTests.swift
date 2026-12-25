@@ -314,7 +314,7 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertEqual(CustomerImportModel.message(for: Problem(title: "Forbidden", status: 403, detail: "missing customer.view")), role, "An older server sends no category")
         XCTAssertEqual(CustomerImportModel.message(for: Problem(title: "Feature unavailable", status: 403, detail: "Customers are not on for this company.", category: "feature_unavailable")),
                        "Customers are not on for this company.")
-        XCTAssertEqual(CustomerImportModel.message(for: Problem(title: "Server error", status: 500, detail: "Something went wrong.")), "Something went wrong.")
+        XCTAssertEqual(CustomerImportModel.message(for: Problem(title: "Server error", status: 500, detail: "Something went wrong.")), "Thorbis couldn\u{2019}t answer just now. Try again in a minute.")
     }
 
     func testARoleRefusalBeforeAnythingIsImportedSaysOnlyThat() async {

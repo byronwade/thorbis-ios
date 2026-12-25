@@ -52,29 +52,11 @@ enum ProblemKind: Equatable {
 extension Error {
     /// Plain words for a failed read or change: what went wrong and the way out.
     /// `subject` names what was being opened ("jobs", "this invoice") for the access line.
-    /// A server's own explanation (a conflict, a validation) is passed through unchanged.
+    /// What the server said is put in plain words by `ServerWords`, as `localizedDescription` is.
     func plainMessage(subject: String? = nil) -> String {
         let problem = self as? Problem
-        switch ProblemKind(self) {
-        case .offline:
-            return problem?.detail ?? "No connection. Check your signal and try again."
-        case .expired:
-            // At sign-in a 401 carries the reason ("Invalid email or password"); keep it.
-            return problem?.detail ?? "Your session expired. Sign in again."
-        case .forbidden:
-            return subject.map { "Ask your office for access to \($0)." } ?? "Your role can’t open this. Ask your office for access."
-        case .server:
-            if problem?.status == 429 { return "Too many tries. Wait a few minutes, then try again." }
-            return "Thorbis couldn’t answer just now. Try again in a minute."
-        case .other:
-            if let problem {
-                if let detail = problem.detail, !detail.isEmpty { return detail }
-                if let title = problem.title, !title.isEmpty, !title.hasPrefix("HTTP ") { return title }
-                if problem.status == 404 { return "This was moved or deleted. Go back and refresh." }
-                return "That didn’t go through. Try again."
-            }
-            return localizedDescription
-        }
+        if ProblemKind(self) == .offline { return problem?.detail ?? "No connection. Check your signal and try again." }
+        return problem.map { ServerWords.plain($0, subject: subject) } ?? localizedDescription
     }
 }
 

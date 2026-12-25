@@ -176,7 +176,11 @@ struct Problem: Codable, Error, LocalizedError {
     /// True only where this app got no HTTP answer at all: the API client's send and the storage
     /// upload. Never read from a response, so a server reply can never pass for no signal.
     var transportFailure = false
-    var errorDescription: String? { detail ?? title ?? "Request failed (\(status ?? 0))" }
+    /// Set where this app wrote `detail` itself for an answer that has a status, so it is shown as
+    /// it is. Never read from a response.
+    var wordsAreOurs = false
+    /// Plain words for a person (`ServerWords`). Code that reads the server's own text uses `detail`.
+    var errorDescription: String? { ServerWords.plain(self) }
 
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
     func names(_ path: String) -> Bool {

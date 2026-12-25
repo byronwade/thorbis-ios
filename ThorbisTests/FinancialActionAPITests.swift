@@ -236,7 +236,8 @@ final class FinancialActionAPITests: XCTestCase {
             XCTFail("Expected stale estimate revision conflict")
         } catch let problem as Problem {
             XCTAssertEqual(problem.status, 409)
-            XCTAssertTrue(problem.localizedDescription.contains("expected 1, current 2"))
+            XCTAssertEqual(problem.detail, "estimate revision changed: expected 1, current 2", "The server's own text is kept")
+            XCTAssertEqual(problem.localizedDescription, "Someone else changed this estimate. Please review the current estimate, then try again.")
         }
 
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1)

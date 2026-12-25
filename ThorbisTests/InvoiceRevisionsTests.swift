@@ -117,7 +117,7 @@ final class InvoiceRevisionsTests: XCTestCase {
         XCTAssertEqual(JobReopenFailure.of(problem(409, code: "job_canceled")), .canceled)
         XCTAssertEqual(JobReopenFailure.of(problem(409, code: "job_completion_changed")), .changed)
         XCTAssertEqual(JobReopenFailure.of(problem(400, category: "validation")), .invalid)
-        XCTAssertEqual(JobReopenFailure.of(problem(500)), .other("The server's words"))
+        XCTAssertEqual(JobReopenFailure.of(problem(500)), .other("Thorbis couldn\u{2019}t answer just now. Try again in a minute."))
         XCTAssertTrue(JobReopenFailure.changed.reloadsJob)
         XCTAssertTrue(JobReopenFailure.canceled.reloadsJob)
         XCTAssertFalse(JobReopenFailure.notAllowed.reloadsJob)
@@ -244,7 +244,7 @@ final class InvoiceRevisionsTests: XCTestCase {
                            .message(InvoiceRevisionWords.message(code: code) ?? ""), code)
         }
         XCTAssertEqual(InvoiceEstimateAddFailure.of(problem(409, code: "unknown_code")), .message("The server's words"))
-        XCTAssertEqual(InvoiceEstimateAddFailure.of(problem(500)), .message("The server's words"))
+        XCTAssertEqual(InvoiceEstimateAddFailure.of(problem(500)), .message("Thorbis couldn\u{2019}t answer just now. Try again in a minute."))
     }
 
     func testTheOfferNeedsTheFlagAnApprovedEstimateAndALiveInvoice() throws {
@@ -348,10 +348,10 @@ final class InvoiceRevisionsTests: XCTestCase {
         let other = Problem(title: "authorization", status: 403, detail: "not permitted: invoice.edit (no_grant)",
                             code: nil, category: "authorization")
         XCTAssertEqual(InvoiceRevisionWords.lineEditMessage(other), InvoiceRevisionWords.roleRefused)
-        // A feature that is off keeps its own words.
+        // A feature that is off says that, without its name in the code.
         let off = Problem(title: "feature unavailable", status: 403, detail: "invoice_revisions is not released to this organization",
                           code: nil, category: "feature_unavailable")
-        XCTAssertEqual(InvoiceRevisionWords.lineEditMessage(off), "invoice_revisions is not released to this organization")
+        XCTAssertEqual(InvoiceRevisionWords.lineEditMessage(off), "This isn\u{2019}t turned on for your company. Ask your office.")
     }
 
     func testLineEditRefusalsReadInPlainWordsAndKeepStaleHandling() {
