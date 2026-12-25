@@ -185,6 +185,14 @@ struct FieldFollowUpOfficeReview: Codable, Hashable {
     let reasonCode: String
     let requestedWindow: FieldAppointmentWindow
     let timeZone: String
+    /// How the office closed it; nil while it is open.
+    var resolution: Resolution? = nil
+
+    struct Resolution: Codable, Hashable {
+        /// "appointment" once it was booked, "no_action" once it was closed without a visit.
+        let kind: String
+        var reasonCode: String? = nil
+    }
 }
 
 struct FieldFollowUpScheduling: Codable, Hashable {

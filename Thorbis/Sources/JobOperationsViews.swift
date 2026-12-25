@@ -1928,15 +1928,15 @@ struct JobFollowUpsView: View {
 
     private func followUpRow(_ record: FieldFollowUpRecord) -> some View {
         var actions: [ThorbisMenuItem] = []
-        if record.status == "open", session.can("job.assign", feature: "jobs") {
-            if record.kind == "office_scheduling", record.scheduling?.appointment == nil {
+        if session.can("job.assign", feature: "jobs") {
+            if record.canBookVisit {
                 actions.append(ThorbisMenuItem("Book the return visit", icon: "calendar.badge.plus", isDisabled: busy) { booking = record })
             }
-            actions.append(ThorbisMenuItem("Resolve", icon: "checkmark.circle", isDisabled: busy) { Task { await resolve(record.id) } })
+            if record.canResolve {
+                actions.append(ThorbisMenuItem("Resolve", icon: "checkmark.circle", isDisabled: busy) { Task { await resolve(record.id) } })
+            }
         }
-        let meta = [record.kind.statusLabel,
-                    record.scheduling.map { $0.appointment != nil ? "Visit booked" : "Waiting for office review" }]
-            .compactMap { $0 }.joined(separator: " · ")
+        let meta = [record.kind.statusLabel, record.visit.line()].compactMap { $0 }.joined(separator: " · ")
         // The status and the menu sit beside the reason only; the next step and the meta take the row's
         // full width, so "Next:" isn't squeezed into a column beside an empty gutter.
         let stacked = typeSize.isAccessibilitySize
@@ -2079,7 +2079,11 @@ struct FollowUpBookingSheet: View {
             .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ThorbisToolbarItem(placement: .topBarLeading) { Button(result == nil ? "Cancel" : "Done") { if result != nil { onDone() }; dismiss() } }
+                ThorbisToolbarItem(placement: .topBarLeading) { Button(result == nil ? "Cancel" : "Done") {
+                    // After a try that failed the request may be in all the same, so the rows are read again.
+                    if result != nil || error != nil { onDone() }
+                    dismiss()
+                } }
             }
             .safeAreaInset(edge: .bottom) {
                 if result == nil {
