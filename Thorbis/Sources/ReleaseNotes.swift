@@ -35,7 +35,7 @@ enum ReleaseNotes {
                 .init(symbol: "questionmark.circle", title: "Write to Thorbis from Help",
                       detail: "Email support, send feedback, or copy a report of what went wrong to send with it."),
             ],
-            fixes: 9),
+            fixes: 12),
         ReleaseNote(
             id: "2026-12-25-edit-booked-job",
             date: "2026-12-25",
