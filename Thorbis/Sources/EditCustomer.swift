@@ -371,7 +371,7 @@ struct EditCustomerDraft: Equatable {
 
     static func clean(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private static func same(_ lhs: String, _ rhs: String) -> Bool {
+    static func same(_ lhs: String, _ rhs: String) -> Bool {
         clean(lhs).caseInsensitiveCompare(clean(rhs)) == .orderedSame
     }
 
@@ -408,6 +408,26 @@ final class EditCustomerModel: ObservableObject {
         }
     }
 
+    /// Set once a new billing location was sent, until the server's answer is on the draft.
+    private var billingSent = false
+
+    /// Adds the billing location once. When an earlier press lost its answer, the server may already hold
+    /// it, so the stored locations are read before another is made.
+    private func newBillingLocation(_ address: String, api: APIClient) async throws -> ServiceLocationRecord {
+        if billingSent {
+            let stored = try await api.fieldLocations(customerID)
+            if let made = stored.first(where: { $0.kind == "billing" && EditCustomerDraft.same($0.address, address) }) {
+                billingSent = false
+                return made
+            }
+        }
+        billingSent = true
+        let saved = try await api.createFieldLocation(
+            customerID, request: FieldLocationCreate(label: "Billing", kind: "billing", address: address))
+        billingSent = false
+        return saved
+    }
+
     /// The customer record first, a new billing location, then the locations it had. Each is its own audited
     /// write; the draft is rebased after each so a retry only sends what is still unsaved.
     /// Returns the saved record when everything went through.
@@ -424,8 +444,7 @@ final class EditCustomerModel: ObservableObject {
                 draft = current
             }
             if let billing = current.newBillingAddress {
-                let saved = try await api.createFieldLocation(
-                    customerID, request: FieldLocationCreate(label: "Billing", kind: "billing", address: billing))
+                let saved = try await newBillingLocation(billing, api: api)
                 current = current.rebased(location: saved)
                 draft = current
             }

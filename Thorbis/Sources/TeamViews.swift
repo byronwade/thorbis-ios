@@ -276,7 +276,7 @@ struct TeamView: View {
         }
         .sheet(isPresented: $inviting) {
             InviteMemberSheet { sent in
-                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email). Email isn't set up yet, so share the link from the web."
+                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email), but the email didn't go out. Open it below to share the link."
                 await load()
             }
             // Paper 62C draws the invite as a full page on the app's ground.
@@ -614,6 +614,14 @@ private struct TeamInviteDetailView: View {
                         detailRow("Sent to", invitation.email)
                     }
                     if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
+                    if let link = InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin) {
+                        ShareLink(item: link) {
+                            Text("Share the link").paperButton(.commit, tone: .quiet, fills: true)
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityHint("Sends the same link as the email")
+                        .accessibilityIdentifier("share-team-invite")
+                    }
                     Button { confirmRevoke = true } label: {
                         HStack(spacing: 8) {
                             if busy { ProgressView() }

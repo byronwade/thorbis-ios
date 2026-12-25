@@ -636,7 +636,6 @@ struct JobDetailView: View {
                             technician: people.name(job.assignedToUserId))
             }
         }
-        .thorbisDestination(item: $openedWebPhoto) { LegacyCustomerPhotoDetail(photo: $0) }
         .thorbisDestination(isPresented: $showFollowUps) {
             JobFollowUpsView(jobID: jobId, initialKind: followUpKind).onDisappear { Task { await loadFollowUps() } }
         }
@@ -2557,6 +2556,8 @@ struct JobDetailView: View {
                                  hasInvoices: !invoices.isEmpty) { updated in self.job = updated }
                 }
             } }
+        Color.clear
+            .thorbisDestination(item: $openedWebPhoto) { LegacyCustomerPhotoDetail(photo: $0) }
         Color.clear
             .thorbisConfirm("Reopen this job?", message: "It goes back to working, so you can add to it and finish it again.",
                             isPresented: $confirmReopen,
