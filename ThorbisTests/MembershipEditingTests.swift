@@ -403,6 +403,7 @@ final class MembershipEditingTests: XCTestCase {
         XCTAssertEqual(ServerFlag.staffPush.rawValue, "staff_push_notifications")
         XCTAssertEqual(ServerFlag.jobTexts.rawValue, "job_sms_notices")
         XCTAssertEqual(ServerFlag.rescheduleUndo.rawValue, "job_schedule_cycle_undo")
+        XCTAssertEqual(ServerFlag.customerNotes.rawValue, "customer_notes")
     }
 
     func testAnUnknownOrOffFlagReadsAsOff() async {

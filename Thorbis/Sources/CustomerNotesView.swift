@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// Paper 48N › Notes: what this workspace wrote about the customer on this phone, newest first,
-/// with Add, Edit and Delete; then the notes the server holds on the customer's places, to read.
+/// Paper 48N › Notes: what the company wrote about the customer, newest first, with Add; the notes
+/// kept on this phone, with Edit and Delete; then the notes the server holds on the customer's
+/// places, to read. While the server keeps no customer notes, Add keeps them on this phone.
 struct CustomerNotesSection: View {
     let customerID: String
     let customerName: String
     let locations: [ServiceLocationRecord]
     @ObservedObject var model: CustomerNotesModel
+    @ObservedObject var shared: CustomerServerNotes
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var api: APIClient
     @State private var editing: CustomerNoteEditing?
     @State private var removing: CustomerPhoneNote?
     @State private var problem: String?
@@ -15,6 +18,9 @@ struct CustomerNotesSection: View {
     private var placeNotes: [ServiceLocationRecord] {
         locations.filter { !($0.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
+
+    /// The server keeps this company's customer notes, so a new one is for everybody.
+    private var isShared: Bool { CustomerNoteRules.isShared(session) }
 
     var body: some View {
         let notes = model.notes(for: customerID)
@@ -25,30 +31,9 @@ struct CustomerNotesSection: View {
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("customer-notes-problem")
             }
-            VStack(alignment: .leading, spacing: 8) {
-                PaperSection(title: "On this phone", count: notes.count) {
-                    if notes.isEmpty {
-                        LearnEmptyRow(title: "No notes yet",
-                                      message: "Add what the next person should know: how they like to be reached, the dog, where to park.")
-                            .accessibilityIdentifier("customer-notes-empty")
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
-                                if index > 0 { WellDivider() }
-                                noteRow(note)
-                            }
-                        }
-                    }
-                } accessory: {
-                    if model.isOpen {
-                        LearnSectionAction(title: "Add", label: "Add a note about \(customerName)", identifier: "customer-notes-add") {
-                            editing = CustomerNoteEditing(note: nil)
-                        }
-                        .padding(.vertical, -9)
-                    }
-                }
-                LearnFootnote(text: "Kept on this phone for this workspace. They are not sent to Thorbis or shown on other phones.")
-            }
+            if isShared { sharedSection }
+            // Notes from before the company's were shared stay here until they are deleted.
+            if !isShared || !notes.isEmpty { phoneSection(notes) }
             if !placeNotes.isEmpty {
                 PaperSection("Property notes", count: placeNotes.count) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -63,9 +48,12 @@ struct CustomerNotesSection: View {
         }
         .sheet(item: $editing) { item in
             SheetSurface {
-                CustomerNoteEditor(note: item.note, customerName: customerName) { text in
+                CustomerNoteEditor(note: item.note, customerName: customerName,
+                                   isShared: isShared && item.note == nil) { text in
                     if let note = item.note {
                         try model.edit(note.id, body: text)
+                    } else if isShared {
+                        try await shared.add(text, to: customerID, by: session.user?.id, api: api)
                     } else {
                         guard let author = session.user else {
                             throw Problem(title: "Sign in to add a note", status: nil, detail: nil)
@@ -86,6 +74,85 @@ struct CustomerNotesSection: View {
                 catch { problem = "The note was not deleted. \(error.localizedDescription)" }
             }]
         })
+    }
+
+    /// What the company wrote. The server keeps each note as it was written, so there is no Edit or Delete.
+    private var sharedSection: some View {
+        let notes = shared.notes ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            PaperSection(title: "Notes", count: notes.count) {
+                if shared.notes == nil {
+                    if let message = shared.error {
+                        ErrorBanner(message: message) { await shared.load(customerID, api: api) }
+                            .padding(.bottom, 12)
+                    } else {
+                        SkeletonRows(count: 2, leading: false, inset: PaperCardMetrics.inset)
+                    }
+                } else if notes.isEmpty {
+                    LearnEmptyRow(title: "No notes yet",
+                                  message: "Add what the next person should know: how they like to be reached, the dog, where to park.")
+                        .accessibilityIdentifier("customer-notes-empty")
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                            if index > 0 { WellDivider() }
+                            sharedRow(note)
+                        }
+                    }
+                }
+            } accessory: {
+                if session.can("customer.edit", feature: ServerFlag.customerNotes.rawValue) {
+                    LearnSectionAction(title: "Add", label: "Add a note about \(customerName)", identifier: "customer-notes-add") {
+                        editing = CustomerNoteEditing(note: nil)
+                    }
+                    .padding(.vertical, -9)
+                }
+            }
+            LearnFootnote(text: "Your team can read these. Notes stay as they were written.")
+        }
+    }
+
+    private func phoneSection(_ notes: [CustomerPhoneNote]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PaperSection(title: "On this phone", count: notes.count) {
+                if notes.isEmpty {
+                    LearnEmptyRow(title: "No notes yet",
+                                  message: "Add what the next person should know: how they like to be reached, the dog, where to park.")
+                        .accessibilityIdentifier("customer-notes-empty")
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                            if index > 0 { WellDivider() }
+                            noteRow(note)
+                        }
+                    }
+                }
+            } accessory: {
+                if model.isOpen && !isShared {
+                    LearnSectionAction(title: "Add", label: "Add a note about \(customerName)", identifier: "customer-notes-add") {
+                        editing = CustomerNoteEditing(note: nil)
+                    }
+                    .padding(.vertical, -9)
+                }
+            }
+            LearnFootnote(text: "Kept on this phone for this workspace. They are not sent to Thorbis or shown on other phones.")
+        }
+    }
+
+    private func sharedRow(_ note: CustomerNoteRecord) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(note.body).font(Theme.font(16)).foregroundStyle(Theme.foreground)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Text(CustomerNoteRules.byline(note, me: session.user?.id))
+                .font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("customer-note-\(note.id)")
     }
 
     private func noteRow(_ note: CustomerPhoneNote) -> some View {
@@ -141,15 +208,19 @@ struct CustomerNoteEditing: Identifiable {
 private struct CustomerNoteEditor: View {
     let note: CustomerPhoneNote?
     let customerName: String
-    let onSave: (String) throws -> Void
+    /// The note goes to the server for the whole company, and can't be changed after.
+    let isShared: Bool
+    let onSave: @MainActor (String) async throws -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
     @State private var text: String
     @State private var problem: String?
     @FocusState private var focused: Bool
 
-    init(note: CustomerPhoneNote?, customerName: String, onSave: @escaping (String) throws -> Void) {
+    init(note: CustomerPhoneNote?, customerName: String, isShared: Bool, onSave: @escaping @MainActor (String) async throws -> Void) {
         self.note = note
         self.customerName = customerName
+        self.isShared = isShared
         self.onSave = onSave
         _text = State(initialValue: note?.body ?? "")
     }
@@ -170,6 +241,7 @@ private struct CustomerNoteEditor: View {
                                 .font(Theme.font(16)).foregroundStyle(Theme.foreground)
                                 .lineLimit(4...12)
                                 .focused($focused)
+                                .disabled(saving)
                                 .accessibilityLabel("Note about \(customerName)")
                                 .accessibilityIdentifier("customer-note-field")
                             if let problem { FieldProblem(message: problem) }
@@ -177,7 +249,9 @@ private struct CustomerNoteEditor: View {
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     }
-                    LearnFootnote(text: "Saved on this phone only, with your name and today\u{2019}s date.")
+                    LearnFootnote(text: isShared
+                        ? "Your team can read this, with your name and today\u{2019}s date. It can\u{2019}t be changed or deleted after."
+                        : "Saved on this phone only, with your name and today\u{2019}s date.")
                 }
                 .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,7 +270,17 @@ private struct CustomerNoteEditor: View {
             problem = "Shorten the note to \(CustomerNoteRules.limit) characters."
             return
         }
-        do { try onSave(trimmed); dismiss() }
-        catch { problem = error.localizedDescription }
+        guard !saving else { return }
+        saving = true
+        problem = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await onSave(trimmed)
+                dismiss()
+            } catch {
+                problem = isShared ? "The note was not saved. \(error.plainMessage(subject: "customer notes"))" : error.localizedDescription
+            }
+        }
     }
 }

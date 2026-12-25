@@ -1173,6 +1173,17 @@ extension APIClient {
         return try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/notes"), body: Body(body: body))
     }
 
+    /// The company's notes on a customer, newest first, every page. Behind `customer_notes`.
+    func customerNotes(_ customerID: String) async throws -> [CustomerNoteRecord] {
+        try await allFieldPages(fieldPath("/v1/customers", id: customerID, suffix: "/notes"))
+    }
+
+    /// Adds a note the whole company can read. The server keeps notes as written: none is edited or deleted.
+    func addCustomerNote(_ customerID: String, body: String) async throws -> CustomerNoteRecord {
+        struct Body: Encodable { let body: String }
+        return try await send("POST", fieldPath("/v1/customers", id: customerID, suffix: "/notes"), body: Body(body: body))
+    }
+
     func progressFieldJob(_ jobID: String, request: FieldProgressRequest) async throws -> JobRecord {
         try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/progress"), body: request)
     }

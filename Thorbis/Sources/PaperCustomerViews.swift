@@ -593,6 +593,8 @@ struct CustomerDetailView: View {
     @StateObject private var comms = CustomerCommsModel()
     /// Paper 48N "Notes": what this workspace wrote about the customer on this phone.
     @StateObject private var phoneNotes = CustomerNotesModel()
+    /// What the company wrote about the customer, where the server keeps it (`customer_notes`).
+    @StateObject private var sharedNotes = CustomerServerNotes()
     @Environment(\.openURL) private var openURL
     @Environment(\.inboxText) private var inboxText
     @Environment(\.inboxEmail) private var inboxEmail
@@ -679,7 +681,7 @@ struct CustomerDetailView: View {
         .deviceHandoffs($handoff)
         .task { await load() }
         .task { await loadSmsConsent() }
-        .task { await loadJobEmails() }
+        .task { await loadJobEmails(); await loadSharedNotes() }
         .task(id: customer.id) { pricing = try? await api.memberPricing(customer.id) }
         .task(id: customer.id) { equipment = try? await api.customerEquipment(customer.id) }
         // The hub's Texts and calls and Notes rows: this sign-in's call log and on-phone books.
@@ -733,6 +735,7 @@ struct CustomerDetailView: View {
                 await load()
                 await loadActivity(reset: true)
                 await loadSelectedRecords()
+                await loadSharedNotes()
                 if tab == "Jobs" { await loadJobRecords() }
             }
         }
@@ -864,7 +867,7 @@ struct CustomerDetailView: View {
         if session.user?.id != nil && session.activeOrganization?.id != nil {
             rows.append(CustomerHubRow(part: .comms, subtitle: commsSummary))
         }
-        if phoneNotes.isOpen { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
+        if phoneNotes.isOpen || CustomerNoteRules.isShared(session) { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
         return rows
     }
 
@@ -877,10 +880,11 @@ struct CustomerDetailView: View {
         return "No texts or calls yet"
     }
 
-    /// "Prefers texts · dog in back yard": the newest notes kept on this phone, else a place's note
-    /// from the server.
+    /// "Prefers texts · dog in back yard": the newest of the company's notes, else of those kept on
+    /// this phone, else a place's note.
     private var notesSummary: String? {
         _ = phoneNotes.revision
+        if CustomerNoteRules.isShared(session), let line = CustomerNoteRules.firstLines((sharedNotes.notes ?? []).map { $0.body }) { return line }
         if let line = CustomerNoteRules.summary(phoneNotes.notes(for: customer.id)) { return line }
         let place = locations.compactMap { $0.notes?.split(whereSeparator: \.isNewline).first.map { String($0) } }
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -1025,7 +1029,7 @@ struct CustomerDetailView: View {
                     recordSection
                 case .notes:
                     CustomerNotesSection(customerID: customer.id, customerName: record?.name ?? customer.name,
-                                         locations: locations, model: phoneNotes)
+                                         locations: locations, model: phoneNotes, shared: sharedNotes)
                 }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
@@ -1090,6 +1094,7 @@ struct CustomerDetailView: View {
                 if part == .activity { await loadActivity(reset: true) }
                 if part.isTabbed && tab == "Jobs" { await loadJobRecords() }
                 if part == .comms && callsAvailable { await comms.refresh(api: api) }
+                if part == .notes { await loadSharedNotes() }
             }
         }
         // The pushed page presents its own New job and location sheets; the covered customer
@@ -1438,6 +1443,12 @@ struct CustomerDetailView: View {
         }
         .font(Theme.font(15))
         .frame(minHeight: 44)
+    }
+
+    /// The company's notes on this customer. While the server keeps none, nothing is asked.
+    private func loadSharedNotes() async {
+        guard CustomerNoteRules.isShared(session) else { return }
+        await sharedNotes.load(customer.id, api: api)
     }
 
     private func loadJobEmails() async {
