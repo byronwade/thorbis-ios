@@ -367,4 +367,37 @@ final class FinancialActionAPITests: XCTestCase {
         let response = #"{"id":"00000000-0000-4000-8000-00000000000b","organizationId":"00000000-0000-4000-8000-000000000002","invoiceId":"00000000-0000-4000-8000-00000000000a","amount":{"amount":2500,"currency":"USD"},"method":"cash","status":"recorded","collectionEvidence":{"purpose":"other"},"idempotencyKey":"cash-receipt-1","recordedAt":"2026-10-26T12:00:00Z"}"#
         XCTAssertThrowsError(try JSONDecoder().decode(FieldPaymentRecord.self, from: Data(response.utf8)))
     }
+
+    func testEmailRetryAfterALostAnswerKeepsItsKeyUntilTheSendIsConfirmed() {
+        var emailKey = DocumentEmailKey()
+        let first = emailKey.key(for: invoiceID)
+        emailKey.failed(URLError(.timedOut))
+        XCTAssertEqual(emailKey.key(for: invoiceID), first, "A timed out send may have gone out")
+        emailKey.failed(Problem(title: "Unavailable", status: 503, detail: nil))
+        XCTAssertEqual(emailKey.key(for: invoiceID), first)
+        emailKey.sent()
+        XCTAssertNotEqual(emailKey.key(for: invoiceID), first, "Emailing again after a confirmed send is a new email")
+    }
+
+    func testEmailKeyIsNewForANewRevisionOrWhenItBelongsToAnotherSend() {
+        var emailKey = DocumentEmailKey()
+        let first = emailKey.key(for: "\(estimateID)#1")
+        let second = emailKey.key(for: "\(estimateID)#2")
+        XCTAssertNotEqual(second, first)
+        emailKey.failed(Problem(title: "Conflict", status: 409, detail: nil, code: "idempotency_key_reused"))
+        XCTAssertNotEqual(emailKey.key(for: "\(estimateID)#2"), second)
+    }
+
+    func testInvoiceEmailSendsTheHeldKey() async throws {
+        let response = #"{"id":"00000000-0000-4000-8000-00000000000c","status":"queued","recipientAddress":"sam@example.com"}"#
+        let client = APIClient(session: URLProtocolFixture.session([.init(202, response)]), baseURL: "https://app.thorbis.com")
+
+        let sent = try await client.emailInvoice(invoiceID, idempotencyKey: "email-1")
+
+        XCTAssertEqual(sent.recipientAddress, "sam@example.com")
+        let request = try XCTUnwrap(URLProtocolFixture.recorded.first)
+        XCTAssertEqual(request.url?.path, "/v1/invoices/\(invoiceID)/email")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: String])
+        XCTAssertEqual(body, ["idempotencyKey": "email-1"])
+    }
 }
