@@ -64,4 +64,53 @@ final class ServerSearchTests: XCTestCase {
         }
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
     }
+
+    private let recordID = "019f0000-0000-7000-8000-0000000000a1"
+
+    private func result(_ type: String, route: String?) -> ServerSearchResult {
+        ServerSearchResult(sourceId: type, resultType: type, entityId: "019f0000-0000-7000-8000-0000000000b2", title: "Row",
+                           subtitle: nil, status: nil, highlights: nil, route: route)
+    }
+
+    private func groups(_ server: [ServerSearchResult]) -> [SearchGroup] {
+        SearchResultsBuilder(terms: SearchTerms("row"), jobs: [], customers: [], customerRecords: [], estimates: [], invoices: [],
+                             street: { _ in nil }, server: server, phoneMatch: nil, actions: [], canJobs: true, canCustomers: true,
+                             canEstimates: true, canInvoices: true).build().groups
+    }
+
+    private func route(_ hit: SearchHit?) -> PaperRoute? {
+        guard let hit, case .open(.route(let route)) = hit.target else { return nil }
+        return route
+    }
+
+    func testAResultWithoutItsOwnPageOpensTheRecordItIsReadOn() {
+        let found = groups([result("payment", route: "/invoices/\(recordID)"), result("location", route: "/properties/\(recordID)"),
+                            result("file", route: "/jobs/\(recordID)"), result("appointment", route: "/jobs/\(recordID)")])
+        var byID: [String: SearchGroup] = [:]
+        for group in found { byID[group.id] = group }
+        XCTAssertEqual(route(byID["payment"]?.hits.first), .invoice(recordID))
+        XCTAssertEqual(route(byID["location"]?.hits.first), .property(recordID))
+        XCTAssertEqual(route(byID["file"]?.hits.first), .job(recordID))
+        XCTAssertEqual(route(byID["appointment"]?.hits.first), .job(recordID))
+        XCTAssertEqual(byID["location"]?.title, "Properties")
+        XCTAssertEqual(byID["appointment"]?.title, "Visits")
+    }
+
+    func testAResultThePhoneCannotOpenIsLeftOut() {
+        XCTAssertTrue(groups([result("help", route: "/agent"), result("settings", route: "/settings/appearance"),
+                              result("commands", route: "/search"), result("payment", route: nil),
+                              result("file", route: "/jobs/not-an-id")]).isEmpty)
+    }
+
+    func testAPropertyFindsItsCustomerByItsOwnID() async throws {
+        let body = #"{"items":[{"id":"l1","label":"Home","fields":{"locations.customer_id":"c1","locations.label":"Home"}}],"nextCursor":null}"#
+        let api = APIClient(session: URLProtocolFixture.session([.init(200, body)]), baseURL: "https://app.thorbis.com")
+        let customer = try await api.customerID(ofLocation: recordID)
+        XCTAssertEqual(customer, "c1")
+        let url = try XCTUnwrap(URLProtocolFixture.recorded.first?.url)
+        XCTAssertEqual(url.path, "/v1/query")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "resourceId" }?.value, "locations")
+        XCTAssertEqual(items.first { $0.name == "filter" }?.value, APIClient.relationFilter("locations.id", ids: [recordID]))
+    }
 }

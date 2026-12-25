@@ -10,7 +10,37 @@ private struct RelatedRecordPage: Decodable {
     let items: [RelatedRecord]
 }
 
+/// Whose a location is, from the one field of its row that says so.
+private struct LocationOwnerPage: Decodable {
+    struct Item: Decodable {
+        let customerID: String?
+
+        private enum Key: String, CodingKey { case fields }
+        private enum Field: String, CodingKey { case customer = "locations.customer_id" }
+
+        init(from decoder: Decoder) throws {
+            let item = try decoder.container(keyedBy: Key.self)
+            let fields = try item.nestedContainer(keyedBy: Field.self, forKey: .fields)
+            customerID = try fields.decodeIfPresent(String.self, forKey: .customer)
+        }
+    }
+    let items: [Item]
+}
+
 extension APIClient {
+    /// The customer a service location belongs to, for a page that knows only the location. Nil when
+    /// the location is gone.
+    func customerID(ofLocation id: String) async throws -> String? {
+        guard let filter = Self.relationFilter("locations.id", ids: [id]) else { return nil }
+        let page: LocationOwnerPage = try await send("GET", "/v1/query", queryItems: [
+            URLQueryItem(name: "resourceId", value: "locations"),
+            URLQueryItem(name: "viewId", value: "locations.all"),
+            URLQueryItem(name: "limit", value: "1"),
+            URLQueryItem(name: "filter", value: filter),
+        ])
+        return page.items.first?.customerID
+    }
+
     /// The records of one kind that point at `id`, as the web's record pages ask for them
     /// (`GET /v1/query` with one relation filter). A few at most: this feeds a page's related pills.
     func relatedRecords(_ resource: String, field: String, id: String) async throws -> [RelatedRecord] {
