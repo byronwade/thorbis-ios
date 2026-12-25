@@ -1039,22 +1039,36 @@ struct TabletWeekBoard: View {
     @Binding var range: String
     @ObservedObject var addresses: JobAddressBook
     let open: (Job) -> Void
+    /// A day in the week on screen.
+    @State private var anchor = Date.now
+    @State private var pickingDay: PlaceDatePick?
+
+    private var week: DateInterval? { Calendar.current.dateInterval(of: .weekOfYear, for: anchor) }
+    private var isThisWeek: Bool { week?.contains(.now) ?? true }
 
     private var days: [Date] {
         let calendar = Calendar.current
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: Date()) else { return [] }
+        guard let week else { return [] }
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
     }
 
+    /// This week and the ones ahead list what is still to do; a week gone by also lists what was done.
     private var jobs: [Job] {
-        guard session.can("job.view", feature: "jobs") else { return [] }
-        return JobFiltering.schedule(store.jobs, range: .week)
+        guard session.can("job.view", feature: "jobs"), let week else { return [] }
+        let booked = JobFiltering.booked(store.jobs, in: week)
+        return week.end <= .now ? booked : booked.filter { $0.status != "completed" }
     }
 
     private var subtitle: String {
         guard let first = days.first, let last = days.last else { return "" }
         let span = "\(first.formatted(.dateTime.month(.abbreviated).day())) – \(last.formatted(.dateTime.month(.abbreviated).day()))"
-        return "\(span) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs") this week"
+        return "\(span) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs")\(isThisWeek ? " this week" : "")"
+    }
+
+    private var weekWords: String {
+        if isThisWeek { return "This week" }
+        guard let first = days.first else { return "Week" }
+        return "Week of \(first.formatted(.dateTime.month(.abbreviated).day()))"
     }
 
     var body: some View {
@@ -1066,6 +1080,14 @@ struct TabletWeekBoard: View {
                     Text(subtitle).font(Theme.font(15)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
+                ScheduleStepBar(title: weekWords, back: "Week before", forward: "Week after",
+                                step: { weeks in
+                                    if let next = Calendar.current.date(byAdding: .day, value: weeks * 7, to: anchor) { anchor = next }
+                                },
+                                pick: {
+                                    pickingDay = PlaceDatePick(id: "schedule-week", title: "Pick a week", date: anchor) { anchor = $0 }
+                                })
+                    .frame(maxWidth: 260)
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 12).padding(.bottom, 12)
             // Paper's segments: the card track with the raised pill, as in the Today column.
@@ -1092,6 +1114,7 @@ struct TabletWeekBoard: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .refreshable { await store.refresh(api) }
+        .placeDatePicker($pickingDay)
     }
 
     private func dayColumn(_ day: Date) -> some View {

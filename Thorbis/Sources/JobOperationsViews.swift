@@ -1179,6 +1179,10 @@ struct JobScheduleView: View {
     @State private var error: String?
     @State private var showsCalendar = false
     @State private var showsCustomTime = false
+    /// Paper 25's "Other time…": any day and any time, for a visit outside the four windows.
+    @State private var pickingTime: PlaceDatePick?
+    /// The time outside the windows was chosen here, not found on the job.
+    @State private var choseOtherTime = false
     /// Paper 53B "Assigned tech": who has the visit, as this sheet last read it.
     @State private var assignedID: String?
     @State private var roster: [FieldAssignee] = []
@@ -1352,8 +1356,17 @@ struct JobScheduleView: View {
                         }
                         if showsCustomTime {
                             // A time the office set outside the four windows stays chosen until another is picked.
-                            compactRow(label: date.tradeTime, note: "Current time", selected: true, first: false) {}
+                            compactRow(label: date.tradeTime, note: choseOtherTime ? "2 hr window" : "Current time", selected: true, first: false) {}
                         }
+                        Button { pickOtherTime() } label: {
+                            Text("Other time\u{2026}").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                                .padding(.leading, 50)
+                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1).padding(.leading, 50) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RowPressStyle())
+                        .accessibilityIdentifier("schedule-other-time")
                     }
                     .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -1387,8 +1400,20 @@ struct JobScheduleView: View {
             .padding(.horizontal, Theme.gutter).padding(.top, 12).padding(.bottom, 8)
         }
         .foregroundStyle(Theme.foreground)
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height((showsCustomTime ? 500 : 444) + (canClearTime ? 52 : 0)), .large])
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height((showsCustomTime ? 556 : 500) + (canClearTime ? 52 : 0)), .large])
         .interactiveDismissDisabled(busy)
+        .placeDatePicker($pickingTime)
+    }
+
+    private func pickOtherTime() {
+        pickingTime = PlaceDatePick(id: "schedule-time", title: "Other time", date: date, includesTime: true) { picked in
+            let start = JobScheduleSelection.minutePrecision(picked)
+            date = start
+            showsCustomTime = !Self.timeOptionsContain(start)
+            choseOtherTime = true
+            showsCalendar = false
+            error = nil
+        }
     }
 
     private func compactTimeRow(hour: Int, minute: Int, first: Bool) -> some View {

@@ -174,6 +174,8 @@ struct JobDetailView: View {
     @State private var pauseChoice: String?
     /// Paper F2: when the drive should end, pinned when the drive time arrives so it never drifts.
     @State private var driveArrival: Date?
+    /// What "On my way" tells the customer, from the row over the drive's cards.
+    @State private var arrivalEstimate = ArrivalEstimate.drive
     @State private var showFollowUps = false
     @State private var showRunningLate = false
     @State private var showCantStart = false
@@ -3102,6 +3104,7 @@ struct JobDetailView: View {
         if status == "en_route" || status == "dispatched" {
             mapStrip(job, driving: true)
             arrivalCard(job)
+            if startsVisit(job) { arrivalEstimateRow }
             drivingCallCard(job)
         }
         if status == "arrived" {
@@ -3164,6 +3167,33 @@ struct JobDetailView: View {
                 driveArrival = minutes.map { Date.now.addingTimeInterval(Double($0) * 60) }
             }
         }
+    }
+
+    /// Before "On my way": the time the customer's on-the-way email gives. It starts from the drive
+    /// on the card above, and the tech can pick another or give none.
+    private var arrivalEstimateRow: some View {
+        ThorbisMenu(items: arrivalEstimateItems, title: "Tell the customer you\u{2019}ll arrive in",
+                    accessibilityLabel: "Arrival estimate") {
+            detailValueRow("Arrival estimate", value: arrivalEstimate.words(drive: eta.minutes), glyph: .jobUpDown)
+                .panelBackground(cornerRadius: Theme.cardRadius)
+        }
+        .accessibilityValue(arrivalEstimate.words(drive: eta.minutes))
+        .accessibilityHint("Goes in the customer\u{2019}s on-the-way email")
+        .accessibilityIdentifier("job-arrival-estimate")
+    }
+
+    private var arrivalEstimateItems: [ThorbisMenuItem] {
+        let drive = eta.minutes.flatMap(ArrivalEstimate.rounded)
+        var items: [ThorbisMenuItem] = []
+        if let drive {
+            items.append(ThorbisMenuItem("\(drive) min", subtitle: "From the drive", isSelected: arrivalEstimate == .drive) { arrivalEstimate = .drive })
+        }
+        for minutes in ArrivalEstimate.choices where minutes != drive {
+            items.append(ThorbisMenuItem("\(minutes) min", isSelected: arrivalEstimate == .minutes(minutes)) { arrivalEstimate = .minutes(minutes) })
+        }
+        let givesNone = arrivalEstimate.sent(drive: eta.minutes) == nil
+        items.append(ThorbisMenuItem("No estimate", isSelected: givesNone) { arrivalEstimate = .none })
+        return items
     }
 
     /// Paper F2: one card while driving. "Call Danielle", one tap, then the codes for the door
@@ -5555,7 +5585,11 @@ struct JobDetailView: View {
         switch target {
         case "scheduled": request = .scheduled
         case "dispatched": request = .dispatched
-        case "en_route": request = .enRoute()
+        case "en_route":
+            // Only a time the tech could see: the row is there when the visit's next step is the drive.
+            let showsRow = job.map { startsVisit($0) } ?? false
+            let minutes = showsRow ? arrivalEstimate.sent(drive: eta.minutes) : nil
+            request = .enRoute(etaMinutes: minutes)
         case "arrived": request = .arrived()
         case "in_progress":
             if job?.status == "paused", let auditID = job?.pauseCycleAuditId, session.can("job.edit", feature: "job_pause_cycle_resume") {

@@ -728,7 +728,7 @@ struct JobMediaView: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Photo added on the web")
-        .accessibilityValue(JobFiltering.date(photo.createdAt).map(photoDayLabel) ?? "")
+        .accessibilityValue(JobFiltering.date(photo.createdAt).map { photoDayLabel($0) } ?? "")
         .accessibilityIdentifier("job-media-web-photo-\(photo.id)")
     }
 
