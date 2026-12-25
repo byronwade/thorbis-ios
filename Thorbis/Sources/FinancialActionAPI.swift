@@ -359,8 +359,9 @@ extension APIClient {
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }
 
     /// POST /v1/estimates/{id}/email: the customer gets the estimate with a link to review and approve it.
-    /// One key per tap, so a retried request replays the recorded send instead of emailing twice.
-    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String = UUID().uuidString) async throws -> EstimateEmailSent {
+    /// The caller keeps the key until the send is answered (`RetryKey`), so asking again after a
+    /// timeout replays the recorded send instead of emailing the customer twice.
+    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String) async throws -> EstimateEmailSent {
         struct Body: Encodable { let idempotencyKey: String; let revisionNumber: Int }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/email"),
                               body: Body(idempotencyKey: idempotencyKey, revisionNumber: revisionNumber))

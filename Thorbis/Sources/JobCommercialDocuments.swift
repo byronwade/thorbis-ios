@@ -273,12 +273,17 @@ enum JobEstimateCreation {
 
 /// What the customer accepted on an approved estimate (`GET /v1/estimates/{id}/revisions/{n}/acceptance`):
 /// the one figure that proves an approved amount when the estimate has options, or does not say
-/// whether it has. Read for display on the job's Money totals only.
+/// whether it has. Read for display only: the job's Money totals, and the estimate's own page, which
+/// says who signed the emailed link and which option they chose.
 struct JobEstimateAccepted: Decodable, Equatable {
     let estimateId: String
     let revisionNumber: Int
     let totalAmount: Int
     let currency: String
+    var optionId: String? = nil
+    var optionTitle: String? = nil
+    var signerName: String? = nil
+    var acceptedAt: String? = nil
 
     /// The receipt is for this estimate as it stands now, with an amount that can be shown.
     func matches(_ record: EstimateRecord) -> Bool {

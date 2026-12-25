@@ -209,10 +209,19 @@ struct EstimateDetailView: View {
     /// "Email to customer" result: who it went to, shown under the header.
     @State private var emailedTo: String?
     @State private var emailing = false
+    /// One key for this revision's email until the server answers it, so a second tap after a
+    /// timeout can't send the customer the same estimate twice.
+    @State private var emailKey = RetryKey<Int>()
     @State private var openCustomer: Customer?
     /// Whether the header has scrolled under the bar (the title joins the bar).
     @State private var headerCollapsed = false
     @State private var showRevisions = false
+    /// Who approved it from the emailed link, and which option they chose.
+    @State private var accepted: JobEstimateAccepted?
+    /// The jobs and invoices made from this estimate, for people who may open them.
+    @State private var madeJobs: [RelatedRecord] = []
+    @State private var madeInvoices: [RelatedRecord] = []
+    @State private var openedRoute: PaperRoute?
     /// Paper 35C: the reference and status pill, the customer at 28 Bold, what it's for and its total;
     /// then (16 from the edges) the progress card, the lines on one card, Edit, and the activity.
     private var scrollContent: some View {
@@ -237,7 +246,11 @@ struct EstimateDetailView: View {
                     estimateHeader(record, currency: currency)
                     VStack(alignment: .leading, spacing: 12) {
                         estimateTimeline(record)
-                        if let signature = record.approvalSignature { SignatureBadge(label: "Approved by", signature: signature) }
+                        if let signature = record.approvalSignature {
+                            SignatureBadge(label: "Approved by", signature: signature)
+                        } else if let accepted, accepted.matches(record), let signer = accepted.signerName {
+                            acceptedNote(accepted, signer: signer, record: record)
+                        }
                         if isLive, let jobID { EstimateAddToInvoiceCard(estimate: record, jobID: jobID) }
                         // The estimate's own lines. With options they are listed apart and honestly labelled;
                         // the customer approves an option's lines, not these.
@@ -249,7 +262,7 @@ struct EstimateDetailView: View {
                                       memberLine: memberLine(record.lines, currency: currency))
                         }
                         ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                            LinesCard(label: "Option \(index + 1) · \(option.title)", note: option.description,
+                            LinesCard(label: optionLabel(index, option: option, record: record), note: option.description,
                                       lines: option.lines, totalLabel: "Option total",
                                       total: option.totalAmount, currency: option.currency,
                                       memberLine: memberLine(option.lines, currency: option.currency))
@@ -279,6 +292,37 @@ struct EstimateDetailView: View {
     private func canEdit(_ record: EstimateRecord) -> Bool {
         guard session.can("estimate.create", feature: "estimates") else { return false }
         return record.status == "draft" || record.status == "sent" || record.status == "declined"
+    }
+
+    /// "Option 2 · Heat pump", and "· Approved" on the one the customer chose, so it is plain which
+    /// one to install.
+    private func optionLabel(_ index: Int, option: FieldEstimateOption, record: EstimateRecord) -> String {
+        let name = "Option \(index + 1) · \(option.title)"
+        guard let accepted, accepted.matches(record), accepted.optionId == option.id else { return name }
+        return name + " · Approved"
+    }
+
+    /// Who approved it from the emailed link, when, and the option they chose.
+    private func acceptedNote(_ accepted: JobEstimateAccepted, signer: String, record: EstimateRecord) -> some View {
+        let when = JobFiltering.date(accepted.acceptedAt).map { " · " + $0.stampLabel() } ?? ""
+        let index = (record.options ?? []).firstIndex { $0.id == accepted.optionId }
+        let title = accepted.optionTitle ?? index.flatMap { record.options?[$0].title }
+        return Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Approved by \(signer)\(when)")
+                if let index, let title { Text("Chose option \(index + 1) · \(title)") }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "signature")
+        }
+        .font(Theme.font(13, weight: .medium))
+        .foregroundStyle(Theme.success)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelBackground(cornerRadius: Theme.cardRadius)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("estimate-accepted")
     }
 
     /// The shared record header: "EST-004F2A  [Sent]", what the estimate is for, then its price.
@@ -313,6 +357,22 @@ struct EstimateDetailView: View {
                 // An estimate knows its job only when it was opened from it: the job is one step back.
                 dismiss()
             })
+        }
+        // Opened from the list: the jobs it became, then its invoices, as on the web.
+        if session.can("job.view", feature: "jobs"), !presentsOnOpen {
+            for job in madeJobs where job.id != jobID {
+                let title = store.jobs.first(where: { $0.id == job.id })?.title ?? job.label
+                links.append(RelatedLink(id: "estimate-job-\(job.id)", title: "JOB-\(RecordReference.tail(job.id))", detail: title, hint: "Opens the job") {
+                    openedRoute = .job(job.id)
+                })
+            }
+        }
+        if session.can("invoice.view", feature: "invoicing"), !presentsOnOpen {
+            for invoice in madeInvoices {
+                links.append(RelatedLink(id: "estimate-invoice-\(invoice.id)", title: "INV-\(RecordReference.tail(invoice.id))", hint: "Opens the invoice") {
+                    openedRoute = .invoice(invoice.id)
+                })
+            }
         }
         return links
     }
@@ -572,6 +632,7 @@ struct EstimateDetailView: View {
             CommercialDocumentView(path: "/v1/estimates/\(id)/document").toolbar(.visible, for: .navigationBar)
         }
         .thorbisDestination(item: $openCustomer) { CustomerDetailView(customer: $0) }
+        .thorbisDestination(item: $openedRoute) { PaperRouteView(route: $0).tabletReadable() }
         .thorbisDestination(isPresented: $showRevisions) {
             if let record {
                 EstimateRevisionsView(estimate: record, customerName: store.customerName(record.customerId),
@@ -751,11 +812,13 @@ struct EstimateDetailView: View {
         emailing = true
         defer { emailing = false }
         do {
-            let sent = try await api.emailEstimate(id, revisionNumber: revision)
+            let sent = try await api.emailEstimate(id, revisionNumber: revision, idempotencyKey: emailKey.key(for: revision))
+            emailKey.settle(after: nil)
             emailedTo = sent.recipientAddress
             error = nil
             succeeded += 1
         } catch is CancellationError {} catch {
+            emailKey.settle(after: error)
             emailedTo = nil
             self.error = error.isConnectivityFailure
                 ? "Emailing needs a connection. Try again when you're back online."
@@ -769,13 +832,31 @@ struct EstimateDetailView: View {
             savedCopy = nil
             JobDetailCache.save(estimate: loaded)
             error = nil
-            if let customer = record?.customerId { memberPricing = try? await api.memberPricing(customer) }
+            await loadAround(loaded)
         }
         catch is CancellationError {} catch {
             // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
             if !error.isConnectivityFailure { savedCopy = nil }
             self.error = error.localizedDescription
         }
+    }
+
+    /// What sits around the estimate: member pricing, who approved it, and the jobs and invoices it
+    /// became. Each is optional; one that can't be read is simply left out.
+    private func loadAround(_ estimate: EstimateRecord) async {
+        async let pricingRead = try? await api.memberPricing(estimate.customerId)
+        async let acceptedRead = api.jobEstimateAccepted(estimate)
+        let mayViewJobs = session.can("job.view", feature: "jobs")
+        let mayViewInvoices = session.can("invoice.view", feature: "invoicing")
+        async let jobsRead = mayViewJobs ? (try? await api.relatedRecords("jobs", field: "jobs.estimate_id", id: estimate.id)) : nil
+        async let invoicesRead = mayViewInvoices
+            ? (try? await api.relatedRecords("invoices", field: "invoices.source_estimate_id", id: estimate.id)) : nil
+        let (pricing, receipt, jobs, invoices) = await (pricingRead, acceptedRead, jobsRead, invoicesRead)
+        guard !Task.isCancelled, record?.id == estimate.id else { return }
+        memberPricing = pricing
+        accepted = receipt
+        if let jobs { madeJobs = jobs }
+        if let invoices { madeInvoices = invoices }
     }
 }
 
