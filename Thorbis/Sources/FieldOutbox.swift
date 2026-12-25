@@ -616,10 +616,14 @@ final class FieldOutbox: ObservableObject {
         sending: while current(), let first = queue.first {
             if !retryNow, let retry = first.retry, !retry.isDue(at: clock()) { heldJobs.insert(first.jobID); continue }
             if waitsOnPhotos(first) {
-                if await mayCompleteWithoutPhotos(first, personAsked: retryNow, api: api, current: current) { goesWithoutPhotos.insert(first.id) }
-                else { heldJobs.insert(first.jobID) }
+                // One that failed after it was let go has done its own wait already.
+                if await mayCompleteWithoutPhotos(first, personAsked: retryNow || first.retry != nil, api: api, current: current) {
+                    goesWithoutPhotos.insert(first.id)
+                } else { heldJobs.insert(first.jobID) }
                 continue
             }
+            // Its photos are up, so they are no longer why it waits.
+            if first.photoHold != nil, !photoJobs.contains(first.jobID) { updatePhotoHold(first.id, nil) }
             if useCommandEndpoint && first.viaCommand {
                 let run = oneAtATime || first.retry != nil ? [first]
                     : Array(queue.prefix { $0.viaCommand && !waitsOnPhotos($0) && $0.retry == nil }.prefix(50))
@@ -671,7 +675,13 @@ final class FieldOutbox: ObservableObject {
             return false
         }
         guard hold.shouldAsk(at: now, personAsked: personAsked) else { return false }
-        let closeout = try? await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldCloseout(entry.jobID) })
+        var closeout: FieldCloseout?
+        do {
+            closeout = try await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldCloseout(entry.jobID) })
+        } catch {
+            guard current() else { return false }
+            if Self.failure(error) == .refused { return true }
+        }
         guard current() else { return false }
         guard let closeout, api.savedCopyDate("/v1/jobs/\(entry.jobID)/closeout") == nil else {
             hold.noteNoAnswer(at: now)
@@ -684,7 +694,7 @@ final class FieldOutbox: ObservableObject {
         return !needsPhotos
     }
 
-    private func updatePhotoHold(_ id: String, _ hold: OutboxPhotoHold) {
+    private func updatePhotoHold(_ id: String, _ hold: OutboxPhotoHold?) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].photoHold = hold
         persist()

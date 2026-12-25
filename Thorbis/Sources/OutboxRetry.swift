@@ -95,7 +95,9 @@ struct OutboxRetry: Codable, Equatable {
 /// a completed job). When the job needs one of them, or the server gives no live answer, the job
 /// stays open, both stay on the phone, and the review says why. The server checks its own rules
 /// again when the completion arrives, so a rule changed in between can refuse it but never lets a
-/// job close without the photo it needs. No photo is ever removed before the server has stored it.
+/// job close without the photo it needs. When the server refuses that look for good (the job is gone
+/// or no longer this person's), the completion is sent too: its refusal is what tells the person.
+/// No photo is ever removed before the server has stored it.
 struct OutboxPhotoHold: Codable, Equatable {
     /// When this phone first reached the server and still had the job's photos.
     let since: Date
@@ -111,8 +113,9 @@ struct OutboxPhotoHold: Codable, Equatable {
     var nextAsk: Date { asked?.addingTimeInterval(Self.askAgainAfter) ?? since.addingTimeInterval(Self.askAfter) }
 
     /// - Parameter now: the time on this phone.
-    /// - Parameter personAsked: the person tapped Send now, so the wait between two looks is skipped.
-    ///   The first half hour is not: the photos may simply be next in line.
+    /// - Parameter personAsked: the person tapped Send now (or the completion was already let go once
+    ///   and the server failed on it), so the wait between two looks is skipped. The first half hour
+    ///   is not: the photos may simply be next in line.
     func shouldAsk(at now: Date, personAsked: Bool) -> Bool {
         if now < since { return true }
         return personAsked ? now >= since.addingTimeInterval(Self.askAfter) : now >= nextAsk

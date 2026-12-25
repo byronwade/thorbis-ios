@@ -406,6 +406,49 @@ final class OutboxRetryTests: XCTestCase {
         XCTAssertNil(box.entries.first?.stuckReason, "Nobody said the photos are needed")
     }
 
+    func testAFinishedJobTheServerFailsOnAfterItsPhotosAreUpSaysThatAndNotThePhotos() async throws {
+        let box = outbox()
+        box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1)
+        box.notePendingMedia([photo(jobA)])
+        await box.drain(api: api([]), useCommandEndpoint: false)
+        pass(minutes: 30)
+        await box.drain(api: api([.init(200, closeout(photos: 0, required: 1))]), useCommandEndpoint: false)
+        XCTAssertEqual(box.entries.first?.stuckReason, OutboxPhotoHold.reason)
+
+        box.notePendingMedia([])
+        await box.drain(api: api([down]), useCommandEndpoint: false)
+        XCTAssertEqual(paths, ["/v1/jobs/\(jobA)/complete"])
+        XCTAssertNil(box.entries.first?.stuckReason, "The photos are up; the server failed once")
+        XCTAssertEqual(box.nextRetry, clock.now + 60)
+    }
+
+    func testAFinishedJobThatMayGoWithoutItsPhotosIsTriedAgainAfterItsOwnShortWait() async throws {
+        let box = outbox()
+        box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1)
+        box.notePendingMedia([photo(jobA)])
+        await box.drain(api: api([]), useCommandEndpoint: false)
+        pass(minutes: 30)
+        await box.drain(api: api([.init(200, closeout(photos: 2, required: 2)), down]), useCommandEndpoint: false)
+        XCTAssertEqual(box.nextRetry, clock.now + 60)
+
+        pass(minutes: 1)
+        await box.drain(api: api([.init(200, closeout(photos: 2, required: 2)), .init(200, job(jobA, status: "completed"))]), useCommandEndpoint: false)
+        XCTAssertEqual(paths, ["/v1/jobs/\(jobA)/closeout", "/v1/jobs/\(jobA)/complete"])
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testAFinishedJobThatIsGoneIsRefusedInsteadOfWaitingForeverForItsPhotos() async throws {
+        let box = outbox()
+        box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1)
+        box.notePendingMedia([photo(jobA)])
+        await box.drain(api: api([]), useCommandEndpoint: false)
+        pass(minutes: 30)
+        let gone = URLProtocolFixture.Reply(404, #"{"title":"not found","status":404,"detail":"job not found: \#(jobA)","category":"not_found"}"#)
+        await box.drain(api: api([gone, gone]), useCommandEndpoint: false)
+        XCTAssertEqual(paths, ["/v1/jobs/\(jobA)/closeout", "/v1/jobs/\(jobA)/complete"])
+        XCTAssertEqual(box.entries.first?.state, .rejected(ServerWords.missing))
+    }
+
     func testWorkSavedByAnOlderVersionStillOpens() throws {
         let entry = OutboxEntry(id: "e", deviceId: "d", actorId: actor, organizationId: org, policyVersion: 1,
                                 createdAt: clock.now, action: .note(.init(jobId: jobA, body: "Gate code 4417")))
