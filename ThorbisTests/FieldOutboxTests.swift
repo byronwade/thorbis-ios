@@ -475,21 +475,21 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertTrue(box.pending.isEmpty)
     }
 
-    func testANoteLookupThatGetsAServerErrorKeepsEverythingWaiting() async throws {
+    func testANoteLookupThatGetsAServerErrorKeepsTheNoteWaitingAndSendsTheOtherJobsWork() async throws {
         let box = outbox()
         let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code 4417")), policyVersion: 1, attemptedSince: Date()))
         let next = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Parts ordered")), policyVersion: 1))
 
         await box.drain(api: api([
             .init(503, #"{"title":"Service Unavailable","status":503,"detail":"Try again soon"}"#),
-            .init(201, noteJSON("Gate code 4417", at: Date())),
+            .init(201, noteJSON("Parts ordered", at: Date())),
         ]), useCommandEndpoint: false)
 
         XCTAssertEqual(box.entries.first { $0.id == note.id }?.state, .pending, "No live answer: the note waits, it is not refused")
-        XCTAssertEqual(box.entries.first { $0.id == next.id }?.state, .pending, "The change behind it waits in order")
+        XCTAssertNil(box.entries.first { $0.id == next.id }, "Another job's note does not wait for it")
         XCTAssertTrue(box.needsReview.isEmpty)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"], "No note is posted")
-        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobA)/notes"])
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"], "The note nobody could look for is never posted")
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(jobA)/notes", "/v1/jobs/\(jobB)/notes"])
     }
 
     func testANoteLookupThatFindsNothingPostsTheNoteOnce() async throws {

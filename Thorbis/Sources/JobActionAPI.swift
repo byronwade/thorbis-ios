@@ -58,6 +58,11 @@ struct FieldCloseout: Codable, Hashable {
     let requirements: [FieldCloseoutRequirement]
     let unmet: [FieldCloseoutRequirement]
     let completable: Bool
+
+    /// The company's rule asks for more photos than the server has for this job.
+    var needsMorePhotos: Bool {
+        facts.photoCount < policy.requiredPhotoCount || requirements.contains { $0.kind == "photos" && $0.outcome == "blocked" }
+    }
 }
 
 struct FieldCloseoutCheckRecord: Codable, Identifiable, Hashable {

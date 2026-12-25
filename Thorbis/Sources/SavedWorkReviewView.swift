@@ -27,9 +27,11 @@ struct SavedWorkReviewView: View {
     @State private var workID: UUID?
     @State private var detent: PresentationDetent = .large
 
-    /// The refused change a discard confirmation is about. Only its id is kept.
+    /// The refused or stuck change a discard confirmation is about. Only its id is kept.
     private struct DiscardRequest: Identifiable {
         let id: String
+        /// False for a change the server never answered for: it may have it already.
+        var refused = true
     }
 
     /// Paper 73B pins the two answers under the list. Large type and landscape keep them in the
@@ -97,7 +99,11 @@ struct SavedWorkReviewView: View {
         // Paper P4 Confirm: the question, what happens, then Cancel beside the red "Discard".
         .thorbisConfirm(item: $discardID,
                         title: { _ in "Discard saved change?" },
-                        message: { _ in "Only this phone's refused change is removed. The server stays unchanged; later eligible changes can retry." },
+                        message: { request in
+                            request.refused
+                                ? "Only this phone's refused change is removed. The server stays unchanged; later eligible changes can retry."
+                                : "This phone stops trying to send this change. Later changes to this job can then go."
+                        },
                         actions: { request in
                             [ThorbisConfirmAction("Discard", role: .destructive) {
                                 _ = scope.discardCommand(request.id, session: session, api: api, media: media, outbox: outbox)
@@ -264,10 +270,7 @@ struct SavedWorkReviewView: View {
         .accessibilityIdentifier("saved-work-open-\(group.jobID)")
     }
     private func workRow(_ row: SavedWorkRow) -> some View {
-        let refused: Bool = {
-            if case .rejected = row.state { return true }
-            return false
-        }()
+        let refused = row.state.isRefused
         // Paper 73B: the words lead (no mark) and a waiting item's state trails as one 14 Medium
         // word. An item that needs review keeps its state and reason under the title (Paper 73A).
         let trailing = !row.state.needsReview && !typeSize.isAccessibilitySize
@@ -291,7 +294,7 @@ struct SavedWorkReviewView: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
             .accessibilityValue((row.isMedia ? "Captured " : "Saved ") + row.date.stampLabel())
-            if refused {
+            if row.state.canRecover {
                 Group {
                     if typeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 8) { recoveryButtons(row) }
@@ -326,7 +329,7 @@ struct SavedWorkReviewView: View {
         .buttonStyle(PressStyle())
         .accessibilityLabel("Retry \(row.title)")
         .accessibilityIdentifier("saved-work-retry-\(row.originalID)")
-        Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID) } } label: {
+        Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
             Text("Dismiss").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
@@ -344,11 +347,18 @@ struct SavedWorkReviewView: View {
         work = Task { @MainActor in
             await session.revalidate()
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), canSend: {
+            // The person asked, so work held back after a server failure is tried without its wait.
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), retryNow: true, canSend: {
                 scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
             })
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
             await media.drain(api: api, canUpload: { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline })
+            guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
+            // A finished job that waited for the photos just sent can go now.
+            outbox.notePendingMedia(media.items)
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), canSend: {
+                scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
+            })
             finishWork(id)
         }
     }

@@ -85,6 +85,17 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(rows["media:\(itemID)"], .needsChecking)
         XCTAssertEqual(state.attentionCount, 3)
     }
+    func testAChangeTheServerKeepsFailingOnShowsItsReasonAndCanBeSentAgainOrDiscarded() async throws {
+        var failing = command("failing"), retry = OutboxRetry(at: Date(timeIntervalSince1970: 0))
+        retry.failedAgain(at: Date(timeIntervalSince1970: 60)); failing.retry = retry
+        XCTAssertEqual(try snapshot(entries: [failing]).groups.first?.rows.first?.state, .waitingToSync, "A short outage only waits")
+        retry.failedAgain(at: Date(timeIntervalSince1970: 1800)); failing.retry = retry
+        let state = try XCTUnwrap(try snapshot(entries: [failing]).groups.first?.rows.first?.state)
+        XCTAssertEqual(state, .stuck(retry.reason))
+        XCTAssertTrue(state.needsReview); XCTAssertTrue(state.canRecover); XCTAssertFalse(state.isRefused)
+        XCTAssertEqual(state.title, "Not sent yet")
+        XCTAssertEqual(try snapshot(entries: [failing]).attentionCount, 1)
+    }
     func testEmptyMetadataWithListingWarningNeverClaimsSyncedOrExposesFilename() throws {
         let state = try snapshot(warning: "Foreign customer private-photo.jpg")
         XCTAssertTrue(state.hasListingWarning); XCTAssertTrue(state.hasPendingWork)

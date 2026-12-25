@@ -32,36 +32,52 @@ struct SavedWorkScope: Identifiable, Equatable {
         isCurrent(session: session, api: api, media: media, outbox: outbox) && session.can("job.edit", feature: "jobs")
     }
 
-    /// The confirmation retains an ID only; the current refused row is fetched again.
+    /// The confirmation retains an ID only; the current refused or stuck row is fetched again.
     @discardableResult
     func discardCommand(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> Bool {
-        guard let entry = refusedCommand(id, session: session, api: api, media: media, outbox: outbox) else { return false }
+        guard let entry = reviewableCommand(id, session: session, api: api, media: media, outbox: outbox) else { return false }
         outbox.dismiss(entry)
         return true
     }
 
     @discardableResult
     func retryCommand(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> Bool {
-        guard let entry = refusedCommand(id, session: session, api: api, media: media, outbox: outbox) else { return false }
+        guard let entry = reviewableCommand(id, session: session, api: api, media: media, outbox: outbox) else { return false }
         outbox.retry(entry)
         return true
     }
 
-    private func refusedCommand(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> OutboxEntry? {
+    /// A change the person can act on: one the server refused, or one that has not gone through for
+    /// long (`OutboxEntry.stuckReason`). Anything else is still sending by itself.
+    private func reviewableCommand(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> OutboxEntry? {
         guard canEdit(session: session, api: api, media: media, outbox: outbox),
-              let entry = outbox.entries.first(where: { $0.id == id && $0.actorId == actorID && $0.organizationId == organizationID }),
-              case .rejected = entry.state else { return nil }
-        return entry
+              let entry = outbox.entries.first(where: { $0.id == id && $0.actorId == actorID && $0.organizationId == organizationID })
+        else { return nil }
+        if case .rejected = entry.state { return entry }
+        return entry.stuckReason == nil ? nil : entry
     }
 }
 
 enum SavedWorkRowState: Equatable {
     case waitingToSync, waitingToUpload, uploading, held, needsChecking
     case rejected(String), needsAttention(String)
+    /// Still sending by itself, but it has not gone through for long; the reason says what holds it.
+    case stuck(String)
 
     var needsReview: Bool {
         switch self {
-        case .rejected, .held, .needsChecking, .needsAttention: true
+        case .rejected, .held, .needsChecking, .needsAttention, .stuck: true
+        default: false
+        }
+    }
+    var isRefused: Bool {
+        if case .rejected = self { return true }
+        return false
+    }
+    /// The person can send it again now, or discard it.
+    var canRecover: Bool {
+        switch self {
+        case .rejected, .stuck: true
         default: false
         }
     }
@@ -73,11 +89,12 @@ enum SavedWorkRowState: Equatable {
         case .held: String(localized: "On hold")
         case .needsChecking: String(localized: "Needs checking")
         case .rejected, .needsAttention: String(localized: "Needs attention")
+        case .stuck: String(localized: "Not sent yet")
         }
     }
     var reason: String? {
         switch self {
-        case .rejected(let reason), .needsAttention(let reason): reason
+        case .rejected(let reason), .needsAttention(let reason), .stuck(let reason): reason
         case .held: String(localized: "Waiting on an earlier refused change to this job.")
         case .needsChecking: String(localized: "This file will be checked before upload.")
         default: nil
@@ -117,7 +134,7 @@ struct SavedWorkSnapshot: Equatable {
         var rowsByJob: [String: [SavedWorkRow]] = [:]
         for entry in entries where entry.actorId == scope.actorID && entry.organizationId == scope.organizationID {
             let state: SavedWorkRowState = switch entry.state {
-            case .pending: .waitingToSync
+            case .pending: entry.stuckReason.map { .stuck($0) } ?? .waitingToSync
             case .rejected(let reason): .rejected(reason)
             case .held: .held
             }
