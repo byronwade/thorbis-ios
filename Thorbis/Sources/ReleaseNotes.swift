@@ -25,7 +25,7 @@ enum ReleaseNotes {
             date: "2026-12-25",
             highlights: [
                 .init(symbol: "rectangle.stack", title: "A shorter menu for the alpha",
-                      detail: "Equipment, plans, team goals and the notes kept only on this phone are put away until your company has them turned on."),
+                      detail: "Equipment, plans, team goals and notes kept only on this phone are put away until your company turns them on."),
             ]
         ),
         ReleaseNote(
