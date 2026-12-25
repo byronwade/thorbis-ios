@@ -257,7 +257,8 @@ struct JobCloseoutView: View {
         switch requirement.kind {
         case "notes": return outbox.pendingNotes(for: jobID).contains { $0.state == .pending }
         case "photos":
-            return closeout.facts.photoCount + waitingPhotos >= closeout.policy.requiredPhotoCount
+            // A photo that can't be sent never reaches the server's count.
+            return closeout.facts.photoCount + pendingMedia.photosToSend(for: jobID) >= closeout.policy.requiredPhotoCount
         case "check": return outbox.waitingChecks(jobID: jobID).contains(String(requirement.requirement.dropFirst("check:".count)))
         case "payment_or_unpaid_disposition":
             return waitingPaymentsCoverBalance
@@ -265,7 +266,7 @@ struct JobCloseoutView: View {
         }
     }
     /// Photos of this job still on this phone (`PendingMediaStore`).
-    private var waitingPhotos: Int { pendingMedia.items.filter { $0.jobID == jobID && $0.kind == "photo" && !$0.isSignature }.count }
+    private var waitingPhotos: Int { pendingMedia.items.filter { $0.jobID == jobID && $0.isJobPhoto }.count }
     private var unassociatedPendingPayments: [OutboxEntry.PaymentPayload] {
         outbox.pending.compactMap { entry in
             guard case .payment(let payment) = entry.action, payment.jobId == nil else { return nil }
@@ -344,7 +345,7 @@ struct JobCloseoutView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text(closeoutSubtitle).font(Theme.font(15)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if completionWaiting { WaitingToSyncLabel().padding(.top, 4) }
+                    if completionWaiting { WaitingToSyncLabel(text: outbox.completionHold(for: jobID) ?? "Waiting to sync").padding(.top, 4) }
                 }
                 .padding(.horizontal, 4)
                 .padding(.top, PaperHeaderMetrics.titleTopUnderBar).padding(.bottom, 22)
@@ -909,18 +910,19 @@ struct JobCloseoutView: View {
         let disposition: FieldUnpaidDisposition? = validDisposition ? .init(reasonCode: unpaidReasonCode, reason: reason, followUpNextAction: next) : nil
         let queued = OutboxEntry.Action.complete(.init(jobId: jobID, unpaidDisposition: validDisposition
             ? .init(reasonCode: unpaidReasonCode, reason: reason, followUpNextAction: next) : nil))
-        // Anything already waiting for this job, photos included, lands first, so the completion
-        // queues behind it and the outbox holds it until those uploads finish.
+        // Anything already waiting for this job lands first, so the completion queues behind it and
+        // the outbox holds it until its photos are sent. A document, a video or a file refused for
+        // good is not waited for.
         if session.isOffline || !outbox.pending.filter({ $0.jobID == jobID }).isEmpty
-            || pendingMedia.items.contains(where: { $0.jobID == jobID }) {
+            || pendingMedia.photosToSend(for: jobID) > 0 {
             queueOffline(queued)
             completed += 1
             if !session.isOffline {
                 Task {
                     // Photos first, as on reconnect: the completion is held until this job's are sent.
-                    await pendingMedia.drain(api: api, jobID: jobID, canUpload: { session.can("job.edit", feature: "jobs") })
-                    outbox.notePendingMedia(pendingMedia.items)
-                    await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
+                    await outbox.drain(after: pendingMedia, jobID: jobID, api: api,
+                                       useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                                       canUpload: { session.can("job.edit", feature: "jobs") })
                 }
             }
             return

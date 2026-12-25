@@ -1,3 +1,4 @@
+import Combine
 import CoreSpotlight
 import SwiftUI
 
@@ -229,7 +230,9 @@ struct ThorbisApp: App {
             .environmentObject(outbox)
             .environmentObject(pendingMedia)
             // OF-03: media waiting on the phone counts in the sync line and holds a queued Complete.
-            .onReceive(pendingMedia.$items) { outbox.notePendingMedia($0) }
+            .onReceive(pendingMedia.$items.combineLatest(pendingMedia.$setAside)) { items, setAside in
+                outbox.notePendingMedia(items, setAside: setAside)
+            }
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)
             .font(Theme.font(15))
@@ -314,11 +317,8 @@ extension ThorbisApp {
         await session.revalidate()
         guard session.phase == .ready, !session.isOffline else { return }
         // Photos first: a queued Complete job may depend on them meeting the photo requirement.
-        await pendingMedia.drain(api: api, canUpload: { session.can("job.edit", feature: "jobs") })
-        outbox.notePendingMedia(pendingMedia.items)
-        if !outbox.pending.isEmpty {
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
-        }
+        await outbox.drain(after: pendingMedia, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                           canUpload: { session.can("job.edit", feature: "jobs") })
         await store.refresh(api)
         // Checklist answers kept on this phone while there was no signal.
         await ChecklistSync.flushAll(api: api, session: session)

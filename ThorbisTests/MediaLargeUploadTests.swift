@@ -445,6 +445,7 @@ final class MediaLargeUploadTests: XCTestCase {
         XCTAssertEqual(MediaUploadState.of(clip(), in: store), .failed("This file is too big to send yet. Files can be up to 8 MB."))
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1, "One question, no loop")
         XCTAssertNil(store.fallbackNotice)
+        XCTAssertEqual(store.setAside, [clip().id], "Too big, with no smaller copy left to send")
     }
 
     func testOnTodaysServerABigClipIsSwappedForItsSmallCopy() async throws {
@@ -459,6 +460,7 @@ final class MediaLargeUploadTests: XCTestCase {
                                                   .init(200, smallAsset.replacingOccurrences(of: "STATE", with: "stored"))])
         await store.drain(api: APIClient(session: network, baseURL: origin), canUpload: { true }, storageSession: network)
         XCTAssertTrue(store.items.isEmpty, "The small copy went in the big file's place")
+        XCTAssertTrue(store.setAside.isEmpty)
         XCTAssertEqual(store.fallbackNotice, "Video clips are limited to 8 MB for now, so the first 20 seconds were kept.")
         let requests = URLProtocolFixture.recorded
         XCTAssertEqual(requests.count, 4)
@@ -482,6 +484,7 @@ final class MediaLargeUploadTests: XCTestCase {
         XCTAssertEqual(store.items.count, 2)
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1, "The second item is not tried against storage that is down")
         XCTAssertEqual(store.waitingForStorage, [one.id])
+        XCTAssertTrue(store.setAside.isEmpty)
         XCTAssertEqual(MediaUploadState.of(one, in: store), .waiting, "Waiting, not failed")
         XCTAssertEqual(store.errors[one.id], MediaUploadWords.storageDown)
     }

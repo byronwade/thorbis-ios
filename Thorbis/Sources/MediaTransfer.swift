@@ -18,8 +18,19 @@ final class MediaTransfer {
     static let tooBigForNowTitle = "Large upload unavailable"
     /// The server's storage did not answer (502 or 504). Safe to send again later.
     static let storageUnavailableTitle = "Storage unavailable"
+    /// The bytes did not all arrive, or not as they were sent. Sending again puts that right.
+    static let notConfirmedTitle = "Media not confirmed"
     static func isTooBigForNow(_ error: Error) -> Bool { (error as? Problem)?.title == tooBigForNowTitle }
     static func isStorageUnavailable(_ error: Error) -> Bool { (error as? Problem)?.title == storageUnavailableTitle }
+    /// The answer will be the same however often this file is sent: it is too big for the server,
+    /// or the server turned it down. Signing in again (401), a slow or busy server (408, 425, 429,
+    /// 5xx) and no connection all pass, and so does a storage address that ran out.
+    static func isRefusedForGood(_ error: Error) -> Bool {
+        if isTooBigForNow(error) { return true }
+        guard let problem = error as? Problem, let status = problem.status, problem.title != storageUploadFailureTitle,
+              problem.title != notConfirmedTitle else { return false }
+        return (400..<500).contains(status) && ![401, 408, 425, 429].contains(status)
+    }
     /// How many times one attempt asks for fresh part addresses before giving up, so a server
     /// that keeps refusing can never make the phone go round forever.
     static let maxRestartsPerAttempt = 2
@@ -121,7 +132,7 @@ final class MediaTransfer {
         guard currentAuthority() else { throw CancellationError() }
         let confirmed: MediaAssetRecord
         do { confirmed = try await api.confirmFieldMedia(registration.asset.id) }
-        catch { throw Self.plain(error) }
+        catch { throw Self.unconfirmed(error) }
         try verify(generation)
         guard currentAuthority() else { throw CancellationError() }
         guard confirmed.id == registration.asset.id, confirmed.jobId == jobID,
@@ -129,7 +140,7 @@ final class MediaTransfer {
               expectedOrganizationID.map({ confirmed.organizationId == $0 }) ?? true,
               confirmed.kind == kind, confirmed.mime == mime, confirmed.contentHash == hash,
               confirmed.sizeBytes == data.count, confirmed.uploadState == "stored" else {
-            throw Problem(title: "Media not confirmed", status: nil,
+            throw Problem(title: Self.notConfirmedTitle, status: nil,
                           detail: "The server has not confirmed this exact media. The saved copy remains on this phone.")
         }
         return confirmed
@@ -139,6 +150,13 @@ final class MediaTransfer {
     private static func plain(_ error: Error) -> Error {
         guard let problem = error as? Problem, let status = problem.status, status == 502 || status == 504 else { return error }
         return Problem(title: storageUnavailableTitle, status: status, detail: MediaUploadWords.storageDown)
+    }
+
+    /// A 400 to the confirmation: storage does not hold these bytes yet. The next try registers
+    /// and sends them again, so it is not the server turning the file down. The words stay.
+    private static func unconfirmed(_ error: Error) -> Error {
+        guard let problem = error as? Problem, problem.status == 400 else { return plain(error) }
+        return Problem(title: notConfirmedTitle, status: 400, detail: problem.localizedDescription)
     }
 
     private func tooBigForNow() -> Problem {
@@ -260,14 +278,14 @@ final class MediaTransfer {
                 sendEveryPart = problem.names("multipart.uploadId")
                 continue
             } catch let problem as Problem where problem.status == 400 && problem.names("multipart") {
-                throw Problem(title: "Media not confirmed", status: 400,
+                throw Problem(title: Self.notConfirmedTitle, status: 400,
                               detail: "This file didn\u{2019}t finish sending. It\u{2019}s still on this phone. Try sending it again.")
-            } catch { throw Self.plain(error) }
+            } catch { throw Self.unconfirmed(error) }
             try verify(generation)
             guard currentAuthority() else { throw CancellationError() }
             guard confirmed.id == registration.asset.id, confirmed.organizationId == registration.asset.organizationId,
                   matches(confirmed), confirmed.uploadState == "stored" else {
-                throw Problem(title: "Media not confirmed", status: nil,
+                throw Problem(title: Self.notConfirmedTitle, status: nil,
                               detail: "The server has not confirmed this exact media. The saved copy remains on this phone.")
             }
             return confirmed

@@ -673,6 +673,148 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertNil(box.signatureData(asset), "Discarding removes the ink with the change")
         XCTAssertNil(box.waitingSignature(invoiceID: invoice))
     }
+
+    // MARK: A completion and its job's photos
+
+    private func mediaStore() -> PendingMediaStore {
+        let media = PendingMediaStore(directory: directory.appendingPathComponent("media"))
+        media.bind(.init(actorID: actor, organizationID: org, origin: "https://app.thorbis.com"))
+        return media
+    }
+    private func file(_ kind: String = "photo", job: String? = nil, tags: [String] = ["Before"]) -> PendingMedia {
+        let mime = kind == "photo" ? "image/jpeg" : kind == "video" ? "video/mp4" : "application/pdf"
+        return PendingMedia(id: UUID().uuidString, jobID: job ?? jobA, filename: "work", tags: tags,
+                            capturedAt: Date(timeIntervalSince1970: 1_700_000_000), kind: kind, mime: mime)
+    }
+    /// The server's record of a "hello" photo.
+    private func stored(_ item: PendingMedia, state: String = "stored") -> String {
+        #"{"id":"22222222-2222-4222-8222-222222222222","organizationId":"\#(org)","jobId":"\#(item.jobID)","uploaderUserId":"\#(actor)","kind":"\#(item.kind)","mime":"\#(item.mime)","sizeBytes":5,"originalFilename":"\#(item.filename)","contentHash":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824","storageKey":"k","uploadState":"\#(state)","tags":[],"archived":false,"createdAt":"2026-10-26T00:00:00Z","updatedAt":"2026-10-26T00:00:00Z"}"#
+    }
+    private func registered(_ item: PendingMedia) -> String {
+        #"{"asset":\#(stored(item, state: "pending")),"uploadTarget":{"url":"https://storage.example/upload","method":"PUT","expiresAt":"2030-12-31T00:00:00Z","headers":{}}}"#
+    }
+    private func applied(_ entry: OutboxEntry) -> URLProtocolFixture.Reply {
+        .init(200, #"{"outcomes":[{"commandId":"\#(entry.id)","status":"applied","result":{}}]}"#)
+    }
+    private let refusedFile = URLProtocolFixture.Reply(422, #"{"title":"Refused","status":422,"detail":"This photo can't be kept."}"#)
+    /// The order the app sends in: files, then changes.
+    private func sendAll(_ box: FieldOutbox, _ media: PendingMediaStore, _ replies: [URLProtocolFixture.Reply]) async {
+        let network = URLProtocolFixture.session(replies)
+        await box.drain(after: media, api: APIClient(session: network, baseURL: "https://app.thorbis.com"), useCommandEndpoint: true,
+                        canUpload: { true }, storageSession: network)
+    }
+    private var sentPaths: [String?] { URLProtocolFixture.recorded.map { $0.url?.path } }
+
+    func testAPhotoRefusedForGoodDoesNotHoldItsJobsCompletion() async throws {
+        let box = outbox(), media = mediaStore(), photo = file()
+        try media.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        box.notePendingMedia(media.items, setAside: media.setAside)
+        XCTAssertEqual(box.completionHold(for: jobA), "Waiting for 1 photo to send")
+
+        await sendAll(box, media, [refusedFile, applied(complete)])
+
+        XCTAssertEqual(sentPaths, ["/v1/jobs/\(jobA)/media", "/v1/commands"])
+        XCTAssertTrue(box.entries.isEmpty, "The completion went without the refused photo")
+        XCTAssertEqual(media.items, [photo], "Nothing is deleted by itself")
+        XCTAssertEqual(MediaUploadState.of(photo, in: media), .failed("This photo can't be kept."))
+        XCTAssertEqual(box.waitingCount, 1, "The refused photo still counts as on this phone")
+    }
+
+    func testAPhotoThatCanStillSendHoldsItsJobsCompletion() async throws {
+        let box = outbox(), media = mediaStore(), photo = file()
+        try media.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        // No connection, storage that is not answering, a busy server and a signed-out session all pass.
+        let interruptions: [URLProtocolFixture.Reply] = [URLProtocolFixture.offline, .init(502), .init(503), .init(429), .init(401)]
+        for interruption in interruptions {
+            await sendAll(box, media, [interruption])
+            XCTAssertEqual(sentPaths, ["/v1/jobs/\(jobA)/media"], "\(interruption.status)")
+            XCTAssertEqual(box.pending.map(\.id), [complete.id], "\(interruption.status)")
+            XCTAssertEqual(box.completionHold(for: jobA), "Waiting for 1 photo to send")
+        }
+
+        await sendAll(box, media, [.init(201, registered(photo)), .init(200, "{}"), .init(200, stored(photo)), applied(complete)])
+
+        XCTAssertTrue(media.items.isEmpty); XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertEqual(sentPaths.last, "/v1/commands", "The completion lands after its photo")
+    }
+
+    func testARetryWithANewOutcomeHoldsTheCompletionAgain() async throws {
+        let box = outbox(), media = mediaStore(), photo = file()
+        try media.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        await sendAll(box, media, [refusedFile])
+        XCTAssertTrue(box.photosToSend.isEmpty)
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+
+        await sendAll(box, media, [.init(502)])
+
+        XCTAssertEqual(box.photosToSend, [jobA: 1])
+        XCTAssertEqual(box.pending.map(\.id), [complete.id])
+    }
+
+    func testDocumentsVideosAndSignaturesNeverHoldACompletion() async throws {
+        let box = outbox()
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        box.notePendingMedia([file("document", tags: []), file("video"), file(tags: ["Signature"])])
+        XCTAssertEqual(box.waitingCount, 4, "They still count as waiting")
+        XCTAssertNil(box.completionHold(for: jobA))
+
+        await box.drain(api: api([applied(complete)]), useCommandEndpoint: true)
+
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testPhotosHoldOnlyTheirOwnJobsCompletion() async throws {
+        let box = outbox()
+        let held = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobB)), policyVersion: 1))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        box.notePendingMedia([file(job: jobB), file(job: jobB), file("document", job: jobB)])
+
+        await box.drain(api: api([applied(complete)]), useCommandEndpoint: true)
+
+        XCTAssertEqual(box.pending.map(\.id), [held.id])
+        XCTAssertEqual(box.completionHold(for: jobB), "Waiting for 2 photos to send")
+        XCTAssertNil(box.completionHold(for: jobA))
+    }
+
+    func testARestartLearnsTheRefusalBeforeTheCompletionIsJudged() async throws {
+        let box = outbox(), media = mediaStore(), photo = file()
+        try media.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        await sendAll(box, media, [refusedFile, URLProtocolFixture.offline])
+        XCTAssertEqual(box.pending.map(\.id), [complete.id], "The signal went before the completion was sent")
+
+        let relaunched = outbox(), files = mediaStore()
+        XCTAssertTrue(files.setAside.isEmpty, "Not kept on disk")
+        relaunched.notePendingMedia(files.items, setAside: files.setAside)
+        await relaunched.drain(api: api([]), useCommandEndpoint: true)
+        XCTAssertEqual(relaunched.pending.map(\.id), [complete.id], "Until its photo is tried, the completion waits")
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+
+        await sendAll(relaunched, files, [refusedFile, applied(complete)])
+
+        XCTAssertTrue(relaunched.entries.isEmpty)
+        XCTAssertEqual(files.items, [photo])
+    }
+
+    func testACompletionRefusedForMissingPhotosStaysForReview() async throws {
+        let reason = "company policy requires 2 photo(s); the job has 0"
+        for useCommands in [true, false] {
+            let box = outbox()
+            let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+            let refusal = useCommands
+                ? URLProtocolFixture.Reply(200, #"{"outcomes":[{"commandId":"\#(complete.id)","status":"rejected","category":"conflict","detail":"\#(reason)"}]}"#)
+                : URLProtocolFixture.Reply(409, #"{"title":"Conflict","status":409,"detail":"\#(reason)"}"#)
+            // The second answer is the look at the job that tells a refusal from a repeat.
+            await box.drain(api: api([refusal, .init(404)]), useCommandEndpoint: useCommands)
+            XCTAssertEqual(box.needsReview.map(\.id), [complete.id])
+            XCTAssertEqual(box.needsReview.first?.state, .rejected(reason))
+            box.retry(complete)
+            XCTAssertEqual(box.pending.map(\.id), [complete.id], "It can be sent again once the photos are there")
+            box.clearAll()
+        }
+    }
 }
 
 @MainActor

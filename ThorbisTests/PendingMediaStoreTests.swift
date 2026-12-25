@@ -363,4 +363,74 @@ final class PendingMediaStoreTests: XCTestCase {
         XCTAssertEqual(queue.items, original); XCTAssertEqual(try queue.read(photo), Data("jpeg".utf8))
     }
 
+    // MARK: Files refused for good
+
+    func testOnlyARefusalForGoodSetsAFileAside() async throws {
+        var answers: [(URLProtocolFixture.Reply, Bool)] = [(URLProtocolFixture.offline, false), (URLProtocolFixture.timedOut, false)]
+        for status in [400, 403, 404, 409, 413, 415, 422] { answers.append((refusal(status), true)) }
+        for status in [401, 408, 425, 429, 500, 502, 503, 504] { answers.append((refusal(status), false)) }
+        for (answer, refusedForGood) in answers {
+            let queue = store(); queue.bind(scope)
+            let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+            let network = URLProtocolFixture.session([answer])
+            await queue.drain(api: APIClient(session: network, baseURL: scope.origin), canUpload: { true }, storageSession: network)
+            XCTAssertEqual(queue.setAside, refusedForGood ? [photo.id] : [], "\(answer.status)")
+            XCTAssertEqual(queue.photosToSend(for: job), refusedForGood ? 0 : 1, "\(answer.status)")
+            XCTAssertEqual(queue.items, [photo], "The file stays on the phone")
+            XCTAssertNotNil(queue.errors[photo.id], "Its reason is kept")
+            queue.clearAll()
+        }
+    }
+
+    func testAFileSetAsideShowsItsReasonAndARetryJudgesItAgain() async throws {
+        let queue = store(); queue.bind(scope)
+        let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        func drain(_ replies: [URLProtocolFixture.Reply]) async {
+            let network = URLProtocolFixture.session(replies)
+            await queue.drain(api: APIClient(session: network, baseURL: scope.origin), canUpload: { true }, storageSession: network)
+        }
+        await drain([refusal(422)])
+        XCTAssertEqual(queue.setAside, [photo.id])
+        XCTAssertEqual(MediaUploadState.of(photo, in: queue), .failed("This file was refused."))
+
+        await drain([URLProtocolFixture.offline])
+        XCTAssertTrue(queue.setAside.isEmpty, "No signal is not a refusal, so the file can still send")
+        XCTAssertEqual(queue.waitingForConnection, [photo.id])
+
+        await drain([refusal(403)])
+        XCTAssertEqual(queue.setAside, [photo.id])
+        await drain([.init(201, registration(photo)), .init(200, "{}"), .init(200, asset(photo))])
+        XCTAssertTrue(queue.items.isEmpty); XCTAssertTrue(queue.setAside.isEmpty); XCTAssertNil(queue.errors[photo.id])
+    }
+
+    func testStorageThatDidNotKeepTheBytesIsNotARefusal() async throws {
+        let queue = store(); queue.bind(scope)
+        let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        // The upload address ran out.
+        var network = URLProtocolFixture.session([.init(201, registration(photo)), .init(403, "")])
+        await queue.drain(api: APIClient(session: network, baseURL: scope.origin), canUpload: { true }, storageSession: network)
+        XCTAssertTrue(queue.setAside.isEmpty); XCTAssertNotNil(queue.errors[photo.id])
+        // The bytes went up, and the server did not find them.
+        network = URLProtocolFixture.session([.init(201, registration(photo)), .init(200, "{}"),
+                                              .init(400, #"{"title":"Validation failed","status":400,"detail":"object is not stored"}"#)])
+        await queue.drain(api: APIClient(session: network, baseURL: scope.origin), canUpload: { true }, storageSession: network)
+        XCTAssertTrue(queue.setAside.isEmpty, "The next try sends the bytes again")
+        XCTAssertEqual(queue.errors[photo.id], "object is not stored", "The words shown stay the same")
+    }
+
+    func testACopyThisPhoneCannotReadIsSetAsideInItsOwnWorkspaceOnly() async throws {
+        let queue = store(); queue.bind(scope)
+        let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        try Data("wrong".utf8).write(to: try XCTUnwrap(files("payload").first))
+        let network = URLProtocolFixture.session([])
+        await queue.drain(api: APIClient(session: network, baseURL: scope.origin), canUpload: { true }, storageSession: network)
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+        XCTAssertEqual(queue.setAside, [photo.id]); XCTAssertEqual(queue.items, [photo])
+        queue.bind(.init(actorID: "actor-b", organizationID: scope.organizationID, origin: scope.origin))
+        XCTAssertTrue(queue.setAside.isEmpty)
+    }
+
+    private func refusal(_ status: Int) -> URLProtocolFixture.Reply {
+        .init(status, #"{"title":"Refused","status":\#(status),"detail":"This file was refused."}"#)
+    }
 }

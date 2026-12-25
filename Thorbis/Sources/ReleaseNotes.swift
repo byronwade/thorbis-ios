@@ -21,6 +21,14 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-25-complete-not-held",
+            date: "2026-12-25",
+            highlights: [
+                .init(symbol: "checkmark.circle", title: "Complete no longer gets stuck",
+                      detail: "A photo that can never be sent stays on this phone with the reason. The job still completes."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [
