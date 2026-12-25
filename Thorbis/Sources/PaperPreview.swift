@@ -1454,7 +1454,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     ("organization.settings.edit", "Can edit company and billing settings", "team_and_company"),
                     ("job.assign", "Can dispatch and reassign jobs", "operations"), ("location.view", "Can view technician GPS and location", "operations"),
                     ("customer.message", "Can message customers", "operations"), ("report.export", "Can export reports and data", "operations")]
-                return ["capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
+                let grants = [["capability": "job.view", "scope": "organization"], ["capability": "job.assign", "scope": "organization"]]
+                let presets: [[String: Any]] = [
+                    ["id": "manager", "version": 3, "label": "Manager", "description": "Runs the day without owner permissions.", "grants": grants],
+                    ["id": "csr", "version": 1, "label": "CSR", "description": "Takes calls, books jobs and sends paperwork.", "grants": grants]]
+                return ["presets": presets, "capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
                                                     "allowedScopes": [["id": "organization", "label": "Everything"]], "supportedConditions": [Any]()] as [String: Any] }]
             }
         }

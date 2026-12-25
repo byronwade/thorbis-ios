@@ -20,7 +20,23 @@ struct RoleBuilderCatalog: Decodable {
         let allowedScopes: [Scope]
         let supportedConditions: [Condition]
     }
+    /// A ready-made role: a versioned set of grants to copy into one of the company's own roles.
+    struct Preset: Decodable, Identifiable {
+        let id: String
+        let version: Int
+        let label: String
+        let description: String
+        let grants: [RoleGrant]
+    }
     let capabilities: [Capability]
+    let presets: [Preset]?
+
+    /// The ready-made roles to offer: not Owner, because handing over the company has its own page
+    /// (Team, Ownership), and not one the company already made a role of.
+    static func offered(_ presets: [Preset]?, besides names: [String]) -> [Preset] {
+        let taken = Set(names.map { $0.lowercased() })
+        return (presets ?? []).filter { $0.id != "owner" && !taken.contains($0.label.lowercased()) }
+    }
 }
 
 struct RoleGrant: Codable, Hashable {
@@ -58,6 +74,17 @@ extension APIClient {
         struct Body: Encodable { let idempotencyKey: String; let name: String; let description: String; let grants: [RoleGrant]; let reason: String }
         return try await send("POST", "/v1/organization/roles",
                               body: Body(idempotencyKey: idempotencyKey, name: name, description: description, grants: [],
+                                         reason: "Created in the Thorbis iPhone app"))
+    }
+
+    /// A ready-made role becomes one of the company's own roles. The server copies the grants of
+    /// that version, so the phone never sends a list of its own.
+    func createOrganizationRole(from preset: RoleBuilderCatalog.Preset, idempotencyKey: String) async throws -> OrganizationRoleIdentity {
+        struct Source: Encodable { let id: String; let version: Int }
+        struct Body: Encodable { let idempotencyKey: String; let name: String; let description: String; let sourcePreset: Source; let reason: String }
+        return try await send("POST", "/v1/organization/roles",
+                              body: Body(idempotencyKey: idempotencyKey, name: preset.label, description: preset.description,
+                                         sourcePreset: Source(id: preset.id, version: preset.version),
                                          reason: "Created in the Thorbis iPhone app"))
     }
 
@@ -111,6 +138,17 @@ struct RoleEditorView: View {
 
                 if catalog == nil && error == nil {
                     SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                }
+                // A role with nothing turned on can start from a ready-made one. It only fills in the
+                // switches below; nothing is saved until Save changes.
+                if grants.isEmpty, !startingPoints.isEmpty {
+                    PaperSection("Start from", count: nil) {
+                        ForEach(startingPoints) { preset in
+                            if preset.id != startingPoints.first?.id { WellDivider() }
+                            startingPointRow(preset)
+                        }
+                    }
+                    .paperCardMargin().padding(.top, 16)
                 }
                 // One card per thing a permission touches, a switch on each row.
                 ForEach(groups, id: \.0) { resource, capabilities in
@@ -189,6 +227,34 @@ struct RoleEditorView: View {
         } else {
             Task { await save() }
         }
+    }
+
+    /// Read before any switch is on, so a loaded role that already has permissions never shows them.
+    private var startingPoints: [RoleBuilderCatalog.Preset] {
+        guard detail != nil else { return [] }
+        return RoleBuilderCatalog.offered(catalog?.presets, besides: [])
+    }
+
+    private func startingPointRow(_ preset: RoleBuilderCatalog.Preset) -> some View {
+        Button { start(from: preset) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preset.label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(preset.description).font(Theme.font(14)).foregroundStyle(Theme.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Turns on the permissions this role usually has")
+        .accessibilityIdentifier("role-start-\(preset.id)")
+    }
+
+    private func start(from preset: RoleBuilderCatalog.Preset) {
+        grants = Dictionary(preset.grants.map { ($0.capability, $0) }, uniquingKeysWith: { first, _ in first })
+        if summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { summary = preset.description }
     }
 
     @ViewBuilder private func capabilityRow(_ capability: RoleBuilderCatalog.Capability) -> some View {
