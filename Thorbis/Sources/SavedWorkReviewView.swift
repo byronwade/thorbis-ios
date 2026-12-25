@@ -83,6 +83,7 @@ struct SavedWorkReviewView: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
         .onChange(of: current) { _, valid in if !valid { discardID = nil; close() } }
         .onChange(of: editable) { _, allowed in

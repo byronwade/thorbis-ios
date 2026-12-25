@@ -32,7 +32,7 @@ struct TeamCard<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .clipShape(shape)
     }
 }
@@ -94,7 +94,7 @@ struct TeamRolesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                TeamDetailTitle(title: "Roles", subtitle: "What each kind of teammate can see and do")
+                PaperPageTitle(title: "Roles", subtitle: "What each kind of teammate can see and do")
                 if !rows.isEmpty {
                     PaperRowsCard {
                         ForEach(rows) { row in
@@ -283,7 +283,7 @@ struct OwnershipView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.horizontal, PaperCardMetrics.margin)
                     .accessibilityElement(children: .combine)
                 }
@@ -318,7 +318,7 @@ struct OwnershipView: View {
                         .accessibilityIdentifier("ownership-transfer")
                     }
                     .padding(12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.horizontal, PaperCardMetrics.margin)
                 }
                 if let error { ErrorBanner(message: error).padding(.top, 12) }

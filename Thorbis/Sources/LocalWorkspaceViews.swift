@@ -419,7 +419,7 @@ struct LocalWorkspaceView: View {
                             .id(model.revision)
                         }
                     } else if model.error == nil {
-                        SkeletonRows(count: 3, leading: false, inset: 0).paperCardMargin()
+                        SkeletonPanel(count: 3).paperCardMargin()
                     }
                     // With the shared book showing, units are added where they belong: on the customer.
                     Text(sharedEquipment ? (section == .equipment ? "Add or edit a unit on its customer\u{2019}s page; it shows here for the whole team."
@@ -432,7 +432,7 @@ struct LocalWorkspaceView: View {
                 .padding(.bottom, 24)
             }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: identityKey) {
             editor = nil
@@ -627,7 +627,7 @@ private struct LocalVehicleDetail: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if draft != nil {
@@ -700,7 +700,7 @@ private struct LocalWorkspaceEditor: View {
                         }
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     }
                     ForEach(section.editorCards.indices, id: \.self) { cardIndex in
                         LocalEditorCard(section: section, keys: section.editorCards[cardIndex].keys,
@@ -717,7 +717,7 @@ private struct LocalWorkspaceEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private var footnote: String {
@@ -767,7 +767,7 @@ private struct LocalEditorCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 

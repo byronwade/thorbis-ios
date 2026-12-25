@@ -278,7 +278,7 @@ struct BannerPill: View {
         Text(title).font(Theme.font(12, weight: .medium)).monospacedDigit().foregroundStyle(Theme.foreground)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10).frame(minHeight: Theme.chipHeight)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
     }
 }
@@ -317,13 +317,14 @@ struct ErrorBanner: View {
     var action: Action? = nil
     /// The action's accessibility identifier, where a test finds it by one.
     var actionIdentifier: String? = nil
-    /// Side margin; zero when the parent already pads its content.
-    var outer: CGFloat = Theme.gutter
+    /// Side margin, the same 16 as the cards and the offline banner; zero when the parent already pads
+    /// its content.
+    var outer: CGFloat = PaperCardMetrics.margin
     @State private var running = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(message: String, symbol: String = "exclamationmark.triangle", tint: Color = Theme.warning,
-         action: Action? = nil, actionIdentifier: String? = nil, outer: CGFloat = Theme.gutter) {
+         action: Action? = nil, actionIdentifier: String? = nil, outer: CGFloat = PaperCardMetrics.margin) {
         self.message = message
         self.symbol = symbol
         self.tint = tint
@@ -479,6 +480,19 @@ struct SkeletonRows: View {
     private static func titleWidth(_ index: Int) -> CGFloat { [180, 150, 200, 160, 130, 170][index % 6] }
     private static func lineWidth(_ index: Int) -> CGFloat { [250, 270, 230, 240, 260, 220][index % 6] }
     private static func tailWidth(_ index: Int) -> CGFloat { [120, 100, 140, 110, 130, 90][index % 6] }
+}
+
+/// Loading rows on the panel the real rows arrive on, so a page keeps its shape while it loads. The
+/// caller gives it the page's margin, like the panel it stands in for.
+struct SkeletonPanel: View {
+    var count = 4
+    var leading = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+        SkeletonRows(count: count, leading: leading, inset: PaperCardMetrics.inset)
+            .background(Theme.panel, in: shape)
+    }
 }
 
 /// A slow breath (opacity 1 → 0.55) for loading placeholders. Off under Reduce Motion.

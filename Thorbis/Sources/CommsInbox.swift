@@ -729,7 +729,7 @@ struct CommsDayCard<Content: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
         }
         .padding(.horizontal, 16).padding(.top, 16)
@@ -955,7 +955,7 @@ struct CommsAvatar: View {
                 Image(systemName: symbol).font(.system(size: size * 0.22, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .frame(width: size * 0.42, height: size * 0.42)
-                    .background(Theme.card, in: Circle())
+                    .background(Theme.panel, in: Circle())
                     .overlay(Circle().stroke(Theme.background, lineWidth: 1.5))
                     .offset(x: 5, y: 5)
             }

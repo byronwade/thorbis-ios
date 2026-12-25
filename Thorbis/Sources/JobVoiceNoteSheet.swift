@@ -49,8 +49,7 @@ struct JobVoiceNoteSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Live transcript").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.ai)
                     if let problem = dictation.problem {
-                        Text(problem.message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ProblemLine(message: problem.message, font: Theme.font(15))
                     } else {
                         Text(heard.isEmpty ? (dictation.isListening ? "Listening\u{2026}" : "Nothing heard yet.") : heard)
                             .font(Theme.font(17, weight: .medium))
@@ -60,7 +59,7 @@ struct JobVoiceNoteSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .padding(.top, 20)
                 .accessibilityElement(children: .combine)
                 ZStack {
@@ -101,6 +100,7 @@ struct JobVoiceNoteSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
+        .thorbisSheetSurface()
         .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("voice-note-sheet")
     }

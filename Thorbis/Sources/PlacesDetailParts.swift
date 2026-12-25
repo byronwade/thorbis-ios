@@ -61,20 +61,18 @@ struct PlaceSummaryTile: View {
     }
 }
 
-/// Paper 27A's kind picker: three words on the card (radius 14, 3 in), the chosen one on a
-/// radius-11 plate 38 tall in 14 Semibold, the others 14 Medium muted.
+/// The kind picker on the time clock and marketing pages: the same track and raised plate as every
+/// other set of segments (`PaperSegments`), with words that may wrap.
 struct PlaceSegments<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
-    /// Paper 92D rounds the track and the plate all the way and tints the plate with 12% ink.
-    var pill = false
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.value) { option in
                 let on = option.value == selection
                 Button { selection = option.value } label: {
-                    Text(option.label).font(Theme.font(14, weight: on ? .semibold : .medium))
+                    Text(option.label).font(Theme.font(13, weight: .medium))
                         .foregroundStyle(on ? Theme.foreground : Theme.muted)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -82,8 +80,8 @@ struct PlaceSegments<Value: Hashable>: View {
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .background {
                             if on {
-                                RoundedRectangle(cornerRadius: pill ? 19 : 11, style: .continuous)
-                                    .fill(pill ? Theme.foreground.opacity(0.12) : Theme.sidebarAccent)
+                                RoundedRectangle(cornerRadius: Theme.controlRadius - 3, style: .continuous)
+                                    .fill(Theme.selectedSegment)
                             }
                         }
                         .contentShape(Rectangle().inset(by: -3))
@@ -93,7 +91,7 @@ struct PlaceSegments<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: pill ? 22 : 14, style: .continuous))
+        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

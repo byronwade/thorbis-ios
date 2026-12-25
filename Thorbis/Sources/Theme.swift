@@ -171,7 +171,7 @@ enum Theme {
     /// The accent under white type (an unread count): the anchor #3A6AE0 in both themes, 4.8:1.
     static let brandFill = adaptive(light: 0x3A6AE0, dark: 0x3A6AE0)
     /// The accent as a word: a link.
-    static let brandText = adaptive(light: 0x2F5BC6, dark: 0x6B97FF, highLight: 0x1A44B7, highDark: 0xBDD8FF)
+    static let brandText = adaptive(light: 0x1F4AC0, dark: 0x78A2FC, highLight: 0x1A44B7, highDark: 0xBDD8FF)
     /// The ground of whatever is chosen (a row, a chip, a filter): a neutral step, because a
     /// selection is a fill or a mark on this product and never a blue wash.
     static let chosen = adaptive(light: 0xE4DFD6, dark: 0x2E2E2E)
@@ -375,24 +375,24 @@ private struct InkCommit: ViewModifier {
 
 private struct ThorbisSheetCanvasKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
-    /// True inside a sheet (and every screen pushed in it): the canvas is the panel, and groups of
-    /// rows sink one step below it (golden rules: a modal is "a clean system sheet on the panel").
+    /// True inside a sheet that rises partway (a picker, filters, a short task): its ground is the
+    /// panel, and groups of rows sink one step below it. A sheet as tall as the screen is a page, so
+    /// this stays false there (`paperPageGround`): the canvas with panels on it, like every page.
     var thorbisSheetCanvas: Bool {
         get { self[ThorbisSheetCanvasKey.self] }
         set { self[ThorbisSheetCanvasKey.self] = newValue }
     }
 }
 
-/// The ground a screen is drawn on: the canvas on a route, the panel inside a sheet, so a screen
-/// shown in a sheet (Settings, an invoice's lines) matches the modals beside it.
+/// The ground a screen is drawn on: the canvas on a page, the panel in a sheet that rises partway.
 struct ThorbisCanvasStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         (environment.thorbisSheetCanvas ? Theme.surface : Theme.background).resolve(in: environment)
     }
 }
 
-/// The ground a group of rows sits on: the panel (`Theme.well`) on a route; inside a sheet, where
-/// the canvas already is the panel, the sink (`Theme.field`), as `ThorbisSheetGroup` draws it.
+/// The ground a group of rows sits on: the panel (`Theme.well`) on a page; in a sheet that rises
+/// partway, where the ground already is the panel, the sink (`Theme.field`).
 struct ThorbisPanelStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         (environment.thorbisSheetCanvas ? Theme.field : Theme.well).resolve(in: environment)
@@ -400,12 +400,16 @@ struct ThorbisPanelStyle: ShapeStyle {
 }
 
 extension Theme {
-    /// A screen's ground: `background` on a route, `surface` in a sheet. Use for a screen's own
-    /// background and for bars pinned to it, so nothing shows as a band of another tone.
+    /// A screen's ground: `background` on a page, `surface` in a sheet that rises partway. Use for a
+    /// screen's own background and for bars pinned to it, so nothing shows as a band of another tone.
     static let canvas = ThorbisCanvasStyle()
+    /// A panel of rows on that ground: `card` on a page, the sink in a sheet that rises partway, so a
+    /// panel never matches what it sits on.
+    static let panel = ThorbisPanelStyle()
 }
 
-/// A group's rounded ground: the panel on a route, no rim; in a sheet the sink with its 1px rim.
+/// A group's rounded ground: the panel on a page, no rim; in a sheet that rises partway the sink with
+/// its 1px rim.
 private struct PanelBackground: ViewModifier {
     let radius: CGFloat
     @Environment(\.thorbisSheetCanvas) private var inSheet
@@ -426,13 +430,28 @@ extension View {
         modifier(PanelBackground(radius: cornerRadius))
     }
 
-    /// A sheet that shows whole screens (a NavigationStack, Settings, an editor): the panel behind it
-    /// (no Liquid Glass) and `thorbisSheetCanvas` for every screen inside, pushed ones included.
-    /// Put it outside the sheet's NavigationStack, at the `.sheet` content.
-    func thorbisSheetSurface() -> some View {
-        self
-            .environment(\.thorbisSheetCanvas, true)
-            .presentationBackground(Theme.surface)
+    /// A sheet that rises partway (a picker, filters, a short task): the panel behind it (no Liquid
+    /// Glass), and groups that sink into it. Put it outside the sheet's NavigationStack.
+    func thorbisSheetSurface() -> some View { sheetGround(partway: true) }
+
+    /// A sheet as tall as the screen (Settings, New estimate, Edit invoice, Collect payment) is a page:
+    /// the page's canvas with panels on it, so it reads the same as the screen that opened it.
+    func paperPageGround() -> some View { sheetGround(partway: false) }
+
+    /// Either ground. It is painted behind the content as well as set on the presentation, so the
+    /// inner of two nested grounds is the one that shows.
+    func sheetGround(partway: Bool) -> some View {
+        environment(\.thorbisSheetCanvas, partway)
+            .background { SheetGround(color: partway ? Theme.surface : Theme.background) }
+            .presentationBackground(partway ? Theme.surface : Theme.background)
+    }
+}
+
+/// A sheet's ground, drawn far past the content's own edges; the sheet's shape clips it.
+private struct SheetGround: View {
+    let color: Color
+    var body: some View {
+        color.padding(-1200).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

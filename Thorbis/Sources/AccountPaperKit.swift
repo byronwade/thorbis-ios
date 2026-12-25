@@ -139,7 +139,7 @@ struct AccountGroup<Content: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
         }
     }
@@ -186,13 +186,11 @@ struct AccountPersonRow: View {
     }
 }
 
-/// The 44pt Thorbis tile: an inverse "T" on ink, radius 12.
+/// The Thorbis mark, the same shield as the app icon, the launch screen and Choose company.
 struct AccountBrandTile: View {
     var body: some View {
-        Text(verbatim: "T")
-            .font(.custom("Inter-Regular", fixedSize: 20).weight(.medium)).foregroundStyle(Theme.onInk)
+        Image("ThorbisMark").resizable().scaledToFit()
             .frame(width: 44, height: 44)
-            .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .accessibilityElement()
             .accessibilityLabel("Thorbis")
     }

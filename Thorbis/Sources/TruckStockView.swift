@@ -238,7 +238,7 @@ struct TruckStockView: View {
             Button { editor = TruckStockEditorRequest() } label: {
                 PaperIcon(.plusLight, size: 20)
                     .frame(width: 50, height: 50)
-                    .background(Theme.card, in: Circle())
+                    .background(Theme.panel, in: Circle())
                     .background(Theme.quietFill, in: Circle())
                     .contentShape(Circle())
             }
@@ -269,7 +269,7 @@ struct TruckStockView: View {
                         .padding(.horizontal, Theme.gutter).padding(.top, 14)
                 }
                 if !model.bound {
-                    if model.error == nil { SkeletonRows(count: 3, leading: false, inset: 0).paperCardMargin().padding(.top, 22) }
+                    if model.error == nil { SkeletonPanel(count: 3).paperCardMargin().padding(.top, 22) }
                 } else if model.items.isEmpty {
                     PaperEmptyState(symbol: "shippingbox", title: "No stock yet",
                                     message: "Add what you carry and the count it shouldn\u{2019}t fall below. Low items collect into a restock list. Counts stay on this phone.",
@@ -320,7 +320,7 @@ struct TruckStockView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("truckstock-root")
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.bound { bar } }
@@ -426,7 +426,7 @@ private struct TruckStockItemView: View {
             }
             .padding(.vertical, 16).padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             pills {
                 if low {
                     Button { restock = true } label: {
@@ -471,7 +471,7 @@ private struct TruckStockItemView: View {
             .paperCardMargin().padding(.top, 14).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.selection, trigger: item?.quantity ?? 0)
         .sheet(isPresented: $restock) { SheetSurface { TruckRestockSheet(items: item.map { [$0] } ?? []) } }
@@ -562,7 +562,7 @@ private struct TruckStockEditor: View {
                         stacked("Part number", prompt: "Optional", text: $part, field: .part, problem: nil,
                                 identifier: "truckstock-part")
                     }
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     VStack(alignment: .leading, spacing: 0) {
                         countRow("On the truck now", value: $quantity, field: .quantity, identifier: "truckstock-quantity")
                         WellDivider(leading: 16)
@@ -581,7 +581,7 @@ private struct TruckStockEditor: View {
                         }
                         .padding(.horizontal, 16).frame(minHeight: 56)
                     }
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     Text("It shows as low when the count is at or under \u{201C}Keep at least\u{201D}; leave that at 0 for no minimum. Saved on this phone only, and parts used on jobs don\u{2019}t count down on their own.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -593,7 +593,7 @@ private struct TruckStockEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private var header: some View {
@@ -726,7 +726,7 @@ private struct TruckRestockSheet: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !lines.isEmpty {
                 PaperActionBar(title: "Share list", symbol: "square.and.arrow.up", identifier: "truckstock-share-restock") {
@@ -803,7 +803,8 @@ private struct TruckStockCountSheet: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .presentationDetents([.height(260), .large])
+        .thorbisSheetSurface()
     }
 }

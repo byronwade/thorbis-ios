@@ -69,7 +69,7 @@ struct MoneyHomeView: View {
                 collectedCard(report)
                 receivableTile(report.receivable)
             } else if !loaded {
-                SkeletonRows(count: 3, leading: false, inset: 0)
+                SkeletonPanel(count: 3)
             }
         }
         .paperCardMargin()
@@ -77,7 +77,7 @@ struct MoneyHomeView: View {
         Button { showReports = true } label: {
             DashboardMarkRow(glyph: .bars, tint: Theme.brand, title: "Reports and trends",
                              subtitle: "Revenue, jobs and payments by month")
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .paperCardMargin()
@@ -143,7 +143,7 @@ struct MoneyHomeView: View {
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
@@ -153,7 +153,7 @@ struct MoneyHomeView: View {
         }
     }
 
-    /// "Outstanding" over the open balance, "$2,140.50 overdue" in red under it (Paper 59). Half
+    /// "Outstanding" over the open balance, "$2,140.50 overdue" behind a red dot under it (Paper 59). Half
     /// the row: Paper's other tile, Upcoming bills, has no source. Opens the unpaid invoices.
     private func receivableTile(_ receivable: RevenueReport.Receivable) -> some View {
         let stacked = typeSize.isAccessibilitySize
@@ -165,7 +165,11 @@ struct MoneyHomeView: View {
                     Text(money(receivable.balance, currency: "USD")).font(Theme.font(26, weight: .bold)).tracking(-0.36)
                         .foregroundStyle(Theme.foreground).lineLimit(1).minimumScaleFactor(0.6)
                     if receivable.overdueBalance > 0 {
-                        Text("\(money(receivable.overdueBalance, currency: "USD")) overdue").font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                        HStack(spacing: 6) {
+                            Circle().fill(Theme.statusAttention).frame(width: 6, height: 6).accessibilityHidden(true)
+                            Text("\(money(receivable.overdueBalance, currency: "USD")) overdue").font(Theme.font(14)).foregroundStyle(Theme.muted)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                        }
                     } else {
                         Text(receivable.openInvoices == 0 ? "Nothing owed" : "\(receivable.openInvoices) open invoice\(receivable.openInvoices == 1 ? "" : "s")")
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -173,7 +177,7 @@ struct MoneyHomeView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
@@ -243,21 +247,15 @@ struct MoneyHomeView: View {
                         .font(Theme.display()).tracking(Theme.displayTracking())
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.5)
-                    HStack(spacing: 5) {
-                        PaperIcon(.trendUp, size: 12, color: Theme.success)
-                        Text("\(taken.count)").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
-                        Text("payment\(taken.count == 1 ? "" : "s") in").font(Theme.font(14)).foregroundStyle(Theme.muted)
-                        if refunded > 0 {
-                            PaperIcon(.trendDown, size: 12, color: Theme.foreground).padding(.leading, 9)
-                            Text(money(refunded, currency: "USD")).font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.foreground)
-                            Text("refunded").font(Theme.font(14)).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    .frame(minHeight: 20)
+                    Text("\(taken.count) payment\(taken.count == 1 ? "" : "s")"
+                         + (refunded > 0 ? " \u{00B7} \(money(refunded, currency: "USD")) refunded" : ""))
+                        .font(Theme.font(14)).foregroundStyle(Theme.muted).monospacedDigit()
+                        .lineLimit(2).minimumScaleFactor(0.8)
+                        .frame(minHeight: 20)
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
@@ -325,7 +323,7 @@ struct ReportsSummaryView: View {
                     table(report).paperCardMargin().padding(.top, 18)
                     trend(report).paperCardMargin().padding(.top, 18)
                 } else if !loaded {
-                    SkeletonRows(count: 4, leading: false, inset: 0).paperCardMargin().padding(.top, 16)
+                    SkeletonPanel(count: 4).paperCardMargin().padding(.top, 16)
                 } else if revenue?.truncated == true {
                     PaperEmptyState(symbol: "exclamationmark.triangle", title: "This report is too big for the phone",
                                     message: "These totals would come up short. Open the full report on the web.")
@@ -333,7 +331,7 @@ struct ReportsSummaryView: View {
                 Button { showFull = true } label: {
                     DashboardMarkRow(glyph: .bars, tint: Theme.muted, title: "View full report",
                                      subtitle: "Aging, estimates, jobs, schedule and payments")
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .paperCardMargin()

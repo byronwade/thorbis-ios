@@ -787,7 +787,7 @@ struct MapStrip: View {
                     .font(Theme.monoFont(12, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Theme.card, in: Capsule())
+                    .background(Theme.panel, in: Capsule())
                     .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 1)
                     .padding(10)
             }

@@ -199,7 +199,7 @@ struct InvoiceLineEditorView: View {
                             .foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     .padding(.horizontal, 14).frame(minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
@@ -339,7 +339,7 @@ struct InvoiceLineEditorView: View {
             .padding(.top, 4)
         }
         .padding(.horizontal, 16).padding(.vertical, 18)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -356,7 +356,7 @@ struct InvoiceLineEditorView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 
@@ -573,7 +573,7 @@ struct InvoiceLineEditorView: View {
                 .accessibilityIdentifier("invoice-more")
             }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     private var moreItems: [ThorbisMenuItem] {

@@ -68,7 +68,7 @@ struct PaperSearchInput<Filter: View>: View {
         .padding(.leading, hasFilter ? 12 : 14)
         .padding(.trailing, hasFilter ? 4 : (text.isEmpty ? 14 : 2))
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
     }
 }
@@ -124,7 +124,7 @@ struct PaperSearchBar<Filter: View>: View {
         }
         .padding(.leading, search == nil ? 12 : 0).padding(.trailing, 4)
         .frame(maxWidth: .infinity, minHeight: 48)
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
     }
@@ -350,7 +350,7 @@ struct PaperRowsCard<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .clipShape(shape)
             .paperCardMargin()
     }
@@ -366,7 +366,7 @@ extension View {
                                            bottomTrailingRadius: last ? r : 0, topTrailingRadius: first ? r : 0,
                                            style: .continuous)
         return frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .clipShape(shape)
             .paperCardMargin()
     }
@@ -510,7 +510,7 @@ extension View {
     func factChip(leading: CGFloat = 10) -> some View {
         padding(.leading, leading).padding(.trailing, 10)
             .frame(minHeight: Theme.chipHeight)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
     }
 

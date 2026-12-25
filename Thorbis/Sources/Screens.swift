@@ -52,7 +52,7 @@ struct CustomerPickerSheet: View {
                             addRow
                         }
                     }
-                    .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 .padding(.bottom, 24)
             }
@@ -60,7 +60,7 @@ struct CustomerPickerSheet: View {
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.surface)
+        .background(Theme.canvas)
         .presentationDetents([.large])
         .presentationCornerRadius(Theme.cardRadius)
     }
@@ -143,11 +143,11 @@ struct CustomerPickerSheet: View {
         Button { onNew(query) } label: {
             HStack(spacing: 12) {
                 Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.brandText)
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.muted)
                     .frame(width: 40, height: 40)
                     .accessibilityHidden(true)
                 Text("Add “\(trimmed)” as a new customer")
-                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -338,13 +338,13 @@ struct CustomerContactSheet: View {
                             focusedField = .email
                         } label: {
                             HStack(spacing: 10) {
-                                PaperIcon(.jobPlus, size: 18, color: Theme.brandText)
-                                Text("Add email").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                                PaperIcon(.jobPlus, size: 18, color: Theme.muted)
+                                Text("Add email").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.leading, 16).padding(.trailing, 14)
                             .frame(maxWidth: .infinity, minHeight: 56)
-                            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         }
                         .buttonStyle(PressStyle())

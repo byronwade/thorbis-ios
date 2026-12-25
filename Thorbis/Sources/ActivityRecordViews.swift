@@ -358,8 +358,8 @@ struct CustomerContactDetailView: View {
                     }
                     if phone != nil || email != nil {
                         VStack(spacing: 0) {
-                            if let phone { labeled("Mobile", phone, first: true) }
-                            if let email { labeled("Email", email, first: phone == nil) }
+                            if let phone { labeled("Mobile", phone) }
+                            if let email { labeled("Email", email) }
                         }
                         .panelBackground(cornerRadius: Theme.cardRadius)
                         .padding(.top, 18)
@@ -401,18 +401,18 @@ struct CustomerContactDetailView: View {
     private func tile(_ title: String, glyph: PaperGlyph, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                PaperIcon(glyph, size: 20, color: Theme.brandText)
+                PaperIcon(glyph, size: 20, color: Theme.foreground)
                 Text(title).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.foreground)
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 68)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
     }
 
     /// One card row: the 13 muted label 2 over its 17 Medium value, 12 above and below.
-    private func labeled(_ title: String, _ value: String, first: Bool) -> some View {
+    private func labeled(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.font(13)).foregroundStyle(Theme.muted)
             Text(value).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground).textSelection(.enabled)
@@ -420,7 +420,6 @@ struct CustomerContactDetailView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { if !first { Rectangle().fill(Theme.border).frame(height: 1) } }
         .accessibilityElement(children: .combine)
     }
 

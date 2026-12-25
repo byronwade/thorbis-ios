@@ -47,10 +47,11 @@ struct JobDocumentRow: View {
     /// `StatusWord(invoice:)` and `StatusWord(documentStatus:)` say it.
     private var statusWordText: String { invoiceWord ?? (statusKey == "issued" ? "Unpaid" : status.statusLabel) }
 
-    /// "Sent · Waiting on customer": the status word in its tone at 14 Medium, the rest muted.
+    /// "Sent · Waiting on customer": the status word in ink at 14 Medium, the rest muted. The mark that
+    /// leads the row carries the hue.
     private func statusLine(_ notes: [String]) -> Text {
         var line: Text = Text(statusWordText).font(Theme.font(14, weight: .medium))
-            .foregroundColor(StatusWord.documentTint(statusKey) ?? Theme.muted)
+            .foregroundColor(Theme.foreground)
         for note in notes {
             line = line + Text(" · \(note)")
         }

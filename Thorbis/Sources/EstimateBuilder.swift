@@ -963,7 +963,7 @@ struct BuilderLineRow: View {
                     }
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Theme.brand, lineWidth: focus.wrappedValue == .description(lineID) ? 1.5 : 0))
                     VStack(alignment: .leading, spacing: 0) {
@@ -983,7 +983,7 @@ struct BuilderLineRow: View {
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(width: stacked || typeSize >= .xxLarge ? nil : 104, alignment: .leading)
                     .frame(maxWidth: stacked || typeSize >= .xxLarge ? .infinity : nil, minHeight: 50, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Theme.brand, lineWidth: focus.wrappedValue == .price(lineID) ? 1.5 : 0))
                 }
@@ -1323,7 +1323,7 @@ struct EstimateBuilderSection<Header: View>: View {
                 }
             }
             .padding(.horizontal, 14).frame(minHeight: 48)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
@@ -1411,7 +1411,7 @@ struct EstimateBuilderSection<Header: View>: View {
                                              lineActionsLeading: lineActionsLeading, removed: removed)
                     Button(action: addItem) {
                         HStack(spacing: 10) {
-                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
+                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                             Text("Add item").font(Theme.font(16, weight: .medium))
                             Spacer(minLength: 0)
                         }

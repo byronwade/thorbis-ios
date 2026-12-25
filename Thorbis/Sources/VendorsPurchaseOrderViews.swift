@@ -45,7 +45,7 @@ struct NewPurchaseOrderSheet: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private func create() {
@@ -94,7 +94,7 @@ struct PurchaseOrderDetailView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let order { commit(order, vendor: book.vendor(order.vendorID)) }
@@ -213,7 +213,7 @@ struct PurchaseOrderDetailView: View {
             // Paper 41: "+ Add part" on its own card, with what it takes on the right.
             Button { lineDraft = PurchaseOrderLineDraft() } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
+                    Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                         .accessibilityHidden(true)
                     Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
@@ -223,7 +223,7 @@ struct PurchaseOrderDetailView: View {
                 }
                 .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
@@ -256,7 +256,7 @@ struct PurchaseOrderDetailView: View {
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         commitNote(order)
         PlacePhoneLine(text: "Kept on this phone \u{00B7} your team doesn\u{2019}t see this order")
@@ -427,7 +427,7 @@ struct PurchaseOrderDetailView: View {
                     Button { openURL(callURL) } label: {
                         PaperIcon(.phone, size: 20)
                             .frame(width: 50, height: 50)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(PressStyle())
@@ -516,7 +516,7 @@ struct PurchaseOrderLineSheet: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onChange(of: description) { _, _ in descriptionMissing = false }
         .onChange(of: quantity) { _, _ in quantityProblem = false }
         .onChange(of: cost) { _, _ in costProblem = false }
@@ -608,7 +608,7 @@ struct PurchaseOrderReceiveSheet: View {
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 12)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     /// Paper 41A: a green tick when the line is complete, an amber mark and words when it is short.

@@ -125,7 +125,7 @@ struct JobServerChecklistSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await model.load(api: api) }
-            .background(Theme.background)
+            .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -141,7 +141,7 @@ struct JobServerChecklistSheet: View {
                         .accessibilityIdentifier("checklist-actions")
                     }
                 }
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
             .toolbar { ThorbisKeyboardDoneBar { focused = nil } }
             .safeAreaInset(edge: .bottom) { bottomBar }
@@ -221,7 +221,7 @@ struct JobServerChecklistSheet: View {
                         Task { await finish() }
                     }
                 }
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
         }
     }
@@ -346,7 +346,7 @@ struct JobServerChecklistSheet: View {
             .accessibilityIdentifier("checklist-tick-\(item.id)")
             VStack(alignment: .leading, spacing: 4) {
                 (Text(item.label).font(Theme.font(16, weight: .medium))
-                 + Text(item.required ? "  Needed" : "").font(Theme.font(13, weight: .medium)).foregroundColor(Theme.warning))
+                 + Text(item.required ? "  Needed" : "").font(Theme.font(13, weight: .medium)).foregroundColor(Theme.muted))
                     
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)

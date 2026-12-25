@@ -288,7 +288,7 @@ struct CustomersView: View {
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
@@ -1134,7 +1134,7 @@ struct CustomerDetailView: View {
         Button(action: action) {
             PaperIcon(symbol == "phone" ? .handset : .bubble, size: 18)
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: Circle())
+                .background(Theme.panel, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -1410,7 +1410,7 @@ struct CustomerDetailView: View {
             .disabled(!canEdit || jobEmailsSaving || session.isOffline)
             .accessibilityHint("Booking, schedule and cancel emails to this customer")
             if let jobEmailsError {
-                Text(jobEmailsError).font(Theme.font(12)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: jobEmailsError)
             }
         }
         .font(Theme.font(15))
@@ -2442,7 +2442,7 @@ private struct RecentlyArchivedCustomersPage: View {
                 ScrollView { ErrorBanner(message: error, outer: PaperCardMetrics.margin).padding(.top, 12) }
                     .background(Theme.canvas)
             } else {
-                ScrollView { SkeletonRows(count: 4, leading: false, inset: PaperCardMetrics.inset).paperCardMargin().padding(.top, 12) }
+                ScrollView { SkeletonPanel(count: 4).paperCardMargin().padding(.top, 12) }
                     .background(Theme.canvas)
             }
         }

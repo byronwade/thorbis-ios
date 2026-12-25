@@ -851,7 +851,7 @@ struct JoinWorkspaceView: View {
         }
         .padding(.leading, 16).padding(.trailing, 6)
         .frame(minHeight: 54)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
             .strokeBorder(linkFocused ? Theme.brand : Theme.border, lineWidth: linkFocused ? 1.5 : 1))
     }
@@ -871,7 +871,7 @@ struct JoinWorkspaceView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -1066,7 +1066,7 @@ struct InvitationLinkEntry: View {
                 }
                 .padding(.leading, 16).padding(.trailing, 6)
                 .frame(minHeight: 54)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
                     .strokeBorder(focused ? Theme.brand : Theme.border, lineWidth: focused ? 1.5 : 1))
                 .padding(.top, 18)
@@ -1125,7 +1125,7 @@ private struct JoinCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

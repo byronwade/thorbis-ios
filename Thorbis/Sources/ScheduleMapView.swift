@@ -73,7 +73,7 @@ struct ScheduleMapView: View {
                     Label("Finding today's stops…", systemImage: "mappin.and.ellipse")
                         .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 14).frame(height: Theme.chipHeight)
-                        .background(Theme.card, in: Capsule())
+                        .background(Theme.panel, in: Capsule())
                 }
             }
             .padding(.horizontal, PaperCardMetrics.margin)
@@ -138,7 +138,7 @@ struct ScheduleMapView: View {
                         .background(Theme.brandFill, in: Circle())
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(stop.job.title) \u{2014} \(customer)".dashKeptWithWordBefore)
+                        Text("\(stop.job.title) \u{00B7} \(customer)".dashKeptWithWordBefore)
                             .font(Theme.font(17, weight: .semibold))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -196,7 +196,7 @@ struct ScheduleMapView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// A 48pt circle on the field fill (Paper 80's Call and +).

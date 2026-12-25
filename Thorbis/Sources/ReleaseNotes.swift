@@ -30,6 +30,8 @@ enum ReleaseNotes {
                       detail: "The main action is solid black or cream. Every other button is quiet beside it."),
                 .init(symbol: "circle.fill", title: "Status is a dot and a word",
                       detail: "Color marks the dot only, so late, paid and waiting read the same in light, dark and sunlight."),
+                .init(symbol: "rectangle.stack", title: "Every pop-up and tab matches",
+                      detail: "Sheets, tabs, empty screens and customer pages share the same panels, spacing and type."),
             ]
         ),
         ReleaseNote(

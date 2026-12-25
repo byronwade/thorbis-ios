@@ -324,8 +324,8 @@ struct MaterialReviewRow: View {
 
     private var reason: String {
         line.status == .notFound || line.candidates.isEmpty
-            ? "Not in price book \u{2014} add manually"
-            : "\(line.candidates.count) similar SKUs \u{2014} tap to choose"
+            ? "Not in the price book. Add it by hand."
+            : "\(line.candidates.count) similar items. Tap to choose."
     }
 
     var body: some View {
@@ -606,7 +606,7 @@ struct MaterialsPasteView: View {
                 .accessibilityLabel("Your list")
                 .accessibilityIdentifier("materials-paste-list")
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 

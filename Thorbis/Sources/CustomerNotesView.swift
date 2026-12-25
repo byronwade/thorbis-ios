@@ -185,7 +185,7 @@ private struct CustomerNoteEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onAppear { focused = true }
     }
 

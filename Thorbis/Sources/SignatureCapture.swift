@@ -138,7 +138,7 @@ struct SignatureCaptureSheet: View {
                     .disabled(busy)
                 }
                 // The page's ground (`paperPageGround` above does not reach this inset).
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
             .onAppear { if name.isEmpty { name = suggestedName } }
         }
@@ -160,7 +160,7 @@ struct SignatureCaptureSheet: View {
                 .font(Theme.font(16))
                 .padding(.horizontal, 16)
                 .frame(minHeight: PaperControl.fieldHeight)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous))
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 22)
         HStack(alignment: .center) {
@@ -245,7 +245,7 @@ struct SignatureCaptureSheet: View {
                 }
             }
             .padding(.horizontal, PaperCardMetrics.inset)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 22)
     }

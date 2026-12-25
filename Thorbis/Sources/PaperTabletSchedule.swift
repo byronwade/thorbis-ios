@@ -69,7 +69,7 @@ struct PaperTabletSchedule: View {
                     .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 12)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
@@ -95,7 +95,7 @@ struct PaperTabletSchedule: View {
                             }
                         }
                         .padding(6)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     }
                     if jobs.isEmpty && !store.loading {
@@ -131,7 +131,7 @@ struct PaperTabletSchedule: View {
         let street = addresses.street(job)
         let customer = store.customerName(job.customerId)
         let time = JobFiltering.date(job.scheduledFor)?.tradeTime ?? "No time"
-        let title = "\(job.title) \u{2014} \(customer)"
+        let title = "\(job.title) \u{00B7} \(customer)"
         let detail = [job.status.statusLabel, street].compactMap { $0 }.joined(separator: " · ")
         return JobSwipeRow(job: job, customer: customer, book: swipes, places: addresses) { actions in
             Button { selectedID = job.id } label: {

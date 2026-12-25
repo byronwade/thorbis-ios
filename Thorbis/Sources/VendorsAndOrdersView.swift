@@ -157,7 +157,7 @@ struct VendorsAndOrdersView: View {
                                         message: "Vendors are kept for each workspace. Open one to see them.")
                             .padding(.top, 22)
                     } else {
-                        SkeletonRows(count: 3, leading: false, inset: 0).paperCardMargin().padding(.top, 22)
+                        SkeletonPanel(count: 3).paperCardMargin().padding(.top, 22)
                     }
                 } else if book.isOpen {
                     switch tab {
@@ -172,7 +172,7 @@ struct VendorsAndOrdersView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("vendors-root")
         .placeBarCreate(tab == .vendors ? "Add vendor" : "New purchase order", shows: book.isOpen, action: startCreate)
@@ -492,7 +492,7 @@ struct VendorDetailView: View {
             .paperCardMargin().padding(.top, 8).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Paper 42A: the one commit rides the foot of the screen.
@@ -738,7 +738,7 @@ struct VendorEditorSheet: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onChange(of: name) { _, _ in nameMissing = false }
         .onChange(of: email) { _, _ in emailProblem = false }
     }

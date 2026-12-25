@@ -101,7 +101,7 @@ private struct EmptyStatesGallery: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PaperSection("Jobs") { PaperEmptyState(symbol: "briefcase", title: "No open jobs", actionTitle: "Book a job", tint: Theme.markBlue, prominent: true) {} }
+                PaperSection("Jobs") { PaperEmptyState(symbol: "briefcase", title: "No open jobs", actionTitle: "Book a job", prominent: true) {} }
                 PaperSection("Photos") { PaperEmptyState(symbol: "camera", title: "No photos yet", actionTitle: "Take a photo") {} }
                 PaperSection("Follow-ups") { PaperEmptyState(symbol: "list.bullet", title: "No follow-ups on this job") }
                 PaperSection("Activity") { PaperEmptyState(symbol: "clock", title: "No activity yet",

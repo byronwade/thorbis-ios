@@ -160,7 +160,7 @@ struct PhoneTabBar: View {
             }
             .padding(.horizontal, 4)
             .frame(height: Self.height)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .overlay { Capsule().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 12, y: 8)
             .accessibilityElement(children: .contain)
@@ -187,7 +187,7 @@ struct PhoneTabBar: View {
         Button(action: action) {
             content()
                 .frame(width: Self.height, height: Self.height)
-                .background(Theme.card, in: Circle())
+                .background(Theme.panel, in: Circle())
                 .overlay { Circle().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }
                 .contentShape(Circle())
         }
@@ -206,7 +206,7 @@ struct PhoneTabBar: View {
                 .overlay(alignment: .topTrailing) {
                     if dot {
                         Circle().fill(Theme.brand).frame(width: 8, height: 8)
-                            .padding(1.5).background(Theme.card, in: Circle())
+                            .padding(1.5).background(Theme.panel, in: Circle())
                             .offset(x: 4, y: -2)
                             .accessibilityHidden(true)
                     }

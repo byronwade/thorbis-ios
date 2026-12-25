@@ -246,7 +246,7 @@ struct RunningLateSheet: View {
                 .accessibilityIdentifier("running-late-time")
         }
         .padding(.horizontal, 16).frame(minHeight: 52)
-        .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     // MARK: Reason
@@ -262,7 +262,7 @@ struct RunningLateSheet: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     // MARK: The text

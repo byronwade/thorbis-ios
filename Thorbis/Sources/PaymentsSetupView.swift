@@ -280,7 +280,7 @@ struct PaymentsSetupView: View {
             }
             .foregroundStyle(Theme.foreground)
             .padding(PaperCardMetrics.inset).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         ForEach(snapshot.balances) { balance in
             VStack(alignment: .leading, spacing: 8) {

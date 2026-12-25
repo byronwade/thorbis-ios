@@ -223,7 +223,7 @@ struct EstimateDetailView: View {
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
-                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .padding(.top, 8)
                 }
                 if let emailedTo, error == nil {
                     Label("Emailed to \(emailedTo). They can review and approve it from the link.", systemImage: "envelope")
@@ -265,7 +265,7 @@ struct EstimateDetailView: View {
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
                 } else if error == nil {
-                    SkeletonRows(count: 5, leading: false, inset: 0).padding(.horizontal, Theme.gutter).padding(.top, 12)
+                    SkeletonPanel(count: 5).paperCardMargin().padding(.top, 12)
                 }
             }
             .padding(.bottom, 28)
@@ -357,7 +357,7 @@ struct EstimateDetailView: View {
         }
         .padding(.vertical, 14).padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -438,7 +438,7 @@ struct EstimateDetailView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 if let memberLine {
                     Text(memberLine).font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1037,7 +1037,7 @@ struct InvoiceDetailView: View {
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
-                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .padding(.top, 8)
                 }
                 if let record = record ?? savedCopy {
                     let isLive = self.record != nil
@@ -1107,7 +1107,7 @@ struct InvoiceDetailView: View {
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
                 } else if error == nil {
-                    SkeletonRows(count: 5, leading: false, inset: 0).padding(.horizontal, Theme.gutter).padding(.top, 12)
+                    SkeletonPanel(count: 5).paperCardMargin().padding(.top, 12)
                 }
             }
             .padding(.bottom, 28)
@@ -1216,7 +1216,7 @@ struct InvoiceDetailView: View {
                paymentInvoice.id == record.id, invoiceAmounts(record) != nil, invoiceAmounts(paymentInvoice) != nil,
                session.can("invoice.payment.create", feature: "payments") {
                 InvoicePaymentCollectionSheet(model: paymentModel, invoice: record, invoiceReference: displayReference(record))
-                    .thorbisSheetSurface()
+                    .paperPageGround()
                     .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
@@ -1334,7 +1334,7 @@ struct InvoiceDetailView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
         }
     }
@@ -1731,7 +1731,7 @@ struct DocumentCardRow: View {
     /// Paper 54 and 54A's money rows (Payments, Get paid): the name in 16 Medium, the line under it
     /// in 14, 11 above and below. Paper 20E/20F's document rows keep the default.
     var compact = false
-    /// The amount's colour; a refund reads in the destructive text colour.
+    /// The amount's colour; money that went back reads muted.
     var amountTint: Color = Theme.foreground
     /// Compact rows only: a 13 Medium word under the amount ("Balance due").
     var amountNote: String? = nil
@@ -1771,8 +1771,13 @@ struct DocumentCardRow: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 if let amountNote {
-                    Text(amountNote).font(Theme.font(13, weight: .medium)).foregroundStyle(amountNoteTint)
-                        .lineLimit(1)
+                    // A dot carries the hue; the word stays quiet.
+                    HStack(spacing: 6) {
+                        if amountNoteTint != Theme.muted {
+                            Circle().fill(amountNoteTint).frame(width: 6, height: 6)
+                        }
+                        Text(amountNote).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    }
                 }
             }
             .fixedSize(horizontal: !stacked, vertical: true)
@@ -1925,7 +1930,7 @@ struct InvoiceDiscountSheet: View {
             if let off = cents, let total, off <= total {
                 newTotalCard(off, total: total)
             }
-            if let error { ErrorBanner(message: error).padding(.horizontal, -Theme.gutter) }
+            if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
         }
         .onAppear { amountFocused = true }
         .interactiveDismissDisabled(busy || !amount.isEmpty || !reason.isEmpty)
@@ -2080,12 +2085,11 @@ struct EstimateRevisionsView: View {
                                 .buttonStyle(RowPressStyle())
                         }
                     }
-                    .background(Theme.card, in: card)
+                    .background(Theme.panel, in: card)
                     .clipShape(card)
                     .padding(.horizontal, PaperCardMetrics.margin)
                 } else if loading {
-                    SkeletonRows(count: 3, leading: false, inset: 0)
-                        .padding(.horizontal, Theme.gutter).padding(.top, 22)
+                    SkeletonPanel(count: 3).paperCardMargin().padding(.top, 22)
                 }
                 if let newest, let before = previous(of: newest), comparable(newest, before) {
                     whatChanged(newest, since: before)
@@ -2117,7 +2121,7 @@ struct EstimateRevisionsView: View {
     }
 
     /// Paper 35B's row: "Revision 3 · $340.00" in 16 Medium, when it was sent and what it changed in
-    /// 14, and where it stands at the trailing edge (the newest in the brand tone, older ones
+    /// 14, and where it stands at the trailing edge (the newest with its status dot, older ones
     /// "Replaced").
     private func row(_ revision: EstimateRevisionRecord, divided: Bool) -> some View {
         let isNewest = revision.revisionNumber == newest?.revisionNumber
@@ -2135,9 +2139,7 @@ struct EstimateRevisionsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(state).font(Theme.font(14, weight: .medium))
-                .foregroundStyle(isNewest ? Theme.brandText : Theme.muted)
-                .fixedSize()
+            StatusWord(text: state, tint: isNewest ? StatusWord.documentTint(revision.status) : nil)
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 11)
         .frame(minHeight: 64)
@@ -2197,7 +2199,7 @@ struct EstimateRevisionsView: View {
                     changeRow(change, currency: revision.currency, divided: index > 0)
                 }
             }
-            .background(Theme.card, in: card)
+            .background(Theme.panel, in: card)
             .clipShape(card)
             .padding(.horizontal, PaperCardMetrics.margin)
         }
@@ -2425,7 +2427,7 @@ struct EstimateRevisionDetailView: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.muted.opacity(0.5)).frame(height: 1) }
             .accessibilityElement(children: .combine)
         }
-        .background(Theme.card, in: card)
+        .background(Theme.panel, in: card)
         .clipShape(card)
     }
 

@@ -604,7 +604,7 @@ private struct TeamInviteDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityElement(children: .combine)
                     TeamCard {
                         detailRow("Role", RolePickerSheet.name(for: invitation.role) ?? invitation.roleLabel)
@@ -722,6 +722,7 @@ struct MemberRoleSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .thorbisSheetSurface()
     }
 
     private func choose(_ role: OrganizationRole) async {

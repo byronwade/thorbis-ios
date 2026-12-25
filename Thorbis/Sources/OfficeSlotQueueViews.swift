@@ -74,7 +74,7 @@ struct OfficeSlotQueueList: View {
                         row(review)
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .paperCardMargin()
                 Text(OfficeSlotRules.footer)
                     .font(Theme.font(13)).foregroundStyle(Theme.subtle)
@@ -121,7 +121,7 @@ struct OfficeSlotQueueList: View {
             .accessibilityElement(children: .combine)
             Button { scheduling = review } label: {
                 // The same row action as the dispatch board's Assign / Schedule.
-                Text("Schedule").lineLimit(1).fixedSize().paperButton(.secondary, tone: .quiet)
+                Text("Schedule").lineLimit(1).fixedSize().paperButton(.compact, tone: .quiet)
             }
             .buttonStyle(PressStyle())
             .disabled(session.isOffline)

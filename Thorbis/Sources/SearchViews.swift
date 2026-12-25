@@ -725,7 +725,7 @@ private struct SearchScreen: View {
             }
             .padding(.leading, 12).padding(.trailing, 6)
             .frame(minHeight: 46)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .overlay { if !model.query.isEmpty { shape.strokeBorder(Theme.brand, lineWidth: 1.5) } }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 4)
@@ -871,7 +871,7 @@ private struct SearchScreen: View {
             .padding(.horizontal, 4).padding(.bottom, 8)
             VStack(alignment: .leading, spacing: 0) { rows() }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
         }
         .padding(.horizontal, 16).padding(.top, 20)

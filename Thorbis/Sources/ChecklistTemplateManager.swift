@@ -389,7 +389,7 @@ private struct ChecklistTemplateEditor: View {
                             Text(archived ? "Bring back" : "Put away").font(Theme.font(16, weight: .medium))
                                 .foregroundStyle(archived ? Theme.brandText : Theme.destructive)
                                 .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
@@ -408,7 +408,7 @@ private struct ChecklistTemplateEditor: View {
             .disabled(busy)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onAppear { if base == nil { focused = "title" } }
         .thorbisConfirm("Put this checklist away?",
                         message: "Techs can\u{2019}t start it any more. Ones already on a job stay as they are. You can bring it back.",
@@ -423,7 +423,7 @@ private struct ChecklistTemplateEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .disabled(archived)
     }
 
@@ -482,7 +482,7 @@ private struct ChecklistTemplateEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .disabled(archived)
     }
 

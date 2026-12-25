@@ -377,7 +377,7 @@ private struct TodayStopCard<Commit: View>: View {
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Paper v2: a flat card on the canvas, radius 20, no rim and no shadow.
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .clipShape(shape)
     }
 
@@ -488,7 +488,7 @@ struct TodayLayoutSegment: View {
                 part("List", on: mode == .list)
             }
             .padding(2)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }

@@ -319,8 +319,7 @@ struct JobBookingCallSection: View {
             .padding(.leading, 56)
             .accessibilityHidden(true)
             if player.failed {
-                Text("The recording didn't load. Tap play to try again.")
-                    .font(Theme.font(13)).foregroundStyle(Theme.warning)
+                ProblemLine(message: "The recording didn't load. Tap play to try again.")
             }
         }
     }

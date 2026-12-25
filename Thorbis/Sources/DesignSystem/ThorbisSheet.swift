@@ -45,7 +45,11 @@ struct ThorbisSheetHeader: View {
     var closeStyle: ThorbisSheetCloseStyle = .automatic
     var trailing: ThorbisSheetHeaderAction? = nil
 
+    @Environment(\.thorbisSheetCanvas) private var partway
+
     private var closeOnLeft: Bool { closeStyle == .headerPill || trailing != nil }
+    /// The close circle stands off the ground it is on, as every circle button does.
+    private var closeFill: Color { partway ? Theme.fill : Theme.card }
     private var drawsClose: Bool { onClose != nil && closeStyle != .bottomPill }
 
     var body: some View {
@@ -61,7 +65,7 @@ struct ThorbisSheetHeader: View {
         HStack(alignment: .center, spacing: 12) {
             PaperSheetTitle(title: title, subtitle: subtitle)
             if drawsClose, let onClose {
-                PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: Theme.fill, action: onClose)
+                PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: closeFill, action: onClose)
             }
         }
     }
@@ -89,7 +93,7 @@ struct ThorbisSheetHeader: View {
                         }
                         .buttonStyle(PressStyle())
                     } else {
-                        PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: Theme.fill, action: onClose)
+                        PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: closeFill, action: onClose)
                     }
                 }
                 Spacer(minLength: 0)
@@ -228,11 +232,14 @@ extension View {
     /// A modal sheet's presentation (v2, design.thorbis.com "Our sheet does not" use glass): the
     /// panel as its background (no Liquid Glass on iOS 26), the system grabber, the given detents.
     /// The scrim behind stays the system's solid dim.
-    func thorbisSheetPresentation(_ detents: Set<PresentationDetent> = [.medium, .large]) -> some View {
+    ///
+    /// A sheet that only opens full height is a page and takes the page's ground. Say `partway: true`
+    /// where the detents change while the sheet is open, so its ground never changes under the person.
+    func thorbisSheetPresentation(_ detents: Set<PresentationDetent> = [.medium, .large], partway: Bool? = nil) -> some View {
         self
             .presentationDetents(detents)
             .presentationDragIndicator(.visible)
-            .thorbisSheetSurface()
+            .sheetGround(partway: partway ?? (detents != [.large]))
     }
 }
 
@@ -262,8 +269,8 @@ struct ThorbisSheetScaffold<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
-        .thorbisSheetPresentation(detents)
+        .background(Theme.canvas)
+        .thorbisSheetPresentation(detents, partway: true)
     }
 }
 
@@ -409,15 +416,15 @@ struct ThorbisModalSheet<Content: View>: View {
                     .padding(.horizontal, Theme.gutter).padding(.top, bottomCommitTitle == nil && !cancelAtBottom ? 8 : 0).padding(.bottom, 8)
                 }
             }
-            .background(Theme.surface)
+            .background(Theme.canvas)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.surface)
+        .background(Theme.canvas)
         // At accessibility sizes the task opens full height so the fields and the commit both show.
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize ? [.large] : detents)
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize ? [.large] : detents, partway: true)
     }
 }
 
@@ -455,15 +462,14 @@ struct ThorbisSheetField<Content: View>: View {
 
 // MARK: - Grouped rows
 
-/// One sunk group that holds a run of sheet rows (radius 14, a 1px rim). Put an optional label above it with `ThorbisSheetLabel`.
+/// One group that holds a run of sheet rows (radius 14): sunk with a 1px rim in a sheet that rises
+/// partway, the panel on a page. Put an optional label above it with `ThorbisSheetLabel`.
 struct ThorbisSheetGroup<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
-        // On the sheet's panel a group is one step darker (the select's sink).
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .panelBackground()
             .environment(\.paperRowInset, PaperCardMetrics.inset)
     }
 }
@@ -621,10 +627,11 @@ struct DisplayOptions: Equatable {
 }
 #endif
 
-/// A sheet's content on the panel (`thorbisSheetSurface`): wrap a `.sheet` content closure that
-/// shows an app screen or an editor, so screens in sheets share one ground with the modals.
+/// A sheet's content on the page's ground (`paperPageGround`): wrap a `.sheet` content closure that
+/// shows an app screen or an editor. A sheet inside it that rises partway says so itself
+/// (`thorbisSheetSurface`, `thorbisSheetPresentation`), and the inner ground is the one that shows.
 /// System UI (share, Safari, Quick Look, Mail, Calendar and Contacts editors) stays native.
 struct SheetSurface<Content: View>: View {
     @ViewBuilder var content: () -> Content
-    var body: some View { content().thorbisSheetSurface() }
+    var body: some View { content().paperPageGround() }
 }

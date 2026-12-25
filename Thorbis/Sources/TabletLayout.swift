@@ -867,7 +867,7 @@ struct TabletSidebar: View {
                         Image(systemName: "plus").font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .frame(width: 44, height: 44)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Create")
@@ -1017,7 +1017,7 @@ struct TabletSearchField: View {
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: compact ? 44 : 42)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(PressStyle())

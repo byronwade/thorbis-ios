@@ -502,9 +502,9 @@ struct EstimateAddToInvoiceRow: View {
         let busy = adder.addingEstimateID == estimate.id
         Button(action: action) {
             HStack(spacing: 12) {
-                PaperIcon(.jobPlus, size: 18, color: Theme.brandText).frame(width: 20)
+                PaperIcon(.jobPlus, size: 18, color: Theme.muted).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(busy ? "Adding\u{2026}" : "Add to invoice").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                    Text(busy ? "Adding\u{2026}" : "Add to invoice").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     Text("Put it on the job\u{2019}s invoice").font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -608,7 +608,7 @@ struct InvoiceChangesSection: View {
                             .accessibilityIdentifier("invoice-change-\(item.linesRevision)")
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
         }
         .accessibilityElement(children: .contain)
@@ -693,7 +693,7 @@ struct InvoiceRevisionLinesView: View {
                         .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.success)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 EstimateDetailView.LinesCard(label: "Line items", lines: item.lines, totalLabel: "Total",
                                              total: item.total.amount, currency: item.total.currency)

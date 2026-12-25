@@ -126,7 +126,7 @@ struct JobAssignmentView: View {
             if !session.can("job.assign", feature: "jobs") {
                 PaperEmptyState(symbol: "person.crop.circle.badge.xmark", title: "Assignment unavailable", message: "Your role can't assign jobs in this workspace.")
             } else {
-                if let error { ErrorBanner(message: error).padding(.horizontal, -Theme.gutter) }
+                if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
                 if loading { SkeletonRows(count: 4, inset: 0) }
                 if isCurrent, let job {
                     // Who has it now is said on that tech's row. Only a tech outside this roster, who
@@ -182,7 +182,7 @@ struct JobAssignmentView: View {
                                     .accessibilityAddTraits(chosen ? .isSelected : [])
                                 }
                             }
-                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         }
                         if let missing { FieldProblem(message: missing) }

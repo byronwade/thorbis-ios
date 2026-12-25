@@ -156,7 +156,7 @@ struct PrivacyPermissionsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 AccountPageTitle(title: "Privacy and permissions",
-                                 subtitle: "Every permission is optional. Thorbis keeps working without them — you only lose the feature described.")
+                                 subtitle: "Every permission is optional. Thorbis keeps working without them; you only lose the feature described.")
 
                 AccountGroup(title: "Device access", count: rows.isEmpty ? nil : "\(rows.count)") {
                     ForEach(rows) { row in
@@ -178,7 +178,7 @@ struct PrivacyPermissionsView: View {
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 44)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await read() }
@@ -390,7 +390,7 @@ struct PermissionPrimerView: View {
                         .frame(minHeight: 56)
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -414,7 +414,7 @@ struct PermissionPrimerView: View {
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 }
 

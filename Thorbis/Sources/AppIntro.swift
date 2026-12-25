@@ -28,8 +28,8 @@ enum AppIntroGate {
 enum AppIntroCopy {
     static func paymentMessage(tapToPayEnabled: Bool) -> String {
         tapToPayEnabled
-            ? "Tap to Pay, a code to scan, cash or check — collect payment before you leave the job."
-            : "A code to scan, a texted pay link, cash or check — collect payment before you leave the job."
+            ? "Tap to Pay, a code to scan, cash or check. Collect payment before you leave the job."
+            : "A code to scan, a texted pay link, cash or check. Collect payment before you leave the job."
     }
 
     /// The caption under the third page's illustration. With Tap to Pay off it names the collect
@@ -82,12 +82,12 @@ struct AppIntroView: View {
 
             TabView(selection: $page) {
                 IntroPage(title: "Run your day from the field",
-                          message: "Dispatch, navigation, and job status — all in your pocket, updated the moment things change.") {
+                          message: "Dispatch, navigation and job status in your pocket, updated the moment things change.") {
                     IntroTodayCard()
                 }
                 .tag(0)
                 IntroPage(title: "See the whole job, not just the ticket",
-                          message: "Estimates, invoices, photos, and history — everything about a job lives in one place.") {
+                          message: "Estimates, invoices, photos and history: everything about a job in one place.") {
                     IntroJobCard()
                 }
                 .tag(1)
@@ -206,7 +206,7 @@ private struct IntroCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : .leading)
             .padding(.horizontal, 18)
             .padding(.top, top).padding(.bottom, bottom)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

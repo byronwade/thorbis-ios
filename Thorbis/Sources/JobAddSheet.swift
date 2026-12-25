@@ -45,6 +45,7 @@ struct JobAddSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
+        .thorbisSheetSurface()
         .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("job-add-sheet")
     }
@@ -53,7 +54,7 @@ struct JobAddSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             PaperSectionLabel(title: title, gap: 0)
             VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ForEach(rows) { row in
                     Button { choose(row) } label: {
                         HStack(spacing: 12) {
                             PaperIcon(row.glyph, size: 22).frame(width: 24).accessibilityHidden(true)
@@ -69,9 +70,6 @@ struct JobAddSheet: View {
                             }
                             .padding(.trailing, 14).padding(.vertical, 8)
                             .frame(minHeight: 62)
-                            .overlay(alignment: .top) {
-                                if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
-                            }
                         }
                         .padding(.leading, 16)
                         .contentShape(Rectangle())
@@ -80,7 +78,7 @@ struct JobAddSheet: View {
                     .accessibilityIdentifier("job-add-\(row.id)")
                 }
             }
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }

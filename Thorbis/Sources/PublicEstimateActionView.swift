@@ -52,7 +52,7 @@ struct PublicEstimateActionView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .task(id: token) { await model.load(api: api, token: token) }
         .thorbisConfirm("Decline this estimate?",
                         message: "The company will be notified that you declined this estimate.",
@@ -90,7 +90,7 @@ struct PublicEstimateActionView: View {
             Button(action: onClose) {
                 PaperIcon(.closeLarge, size: 20, color: Theme.foreground)
                     .frame(width: 44, height: 44)
-                    .background(Theme.card, in: Circle())
+                    .background(Theme.panel, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(PressStyle())
@@ -99,7 +99,7 @@ struct PublicEstimateActionView: View {
         }
         .padding(.horizontal, PaperCardMetrics.margin)
         .padding(.top, 2)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     /// Paper 39E: the brand commit sits right under the estimate, above "Ask for changes".
@@ -180,7 +180,7 @@ struct PublicEstimateActionView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(line.description).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("\(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency)) each")
+                            Text("\(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency))")
                                 .font(Theme.font(14)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -202,7 +202,7 @@ struct PublicEstimateActionView: View {
                 .accessibilityElement(children: .combine)
             }
             .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
 
         if action.status == .approved {
@@ -268,19 +268,19 @@ struct PublicEstimateActionView: View {
                 }
             }
             .padding(16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         } else if action.canApprovePlainly {
             VStack(alignment: .leading, spacing: 12) {
                 sectionTitle("Approve without signing")
                 Text("This records your approval of the issued scope and price without an electronic signature.")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                 ForEach(action.scopeLines ?? []) { line in
-                    Label("\(line.description) — \(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency)) each", systemImage: "checkmark")
+                    Label("\(line.description) · \(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency))", systemImage: "checkmark")
                         .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.foreground)
                 }
             }
             .padding(16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 
@@ -340,7 +340,7 @@ struct PublicEstimateActionView: View {
                         .font(Theme.font(16))
                         .padding(.horizontal, 16).padding(.vertical, 14)
                         .frame(minHeight: 96, alignment: .topLeading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .accessibilityLabel("Message requesting estimate changes")
                     HStack {
                         Text("The company will send a new estimate.").font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -386,7 +386,7 @@ struct PublicEstimateActionView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

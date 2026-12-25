@@ -722,7 +722,7 @@ private struct ScheduleHero: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .clipShape(shape)
     }
 
@@ -784,7 +784,7 @@ struct TodayRow: View {
     var assignee: String? = nil
     /// Kept for call sites; Paper 18 prints the period on every row ("12:15 p.m.").
     var showsPeriod = true
-    /// Paper 79's Week row: a 78pt time column and one line, "AC not cooling — Marlowe". The
+    /// Paper 79's Week row: a 78pt time column and one line, "AC not cooling · Marlowe". The
     /// second line and the status circle show only while the visit is under way or waiting to sync.
     var week = false
     var schedule: (() -> Void)? = nil
@@ -803,7 +803,10 @@ struct TodayRow: View {
     private var underWay: Bool { ScheduleLead.activeStatuses.contains(status) }
     /// A Week row says more than its one line only when there is something to say.
     private var quiet: Bool { week && !underWay && pendingStatus == nil && !dimmed }
-    private var titleLine: String { week ? "\(job.title) \u{2014} \(customer)" : job.title }
+    private var titleLine: String { week ? "\(job.title) \u{00B7} \(customer)" : job.title }
+    /// How long a job without a time has waited reads under it ("waiting 8w"), so the words keep the
+    /// row's width: the time column is only for times.
+    private var showsTime: Bool { timeStyle == .time }
     private var tone: StatusTone { StatusTone(jobStatus: status, hasTime: job.scheduledFor != nil) }
 
     private var time: (text: String, spoken: String) {
@@ -827,6 +830,7 @@ struct TodayRow: View {
             parts.append(customer)
         }
         if let street { parts.append(street) }
+        if !showsTime { parts.append(time.text == "Today" ? "new today" : "waiting \(time.text)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -851,10 +855,12 @@ struct TodayRow: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                              : AnyLayout(HStackLayout(alignment: .center, spacing: 0))
         return layout {
-            Text(time.text).font(Theme.font(14, weight: .medium))
-                .foregroundStyle(dimmed ? Theme.muted : Theme.subtle)
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(width: stacked ? nil : (week ? weekColumn : column), alignment: .leading)
+            if showsTime {
+                Text(time.text).font(Theme.font(14, weight: .medium))
+                    .foregroundStyle(dimmed ? Theme.muted : Theme.subtle)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: stacked ? nil : (week ? weekColumn : column), alignment: .leading)
+            }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     // Beside the Schedule button the row is narrow, so the title may take a third line.
@@ -869,7 +875,7 @@ struct TodayRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                         if let caveat {
                             Text(caveat).font(Theme.font(13)).foregroundStyle(Theme.muted)
-                                .lineLimit(stacked ? nil : 1)
+                                .lineLimit(stacked ? nil : 2)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("today-row-address-caveat")
                         }
@@ -1116,7 +1122,7 @@ struct JobsView: View {
                                       selection: $tab, hint: "Filters the jobs", inset: PaperCardMetrics.margin)
                         .padding(.top, 12)
                 }
-                OfflineBanner()
+                OfflineBanner().padding(.top, 12)
                 if let error = store.error { ErrorBanner(message: error) { _ = await store.refresh(api) } }
                 if let problem = swipes.problem { ErrorBanner(message: problem) }
                 if canUseViews, !session.isOffline, let problem = savedViews.problem {
@@ -1708,8 +1714,7 @@ private struct FinishSetupCard: View {
     }
 }
 
-/// Paper 19: an empty schedule. A 56pt card circle with the calendar, 22 Bold, a 15 muted line and
-/// one brand-tinted action.
+/// An empty schedule, in the one empty-state shape.
 private struct ScheduleEmptyState: View {
     let title: String
     var message: String? = nil
@@ -1717,32 +1722,7 @@ private struct ScheduleEmptyState: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            PaperIcon(.calendar, size: 24, color: Theme.muted)
-                .frame(width: 56, height: 56)
-                .background(Theme.card, in: Circle())
-                .accessibilityHidden(true)
-            Text(title).font(Theme.font(22, weight: .bold)).tracking(-0.2)
-                .foregroundStyle(Theme.foreground)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
-            if let message, !message.isEmpty {
-                Text(message).font(Theme.font(15)).foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let actionTitle {
-                Button(action: action) {
-                    Text(actionTitle).paperButton(.card, tone: .quiet)
-                }
-                .buttonStyle(PressStyle())
-                .padding(.top, 14)
-                .accessibilityIdentifier("empty-state-action")
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Theme.gutter).padding(.vertical, 48)
-        .accessibilityElement(children: .contain)
+        PaperEmptyState(symbol: "calendar", glyph: .calendar, title: title, message: message,
+                        actionTitle: actionTitle, prominent: true, action: action)
     }
 }

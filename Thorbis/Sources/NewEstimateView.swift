@@ -320,7 +320,7 @@ struct NewEstimateView: View {
             }
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 10).padding(.bottom, 8)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     /// What Paper keeps behind "…": scanning or pasting a parts list, and leaving without saving.
@@ -354,7 +354,7 @@ struct NewEstimateView: View {
                 PaperRowChevron()
             }
             .padding(.horizontal, 14).frame(minHeight: 48)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
@@ -546,7 +546,7 @@ struct NewEstimateView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 18)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

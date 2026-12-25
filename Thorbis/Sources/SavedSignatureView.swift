@@ -200,7 +200,7 @@ private struct SavedSignatureDrawSheet: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         // Dragging on the pad draws; it must not also pull the sheet down.
         .interactiveDismissDisabled(!strokes.isEmpty)
     }

@@ -263,10 +263,7 @@ struct NewJobSheet: View {
             .thorbisDestination(for: Job.self) { JobDetailView(jobId: $0.id) }
             .thorbisDestination(for: PaperRoute.self) { PaperRouteView(route: $0) }
         }
-        // Paper 75 draws New job on the canvas, so its card chips and pills stand off the ground
-        // (on a sheet's panel they are the same grey and disappear).
-        .environment(\.thorbisSheetCanvas, false)
-        .presentationBackground(Theme.background)
+        .paperPageGround()
         // A swipe never throws away what was typed (MA-16).
         .interactiveDismissDisabled(busy || (savedJob == nil && hasTypedAnything))
     }
@@ -292,7 +289,7 @@ struct NewJobSheet: View {
                 Text(workspace).font(Theme.font(14, weight: .semibold)).lineLimit(1)
             }
             .padding(.leading, 8).padding(.trailing, 12).frame(height: 44)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityLabel("New job in \(workspace)")
             .accessibilityAddTraits(.isHeader)
@@ -319,7 +316,7 @@ struct NewJobSheet: View {
                 FieldProblem(message: titleProblem)
             }
             TextField(text: $draft.notes,
-                      prompt: .placeholder("Add description \u{2014} what's the problem, where, anything the tech should know\u{2026}"),
+                      prompt: .placeholder("What's the problem, where, anything the tech should know\u{2026}"),
                       axis: .vertical) { Text("Job description") }
                 .font(Theme.font(16))
                 .lineLimit(1...8)
@@ -632,7 +629,7 @@ struct NewJobSheet: View {
                 // A new customer: the typed address is saved with them, as their first property.
                 Text(newAddress.trimmingCharacters(in: .whitespaces).isEmpty
                      ? "Add an address above, or set it on the job later."
-                     : "\(newAddress.trimmingCharacters(in: .whitespaces)) — saved with the new customer.")
+                     : "\(newAddress.trimmingCharacters(in: .whitespaces)). Saved with the new customer.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 4)
             } else if !canReadCustomers {

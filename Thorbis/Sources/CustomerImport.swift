@@ -559,7 +559,7 @@ struct CustomerImportPanel: View {
                 }
                 .padding(.vertical, 28).padding(.horizontal, 24)
                 .frame(maxWidth: .infinity)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .overlay(dashedRim)
                 .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
@@ -627,7 +627,7 @@ struct CustomerImportPanel: View {
         }
         .padding(.top, 28).padding(.bottom, 16).padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(dashedRim)
     }
 
@@ -679,7 +679,7 @@ struct CustomerImportPanel: View {
                     if noPhone > 0 {
                         WellDivider()
                         Text(noPhone == 1 ? "1 row has no phone number" : "\(noPhone) rows have no phone number")
-                            .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.warning)
+                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, PaperCardMetrics.inset)
                             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -848,7 +848,7 @@ struct CustomerImportView: View {
                     .paperActionBarGround()
             }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationBarTitleDisplayMode(.inline)
         #if DEBUG

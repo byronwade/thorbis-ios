@@ -390,7 +390,7 @@ struct JobDetailView: View {
                     HStack(spacing: 6) {
                         ForEach(0..<3, id: \.self) { _ in Capsule().fill(Theme.fill).frame(width: 80, height: Theme.chipHeight) }
                     }
-                    SkeletonRows(count: 4, leading: false).padding(.horizontal, -Theme.gutter).padding(.top, 12)
+                    SkeletonPanel(count: 4).padding(.horizontal, PaperCardMetrics.margin - Theme.gutter).padding(.top, 12)
                 }
                 .padding(.horizontal, Theme.gutter).padding(.top, 12)
                 .accessibilityElement(children: .ignore)
@@ -934,7 +934,7 @@ struct JobDetailView: View {
             // return-visit form; each only when this person can do it on this job.
             InvoicePaymentCollectionSheet(model: route.model, invoice: route.invoice, invoiceReference: route.reference,
                                           onFinishJob: paidFinishJob(job), onBookNextVisit: paidBookNextVisit)
-                .thorbisSheetSurface().presentationDetents([.large]).presentationDragIndicator(.visible)
+                .paperPageGround().presentationDetents([.large]).presentationDragIndicator(.visible)
                 #if DEBUG
                 .overlay(alignment: .topLeading) {
                     if PaperPreview.enabled, ProcessInfo.processInfo.arguments.contains("--paper-preview-payment-revalidate") {
@@ -1022,7 +1022,7 @@ struct JobDetailView: View {
                 ThorbisToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: {
                         Image(systemName: "plus").font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.foreground)
-                            .frame(width: 44, height: 44).background(Theme.card, in: Circle())
+                            .frame(width: 44, height: 44).background(Theme.panel, in: Circle())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Add to job")
@@ -1475,7 +1475,7 @@ struct JobDetailView: View {
             if target == "paused", isOnSite {
                 // Paper F8: on site the stop says what it is, its mark in the warning tone.
                 // Paper F8: the row is amber, mark and words.
-                return ThorbisMenuItem("Can't finish \u{2014} pause this job", icon: "pause.circle", tint: Theme.warning,
+                return ThorbisMenuItem("Can't finish? Pause this job", icon: "pause.circle", tint: Theme.warning,
                                        isDisabled: busy, tintsTitle: true) { runTransition(target) }
             }
             // Paper 21K: Pause job shares the second card with Cancel job (`moreMenuItems`).
@@ -2263,7 +2263,7 @@ struct JobDetailView: View {
         if status == "en_route" || status == "dispatched" {
             openInMaps
         } else if status == "arrived", session.can("job.edit", feature: "jobs") {
-            Button { showCantStart = true } label: { secondaryPill("Can't start \u{2014} tell dispatch") }
+            Button { showCantStart = true } label: { secondaryPill("Can't start? Tell dispatch") }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Tells the office why the work can't start")
                 .accessibilityIdentifier("job-cant-start")
@@ -2399,7 +2399,7 @@ struct JobDetailView: View {
         let glyph: PaperGlyph = symbol == "phone" ? .phone : symbol == "message" ? .message : .navigate
         return PaperIcon(glyph, size: symbol == "location" ? 18 : 20, color: Theme.foreground.opacity(enabled ? 1 : 0.4))
             .frame(width: 48, height: 48)
-            .background(Theme.card, in: Circle())
+            .background(Theme.panel, in: Circle())
             .contentShape(Circle())
     }
 
@@ -2725,7 +2725,7 @@ struct JobDetailView: View {
                     .font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 4)
                     VStack(spacing: 0) {
-                        ForEach(Array(open.enumerated()), id: \.element.id) { index, row in
+                        ForEach(open, id: \.id) { row in
                             Button { openWrapUpRow(row) } label: {
                                 HStack(spacing: 12) {
                                     Circle().strokeBorder(Theme.borderStrong, lineWidth: 1.6).frame(width: 32, height: 32)
@@ -2740,7 +2740,6 @@ struct JobDetailView: View {
                                     }
                                     .padding(.trailing, 12).padding(.vertical, 8)
                                     .frame(minHeight: 64)
-                                    .overlay(alignment: .top) { if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) } }
                                 }
                                 .padding(.leading, 16)
                                 .contentShape(Rectangle())
@@ -2760,7 +2759,7 @@ struct JobDetailView: View {
                 PaperSectionLabel(title: "Summary", gap: 0)
                 VStack(spacing: 0) {
                     if session.can("invoice.view", feature: "invoicing"), let bill, let total = paperLinesTotal(bill.lines) {
-                        fieldSummaryRow("Parts and labor", value: money(total, currency: bill.currency), first: true)
+                        fieldSummaryRow("Parts and labor", value: money(total, currency: bill.currency))
                     }
                     if let since {
                         TimelineView(.everyMinute) { context in
@@ -2803,7 +2802,7 @@ struct JobDetailView: View {
         .id("job-wrap-up")
     }
 
-    private func fieldSummaryRow(_ label: String, value: String, first: Bool = false) -> some View {
+    private func fieldSummaryRow(_ label: String, value: String) -> some View {
         HStack(spacing: 12) {
             Text(label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2812,7 +2811,6 @@ struct JobDetailView: View {
         }
         .padding(.trailing, 16).padding(.vertical, 8)
         .frame(minHeight: 60)
-        .overlay(alignment: .top) { if !first { Rectangle().fill(Theme.border).frame(height: 1) } }
         .padding(.leading, 16)
         .accessibilityElement(children: .combine)
     }
@@ -2864,7 +2862,6 @@ struct JobDetailView: View {
                                 }
                                 .padding(.trailing, 12).padding(.vertical, 8)
                                 .frame(minHeight: 64)
-                                .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
                                 .padding(.leading, 16)
                                 .contentShape(Rectangle())
                             }
@@ -2938,8 +2935,8 @@ struct JobDetailView: View {
             let notes = banner.facts.filter { $0.label == "Site notes" }.map(\.value)
             if !codes.isEmpty || !notes.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !codes.isEmpty { accessRow(.jobKey, text: codes, color: Theme.foreground) }
-                    ForEach(notes, id: \.self) { note in accessRow(.jobWarning, text: note, color: Theme.warning) }
+                    if !codes.isEmpty { accessRow(.jobKey, text: codes, mark: Theme.muted) }
+                    ForEach(notes, id: \.self) { note in accessRow(.jobWarning, text: note, mark: Theme.warning) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2950,11 +2947,12 @@ struct JobDetailView: View {
         }
     }
 
-    private func accessRow(_ glyph: PaperGlyph, text: String, color: Color) -> some View {
+    /// The mark carries the hue; the words stay ink.
+    private func accessRow(_ glyph: PaperGlyph, text: String, mark: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            PaperIcon(glyph, size: 20, color: color).frame(width: 24, height: 24)
+            PaperIcon(glyph, size: 20, color: mark).frame(width: 24, height: 24)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            Text(text).font(Theme.font(16, weight: .medium)).foregroundStyle(color)
+            Text(text).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -3710,7 +3708,7 @@ struct JobDetailView: View {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
@@ -4120,8 +4118,7 @@ struct JobDetailView: View {
                             if session.can("invoice.create", feature: "invoicing") {
                                 Button { run(.createInvoice) } label: {
                                     PaperMenuRow(creatingInvoice ? "Creating…" : "Create invoice", symbol: "doc.plaintext",
-                                                 subtitle: "Lines come from the approved estimate; edit them before sending")
-                                        .padding(.horizontal, 16)
+                                                 subtitle: "Lines come from the approved estimate; edit them before sending", filled: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                                 .accessibilityIdentifier("job-create-invoice")
@@ -4129,8 +4126,7 @@ struct JobDetailView: View {
                             }
                             if job.estimateId != nil, session.can("invoice.create", feature: "progress_billing") {
                                 Button { showDeposit = true } label: {
-                                    PaperMenuRow("Request a deposit", symbol: "banknote", subtitle: "Bill part up front from the approved estimate")
-                                        .padding(.horizontal, 16)
+                                    PaperMenuRow("Request a deposit", symbol: "banknote", subtitle: "Bill part up front from the approved estimate", filled: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                             }
@@ -4211,10 +4207,10 @@ struct JobDetailView: View {
             .disabled(!fresh || !current)
             .jobPanelJoinsNext(step != nil)
             if let step {
-                // Paper 24: Collect payment is a brand-surface pill in the invoice's card.
+                // Paper 24: Collect payment is a quiet button in the invoice's card.
                 Button { collectFromMoney(step) } label: {
                     HStack(spacing: 8) {
-                        PaperIcon(.jobCard, size: 18, color: Theme.brandText)
+                        PaperIcon(.jobCard, size: 18, color: Theme.foreground)
                         Text("Collect payment")
                     }
                     .paperButton(.card, tone: .quiet, fills: true)
@@ -4472,7 +4468,7 @@ struct JobDetailView: View {
                 .accessibilityIdentifier("job-note-save")
             }
             .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 3)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             if noteFocused || dictation.isListening || !note.isEmpty {
                 QuickNotesRow { phrase in note = NoteDraftText.joined(note, phrase) }
                     .disabled(dictation.isListening)

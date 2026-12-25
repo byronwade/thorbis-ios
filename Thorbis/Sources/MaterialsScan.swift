@@ -336,7 +336,7 @@ struct MaterialsScanView: View {
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 11)
                 .frame(minHeight: 64)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
@@ -385,7 +385,7 @@ struct MaterialsScanView: View {
         }
         .padding(.leading, 14).padding(.trailing, 10)
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12)
     }
 

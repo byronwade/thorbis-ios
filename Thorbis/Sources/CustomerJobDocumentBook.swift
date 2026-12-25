@@ -61,7 +61,8 @@ struct CustomerJobDocumentBook: View {
                 CustomerProblemBanner(message: actionError, actionTitle: "Try again") { await refresh() }
                     .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
             }
-            pagingControls
+            // One document needs no way to the others.
+            if ids.count > 1 || selection.selected == nil { pagingControls }
             if selection.selected == nil {
                 ScrollView {
                     CustomerStateMessage(symbol: "doc.text.magnifyingglass", title: "This document isn’t available any more",
@@ -103,40 +104,43 @@ struct CustomerJobDocumentBook: View {
             if dynamicTypeSize.isAccessibilitySize { compactControls }
             else {
                 ViewThatFits(in: .horizontal) {
-                    regularControls.fixedSize(horizontal: true, vertical: true)
+                    regularControls
                     compactControls
                 }
             }
         }
         .font(Theme.customerFont(17)).buttonStyle(.plain)
-        .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
+        .padding(.horizontal, Theme.gutter).padding(.bottom, 4)
     }
 
+    /// One quiet line: every document behind its menu, then where this one sits and the way to its
+    /// neighbours.
     private var regularControls: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 16) {
-                previousButton
-                documentMenu
-                nextButton
-            }
-            Text(selection.position).foregroundStyle(Theme.muted)
+        HStack(spacing: 0) {
+            documentMenu
+            Spacer(minLength: 16)
+            Text(compactPosition).monospacedDigit().foregroundStyle(Theme.muted)
+                .padding(.trailing, 4)
+                .accessibilityLabel(selection.position)
                 .accessibilityIdentifier("customer-document-position")
+            previousButton.labelStyle(.iconOnly)
+            nextButton.labelStyle(.iconOnly)
         }
-        .frame(maxWidth: .infinity)
+        .padding(.trailing, -16)
     }
 
     private var compactControls: some View {
         VStack(spacing: 4) {
             HStack {
-                previousButton.labelStyle(.iconOnly).font(.system(size: 24))
+                previousButton.labelStyle(.iconOnly).font(.system(size: 20, weight: .medium))
                 Spacer(minLength: 8)
                 Text(compactPosition).foregroundStyle(Theme.muted)
                     .accessibilityLabel(selection.position)
                     .accessibilityIdentifier("customer-document-position")
                 Spacer(minLength: 8)
-                nextButton.labelStyle(.iconOnly).font(.system(size: 24))
+                nextButton.labelStyle(.iconOnly).font(.system(size: 20, weight: .medium))
             }
-            documentMenu.labelStyle(.titleOnly).frame(maxWidth: .infinity)
+            documentMenu.frame(maxWidth: .infinity)
         }
     }
 
@@ -165,9 +169,12 @@ struct CustomerJobDocumentBook: View {
         ThorbisMenu(items: selection.ids.map { id in
             ThorbisMenuItem(id.reference, isSelected: id == selection.selected) { selection.select(id) }
         }, title: "Job documents", accessibilityLabel: "Choose a job document", customerFacing: true) {
-            Label("All documents", systemImage: "square.stack")
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minWidth: 56, minHeight: 56).contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Text("All documents")
+                Image(systemName: "chevron.down").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 56).contentShape(Rectangle())
         }
     }
 
@@ -457,17 +464,21 @@ private struct CustomerInvoiceBookPage: View {
                     if signed, let authorization = invoice.customerAuthorization {
                         Label("Signed by \(authorization.signerName)", systemImage: "signature")
                             .font(Theme.customerFont(type.body))
+                            .padding(.horizontal, 4)
                     }
                     if let amounts {
                         let balance = CustomerInvoiceBalanceSummary(status: invoice.status, fresh: fresh, amounts: amounts,
                             historyReconciled: model.historyComplete && model.paymentTotalCents == amounts.paid)
-                        Text(balance.title)
-                            .font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
-                        if let headlineAmount = balance.amount {
-                            Text(money(headlineAmount, currency: invoice.currency))
-                                .font(Theme.customerFont(type.total, weight: .bold)).monospacedDigit().tracking(-1)
-                                .minimumScaleFactor(0.6).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(balance.title)
+                                .font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
+                            if let headlineAmount = balance.amount {
+                                Text(money(headlineAmount, currency: invoice.currency))
+                                    .font(Theme.customerFont(type.total, weight: .bold)).monospacedDigit().tracking(-1)
+                                    .minimumScaleFactor(0.6).lineLimit(1)
+                            }
                         }
+                        .padding(.horizontal, 4)
                         CustomerIncludedLabel(type: type)
                     CustomerIncludedLines(lines: invoice.lines, type: type, rows: customerAmountRows(amounts, currency: invoice.currency, invoice: invoice.status != "void"), readingAccess: readingAccess,
                                           descriptionContext: "INV-\(RecordReference.tail(invoice.id))")
@@ -555,7 +566,7 @@ private struct CustomerInvoiceBookPage: View {
         }
         .tint(Theme.foreground)
         .padding(.horizontal, 16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityIdentifier("customer-payment-history")
     }
 }

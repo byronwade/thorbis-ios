@@ -415,7 +415,7 @@ struct CustomerEstimatePresentation: View {
         VStack(alignment: .center, spacing: 0) {
             PaperIcon(.customerHome, size: 24, color: Theme.foreground)
             .frame(width: 56, height: 56)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityHidden(true)
                 .padding(.top, 20)
             if let business = session.activeOrganization?.name, !business.isEmpty {
@@ -495,7 +495,7 @@ struct CustomerEstimatePresentation: View {
                     .font(Theme.customerFont(type.body))
                     .padding(.horizontal, 16)
                     .frame(minHeight: type.target)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -1163,7 +1163,7 @@ struct CustomerInvoicePresentation: View {
                     .font(Theme.customerFont(type.body))
                     .padding(.horizontal, 16)
                     .frame(minHeight: type.target)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityLabel("Mobile number for the application")
             } else {
                 CustomerSecondaryButton(title: "Use a different number", type: type) { otherPhone = "" }
@@ -1224,7 +1224,7 @@ struct CustomerInvoicePresentation: View {
                 .font(Theme.customerFont(type.body))
                 .padding(.horizontal, 16)
                 .frame(minHeight: type.target)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityLabel("Your full name")
             // Paper 38A: brand ink on the card, a hairline to sign on and the signer under it.
             ZStack(alignment: .bottom) {
@@ -1472,9 +1472,12 @@ struct CustomerLinesCard: View {
                 Text(line.description).font(Theme.customerFont(type.small, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Qty \(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency)) each")
-                .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            // The line's amount already says it for one.
+            if line.quantity != 1 {
+                Text("\(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency))")
+                    .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -1598,7 +1601,7 @@ struct CustomerCartBar: View {
             .accessibilityLabel(reviewLabel)
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }
@@ -1957,7 +1960,7 @@ struct CustomerProblemBanner: View {
                 } label: {
                     Text(actionTitle).font(Theme.customerFont(type.small, weight: .medium)).foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 20).frame(minHeight: 48)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                         .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }

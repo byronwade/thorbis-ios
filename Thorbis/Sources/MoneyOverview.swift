@@ -100,7 +100,7 @@ struct MoneyOverviewView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
             if let error { ErrorBanner(message: error) { await load() }.padding(.horizontal, -PaperCardMetrics.margin) }
-            if !loaded && error == nil { SkeletonRows(count: 4, leading: false, inset: 0) }
+            if !loaded && error == nil { SkeletonPanel(count: 4) }
             if loaded {
                 if chasingOnly {
                     chasingList
@@ -140,7 +140,7 @@ struct MoneyOverviewView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
             pair {
                 figure("Collected", paymentsComplete ? money(collected, currency: "USD") : "\u{2014}",
@@ -163,7 +163,7 @@ struct MoneyOverviewView: View {
         // Paper 59: 14 above and under, 16 at the sides.
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -329,7 +329,7 @@ struct MoneyOverviewView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

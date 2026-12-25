@@ -322,7 +322,7 @@ struct PasswordResetRequestView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
                 .accessibilityAddTraits(.isHeader)
-            Text("No worries — enter your email and we’ll send a reset link.")
+            Text("Enter your email and we’ll send a reset link.")
                 .font(Theme.font(15))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -464,10 +464,9 @@ private struct ResetMarkTile: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(Theme.foreground)
-            .frame(width: 44, height: 44)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .font(.system(size: 26, weight: .light))
+            .foregroundStyle(Theme.muted)
+            .frame(height: 44)
             .accessibilityHidden(true)
     }
 }

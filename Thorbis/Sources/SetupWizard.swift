@@ -43,12 +43,12 @@ enum SetupStep: String, CaseIterable, Identifiable {
         case .company: "This shows up on the estimates and invoices your customers see."
         case .legal: "Optional. Payment providers and lenders ask for these, so you only type them once."
         case .messages: "Estimates and invoices are emailed in your company’s name, and replies come back to you."
-        case .customers: "Start with a full book of work — or skip and add people as you go."
-        case .services: "Add the services and parts you sell with prices — these become line items on estimates and invoices."
-        case .team: "We’ll email each person an invite to join with their role. They can accept anytime — this doesn’t block setup."
-        case .payments: "Accept customer payments by card. Stripe handles sensitive details — Thorbis never stores them."
+        case .customers: "Bring your customers over now, or skip and add them as you go."
+        case .services: "Add the services and parts you sell with prices. These become line items on estimates and invoices."
+        case .team: "We’ll email each person an invite to join with their role. They can accept anytime; setup goes on."
+        case .payments: "Accept customer payments by card. Stripe handles sensitive details; Thorbis never stores them."
         case .hours: "Set your hours, time zone, sales tax and payment terms. Tweak what matters."
-        case .done: "Your workspace is live. Pick a first action — anything you skipped stays in Settings until you finish it."
+        case .done: "Your workspace is live. Pick a first action. Anything you skipped stays in Settings until you finish it."
         }
     }
 
@@ -235,7 +235,7 @@ struct SetupWizardView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .safeAreaInset(edge: .bottom) { footer }
         .toolbar(.hidden, for: .navigationBar)
@@ -295,7 +295,7 @@ struct SetupWizardView: View {
                 } label: {
                     PaperIcon(.setupBack, size: 20, color: Theme.foreground)
                         .frame(width: 44, height: 44)
-                        .background(Theme.card, in: Circle())
+                        .background(Theme.panel, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(PressStyle())
@@ -469,14 +469,14 @@ struct SetupWizardView: View {
                 Button { addingItem = true } label: {
                     HStack(spacing: 10) {
                         PaperIcon(.setupPlus, size: 18, color: Theme.muted)
-                        Text("Quick add — name · price").font(Theme.font(16)).foregroundStyle(Theme.muted)
+                        Text("Quick add: name · price").font(Theme.font(16)).foregroundStyle(Theme.muted)
                             .lineLimit(1).minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text("Add").paperButton(.secondary, tone: .quiet)
                     }
                     .padding(.leading, 16).padding(.trailing, 8)
                     .frame(minHeight: 50)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
@@ -538,7 +538,7 @@ struct SetupWizardView: View {
                 }
                 addRow(invites.isEmpty ? "Invite a teammate" : "Add another teammate") { inviting = true }
                 note(invites.isEmpty ? "You choose each person’s role when you invite them. Change roles and permissions anytime from Business settings."
-                                     : "Each person gets an email with a link to join — this doesn’t block setup.")
+                                     : "Each person gets an email with a link to join; setup goes on.")
             }
         case .payments:
             // Paper 15/15A: "Customer payments" with its state, what it does, then the way into Stripe.
@@ -684,7 +684,7 @@ struct SetupWizardView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 50)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                 .contentShape(Rectangle())
             }

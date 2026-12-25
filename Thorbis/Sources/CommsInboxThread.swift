@@ -346,7 +346,7 @@ struct CommsCallCard: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .padding(.top, 4)
             } else if let note = call.recordingNote, kind != .missed {
                 Text(note).font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
@@ -363,7 +363,7 @@ struct CommsCallCard: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: card)
+                .background(Theme.panel, in: card)
             }
             if hasTranscript { transcript }
             jobRow
@@ -470,7 +470,7 @@ struct CommsCallCard: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
         }
     }
@@ -491,7 +491,7 @@ struct CommsCallCard: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .frame(minHeight: 60).contentShape(Rectangle())
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Opens the job this call is linked to")
@@ -632,7 +632,7 @@ struct CommsLocalThreadView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(RowPressStyle())
@@ -851,7 +851,7 @@ struct CommsLocalThreadView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func addressLine(_ label: String, _ addresses: [String]) -> some View {
@@ -923,7 +923,7 @@ struct CommsTextComposer: View {
             }
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 6)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .onAppear {
             guard !loaded else { return }
             body_ = thread.composing ?? ""
@@ -959,7 +959,7 @@ struct CommsTextComposer: View {
         }
         .padding(.leading, 16).padding(.trailing, actions ? 2 : 16)
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 49C keeps the field to the words and the send circle, so Schedule draft leads the
@@ -1191,7 +1191,7 @@ private struct CommsNewMessageSheet: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .task {
             if session.can("customer.view", feature: "core_crm") {
@@ -1229,7 +1229,7 @@ private struct CommsNewMessageSheet: View {
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// 36pt initials on the brand surface, the name (16 Medium, the typed letters heavier) over
@@ -1319,7 +1319,7 @@ private struct CommsNewMessageSheet: View {
                 .focused($focus, equals: .message)
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .frame(minHeight: 44)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityLabel("Text message")
                 .accessibilityIdentifier("inbox-new-text-message")
             Button(action: start) {
@@ -1334,7 +1334,7 @@ private struct CommsNewMessageSheet: View {
             .accessibilityHint("Opens the conversation with these words. Nothing is sent.")
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     private func start() {

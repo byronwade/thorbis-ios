@@ -68,7 +68,7 @@ struct InvoicePaymentLinkView: View {
             // Paper 39C: the link pill sits over the bottom edge, 16 from the sides.
             .safeAreaInset(edge: .bottom, spacing: 0) { shareBar(at: context.date) }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         // Paper 39C: "Scan to pay" as the large title, drawn in the content like every other page.
         .navigationTitle("")

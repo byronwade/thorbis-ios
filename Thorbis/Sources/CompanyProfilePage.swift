@@ -15,7 +15,7 @@ struct CompanyDetailsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                TeamDetailTitle(title: "Company profile", subtitle: subtitle)
+                PaperPageTitle(title: "Company profile", subtitle: subtitle)
                 if let profile = model.profile {
                     page(profile)
                 } else if let error = model.loadError {

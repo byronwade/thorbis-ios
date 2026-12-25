@@ -119,7 +119,7 @@ struct JobChecklistSheet: View {
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.background)
+            .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             // Paper 21F: the bar is the 44pt back circle alone. "Start over" is behind More. The
             // page sheet's circle row, not a system bar, so it opens at the same height as the rest.
@@ -137,7 +137,7 @@ struct JobChecklistSheet: View {
                         }
                     }
                 }
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
             .toolbar {
                 ThorbisKeyboardDoneBar { focused = nil }
@@ -161,7 +161,7 @@ struct JobChecklistSheet: View {
                             }
                         }
                     }
-                    .background(Theme.background)
+                    .background(Theme.canvas)
                 } else if finished {
                     PaperActionBar(title: "Done") { onDone() }
                 }

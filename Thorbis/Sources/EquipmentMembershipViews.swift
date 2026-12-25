@@ -224,7 +224,7 @@ struct EquipmentEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(busy)
             .thorbisConfirm("Remove this equipment?", isPresented: $confirmRemove,
@@ -501,6 +501,7 @@ struct MembershipPlanPicker: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .presentationDetents([.medium, .large])
+        .thorbisSheetSurface()
     }
 }
 
@@ -722,7 +723,7 @@ struct EquipmentDetailView: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         // Paper 86A: "+ Start a job for this unit" is the page's commit, pinned at the foot.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if canCreateJob, customer != nil, !typeSize.isAccessibilitySize {

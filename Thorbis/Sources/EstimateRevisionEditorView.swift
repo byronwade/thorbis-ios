@@ -123,7 +123,11 @@ struct EstimateRevisionEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ThorbisToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { if editor.hasChanges { confirmDiscard = true } else { dismiss() } }.disabled(busy)
+                    // The same way out as New estimate and Edit invoice.
+                    PaperCircleButton(symbol: "xmark", label: "Cancel", size: 44, fill: Theme.card) {
+                        if editor.hasChanges { confirmDiscard = true } else { dismiss() }
+                    }
+                    .disabled(busy)
                 }
             }
             .keyboardDoneButton()

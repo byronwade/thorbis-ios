@@ -487,7 +487,7 @@ struct JobMediaView: View {
                         Image(systemName: "doc.viewfinder").font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .frame(width: 48, height: 48)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(PressStyle())
@@ -908,7 +908,7 @@ struct JobMediaView: View {
         }
         .padding(.leading, 20).padding(.trailing, 8)
         .frame(minHeight: 52)
-        .background(Theme.card, in: Capsule())
+        .background(Theme.panel, in: Capsule())
         .shadow(color: .black.opacity(0.35), radius: 14, y: 10)
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
@@ -1719,7 +1719,7 @@ struct MediaAddDocumentSheet: View {
                 VStack(spacing: 8) {
                     if canScan {
                         row("Camera scan", detail: "Turns paper into a clean PDF", brand: true, source: .scan) {
-                            PaperIcon(.documentScan, size: 22, color: Theme.brandText)
+                            PaperIcon(.documentScan, size: 22)
                         }
                     }
                     row("Photos", detail: "Pick from your photo library", brand: false, source: .photos) {
@@ -1741,6 +1741,7 @@ struct MediaAddDocumentSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
+        .thorbisSheetSurface()
         .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("media-add-document")
     }
@@ -1762,7 +1763,7 @@ struct MediaAddDocumentSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())

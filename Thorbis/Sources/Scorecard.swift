@@ -263,7 +263,7 @@ struct FilteredJobsView: View {
             }
             .padding(.bottom, 24)
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .task { await load() }
         .refreshable { await load() }
         .navigationTitle("")

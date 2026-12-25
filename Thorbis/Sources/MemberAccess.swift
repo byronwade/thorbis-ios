@@ -124,12 +124,11 @@ struct MemberAccessView: View {
                 }
 
                 PaperRowsCard {
-                    HStack(alignment: .center, spacing: 0) {
-                        Text("Email").font(Theme.font(15)).foregroundStyle(Theme.muted)
-                            .frame(width: 80, alignment: .leading)
-                        Text(member.member.email).font(Theme.font(16)).foregroundStyle(Theme.foreground)
+                    HStack(alignment: .center, spacing: 16) {
+                        Text("Email").font(Theme.font(15)).foregroundStyle(Theme.foreground)
+                        Text(member.member.email).font(Theme.font(15)).foregroundStyle(Theme.muted)
                             .lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                             .textSelection(.enabled)
                     }
                     .padding(.horizontal, PaperCardMetrics.inset)
@@ -346,7 +345,7 @@ struct MemberOverridesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 TeamDetailTitle(title: "Just for \(firstName)", subtitle: "\(member.roleLabel) · on top of their role")
                 if catalog == nil && error == nil {
-                    SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                    SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16)
                 } else if !filtered.isEmpty {
                     PaperRowsCard {
                         ForEach(filtered) { capability in

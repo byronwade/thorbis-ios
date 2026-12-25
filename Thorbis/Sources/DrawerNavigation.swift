@@ -214,7 +214,7 @@ struct AppDrawer: View {
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -227,7 +227,7 @@ struct AppDrawer: View {
     @ViewBuilder private func newCircle(_ create: PaperCreateAction) -> some View {
         let circle = PaperIcon(.plusLight, size: 18)
             .frame(width: 44, height: 44)
-            .background(Theme.card, in: Circle())
+            .background(Theme.panel, in: Circle())
         if !create.choices.isEmpty {
             ThorbisMenu(items: create.choices.map { choice in
                 ThorbisMenuItem(choice.title, icon: choice.symbol, isDisabled: !choice.enabled, action: choice.run)

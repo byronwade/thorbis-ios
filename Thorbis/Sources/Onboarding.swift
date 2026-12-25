@@ -265,8 +265,7 @@ struct WorkspaceGateView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         if session.phase != .ready {
                             VStack(alignment: .leading, spacing: 6) {
-                                Image("ThorbisMark").resizable().scaledToFit().frame(width: 36, height: 36)
-                                    .accessibilityHidden(true)
+                                AccountBrandTile().accessibilityHidden(true)
                                 Text(session.user?.email.map { "You’re logged in as \($0). Pick the company to open." } ?? "Pick the company to open.")
                                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                                     .padding(.top, 10)
@@ -274,7 +273,7 @@ struct WorkspaceGateView: View {
                             .padding(.horizontal, 4)
                         }
                         if let error = session.error, !error.isEmpty {
-                            ErrorBanner(message: error).padding(.horizontal, -Theme.gutter).padding(.top, -8)
+                            ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin).padding(.top, -8)
                         }
                         // Paper 29A: one panel. Each company leads with its initial on a 28pt tile (the
                         // open one in brand blue with the check), then a hairline, then the actions.
@@ -1172,8 +1171,9 @@ struct BusinessSetupView: View {
                     }
                     if presented && current && model.unavailable.isEmpty && !steps.isEmpty {
                         HStack(spacing: 4) {
-                            ForEach(steps) { step in
-                                Capsule().fill(model.done.contains(step) ? Theme.statusDone : Theme.card).frame(height: 4)
+                            // How far along, filled from the left whichever step was done first.
+                            ForEach(steps.indices, id: \.self) { index in
+                                Capsule().fill(index < doneCount ? Theme.statusDone : Theme.fill).frame(height: 4)
                             }
                         }
                         .padding(.top, 14)

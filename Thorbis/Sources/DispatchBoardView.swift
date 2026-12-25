@@ -176,7 +176,7 @@ struct DispatchBoardView: View {
             }
         }
         if !rosterLoaded {
-            SkeletonRows(count: 2, inset: 0)
+            SkeletonPanel(count: 2)
         } else if canAssign && roster.isEmpty {
             PaperInlineEmpty("No one can be assigned right now.")
                 .padding(.horizontal, 4)
@@ -307,7 +307,7 @@ struct DispatchBoardView: View {
         }
         .padding(16)
         .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 200, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -434,9 +434,8 @@ struct DispatchBoardView: View {
         let behind = Self.behindWord(job) != nil
         let statusWord = job.assignedToUserId == nil && job.status != "completed" ? "No tech assigned" : Self.rowWord(job)
         let detail = [time?.clockTime, statusWord].compactMap { $0 }.joined(separator: " · ")
-        // Paper 53: "AC tune-up · 88 Birch Ln"; the job no one has reads "Drain backup — 214 Maple St".
-        let joiner = assignChip ? " \u{2014} " : " \u{00B7} "
-        let title = "\(job.title)\(joiner)\(street ?? customer)"
+        // Paper 53: "AC tune-up · 88 Birch Ln", the same whether or not someone has the job.
+        let title = "\(job.title) \u{00B7} \(street ?? customer)"
         return HStack(spacing: 0) {
             Button { menuJob = job } label: {
                 HStack(spacing: 0) {
@@ -458,6 +457,7 @@ struct DispatchBoardView: View {
                         MarkedDetail(text: detail, mark: behind && !assignChip ? Theme.statusAttention : nil)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, assignChip ? 0 : 8)
                     if !assignChip {
                         if movingJobID == job.id {
                             ProgressView().controlSize(.small).frame(width: 28)

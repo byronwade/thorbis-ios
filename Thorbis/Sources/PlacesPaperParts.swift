@@ -75,7 +75,7 @@ struct PlaceSearchField<Filter: View>: View {
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(maxWidth: .infinity, minHeight: 46)
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .clipShape(shape)
         .paperCardMargin()
     }

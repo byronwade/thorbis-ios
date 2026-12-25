@@ -782,7 +782,7 @@ struct OfflineBanner: View {
                 .accessibilityIdentifier("saved-work-summary")
             } else if session.isOffline {
                 banner(symbol: "icloud.slash", tone: .warning,
-                       text: "Offline — showing \(store.cachedAt.map { "work saved " + $0.formatted(.relative(presentation: .named)) } ?? "your last copy")", trailing: nil)
+                       text: "Offline · showing \(store.cachedAt.map { "work saved " + $0.formatted(.relative(presentation: .named)) } ?? "your last copy")", trailing: nil)
             }
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 10)
@@ -802,8 +802,8 @@ struct OfflineBanner: View {
     private func summary(_ state: SavedWorkSnapshot) -> String {
         if state.hasListingWarning { return String(localized: "Saved work needs checking") }
         if state.attentionCount > 0 { return String(localized: "Saved work needs attention") }
-        if session.isOffline { return String(localized: "Offline — changes save on this phone") }
-        return state.isSending ? String(localized: "Back online — syncing changes…") : String(localized: "Saved on this phone")
+        if session.isOffline { return String(localized: "Offline · changes save on this phone") }
+        return state.isSending ? String(localized: "Back online · syncing changes…") : String(localized: "Saved on this phone")
     }
     /// Paper 73 "3 queued", 74 "2 left"; a state that needs the person says how many items.
     private func trailing(_ state: SavedWorkSnapshot) -> String {

@@ -157,7 +157,7 @@ struct SettingsView: View {
             #if DEBUG
             .modifier(PaperPreviewScrollAnchor())
             #endif
-            .background(Theme.background.ignoresSafeArea())
+            .background(Theme.canvas)
             .foregroundStyle(Theme.foreground)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -236,6 +236,7 @@ struct SignOutSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(height)])
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Theme.cardRadius)
     }

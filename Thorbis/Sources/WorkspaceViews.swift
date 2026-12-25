@@ -37,7 +37,7 @@ struct WorkspaceRevenueView: View {
             if !available {
                 PaperEmptyState(symbol: "chart.bar.xaxis", title: "You can't see money reports", message: "Your role doesn't include invoices and payments. Ask an owner for access.")
             } else if let error {
-                ErrorBanner(message: error).padding(.horizontal, -Theme.gutter)
+                ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin)
             } else if let report {
                 if report.truncated {
                     PaperEmptyState(symbol: "exclamationmark.triangle", title: "This report is too big for the phone",
@@ -46,7 +46,7 @@ struct WorkspaceRevenueView: View {
                     content(report)
                 }
             } else {
-                SkeletonRows(count: 4, leading: false, inset: 0)
+                SkeletonPanel(count: 4)
             }
         }
     }
@@ -80,7 +80,7 @@ struct WorkspaceRevenueView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .padding(.bottom, 10)
 
         // Paper 59's two receivable cards. Each opens the invoices behind it.
@@ -132,7 +132,7 @@ struct WorkspaceRevenueView: View {
         // Paper 59: 14 above and under, 16 at the sides.
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
@@ -318,7 +318,7 @@ struct WorkspacePriceBookView: View {
                                             .overlay(alignment: .top) { if index > 0 { WellDivider() } }
                                         }
                                     }
-                                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                                     .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                                     .padding(.horizontal, PaperCardMetrics.margin)
                                 }
@@ -470,7 +470,7 @@ struct WorkspacePriceBookView: View {
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
@@ -697,7 +697,7 @@ private struct WorkspacePriceBookDetailView: View {
                         .padding(.horizontal, 4)
                     }
                 } else if error == nil {
-                    SkeletonRows(count: 3, leading: false, inset: 0)
+                    SkeletonPanel(count: 3)
                 }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8).padding(.bottom, 24)
@@ -781,7 +781,7 @@ struct PriceBookItemEditor: View {
                         }
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         if let nameProblem { FieldProblem(message: nameProblem).padding(.horizontal, 4) }
                     }
                     VStack(alignment: .leading, spacing: 6) {
@@ -810,7 +810,7 @@ struct PriceBookItemEditor: View {
                             .accessibilityIdentifier("price-book-item-taxable")
                         }
                         .padding(.horizontal, 16)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         if let priceProblem { FieldProblem(message: priceProblem).padding(.horizontal, 4) }
                         if let unitProblem { FieldProblem(message: unitProblem).padding(.horizontal, 4) }
                     }
@@ -818,7 +818,7 @@ struct PriceBookItemEditor: View {
                                   selection: $content.kind, label: "Kind")
                         .frame(minHeight: 56)
                         .padding(.horizontal, 16)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     Text("Changes apply to new estimates and invoices. Ones already sent keep their price.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)

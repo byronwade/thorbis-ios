@@ -171,7 +171,7 @@ struct AccountAndDataView: View {
                     label("Danger zone")
                     if let request = status?.request {
                         Text(pendingWords(request))
-                            .font(Theme.font(14)).foregroundStyle(Theme.warning)
+                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4).padding(.bottom, 14)
                             .accessibilityIdentifier("account-deletion-pending")
@@ -196,7 +196,7 @@ struct AccountAndDataView: View {
             }
             .padding(.horizontal, 16).padding(.bottom, 32)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -287,7 +287,7 @@ struct DeleteAccountSheet: View {
                     .accessibilityLabel("Type DELETE to confirm")
                     .accessibilityIdentifier("account-delete-confirm-field")
                 if missingWord {
-                    Text("Type DELETE in the box to confirm.").font(Theme.font(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: "Type DELETE in the box to confirm.")
                         .padding(.top, 6)
                 }
                 Text("Your password").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
@@ -307,7 +307,7 @@ struct DeleteAccountSheet: View {
                     .accessibilityHint("Checks that it is you before the account is deleted")
                     .accessibilityIdentifier("account-delete-password")
                 if missingPassword {
-                    Text("Enter your password to confirm it's you.").font(Theme.font(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: "Enter your password to confirm it's you.")
                         .padding(.top, 6)
                 }
                 if let message = outcome?.message {

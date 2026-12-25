@@ -165,7 +165,7 @@ struct MediaCaptureFlow: View {
                 // Paper's note field: a 50pt card, radius 14, no rim.
                 .padding(.horizontal, 16)
                 .frame(minHeight: 50)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                 .accessibilityIdentifier("media-tag-caption")
             Button {

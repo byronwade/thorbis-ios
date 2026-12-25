@@ -201,7 +201,7 @@ struct TimeClockCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
@@ -332,7 +332,7 @@ struct TimeClockView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ThorbisToolbarItem(placement: .topBarTrailing) { moreMenu } }
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.isBound { bar } }
@@ -499,7 +499,7 @@ struct TimeClockView: View {
         }
         .padding(.horizontal, 18).padding(.top, pause == nil ? 18 : 16).padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: pause == nil ? 22 : 24, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: pause == nil ? 22 : 24, style: .continuous))
     }
 
     /// Paper 27: 52 Bold; 27C: 64 Bold with tabular digits while the break counts.
@@ -605,12 +605,12 @@ struct TimeClockView: View {
                 WellDivider(leading: 16)
                 Button { sheet = .add } label: {
                     HStack(spacing: 10) {
-                        PaperIcon(.placePlus, size: 18, color: Theme.brandText)
+                        PaperIcon(.placePlus, size: 18, color: Theme.muted)
                         Text("Add missed punch").font(Theme.font(16, weight: .medium))
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    .foregroundStyle(Theme.brandText)
+                    .foregroundStyle(Theme.foreground)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     .contentShape(Rectangle())
@@ -766,7 +766,7 @@ struct TimeClockEntriesView: View {
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .timeClockSheets($sheet, model: model)
     }
@@ -826,7 +826,7 @@ struct TimeClockTimesheetView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ThorbisToolbarItem(placement: .topBarTrailing) {
@@ -1023,7 +1023,7 @@ struct TimeClockTimeOffView: View {
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .timeClockSheets($sheet, model: model)
     }

@@ -32,7 +32,7 @@ struct HelpView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("help-root")
         .thorbisDestination(item: $opened) { HelpArticleView(article: $0) }
@@ -55,14 +55,14 @@ struct HelpView: View {
         }
     }
 
-    /// Paper 98 "Take a tour": a play mark in the brand ink, the tour's name, a chevron; 56 tall.
+    /// Paper 98 "Take a tour": a quiet play mark, the tour's name, a chevron; 56 tall.
     private var tours: some View {
         PaperSection("Take a tour") {
             ForEach(HelpTours.all, id: \.name) { item in
                 if item.name != HelpTours.all.first?.name { WellDivider(leading: 50) }
                 Button { tour = item } label: {
                     HStack(spacing: 12) {
-                        PaperIcon(.helpPlay, size: 22, color: Theme.brandText).accessibilityHidden(true)
+                        PaperIcon(.helpPlay, size: 22, color: Theme.muted).accessibilityHidden(true)
                         Text(HelpTours.title(item)).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -127,7 +127,7 @@ struct HelpView: View {
         }
         .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 2)
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
     }
 
@@ -214,7 +214,7 @@ struct HelpArticleView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ThorbisToolbarItem(placement: .topBarTrailing) {

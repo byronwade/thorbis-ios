@@ -148,7 +148,7 @@ struct PropertiesView: View {
                           selection: $filter)
                     .padding(.top, 16)
                 if let error { ErrorBanner(message: error) { await load() } }
-                if !loaded && error == nil && rows.isEmpty { SkeletonRows(count: 6, leading: true) }
+                if !loaded && error == nil && rows.isEmpty { SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16) }
                 if loaded && rows.isEmpty && error == nil {
                     PaperEmptyState(symbol: "house", title: "No properties yet",
                                     message: "Service addresses added on a customer show here, across your whole book.")
@@ -192,7 +192,7 @@ struct PropertiesView: View {
         } }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             if store.customers.isEmpty || store.error != nil { _ = await store.refresh(api) }
@@ -380,7 +380,7 @@ struct PropertyDetailView: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         // Paper 87: "+ New job here" is the page's one commit, pinned at the foot.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if canCreateJob, !typeSize.isAccessibilitySize {
@@ -414,7 +414,7 @@ struct PropertyDetailView: View {
                 .accessibilityHidden(true)
             Button { openURL(url) } label: {
                 HStack(spacing: 6) {
-                    PaperIcon(Self.directionsGlyph, size: 14, color: Theme.brandText)
+                    PaperIcon(Self.directionsGlyph, size: 14, color: Theme.foreground)
                     Text("Directions")
                 }
                 .paperButton(.secondary, tone: .quiet)
@@ -425,7 +425,7 @@ struct PropertyDetailView: View {
             .padding(12)
         }
         .frame(maxWidth: .infinity).frame(height: 140)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 87 "Contacts": the name over the role, then Call and Text on quiet 58 × 44 pills.

@@ -42,7 +42,7 @@ struct LineDescriptionEditor: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onAppear {
             guard !loaded else { return }
             original = text
@@ -152,7 +152,7 @@ struct LineDescriptionEditor: View {
                     }
                 }
                 .padding(16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
                 .accessibilityElement(children: .combine)
                 Text("Read only. Switch to Write to change the text.")

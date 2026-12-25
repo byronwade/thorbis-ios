@@ -86,7 +86,7 @@ struct PlaceCalendarCard: View {
             }
         }
         .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 10)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
@@ -167,15 +167,16 @@ struct PlaceDatePickerSheet: View {
                             .labelsHidden().tint(Theme.brand)
                     }
                     .padding(.horizontal, 16).frame(minHeight: 56)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 16)
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .presentationDetents([.height(includesTime ? 520 : 450), .large])
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Theme.cardRadius)
     }

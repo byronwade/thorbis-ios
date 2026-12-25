@@ -114,7 +114,7 @@ private struct SearchRouteContent: View {
         }
         .padding(.leading, 12).padding(.trailing, model.query.isEmpty ? 12 : 4)
         .frame(minHeight: 46)
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .overlay { if fieldFocused || !model.query.isEmpty { shape.strokeBorder(Theme.brand, lineWidth: 1.5) } }
     }
 }

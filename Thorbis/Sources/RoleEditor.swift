@@ -110,7 +110,7 @@ struct RoleEditorView: View {
                 if let nameProblem { FieldProblem(message: nameProblem).padding(.horizontal, Theme.gutter).padding(.top, 2) }
 
                 if catalog == nil && error == nil {
-                    SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                    SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16)
                 }
                 // One card per thing a permission touches, a switch on each row.
                 ForEach(groups, id: \.0) { resource, capabilities in

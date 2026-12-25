@@ -135,7 +135,7 @@ carry Paper's own values; build screens from them before writing a one-off.
 | Place mark (soft hue, outline at rest, fill when here) | `PlaceMark(filled:)` | `StatusGlyph.swift` |
 | One grouped card of rows | `Well` | `StatusGlyph.swift` |
 | Job row on a list (street, problem · customer, when · who, status word) | `JobRoomRow` | `ListRoomRows.swift` |
-| A list's group label, loading rows, empty room | `ListGroupLabel`, `ListRoomSkeleton`, `ListRoomEmpty` | `ListRoomRows.swift` |
+| A list's loading rows, empty room | `ListRoomSkeleton`, `ListRoomEmpty` | `ListRoomRows.swift` |
 | Customer row (initials, name, where, open job's status) | `CustomerListRowContent` | `ListRows.swift` |
 | Search row's kind glyph (status, initials, place mark) | `SearchGlyph` | `ListRows.swift` |
 | Estimate / invoice status as a glyph tone and word (no new `StatusTone` cases) | `DocumentStatus` | `DocumentRows.swift` |

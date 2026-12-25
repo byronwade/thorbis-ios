@@ -465,7 +465,7 @@ struct DataPlateScannerSheet: View {
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 8)
                 }
             }
-            .background(Theme.background)
+            .background(Theme.canvas)
         } else {
             // Not pre-disabled when nothing has been read yet: pressing says what to do, under the
             // fields. Without the note permission it stays off, and the sentence under it says why.

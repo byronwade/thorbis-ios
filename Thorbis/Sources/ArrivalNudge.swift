@@ -138,7 +138,7 @@ struct ArrivalNudgeBanner: View {
         }
         .padding(.leading, 14).padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline))
         .padding(.horizontal, PaperCardMetrics.margin)
         .accessibilityElement(children: .contain)

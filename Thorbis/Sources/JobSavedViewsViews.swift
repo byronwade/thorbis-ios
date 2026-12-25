@@ -70,7 +70,7 @@ struct JobSavedViewChips: View {
                         Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .frame(width: 40, height: 40)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
@@ -236,7 +236,7 @@ struct JobSavedViewsSheet: View {
                             .font(Theme.font(15)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     } else {
                         ThorbisSheetGroup {
                             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -255,7 +255,7 @@ struct JobSavedViewsSheet: View {
                             }
                             .foregroundStyle(Theme.brandText)
                             .padding(.horizontal, 16).frame(minHeight: 56)
-                            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
@@ -271,7 +271,7 @@ struct JobSavedViewsSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .accessibilityIdentifier("jobviews-sheet")
         .sheet(item: $renaming) { view in

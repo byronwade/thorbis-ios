@@ -177,7 +177,7 @@ struct PhotoMarkupView: View {
                     Text(stage).font(Theme.font(13, weight: .semibold))
                         .lineLimit(1)
                         .padding(.horizontal, 10).padding(.vertical, 3)
-                        .background(Theme.card, in: Capsule())
+                        .background(Theme.panel, in: Capsule())
                 }
                 Spacer(minLength: 0)
                 Button { save() } label: {

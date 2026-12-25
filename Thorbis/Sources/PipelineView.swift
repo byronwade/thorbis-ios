@@ -136,7 +136,7 @@ struct PipelineView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("pipeline-root")
         .placeBarCreate("New lead", shows: book.isOpen) { draft = LeadDraft() }
@@ -297,7 +297,7 @@ struct LeadDetailView: View {
             .paperCardMargin().padding(.top, 8).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let lead {
@@ -506,7 +506,7 @@ struct LeadEditorSheet: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onChange(of: name) { _, _ in nameMissing = false }
         .onChange(of: value) { _, _ in valueProblem = false }
     }
