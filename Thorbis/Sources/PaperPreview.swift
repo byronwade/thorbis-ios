@@ -1546,6 +1546,10 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         // Company payments (payments.all): a card payment today, cash yesterday, one refunded.
         if path == "/v1/query", queryItems.contains(where: { $0.name == "resourceId" && $0.value == "payments" }) {
             let day: (Double) -> String = { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-$0 * 86_400)) }
+            // Asked for some invoices only (a customer's page): the sample payments sit on one of them.
+            if let filter = queryItems.first(where: { $0.name == "filter" })?.value, !filter.contains(PaperPreview.invoice.id.lowercased()) {
+                return ["resourceId": "payments", "items": [[String: Any]]()]
+            }
             return ["resourceId": "payments", "items": [
                 ["id": "p1", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "34000",
                  "payments.method": "card", "payments.status": "recorded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],

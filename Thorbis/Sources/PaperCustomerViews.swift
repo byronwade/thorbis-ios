@@ -548,6 +548,14 @@ struct CustomerDetailView: View {
     @State private var moneyRecordsError: String?
     @State private var moneyRecordsLoadGeneration = 0
     @State private var moneyRecordsPublishedScope: CustomerRecordsScope?
+    /// The payments on the customer's invoices, for the scope they were read in.
+    @State private var received: ReceivedPayments?
+    @State private var showsAllPayments = false
+    private struct ReceivedPayments {
+        let scope: CustomerRecordsScope
+        let payments: [CompanyPayment]
+        let complete: Bool
+    }
     @State private var moneyRecordsRequestedScope: CustomerRecordsScope?
     private var recordsScope: CustomerRecordsScope? { CustomerRecordsScope.capture(session: session, customerID: customer.id) }
     @State private var smsConsent: CustomerSmsConsent?
@@ -1830,7 +1838,7 @@ struct CustomerDetailView: View {
                 if let first = open.last { openedRoute = .invoice(first.id) }
             }
             .padding(.top, 20)
-            CustomerTabLabel(title: "Invoices and payments") {
+            CustomerTabLabel(title: "Invoices") {
                 if invoices.count > 5 {
                     Button { withMotion { showsAllInvoices.toggle() } } label: {
                         Text(showsAllInvoices ? "Show fewer" : "See all").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
@@ -1858,6 +1866,7 @@ struct CustomerDetailView: View {
                     }
                 }
             }
+            paymentsReceived
         } else {
             Label("Invoices are unavailable with your current access.", systemImage: "lock")
                 .font(Theme.font(15)).foregroundStyle(Theme.muted).padding(.top, 20)
@@ -1910,6 +1919,48 @@ struct CustomerDetailView: View {
                 .accessibilityHint("Opens the membership")
             }
         }
+    }
+
+    /// Every payment on the customer's invoices, newest first, as on the web's customer page: how it
+    /// was paid, the invoice it went to and the day, with what was kept.
+    @ViewBuilder private var paymentsReceived: some View {
+        if let received, received.scope == moneyRecordsPublishedScope, !received.payments.isEmpty {
+            let all = received.payments
+            let rows = showsAllPayments ? all : Array(all.prefix(5))
+            CustomerTabLabel(title: "Payments") {
+                Text(received.complete ? money(CompanyPayment.collected(all), currency: "USD") : "Latest \(all.count)")
+                    .font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
+            }
+            CustomerRowsCard {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, payment in
+                    if index > 0 { WellDivider(leading: 16) }
+                    Button { openedRoute = .invoice(payment.invoiceID) } label: {
+                        CustomerFigureRow(title: payment.methodLabel, line: paymentLine(payment),
+                                          figure: payment.fullyRefunded ? "\u{2212}\(summaryMoney(payment.amount, currency: "USD"))"
+                                                                        : summaryMoney(payment.kept, currency: "USD"),
+                                          figureColor: payment.fullyRefunded ? Theme.destructive : Theme.foreground)
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .disabled(payment.invoiceID.isEmpty)
+                    .accessibilityHint("Opens the invoice")
+                    .accessibilityIdentifier("customer-payment-\(payment.id)")
+                }
+                if all.count > rows.count {
+                    WellDivider(leading: 16)
+                    PaperSeeAllRow(count: all.count, label: "See all \(all.count) payments", identifier: "customer-payments-all") {
+                        withMotion { showsAllPayments = true }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "INV-002209 · Jul 21", "INV-002209 · Jul 21 · Partly refunded".
+    private func paymentLine(_ payment: CompanyPayment) -> String {
+        let reference = payment.invoiceID.isEmpty ? nil : RecordReference.invoice(payment.invoiceID)
+        let day = JobFiltering.date(payment.recordedAt).map { CustomerTabDates.short($0) }
+        let refund = payment.fullyRefunded ? "Refunded" : payment.refunded ? "Partly refunded" : nil
+        return [reference, day, refund].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     /// "15% off · renews Aug 1".
@@ -1994,6 +2045,11 @@ struct CustomerDetailView: View {
             moneyRecords = compiled
             moneyRecordsPublishedScope = scope
             moneyRecordsError = nil
+            // The invoices already say what is owed, so a payments read that fails is simply left out.
+            guard compiled.invoicesAccessible,
+                  let page = try? await api.payments(onInvoices: billingInvoices(compiled).map(\.id)),
+                  !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            received = ReceivedPayments(scope: scope, payments: page.payments, complete: page.complete)
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }

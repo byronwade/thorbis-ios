@@ -173,6 +173,13 @@ final class RefundSendFailureTests: XCTestCase {
         }
     }
 
+    func testAPartRefundSaysSoOnThePayment() {
+        XCTAssertEqual(payment(refundedAmount: 500).statusWord(kept: "Received"), "Partly refunded")
+        XCTAssertEqual(payment(status: .refunded, refundedAmount: 2_500).statusWord(kept: "Received"), "Refunded")
+        XCTAssertEqual(payment().statusWord(kept: "Received"), "Received")
+        XCTAssertEqual(payment(refundedAmount: 0).statusWord(kept: "Received"), "Received")
+    }
+
     private func payment(id: String? = nil, organizationID: String? = nil, invoiceID: String? = nil,
                          method: String = "card", status: FieldPaymentStatus = .recorded,
                          refundedAmount: Int? = nil) -> FieldPaymentRecord {

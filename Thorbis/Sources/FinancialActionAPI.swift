@@ -320,6 +320,14 @@ struct FieldPaymentRecord: Codable, Identifiable {
     let refundedAmount: Int?
     let netAmount: FieldMoney?
     let refundedAt: String?
+
+    /// Some of it went back to the customer, and some was kept.
+    var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
+
+    /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
+    func statusWord(kept: String) -> String {
+        status == .refunded ? "Refunded" : isPartlyRefunded ? "Partly refunded" : kept
+    }
 }
 
 struct FieldRecordPaymentRequest: Codable {

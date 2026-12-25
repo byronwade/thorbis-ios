@@ -574,8 +574,8 @@ struct InvoicePaymentsSection: View {
                     .font(Theme.rowAmountFont(16))
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(Theme.foreground)
-                StatusLabel(tone: payment.status == .refunded ? .cancelled : .done,
-                            word: payment.status == .refunded ? "Refunded" : "Received", emphasis: .quiet)
+                StatusLabel(tone: payment.status == .refunded || payment.isPartlyRefunded ? .cancelled : .done,
+                            word: payment.statusWord(kept: "Received"), emphasis: .quiet)
             }
         }
         .padding(.vertical, 8)
@@ -797,8 +797,8 @@ private struct InvoicePaymentDetailSheet: View {
 
     /// Paper 39M's status word on its tinted pill: 12 Semibold in the success text colour.
     private var statusPill: some View {
-        let refunded = refundModel.payment.status == .refunded
-        let word = refunded ? "Refunded" : (refundModel.payment.method == "card" ? "Succeeded" : "Recorded")
+        let refunded = refundModel.payment.status == .refunded || refundModel.payment.isPartlyRefunded
+        let word = refundModel.payment.statusWord(kept: refundModel.payment.method == "card" ? "Succeeded" : "Recorded")
         return Text(word)
             .font(Theme.font(12, weight: .semibold))
             .foregroundStyle(refunded ? Theme.muted : Theme.success)

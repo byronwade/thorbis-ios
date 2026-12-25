@@ -860,6 +860,15 @@ struct EstimateDetailView: View {
     }
 }
 
+/// How long an unpaid invoice has waited, by the rule behind the company's "overdue 30+ days" figure
+/// on the server: more than 30 days since it was issued.
+enum InvoiceAge {
+    static func isOver30Days(_ record: InvoiceRecord, now: Date = .now) -> Bool {
+        guard record.status == "issued", let issued = JobFiltering.date(record.issuedAt) else { return false }
+        return now.timeIntervalSince(issued) > 30 * 86_400
+    }
+}
+
 struct InvoicesView: View {
     /// Opened from the scorecard: only the invoices behind Sold (TG-19), until cleared.
     var filter: RecordFilter? = nil
@@ -905,15 +914,15 @@ struct InvoicesView: View {
         activeFilter == nil ? visible.filter { Self.bucket($0.status) == currentTab } : visible
     }
 
-    /// Paper 20F: overdue invoices sit on their own card under a red "Overdue", the rest under
-    /// "Unpaid". Only when the server says some are overdue (there is no due date to work it out
-    /// from); otherwise the tab is one unlabelled card.
-    private var groups: [(label: String?, overdue: Bool, rows: [InvoiceRecord])] {
+    /// Paper 20F's late card: unpaid invoices issued more than 30 days ago sit on their own card
+    /// under a red "Over 30 days", the rest under "Unpaid". An invoice has no due date, so it never
+    /// says "Overdue". With none that old, the tab is one unlabelled card.
+    private var groups: [(label: String?, late: Bool, rows: [InvoiceRecord])] {
         let rows = shown
-        let late = rows.filter { $0.status == "overdue" }
+        let late = rows.filter { InvoiceAge.isOver30Days($0) }
         guard activeFilter == nil, currentTab == "Unpaid", !late.isEmpty else { return rows.isEmpty ? [] : [(nil, false, rows)] }
-        let rest = rows.filter { $0.status != "overdue" }
-        return [("Overdue", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
+        let rest = rows.filter { !InvoiceAge.isOver30Days($0) }
+        return [("Over 30 days", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
     }
 
     /// "Unpaid · 5", "Paid", "Drafts": only the unpaid tab carries its count, as in Paper.
@@ -948,7 +957,7 @@ struct InvoicesView: View {
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                     if let label = group.label {
                         Text(label).font(Theme.font(13, weight: .semibold))
-                            .foregroundStyle(group.overdue ? StatusTone.attention.text : Theme.muted)
+                            .foregroundStyle(group.late ? StatusTone.attention.text : Theme.muted)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 16).padding(.bottom, 8)
                     }
@@ -959,7 +968,7 @@ struct InvoicesView: View {
                             // MF-04: an unpaid invoice's row shows what's owed now, and says so.
                             RecordListRow(title: store.customerName(record.customerId), detail: invoiceLine(record),
                                           trailing: invoiceAmount(record).map { .amount($0) } ?? .none,
-                                          quiet: ["void", "voided"].contains(record.status), urgent: record.status == "overdue")
+                                          quiet: ["void", "voided"].contains(record.status), urgent: group.late)
                                 .overlay(alignment: .top) { if index > 0 { WellDivider(leading: 16) } }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel([store.customerName(record.customerId), invoiceLine(record), invoiceAmount(record)]
@@ -1371,19 +1380,17 @@ struct InvoiceDetailView: View {
     }
 
     /// Paper 40C's balance card: what's owed now (or the total, or what was paid) in the 28 Bold
-    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided. Red
-    /// only when the server says overdue.
+    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided.
     @ViewBuilder private func balanceCard(_ record: InvoiceRecord, total: Int?, due: Int?) -> some View {
         // A total that can't be worked out safely reads "Unavailable" instead of a wrong figure.
         let paidInFull = due == 0 && record.amountPaid > 0
         let label = record.status == "draft" ? "Total" : paidInFull ? "Paid in full" : "Balance due"
         let cents: Int? = paidInFull ? record.amountPaid : record.status == "draft" ? total : due
-        let overdue = record.status == "overdue"
         let date = invoiceDate(record)
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(label).font(Theme.font(13, weight: .semibold))
-                    .foregroundStyle(overdue ? StatusTone.attention.text : Theme.muted)
+                    .foregroundStyle(Theme.muted)
                 Text(cents.map { money($0, currency: record.currency) } ?? "Unavailable")
                     .font(Font.custom("Inter-Regular", size: 30, relativeTo: .largeTitle).weight(.bold)).tracking(-0.75)
                     .accessibilityIdentifier(cents == nil ? "invoice-invalid-total" : "document-figure")
@@ -1404,8 +1411,7 @@ struct InvoiceDetailView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(overdue ? Theme.destructiveSurface : Theme.card,
-                    in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// When it was paid, voided, issued or created, as ("Issued", "Jul 18").
