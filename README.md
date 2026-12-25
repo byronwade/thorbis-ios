@@ -129,8 +129,10 @@ right after a tap, that error was logged at that tap by XCTest's own clock, the 
 failure holds none of the words "crash", "launch", "terminate", "lost connection", "not running",
 "exception", "unexpected", "signal" or "background assertion" in any letter case (later failures
 are not read for them), there are at most three of them, and the run is otherwise fully accounted
-for (xcodebuild exited 65, its counts match the log, no unexpected failure). The
-same rule covers one more thing the simulator does by itself (BYR-1843): it hands a keyboard chord
+for (xcodebuild exited 65, its counts match the log, no unexpected failure). The tests' own
+`waitForExistence` looks once before it hands over to XCTest's, which waits a second first
+(BYR-2018), so one "Checking existence of" step for the same element may come right before that
+wait; the error must then be logged by the time of that look. The same rule covers one more thing the simulator does by itself (BYR-1843): it hands a keyboard chord
 to the app as a command only once the app has registered its key commands with the input server, and
 on the iPad that registration now and then comes only after a test has pressed twice. The script
 follows backboardd's lines about that too, and a test that failed on the wait right after a chord

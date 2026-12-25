@@ -300,6 +300,25 @@ extension XCUIApplication {
     }
 }
 
+extension XCUIElement {
+    /// XCTest's `waitForExistence(timeout:)`, without its first second when the element is already there.
+    ///
+    /// XCTest's own waits a second before it looks at all. In run 51846975658 that second was 48 of the
+    /// 243 minutes the iPhone UI tests took (BYR-2018). This one looks first, and hands over to XCTest's
+    /// when nothing is there yet. It has the same name on purpose: a test target's own member is chosen
+    /// over an imported one, so every test uses it without being told to.
+    ///
+    /// - It returns while a page may still be sliding in. A tap waits for the app to be idle by itself;
+    ///   a test that measures a frame waits for it with `thorbisWaitToReach` or `thorbisStableButton`.
+    /// - Look once, and only at this element. `scripts/ci_cancelled_taps.py` knows a tap the simulator
+    ///   lost by the steps "Tap", "Checking existence of X", "Waiting Ns for X to exist".
+    func waitForExistence(timeout: TimeInterval) -> Bool {
+        if exists { return true }
+        // Through `AnyObject`, which only sees Objective-C methods: XCTest's, not this one again.
+        return (self as AnyObject).waitForExistence?(timeout: timeout) ?? false
+    }
+}
+
 extension XCTestCase {
     /// Skips a test of a phone-only control, saying why it has no iPad counterpart.
     /// Callable from `setUpWithError`, which XCTest runs on the main thread.
