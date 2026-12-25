@@ -29,6 +29,12 @@ struct NewCustomerSheet: View {
     /// Set once the customer is saved while their address is not a property yet: Save then tries
     /// only the property again and never makes a second customer.
     @State private var owed: NewCustomerSave.Owed?
+    /// The one key of this form's customer, the same on every try (`NewRecordKey`).
+    @State private var key = NewRecordKey<NewCustomerRequest>()
+    /// The customer an earlier try had already saved, when their record says something else than
+    /// the form does now. Nothing more is sent; the person is shown that record.
+    @State private var savedEarlier: Customer?
+    @State private var seeing: Customer?
     @State private var busy = false
     @State private var error: String?
     @State private var lookup: CustomerPhoneLookup = .notApplicable
@@ -61,7 +67,13 @@ struct NewCustomerSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if let error { ErrorBanner(message: error, tint: Theme.destructive, outer: 0) }
+                    if let savedEarlier {
+                        ErrorBanner(message: NewCustomerSave.savedEarlierNotice(savedEarlier), symbol: "person.crop.circle.badge.checkmark",
+                                    tint: Theme.muted,
+                                    action: session.can("customer.view", feature: "core_crm")
+                                        ? ErrorBanner.Action(title: "Open their record") { seeing = savedEarlier } : nil,
+                                    actionIdentifier: "new-customer-saved-earlier", outer: 0)
+                    } else if let error { ErrorBanner(message: error, tint: Theme.destructive, outer: 0) }
                     Group {
                         card {
                             field("Name", text: $request.name, prompt: "Danielle Marlowe", focus: .name, error: nameProblem)
@@ -107,7 +119,7 @@ struct NewCustomerSheet: View {
                         }
                     }
                     // Saved: what they typed is on the record now; only the property is left to add.
-                    .disabled(owed != nil)
+                    .disabled(owed != nil || savedEarlier != nil)
                     if offersBooking && canCreate && session.can("job.create", feature: "jobs") { bookingAction }
                 }
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 32)
@@ -143,6 +155,15 @@ struct NewCustomerSheet: View {
             .sheet(item: $bookFor, onDismiss: { dismiss() }) { customer in
                 SheetSurface { NewJobSheet(preselected: customer, justCreated: true, owedProperty: owed) }
             }
+            // The record an earlier try saved, where its details can be changed.
+            .sheet(item: $seeing) { customer in
+                SheetSurface {
+                    NavigationStack {
+                        CustomerDetailView(customer: customer).paperDestinations()
+                            .toolbar { ThorbisToolbarItem(placement: .topBarLeading) { Button("Done") { seeing = nil } } }
+                    }
+                }
+            }
             .onAppear {
                 if request.name.isEmpty { request.name = initialName.trimmingCharacters(in: .whitespacesAndNewlines) }
                 if phone.isEmpty { phone = initialPhone.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -172,8 +193,8 @@ struct NewCustomerSheet: View {
     private func header(canCreate: Bool) -> some View {
         // Once the customer is saved without their property, the way out keeps them ("Close") and
         // the commit tries only the property again, or is gone when trying again can't help.
-        PaperTaskBar(title: "New customer", cancelTitle: owed == nil ? "Cancel" : "Close", cancelDisabled: busy,
-                     commit: owed?.retryable == false ? nil : commitAction(canCreate: canCreate),
+        PaperTaskBar(title: "New customer", cancelTitle: owed == nil && savedEarlier == nil ? "Cancel" : "Close", cancelDisabled: busy,
+                     commit: savedEarlier != nil || owed?.retryable == false ? nil : commitAction(canCreate: canCreate),
                      onCancel: { dismiss() })
         // A title row is a bar: it stops growing at xLarge so the pills never break mid-word and
         // the title keeps its room. The form under it follows the reader's text size in full.
@@ -286,6 +307,11 @@ struct NewCustomerSheet: View {
             if thenBook { focused = nil; bookFor = owed.customer } else { dismiss() }
             return
         }
+        // An earlier try saved them: the booking opens for that customer, and nothing is sent again.
+        if let savedEarlier {
+            if thenBook { focused = nil; bookFor = savedEarlier } else { dismiss() }
+            return
+        }
         commitPressed = true
         emailChecked = true
         guard valid else {
@@ -358,10 +384,23 @@ struct NewCustomerSheet: View {
                 // The customer is saved; only their address is left to add as a property.
                 outcome = try await NewCustomerSave.add(owed, api: api, access: access, currentAuthority: current)
             } else {
-                outcome = try await NewCustomerSave.run(body, referralSource: clean(String(referral.prefix(120))), api: api,
-                                                        access: access, currentAuthority: current)
+                key.sending(body)
+                do {
+                    outcome = try await NewCustomerSave.run(body, referralSource: clean(String(referral.prefix(120))), key: key, api: api,
+                                                            access: access, currentAuthority: current)
+                } catch {
+                    key.failed(with: error)
+                    throw error
+                }
                 await store.refresh(api)
                 onCreated(outcome.customer)
+                if outcome.savedEarlier {
+                    // Their record says something else than the form: show it before anything else.
+                    error = nil
+                    focused = nil
+                    savedEarlier = outcome.customer
+                    return
+                }
             }
             owed = outcome.owed
             // The customer is kept either way; a property that didn't save is said in the error line.
@@ -442,6 +481,39 @@ enum NewCustomerSave {
         let customer: Customer
         /// Set while the customer is saved but their address is not a property yet.
         let owed: Owed?
+        /// An earlier try, whose answer never came, saved this customer with other details than the
+        /// form has now (`NewRecordKey`). Nothing was added to their record since.
+        var savedEarlier = false
+    }
+
+    static func savedEarlierNotice(_ customer: Customer) -> String {
+        "\(customer.name) was already saved from your first try. What you changed after that isn\u{2019}t on their record."
+    }
+
+    /// The saved customer, with the details the form can be compared with.
+    private struct Saved: Decodable {
+        let id: String
+        let name: String
+        let archived: Bool?
+        let createdAt: String?
+        let phone: String?
+        let email: String?
+        let address: String?
+        let accountType: String?
+        let preferredContact: String?
+
+        var customer: Customer { Customer(id: id, name: name, archived: archived, createdAt: createdAt, address: address) }
+
+        /// Whether the record says what the form says. The server may write a phone or an email its
+        /// own way, so those are compared by what they reach.
+        func matches(_ request: NewCustomerRequest) -> Bool {
+            func text(_ value: String?) -> String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            func number(_ value: String?) -> String { String(CustomerPhoneLookup.digits(value ?? "").suffix(10)) }
+            return text(name) == text(request.name) && number(phone) == number(request.phone) && text(email) == text(request.email)
+                && JobFallbackAddress.sameAddress(address ?? "", request.address ?? "")
+                && (accountType == nil || accountType == request.accountType)
+                && (preferredContact ?? request.preferredContact) == request.preferredContact
+        }
     }
 
     /// `customers.addLocation`'s body for the typed address: "Home" for a residential account and
@@ -453,16 +525,25 @@ enum NewCustomerSave {
 
     /// `POST /v1/customers`, then `POST /v1/customers/{id}/locations` when the request carries an
     /// address. Throws only while the customer is not saved, or when the work was cancelled.
-    /// - Parameter currentAuthority: still the same session and workspace that started the save.
+    /// - Parameters:
+    ///   - key: the open form's key, the same on every try, with this try noted on it. When an
+    ///     earlier try had saved the customer with other details, they come back `savedEarlier` and
+    ///     no property is added.
+    ///   - currentAuthority: still the same session and workspace that started the save.
     @MainActor
-    static func run(_ request: NewCustomerRequest, referralSource: String? = nil, api: APIClient, access: Access,
-                    currentAuthority: @escaping @MainActor () -> Bool) async throws -> Outcome {
-        let customer: Customer
+    static func run(_ request: NewCustomerRequest, referralSource: String? = nil, key: NewRecordKey<NewCustomerRequest>? = nil,
+                    api: APIClient, access: Access, currentAuthority: @escaping @MainActor () -> Bool) async throws -> Outcome {
+        let saved: Saved
         if let referralSource {
             // The same create, with "How they found us" beside the request's own fields.
-            customer = try await api.send("POST", "/v1/customers", body: NewCustomerIntake(request: request, referralSource: referralSource))
+            saved = try await api.send("POST", "/v1/customers", body: NewCustomerIntake(request: request, referralSource: referralSource),
+                                       idempotencyKey: key?.value)
         } else {
-            customer = try await api.createCustomer(request)
+            saved = try await api.send("POST", "/v1/customers", body: request, idempotencyKey: key?.value)
+        }
+        let customer = saved.customer
+        if let key, key.mayHoldEarlierFacts(than: request), !saved.matches(request) {
+            return Outcome(customer: customer, owed: nil, savedEarlier: true)
         }
         guard let property = property(address: request.address, accountType: request.accountType) else {
             return Outcome(customer: customer, owed: nil)

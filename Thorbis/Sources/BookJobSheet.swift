@@ -113,10 +113,18 @@ struct NewJobSheet: View {
     @State private var tech: FieldAssignee?
     @State private var people: [FieldAssignee] = []
 
+    /// The one key of this form's job, and of the customer added in it, the same on every try
+    /// (`NewRecordKey`). A customer that was saved spends their key: the next one added gets a new one.
+    @State private var jobKey = NewRecordKey<FieldJobCreate>()
+    @State private var customerKey = NewRecordKey<NewCustomerRequest>()
     /// Set once each part is saved, so a retry never creates a second customer or job.
     @State private var savedJob: JobRecord?
     @State private var timeSaved = false
     @State private var techSaved = false
+    /// The saved job is from an earlier try whose answer never came, and says something else than
+    /// the form: the person is shown that job, and told so.
+    @State private var savedEarlier: SavedEarlier?
+    private enum SavedEarlier { case sameCustomer, otherCustomer }
     /// A new caller saved before their address became a property; Try again adds only that.
     @State private var owedProperty: NewCustomerSave.Owed?
     /// Customers made in this sheet, or just before it opened (`justCreated`). The property made
@@ -170,7 +178,8 @@ struct NewJobSheet: View {
     /// Something booked part-way can still be sent again: a time or technician that didn't save, or
     /// a property that trying again can add.
     private var retryLeft: Bool {
-        (canAssign && when != nil && !timeSaved) || (canAssign && tech != nil && !techSaved) || owedProperty?.retryable == true
+        guard savedEarlier != .otherCustomer else { return false }
+        return (canAssign && when != nil && !timeSaved) || (canAssign && tech != nil && !techSaved) || owedProperty?.retryable == true
     }
 
     var body: some View {
@@ -1023,15 +1032,28 @@ struct NewJobSheet: View {
                 }
                 let body = NewCustomerRequest(name: newName.trimmingCharacters(in: .whitespacesAndNewlines),
                                               phone: clean(newPhone), address: clean(newAddress), accountType: "residential")
-                let outcome = try await NewCustomerSave.run(body, api: api, access: NewCustomerSave.Access(session: session),
+                customerKey.sending(body)
+                let outcome: NewCustomerSave.Outcome
+                do {
+                    outcome = try await NewCustomerSave.run(body, key: customerKey, api: api, access: NewCustomerSave.Access(session: session),
                                                             currentAuthority: { stillHere() })
+                } catch {
+                    customerKey.failed(with: error)
+                    throw error
+                }
                 guard stillHere() else { return }
+                customerKey = NewRecordKey()
                 let customer = outcome.customer
                 createdCustomers.insert(customer.id)
                 knownNames[customer.id] = customer.name
                 draft.customerID = customer.id
                 addingCustomer = false
                 owedProperty = outcome.owed
+                if outcome.savedEarlier {
+                    // They are the caller now, as saved. The job waits until the person has seen that.
+                    self.error = NewCustomerSave.savedEarlierNotice(customer) + " If they\u{2019}re the right customer, book the job. If not, tap Change."
+                    return
+                }
             } else if let owed = owedProperty, owed.customer.id == draft.customerID, owed.retryable {
                 owedProperty = try await NewCustomerSave.add(owed, api: api, access: NewCustomerSave.Access(session: session),
                                                              currentAuthority: { stillHere() }).owed
@@ -1043,10 +1065,25 @@ struct NewJobSheet: View {
                 job = savedJob
             } else {
                 guard let request = draft.request else { return }
-                job = try await api.createFieldJob(request)
+                do {
+                    job = try await api.createFieldJob(request, key: jobKey.sending(request))
+                } catch {
+                    jobKey.failed(with: error)
+                    throw error
+                }
                 savedJob = job
+                if jobKey.mayHoldEarlierFacts(than: request), !request.matches(job) {
+                    // An earlier try saved this job before the form changed (`NewRecordKey`).
+                    savedEarlier = request.isFor(job.customerId) ? .sameCustomer : .otherCustomer
+                }
             }
             guard stillHere() else { return }
+            if savedEarlier == .otherCustomer {
+                // The time and technician are for the customer in the form, not for the saved job's.
+                let name = match(for: job.customerId)?.name
+                error = "A job for \(name ?? "another customer") was already saved from your first try, before you changed the customer. Open it to change or cancel it, then book this one from a new form."
+                return
+            }
             // 3. When and who, each only when chosen.
             var failed: [String] = []
             if canAssign, let when, !timeSaved,
@@ -1065,10 +1102,14 @@ struct NewJobSheet: View {
             _ = await store.refresh(api)
             guard stillHere() else { return }
             let owedNotice = owedProperty.flatMap { $0.customer.id == job.customerId ? $0.notice : nil }
-            if !failed.isEmpty || owedNotice != nil {
+            let earlierNotice = savedEarlier == nil ? nil
+                : "This job was already saved from your first try. What you changed after that isn\u{2019}t on it. Open the job to change it."
+            if !failed.isEmpty || owedNotice != nil || earlierNotice != nil {
                 let parts: [String?] = [failed.isEmpty ? nil : "The job was booked, but the \(failed.joined(separator: " and ")) didn't save. Tap Try again, or open the job to set it there.",
-                                        owedNotice]
+                                        owedNotice, earlierNotice]
                 error = parts.compactMap { $0 }.joined(separator: " ")
+                // Said once, with nothing left to save: pressing again opens the job.
+                if failed.isEmpty && owedNotice == nil { savedEarlier = nil }
                 return
             }
             if session.can("job.view", feature: "jobs") { createdJobID = job.id } else { dismiss() }

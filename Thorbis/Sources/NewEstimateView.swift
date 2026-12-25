@@ -36,6 +36,9 @@ struct NewEstimateView: View {
     @State private var acceptedGroupLoss = false
     @State private var confirmGroupLoss = false
     @State private var createOutcomeUncertain = false
+    /// This form's one key (`NewRecordKey`): a create that reaches the server twice makes one
+    /// estimate. An older server ignores it, so an answer that never came still holds the form.
+    @State private var createKey = TimeOrderedUUID.string()
     @State private var memberPricing: MemberPricing?
     /// Shown after Save is pressed (validate on commit): what is missing, under its place.
     @State private var titleProblem: String?
@@ -705,7 +708,7 @@ struct NewEstimateView: View {
                 }
                 let submitted = creationRequest()
                 createStarted = true
-                estimate = try await api.createFieldEstimate(submitted)
+                estimate = try await api.createFieldEstimate(submitted, key: createKey)
                 createStarted = false
                 guard UUID(uuidString: estimate.id) != nil, estimate.organizationId == scope.organizationID,
                       estimate.customerId == customerID,

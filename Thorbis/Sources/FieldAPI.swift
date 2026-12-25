@@ -35,7 +35,7 @@ struct JobRecord: Codable, Identifiable, Hashable, Sendable {
     let allowedTransitions: [String]?
 }
 
-struct FieldJobCreate: Encodable {
+struct FieldJobCreate: Encodable, Equatable {
     let customerId: String
     let title: String
     let locationId: String?
@@ -1076,8 +1076,9 @@ extension APIClient {
         return try await allFieldPages("/v1/jobs", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent)
     }
     func fieldJob(_ id: String, requireFresh: Bool = false) async throws -> JobRecord { try await send("GET", fieldPath("/v1/jobs", id: id), requireFresh: requireFresh) }
-    func createFieldJob(_ request: FieldJobCreate) async throws -> JobRecord {
-        try await send("POST", "/v1/jobs", body: request)
+    /// - Parameter key: the open form's `NewRecordKey`, the same on every try.
+    func createFieldJob(_ request: FieldJobCreate, key: String? = nil) async throws -> JobRecord {
+        try await send("POST", "/v1/jobs", body: request, idempotencyKey: key)
     }
     func fieldCustomers(includeArchived: Bool = false) async throws -> [CustomerRecord] {
         let query = includeArchived ? [URLQueryItem(name: "includeArchived", value: "true")] : []
@@ -1186,8 +1187,9 @@ extension APIClient {
     func fieldEstimateWithProvenance(_ id: String, requireFresh: Bool = false, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> APIRead<EstimateRecord> {
         try await sendWithProvenance(fieldPath("/v1/estimates", id: id), requireFresh: requireFresh, saveIfCurrent: saveIfCurrent)
     }
-    func createFieldEstimate(_ request: FieldEstimateCreate) async throws -> EstimateRecord {
-        try await send("POST", "/v1/estimates", body: request)
+    /// - Parameter key: the open form's key, the same on every try (`NewRecordKey`).
+    func createFieldEstimate(_ request: FieldEstimateCreate, key: String? = nil) async throws -> EstimateRecord {
+        try await send("POST", "/v1/estimates", body: request, idempotencyKey: key)
     }
     /// Estimates related to a job (`GET /v1/jobs/{id}/estimates`), as link records.
     func fieldJobEstimateLinks(_ jobID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [JobEstimateLink] {

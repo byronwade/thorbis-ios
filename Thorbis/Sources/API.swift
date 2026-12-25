@@ -491,8 +491,10 @@ final class APIClient: ObservableObject {
             supportsConditionalWrites: response.provenance.source == .urlSession(cacheBypassed: true) && response.conditionalWritesHeader == "1")
     }
 
-    func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true) async throws -> T {
-        let response = try await sendData(method, path, body: body, queryItems: queryItems, cursor: cursor, authed: authed)
+    /// - Parameter idempotencyKey: sent as `Idempotency-Key`, so a repeat of this try gets the first
+    ///   answer (`NewRecordKey`). A server that doesn't know the header ignores it.
+    func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, idempotencyKey: String? = nil) async throws -> T {
+        let response = try await sendData(method, path, body: body, queryItems: queryItems, cursor: cursor, authed: authed, idempotencyKey: idempotencyKey)
         return try decodeResponse(response)
     }
 
@@ -663,7 +665,7 @@ final class APIClient: ObservableObject {
         var conditionalWritesHeader: String? = nil
     }
 
-    private func sendData<B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, accept: String = "application/json", handleCookies: Bool = true, requireFresh: Bool = false, raw: (data: Data, contentType: String)? = nil, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> DataResponse {
+    private func sendData<B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, accept: String = "application/json", handleCookies: Bool = true, requireFresh: Bool = false, raw: (data: Data, contentType: String)? = nil, idempotencyKey: String? = nil, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> DataResponse {
         let generation = requestGeneration
         guard var origin = Self.validatedOrigin(baseURL), path.hasPrefix("/"), !path.hasPrefix("//") else {
             throw Problem(title: "Bad API URL", status: nil, detail: baseURL)
@@ -730,6 +732,7 @@ final class APIClient: ObservableObject {
         if !["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) {
             req.setValue(requestOrigin, forHTTPHeaderField: "Origin")
         }
+        if let idempotencyKey { req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
         if let raw {
             req.setValue(raw.contentType, forHTTPHeaderField: "content-type")
             req.httpBody = raw.data
