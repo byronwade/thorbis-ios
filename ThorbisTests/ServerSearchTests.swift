@@ -64,4 +64,52 @@ final class ServerSearchTests: XCTestCase {
         }
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
     }
+
+    // MARK: - Results that lead nowhere
+
+    /// The server's index also holds the website's commands, settings, help and lists, and records
+    /// this app has no screen for.
+    func testResultsWithNoScreenHereAreLeftOut() {
+        let found = results("open", server: [
+            result("commands", "commands.search", "Open search"), result("commands", "commands.sidebar", "Toggle sidebar"),
+            result("settings", "settings.appearance", "Appearance"), result("help", "help.offline", "Work offline"),
+            result("collections", "collections.invoices", "Invoices"), result("location", "loc-1", "214 Oak St"),
+            result("payment", "pay-1", "Payment"), result("file", "file-1", "after.jpg"), result("appointment", "appt-1", "Visit"),
+            result("something_new", "x", "Something new"),
+        ])
+        XCTAssertTrue(found.isEmpty, "Nothing here opens, so search says it found no matches")
+        XCTAssertTrue(found.groups.isEmpty)
+    }
+
+    func testResultsThatOpenSomethingKeepTheirOrderAndPlace() {
+        let found = results("pump", server: [
+            result("help", "help.offline", "Pump help"), result("job", "job-2", "Replace sump pump"),
+            result("commands", "commands.search", "Pump search"), result("job", "job-1", "Pump check"),
+            result("customer", "cus-1", "Pump House"), result("estimate", "est-1", "Pump estimate"),
+            result("invoice", "inv-1", "Pump invoice"), result("billing_schedule", "sch-1", "Pump plan"),
+        ])
+        XCTAssertEqual(found.groups.map(\.title), ["Jobs", "Customers", "Estimates", "Invoices", "Billing schedules"])
+        XCTAssertEqual(found.all.map(\.id), ["job:job-2", "job:job-1", "customer:cus-1", "estimate:est-1", "invoice:inv-1", "billing_schedule:sch-1"])
+        for hit in found.all {
+            if case .open = hit.target { continue }
+            XCTFail("\(hit.id) can't be opened")
+        }
+    }
+
+    /// The one result that opens is the certain match, whatever dead results came with it.
+    func testTheOnlyResultThatOpensLeads() {
+        let found = results("pump", server: [result("commands", "commands.search", "Pump search"), result("job", "job-1", "Pump check")])
+        XCTAssertEqual(found.top?.id, "job:job-1")
+        XCTAssertTrue(found.groups.isEmpty)
+    }
+
+    private func result(_ type: String, _ id: String, _ title: String) -> ServerSearchResult {
+        ServerSearchResult(sourceId: type, resultType: type, entityId: id, title: title, subtitle: nil, status: nil)
+    }
+
+    private func results(_ text: String, server: [ServerSearchResult]) -> SearchResults {
+        SearchResultsBuilder(terms: SearchTerms(text), jobs: [], customers: [], customerRecords: [], estimates: [], invoices: [],
+                             street: { _ in nil }, server: server, phoneMatch: nil, actions: [],
+                             canJobs: true, canCustomers: true, canEstimates: true, canInvoices: true).build()
+    }
 }

@@ -245,7 +245,7 @@ struct SearchHit: Identifiable {
     enum Target {
         case open(SearchDestination)
         case run(SearchAction)
-        /// A result the phone has no screen for (help, settings pages, payments): shown, not opened.
+        /// A result the phone has no screen for (help, settings pages, payments): never listed.
         case none
     }
     let id: String
@@ -432,7 +432,10 @@ struct SearchResultsBuilder {
         var jobHits: [SearchHit] = [], customerHits: [SearchHit] = [], estimateHits: [SearchHit] = [], invoiceHits: [SearchHit] = []
         var otherGroups: [String: [SearchHit]] = [:]
         var shown = Set<String>()
+        // The server's index also covers the website: its commands, settings, help, payments and
+        // files. This app has no screen for those, so they are left out rather than shown dead.
         func add(_ hit: SearchHit, to list: inout [SearchHit]) {
+            if case .none = hit.target { return }
             guard shown.insert(hit.id).inserted else { return }
             list.append(hit)
         }
