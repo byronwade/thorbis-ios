@@ -348,6 +348,20 @@ final class OutboxRetryTests: XCTestCase {
         XCTAssertEqual(box.entries.first?.state, .pending)
     }
 
+    func testCashDiscardedWhileItWasBeingRecordedStillCountsOnItsInvoice() async throws {
+        let box = outbox()
+        let entry = try XCTUnwrap(box.enqueue(.payment(cash(jobA, key: "cash-1")), policyVersion: 1))
+        let gate = URLProtocolFixture.Gate()
+        let client = api([.init(201, payment("cash-1"), gate: gate)])
+        let sync = Task { await box.drain(api: client, useCommandEndpoint: false) }
+        while URLProtocolFixture.recorded.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        box.dismiss(entry)
+        gate.release()
+        await sync.value
+        XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertEqual(box.recordedPayments.map(\.idempotencyKey), ["cash-1"], "The office has this money, so it can't look collectable again")
+    }
+
     // MARK: - A finished job whose photos can't upload
 
     func testAFinishedJobWaitsForItsPhotosAndSendsAsSoonAsTheyAreGone() async throws {

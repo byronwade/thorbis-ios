@@ -513,7 +513,7 @@ final class FieldOutbox: ObservableObject {
 
     /// Drops a refused change; the job's held changes go back in the queue.
     func dismiss(_ entry: OutboxEntry) {
-        finish(entry.id, sent: false)
+        finish(entry.id)
         release(jobID: entry.jobID)
         persist()
     }
@@ -956,8 +956,7 @@ final class FieldOutbox: ObservableObject {
                     amount: .init(amount: payload.amountCents, currency: "USD"), method: method, idempotencyKey: payload.idempotencyKey))
             }
             guard current() else { return .stop }
-            finish(entry.id)
-            persist()
+            landed(entry)
             return .sent
         } catch is CancellationError {
             return .stop
@@ -968,8 +967,7 @@ final class FieldOutbox: ObservableObject {
                 let applied = problem.status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
                 guard current() else { return .stop }
                 if applied {
-                    finish(entry.id)
-                    persist()
+                    landed(entry)
                     return .sent
                 }
                 return refuse(entry.id, problem)
@@ -988,16 +986,22 @@ final class FieldOutbox: ObservableObject {
         persist()
     }
 
-    /// Clears a change the server has, or one the person discarded (`sent` false), with the ink it
-    /// no longer needs.
-    private func finish(_ id: String, sent: Bool = true) {
+    /// The server has this change. Money keeps counting on its invoice until that screen has read it
+    /// back, also when the person discarded the payment while it was being recorded.
+    private func landed(_ entry: OutboxEntry) {
+        if case .payment(let payment) = entry.action, !recordedPayments.contains(where: { $0.idempotencyKey == payment.idempotencyKey }) {
+            recordedPayments.append(payment)
+            persistRecorded()
+        }
+        finish(entry.id)
+        persist()
+    }
+
+    /// Clears a change the server has, or one the person discarded, with the ink it no longer needs.
+    private func finish(_ id: String) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         if case .invoiceSignature(let payload) = entries[index].action {
             try? FileManager.default.removeItem(at: signatureDirectory.appendingPathComponent("\(payload.clientAssetId).png"))
-        }
-        if sent, case .payment(let payment) = entries[index].action, entries[index].state == .pending {
-            recordedPayments.append(payment)
-            persistRecorded()
         }
         entries.remove(at: index)
     }
