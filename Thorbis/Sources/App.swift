@@ -59,6 +59,10 @@ struct ThorbisApp: App {
             guard let session else { throw CancellationError() }
             return try await Store.fetchAuthorized(api: api, session: session)
         }
+        store.lookUpNames = { [weak session] api, ids in
+            guard let session, session.phase == .ready, session.can("customer.view", feature: "core_crm") else { return [:] }
+            return await api.customerNames(ids)
+        }
         session.onInvalidate = { [weak store, weak pendingMedia] in
             CommsLocalStore.invalidateCached()
             DayPrefetch.shared.cancel()
@@ -440,11 +444,11 @@ final class Store: ObservableObject {
         var customers = session.can("customer.view", feature: "core_crm") ? try await api.customers() : []
         guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
         // Technicians get an empty customer list by design and read each customer through their
-        // assigned job, so fill in the names their jobs need one by one.
+        // assigned job, so read the names today's, upcoming and open jobs need, in that order. The
+        // first ones come with the jobs; every other one follows once they show (`fillNames`).
         if session.can("customer.view", feature: "core_crm") {
             let known = Set(customers.map(\.id))
-            let missing = Array(Array(Set(jobs.compactMap(\.customerId)).subtracting(known)).sorted().prefix(40))
-            // Six at a time instead of one after another: up to 40 round trips on every refresh.
+            let missing = Array(CustomerNameLookup.order(jobs).open.filter { !known.contains($0) }.prefix(nameBatch))
             let found = await api.customerNames(missing)
             customers += missing.compactMap { found[$0] }
             guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
@@ -452,7 +456,42 @@ final class Store: ObservableObject {
         return (jobs, customers)
     }
 
+    /// Reads customers by id for `fillNames`, when this person may see customers.
+    var lookUpNames: (@MainActor (APIClient, [String]) async -> [String: Customer])?
+    private var nameFill: Task<Void, Never>?
+    /// How many names are read before the jobs show, and then between two updates of the lists.
+    private static let nameBatch = 30
+
+    /// Reads every name the jobs on screen still miss, soonest needed first. A newer refresh takes
+    /// over; the names found so far are kept, so it carries on where this one stopped.
+    private func fillNames(_ api: APIClient) {
+        nameFill?.cancel()
+        nameFill = nil
+        let known = Set(customers.map(\.id))
+        let missing = CustomerNameLookup.order(jobs).all.filter { !known.contains($0) }
+        guard !missing.isEmpty, let lookUpNames else { return }
+        let currentGeneration = generation
+        nameFill = Task { [weak self] in
+            for start in stride(from: 0, to: missing.count, by: Self.nameBatch) {
+                let ids = Array(missing[start..<min(start + Self.nameBatch, missing.count)])
+                let found = await lookUpNames(api, ids)
+                guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
+                let have = Set(self.customers.map(\.id))
+                let new = ids.compactMap { found[$0] }.filter { !have.contains($0.id) }
+                if !new.isEmpty { self.customers += new }
+            }
+            guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
+            self.cache.save(.init(savedAt: Date(), jobs: self.jobs, customers: self.customers),
+                            actorID: identity.actorID, organizationID: identity.organizationID)
+        }
+    }
+
+    /// Lets a test wait for the names that are read after the jobs show.
+    func waitForNames() async { await nameFill?.value }
+
     func invalidate() {
+        nameFill?.cancel()
+        nameFill = nil
         generation = UUID()
         refreshID = UUID()
         jobs = []
@@ -491,16 +530,18 @@ final class Store: ObservableObject {
                 try await SavedCopies.$liveOnly.withValue(true) { try await fetch(api) }
             }
             guard generation == currentGeneration, refreshID == requestID else { return .superseded }
+            let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: customers)
             jobs = newJobs
-            customers = newCustomers
+            customers = named
             error = nil
             cachedAt = nil
             onServerReached?()
             if let identity = cacheIdentity {
-                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: newCustomers),
+                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named),
                            actorID: identity.actorID, organizationID: identity.organizationID)
-                onRefreshed?(newJobs, newCustomers)
+                onRefreshed?(newJobs, named)
             }
+            fillNames(api)
             return .applied
         } catch is CancellationError {
             return .superseded
