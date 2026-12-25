@@ -15,6 +15,14 @@ final class NotificationsFeedTests: XCTestCase {
         XCTAssertTrue(NotificationsFeed.merged([], adding: []).isEmpty)
     }
 
+    func testANoticeOpensTheRecordItNames() throws {
+        XCTAssertEqual(notice("a", read: false).route, .job("job-1"))
+        let raw = #"{"id":"n","jobId":"","estimateId":"est-1","title":"Customer asked for changes","meta":"Use copper","at":null,"read":false}"#
+        let changes = try JSONDecoder().decode(StaffNotice.self, from: Data(raw.utf8))
+        XCTAssertEqual(changes.route, .estimate("est-1"))
+        XCTAssertEqual(changes.opens, "Opens the estimate")
+    }
+
     func testNewestFirstWithUndatedLast() {
         let list = [notice("old", read: true, at: "2026-11-10T10:00:00Z"), notice("undated", read: true, at: nil),
                     notice("new", read: false, at: "2026-11-17T10:00:00Z"), notice("same-1", read: true, at: "2026-11-12T10:00:00Z"),

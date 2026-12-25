@@ -70,12 +70,19 @@ enum JobScheduleSelection {
     static func request(for job: JobRecord, selectedDate: Date, timeZone: TimeZone,
                         calendar: Calendar = .current) -> FieldScheduleRequest? {
         let start = minutePrecision(selectedDate)
-        guard let end = twoHourWindowEnd(from: start, calendar: calendar) else { return nil }
         let formatter = ISO8601DateFormatter()
+        let window: FieldArrivalWindow
+        if job.scheduledFor != nil {
+            // A moved visit keeps the length the customer was promised; only the server knows it.
+            window = .preserve
+        } else {
+            guard let end = twoHourWindowEnd(from: start, calendar: calendar) else { return nil }
+            window = .endsAt(formatter.string(from: end))
+        }
         return FieldScheduleRequest(
             scheduledFor: formatter.string(from: start),
             timeZone: timeZone.identifier,
-            arrivalWindow: .endsAt(formatter.string(from: end)),
+            arrivalWindow: window,
             expectedPrior: job.scheduledFor.map(FieldExpectedSchedule.at) ?? .unscheduled
         )
     }

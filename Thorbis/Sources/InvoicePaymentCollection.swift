@@ -2177,9 +2177,9 @@ struct InvoicePaymentCollectionSheet: View {
             return
         }
         do {
+            // The server emails the receipt to the customer record's address, never a contact's.
             let customer = try await api.fieldCustomer(invoice.customerId)
-            let contacts = try await api.fieldContacts(invoice.customerId)
-            receiptDestination = contacts.first(where: \.primary)?.email ?? customer.email
+            receiptDestination = customer.email.flatMap { $0.isEmpty ? nil : $0 }
             receiptDestinationLoaded = true
         } catch is CancellationError {
         } catch {

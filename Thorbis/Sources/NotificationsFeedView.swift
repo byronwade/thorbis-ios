@@ -105,10 +105,10 @@ struct NotificationsFeedView: View {
                                           unreadState: unreadState, loading: loading)
     }
 
-    /// A notice opens the job it is about. There is no per-notice Read: the notices API marks the
+    /// A notice opens the job or the estimate it is about. There is no per-notice Read: the notices API marks the
     /// whole feed read (POST /v1/staff/notices/read).
     private func row(_ notice: StaffNotice) -> some View {
-        NavigationLink(value: PaperRoute.job(notice.jobId)) {
+        NavigationLink(value: notice.route) {
             CommsNoticeRow(notice: notice, relativeTime: true)
         }
         .buttonStyle(RowPressStyle())
@@ -116,7 +116,7 @@ struct NotificationsFeedView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel([notice.title, notice.meta, spokenTime(notice.at), notice.read ? "Read" : "Unread"]
             .filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityHint("Opens the job")
+        .accessibilityHint(notice.opens)
         .accessibilityIdentifier("notifications-row-\(notice.id)")
     }
 
