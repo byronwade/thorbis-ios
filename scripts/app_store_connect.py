@@ -10,6 +10,7 @@ Needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (the text of the .p8 file). Print
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import subprocess
@@ -77,8 +78,8 @@ def get(url, bearer):
         why = {401: "Apple does not accept this key. Check ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8.",
                403: "This key may not read builds. Give it Admin access."}.get(error.code, "Try again later.")
         raise Refused(f"App Store Connect answered {error.code}. {why}") from None
-    except urllib.error.URLError as error:
-        raise Refused(f"App Store Connect did not answer: {error.reason}") from None
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        raise Refused(f"App Store Connect did not answer: {type(error).__name__}") from None
 
 
 def everything(fetch, path, query):
@@ -114,12 +115,15 @@ def next_build(fetch):
 
 
 def wait_build(fetch, number, seconds=20 * 60, every=30, sleep=time.sleep, clock=time.monotonic):
-    query = {"filter[app]": app_id(fetch), "filter[version]": str(number)}
+    """Whether Apple lists the build in time and has not turned it down."""
     until = clock() + seconds
     while True:
         try:
-            if everything(fetch, "/v1/builds", query):
-                return True
+            builds = everything(fetch, "/v1/builds", {"filter[app]": app_id(fetch), "filter[version]": str(number)})
+            if builds:
+                state = builds[0]["attributes"]["processingState"]
+                print(f"App Store Connect lists build {number}: {state}")
+                return state not in ("FAILED", "INVALID")
         except Refused as error:
             # The build is already uploaded, so one failed question does not fail it.
             print(error, file=sys.stderr)
@@ -153,10 +157,9 @@ def main():
             print(next_build(fetch))
             return 0
         if wait_build(fetch, args.number):
-            print(f"App Store Connect lists build {args.number}")
             return 0
-        print(f"App Store Connect does not list build {args.number} yet. Apple emails the account "
-              "holder when it refuses a build.", file=sys.stderr)
+        print(f"Build {args.number} did not arrive, or Apple turned it down. Apple emails the account "
+              "holder why.", file=sys.stderr)
         return 1
     except Refused as error:
         print(error, file=sys.stderr)

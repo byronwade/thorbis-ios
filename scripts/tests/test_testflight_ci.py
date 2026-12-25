@@ -1,5 +1,7 @@
 """The TestFlight build on GitHub's Macs, with Apple and Xcode faked. Nothing here is uploaded."""
 import base64
+import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,8 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
+import urllib.parse
 
 from scripts import app_store_connect as asc
 from scripts import audit_release_entitlements as entitlements
@@ -41,7 +45,7 @@ def apple(*pages, app="42"):
             return {"data": [{"id": "7", "attributes": {"bundleId": "com.thorbis.field.beta"}},
                              {"id": app, "attributes": {"bundleId": "com.thorbis.field"}}]}
         index = int(url.rsplit("page=", 1)[1]) if "page=" in url else 0
-        page = {"data": [{"attributes": {"version": version}} for version in pages[index]]}
+        page = {"data": [{"attributes": {"version": version, "processingState": "VALID"}} for version in pages[index]]}
         if index + 1 < len(pages):
             page["links"] = {"next": f"{asc.HOST}/v1/builds?page={index + 1}"}
         return page
@@ -81,7 +85,9 @@ class AppStoreConnectTests(unittest.TestCase):
     def test_the_next_number_is_above_every_page_and_every_date(self):
         fetch = apple(["286", "9"], ["287", "1.2"], ["12"])
         self.assertEqual(asc.next_build(fetch), 288)
-        self.assertEqual(sum("page=" in url for url in fetch.asked), 2)
+        asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(url).query) for url in fetch.asked]
+        self.assertEqual(asked, [{"filter[bundleId]": ["com.thorbis.field"], "limit": ["200"]},
+                                 {"filter[app]": ["42"], "limit": ["200"]}, {"page": ["1"]}, {"page": ["2"]}])
 
     def test_no_build_at_all_is_not_build_one(self):
         with self.assertRaises(asc.Refused):
@@ -97,20 +103,44 @@ class AppStoreConnectTests(unittest.TestCase):
             asc.everything(lambda url: {"data": [], "links": {"next": "https://example.com/v1/builds"}}, "/v1/builds", {})
 
     def test_waiting_ends_when_the_build_is_listed_and_survives_one_failed_question(self):
-        fake = apple([])
-        answers = iter([{"data": []}, asc.Refused("App Store Connect answered 500."), {"data": [{}]}])
+        none, listed, failed = apple([]), apple(["288"]), asc.Refused("App Store Connect answered 500.")
+        # The app's number, then the build, each time round; the second round fails on the first of them.
+        answers = iter([none, none, failed, listed, failed, listed, listed])
+        asked = []
 
         def fetch(url):
-            if "/v1/apps?" in url:
-                return fake(url)
+            asked.append(url)
             answer = next(answers)
             if isinstance(answer, Exception):
                 raise answer
-            return answer
+            return answer(url)
 
         waits = []
         self.assertTrue(asc.wait_build(fetch, 288, sleep=waits.append))
-        self.assertEqual(waits, [30, 30])
+        self.assertEqual(waits, [30, 30, 30])
+        self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(asked[-1]).query),
+                         {"filter[app]": ["42"], "filter[version]": ["288"], "limit": ["200"]})
+
+    def test_a_build_apple_turned_down_has_not_arrived(self):
+        for state, arrived in (("PROCESSING", True), ("VALID", True), ("INVALID", False), ("FAILED", False)):
+            fake = apple([])
+            build = {"data": [{"attributes": {"version": "288", "processingState": state}}]}
+            self.assertEqual(asc.wait_build(lambda url: fake(url) if "/v1/apps?" in url else build, 288), arrived, state)
+
+    def test_the_request_carries_the_token_and_every_failure_reads_the_same(self):
+        class Answer(io.BytesIO):
+            status = 200
+
+        with mock.patch("urllib.request.urlopen", return_value=Answer(b'{"data": []}')) as sent:
+            self.assertEqual(asc.get(f"{asc.HOST}/v1/apps", "a-token"), {"data": []})
+        self.assertEqual(sent.call_args.args[0].get_header("Authorization"), "Bearer a-token")
+        failures = [urllib.error.HTTPError(asc.HOST, 401, "", {}, None), urllib.error.URLError("no route"),
+                    http.client.RemoteDisconnected("gone"), http.client.IncompleteRead(b""), TimeoutError()]
+        for failure in failures:
+            with mock.patch("urllib.request.urlopen", side_effect=failure), self.assertRaises(asc.Refused):
+                asc.get(f"{asc.HOST}/v1/apps", "a-token")
+        with mock.patch("urllib.request.urlopen", return_value=Answer(b"<html>")), self.assertRaises(asc.Refused):
+            asc.get(f"{asc.HOST}/v1/apps", "a-token")
 
     def test_a_build_that_never_arrives_is_a_failure(self):
         times = iter(range(0, 10_000, 600))
@@ -152,6 +182,15 @@ class EntitlementTests(unittest.TestCase):
             self.assertIn(f"lost {self.GROUP}", self.audit(app, **{self.GROUP: None})[0])
             self.assertIn("get-task-allow", self.audit(app, **{"get-task-allow": True})[0])
 
+    def test_it_reads_what_codesign_says_the_bundle_holds(self):
+        answer = subprocess.CompletedProcess([], 0, plistlib.dumps({"aps-environment": "production"}), b"")
+        with mock.patch("subprocess.run", return_value=answer) as run:
+            self.assertEqual(entitlements.signed_entitlements(Path("/x/Thorbis.app")), {"aps-environment": "production"})
+        self.assertEqual(run.call_args.args[0],
+                         ["codesign", "--display", "--entitlements", "-", "--xml", "/x/Thorbis.app"])
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, b"", b"not signed")):
+            self.assertEqual(entitlements.signed_entitlements(Path("/x/Thorbis.app")), {})
+
     def test_a_missing_or_new_extension_is_named(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertIn("is missing", self.audit(self.signed_app(folder, extensions=()))[0])
@@ -180,7 +219,7 @@ if name == "xcodebuild" and "archive" in args:
 elif name == "xcodebuild":
     with open(arg("-exportOptionsPlist"), "rb") as source: options = plistlib.load(source)
     key = Path(arg("-authenticationKeyPath"))
-    log("export", options, key.name, key.read_text(), oct(key.stat().st_mode & 0o777))
+    log("export", options, key.name, key.read_text(), oct(key.stat().st_mode & 0o777), args)
     target = Path(arg("-exportPath")); target.mkdir()
     with zipfile.ZipFile(target / "Thorbis.ipa", "w") as ipa: ipa.writestr("Payload/Thorbis.app/Info.plist", "")
 elif name == "xcrun":
@@ -188,7 +227,7 @@ elif name == "xcrun":
 else:
     log(*args)
 if name == "app_store_connect.py" and args == ["app-id"]: print("42")
-sys.exit(1 if os.environ.get("FAIL") == name else 0)
+sys.exit(1 if os.environ.get("FAIL") in (name, " ".join([name, *args[:1]])) else 0)
 '''
 SCRIPTS = ("app_store_connect.py", "audit_release_entitlements.py", "audit_tap_to_pay_build.py")
 
@@ -231,8 +270,12 @@ class TwoHalvesTests(unittest.TestCase):
         build = next(event for event in events if event[1] == "archive")
         self.assertIn("CURRENT_PROJECT_VERSION=288", build)
         self.assertIn("CODE_SIGNING_ALLOWED=NO", build)
-        signed = [(Path(event[-2]).name, "--entitlements" in event) for event in events if event[0] == "codesign"]
-        self.assertEqual(signed, [("A.framework", False), ("ThorbisWidgets.appex", True), ("Thorbis.app", True)])
+        app = self.out / "Thorbis.xcarchive/Products/Applications/Thorbis.app"
+        ad_hoc = ["--force", "--sign", "-"]
+        self.assertEqual([event[1:-1] for event in events if event[0] == "codesign"], [
+            [*ad_hoc, str(app / "Frameworks/A.framework")],
+            [*ad_hoc, "--entitlements", "ThorbisWidgets/ThorbisWidgets.entitlements", str(app / "PlugIns/ThorbisWidgets.appex")],
+            [*ad_hoc, "--entitlements", "Thorbis/Resources/Thorbis.entitlements", str(app)]])
 
     def test_a_failed_step_stops_the_archive(self):
         for step, after in (("xcodebuild", "codesign"), ("codesign", "audit_tap_to_pay_build.py")):
@@ -248,10 +291,14 @@ class TwoHalvesTests(unittest.TestCase):
         self.assertEqual([event[0] if event[0] != "xcodebuild" else event[1] for event in events],
                          ["export", "audit_release_entitlements.py", "audit_tap_to_pay_build.py", "app_store_connect.py",
                           "xcrun", "app_store_connect.py"])
-        _, _, options, key_name, key_text, mode, _ = events[0]
-        self.assertEqual((options["destination"], options["manageAppVersionAndBuildNumber"]), ("export", False))
+        _, _, options, key_name, key_text, mode, args, _ = events[0]
+        self.assertEqual(options, {"destination": "export", "manageAppVersionAndBuildNumber": False, "teamID": "T677262U5B",
+                                   "method": "app-store-connect", "signingStyle": "automatic", "uploadSymbols": True})
+        self.assertIn("-allowProvisioningUpdates", args)
+        self.assertEqual(args[args.index("-archivePath") + 1], str(self.out / "Thorbis.xcarchive"))
         self.assertEqual((key_name, key_text, mode), ("AuthKey_KEY.p8", "secret-text\n", "0o600"))
-        self.assertIn("--distribution", events[2])
+        exported = str(self.out / "audit/Payload/Thorbis.app")
+        self.assertEqual((events[1][1:-1], events[2][1:-1]), ([exported], [exported, "--distribution"]))
         self.assertEqual(events[4][2:-1], [True, "altool", "--upload-app", "-f", str(self.out / "export/Thorbis.ipa"),
                                            "-t", "ios", "--apple-id", "42", "--apiKey", "KEY", "--apiIssuer", "issuer"])
         self.assertEqual(events[5][1:3], ["wait-build", "288"])
@@ -269,9 +316,12 @@ class TwoHalvesTests(unittest.TestCase):
                 self.assertEqual(list(self.out.glob("keys.*")), [])
 
     def test_a_failed_upload_or_a_build_that_never_arrives_is_not_reported_as_done(self):
-        result, _, summary = self.upload(fail="xcrun")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(summary, "")
+        for step in ("xcrun", "app_store_connect.py app-id", "app_store_connect.py wait-build"):
+            with self.subTest(step):
+                shutil.rmtree(self.out, ignore_errors=True)
+                result, _, summary = self.upload(fail=step)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(summary, "")
 
     def test_it_can_stop_before_the_upload(self):
         result, events, summary = self.upload("--no-upload")
@@ -287,20 +337,40 @@ class TwoHalvesTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     TEXT = (ROOT / ".github/workflows/testflight.yml").read_text()
+    LINES = TEXT.splitlines()
+
+    def job(self, name):
+        return self.TEXT.split(f"\n  {name}:\n")[1].split("\n\n")[0].splitlines()
 
     def test_only_a_person_starts_it_and_only_on_main(self):
         self.assertIn("\non:\n  workflow_dispatch:\n", self.TEXT)
         for trigger in ("push:", "pull_request", "schedule:", "workflow_run:"):
             self.assertNotIn(trigger, self.TEXT)
-        self.assertIn("if: github.ref == 'refs/heads/main'", self.TEXT)
+        self.assertIn("    if: github.ref == 'refs/heads/main'", self.job("ready"))
+        self.assertIn("    needs: ready", self.job("archive"))
+        self.assertIn("    needs: [ready, archive]", self.job("upload"))
 
-    def test_the_archive_step_never_sees_the_key(self):
-        archive = self.TEXT.split("- name: Archive\n")[1].split("- name:")[0]
-        self.assertNotIn("secrets.", archive)
+    def test_the_job_that_runs_other_peoples_code_can_reach_no_secret(self):
+        archive = self.job("archive")
+        self.assertTrue(any("testflight-ci.sh archive" in line for line in archive))
+        self.assertFalse([line for line in archive if "secrets" in line or "environment:" in line])
+        for name in ("ready", "upload"):
+            self.assertIn("    environment: testflight", self.job(name))
+            self.assertFalse([line for line in self.job(name) if "brew " in line or "actions/cache" in line or "xcodegen" in line])
         # Only a step's own env may hold a secret, never a job's or the whole workflow's.
-        for line in self.TEXT.splitlines():
+        for line in self.LINES:
             if "secrets." in line:
                 self.assertTrue(line.startswith("          ASC_"), line)
+
+    def test_its_two_options_do_what_they_say(self):
+        self.assertIn("        if: ${{ !inputs.skip_checks }}", self.LINES)
+        self.assertIn("ios.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success", self.TEXT)
+        self.assertIn('"$RUNNER_TEMP/testflight" ${{ !inputs.upload && \'--no-upload\' || \'\' }}', self.TEXT)
+
+    def test_it_uses_the_packages_the_ios_checks_saved(self):
+        key = "          key: swift-packages-${{ hashFiles('project.yml') }}"
+        self.assertIn(key, self.job("archive"))
+        self.assertIn(key, (ROOT / ".github/workflows/ios.yml").read_text().splitlines())
 
 
 if __name__ == "__main__":

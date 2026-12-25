@@ -6,8 +6,9 @@
 #   scripts/testflight-ci.sh archive <build number> <folder>  # needs no key
 #   scripts/testflight-ci.sh upload <build number> <folder>   # sign, check, upload; --no-upload stops before it
 #
-# Apart on purpose: the first half runs the build tools and packages of other people, so the key is
-# only there for the second.
+# Apart on purpose, and on two Macs: the first half runs the build tools and packages of other people,
+# which could read a key or change a script on the machine they run on. The second runs only this
+# repository's scripts and Apple's tools.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

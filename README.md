@@ -28,9 +28,9 @@ API. Running the API locally is covered by `docs/runbooks/local-development.md` 
 
 From GitHub, with no Mac: Actions > TestFlight > Run workflow, on `main`. It checks that the iOS
 checks passed on that commit, takes the next free build number from App Store Connect, archives on a
-GitHub Mac, lets Apple sign it, checks the signed file kept every entitlement, uploads that same file,
-and waits until App Store Connect lists it. The run's summary gives the build number and the commit.
-Turn off "Upload it" to do everything but the upload.
+GitHub Mac, lets Apple sign it on a second one, checks the signed file kept every entitlement, uploads
+that same file, and waits until App Store Connect lists it. The run's summary gives the build number
+and the commit. Turn off "Upload it" to do everything but the upload; do that the first time.
 
 It needs one key, added once by the owner:
 
@@ -42,9 +42,11 @@ It needs one key, added once by the owner:
 3. In that environment, add three secrets: `ASC_KEY_ID` (the key's ID), `ASC_ISSUER_ID` (above the
    list of keys) and `ASC_KEY_P8` (the whole text of the file, with its BEGIN and END lines).
 
-This repository is public. The secrets stay out of it: only this workflow on `main` can read them, only
-people who can write to the repository can start it, and the step that runs other people's build tools
-and packages never sees them. To cut the key off, revoke it in App Store Connect.
+This repository is public, and the key can do anything in the App Store Connect account. Step 2 is what
+protects it: pull requests, forks and other branches cannot read it, and neither can the job that runs
+other people's build tools and packages. Whoever can push to `main` can, so if more people get write
+access, protect `main` and add yourself to the environment as a required reviewer. To cut the key off,
+revoke it in App Store Connect.
 
 On a Mac signed in to Xcode with team T677262U5B, pick the next build number after the latest one
 in App Store Connect and run:

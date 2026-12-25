@@ -29,7 +29,7 @@ jobs:
   # What can stop a build is found here in seconds, before it waits for a Mac.
   ready:
     name: Ready to build
-    # The environment gives its secrets to main alone.
+    # What keeps the secrets on main is the environment's own rule. This saves a run that would only fail.
     if: github.ref == 'refs/heads/main'
     environment: testflight
     runs-on: ubuntu-latest
@@ -46,7 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)
           [[ "$passed" -gt 0 ]] || { echo "::error::The iOS checks have not passed on $GITHUB_SHA. Wait for them, or turn on the option to go on without them."; exit 1; }
       - name: Next build number
         id: number
@@ -59,12 +59,12 @@ jobs:
           echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
           echo "Making build $build_number from $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  build:
-    name: Build ${{ needs.ready.outputs.build_number }}
+  # Runs other people's build tools and packages, so it names no environment: no secret can reach it.
+  archive:
+    name: Archive
     needs: ready
-    environment: testflight
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -81,6 +81,32 @@ jobs:
           BUILD_NUMBER: ${{ needs.ready.outputs.build_number }}
           THORBIS_SPM_CACHE: ${{ runner.temp }}/SourcePackages
         run: scripts/testflight-ci.sh archive "$BUILD_NUMBER" "$RUNNER_TEMP/testflight"
+      - name: Pack the archive
+        # tar keeps the bundles' symlinks, executable bits and signatures.
+        run: tar -C "$RUNNER_TEMP/testflight" -cf "$RUNNER_TEMP/Thorbis.xcarchive.tar" Thorbis.xcarchive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testflight-archive
+          path: ${{ runner.temp }}/Thorbis.xcarchive.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    name: Sign, check and upload
+    needs: [ready, archive]
+    environment: testflight
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+      - uses: actions/download-artifact@v4
+        with:
+          name: testflight-archive
+          path: ${{ runner.temp }}
+      - name: Unpack the archive
+        run: mkdir "$RUNNER_TEMP/testflight" && tar -C "$RUNNER_TEMP/testflight" -xf "$RUNNER_TEMP/Thorbis.xcarchive.tar"
       - name: Sign, check and upload
         env:
           BUILD_NUMBER: ${{ needs.ready.outputs.build_number }}
