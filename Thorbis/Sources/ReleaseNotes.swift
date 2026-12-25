@@ -45,16 +45,6 @@ enum ReleaseNotes {
     /// Closed: the notes written before each had its own file. Add a file instead of an entry here.
     static let archive: [ReleaseNote] = [
         ReleaseNote(
-            id: "2026-12-25-complete-not-held",
-            date: "2026-12-25",
-            highlights: [
-                .init(symbol: "checkmark.circle", title: "Complete no longer gets stuck",
-                      detail: "A photo that can never be sent stays on this phone with the reason. The job still completes."),
-                .init(symbol: "arrow.down.circle", title: "Thorbis says when to update",
-                      detail: "If your version gets too old for the office, a short note opens TestFlight. Saved work stays safe."),
-            ]
-        ),
-        ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [
