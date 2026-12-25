@@ -5190,7 +5190,7 @@ struct JobDetailView: View {
         if fallsBack {
             async let pricingRead = try? await api.memberPricing(job.customerId)
             // Quiet: a refused read (technicians on some servers) or an older server leaves the rows out.
-            let wantsEquipment = session.can("customer.view", feature: "core_crm")
+            let wantsEquipment = session.can("customer.view", feature: AlphaFeature.equipmentMemberships)
             async let equipmentRead = wantsEquipment ? (try? await api.customerEquipment(job.customerId)) : nil
             (pricing, loaded) = await (pricingRead, equipmentRead)
         }

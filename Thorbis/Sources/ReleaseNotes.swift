@@ -21,6 +21,14 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-25-alpha-places",
+            date: "2026-12-25",
+            highlights: [
+                .init(symbol: "rectangle.stack", title: "A shorter menu for the alpha",
+                      detail: "Equipment, plans, team goals and the notes kept only on this phone are put away until your company has them turned on."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [
