@@ -46,6 +46,11 @@ struct NewCustomerRequest: Encodable, Equatable {
     var address: String? = nil
     var accountType: String? = nil
     var preferredContact: String? = nil
+    /// What the office agrees with a business as it is added, as on the web intake.
+    var industry: String? = nil
+    var billingTerms: String? = nil
+    var taxExempt: Bool? = nil
+    var taxExemptId: String? = nil
 }
 
 struct Job: Codable, Identifiable, Hashable {

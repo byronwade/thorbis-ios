@@ -1181,7 +1181,8 @@ struct CustomerDetailView: View {
     /// Whether Details has a line to show, now that the text and email choices sit under
     /// Contact preferences: an empty card is never drawn.
     private func hasDetailLines(_ record: CustomerRecord) -> Bool {
-        if record.accountType != nil || record.industry != nil || record.preferredContact != nil || record.billingTerms != nil { return true }
+        let words = [record.accountType, record.industry, record.website, record.referralSource, record.preferredContact, record.billingTerms]
+        if words.contains(where: { $0?.isEmpty == false }) || record.creditLimit != nil || record.taxExempt == true { return true }
         if let address = record.address, !address.isEmpty, !CustomerFacts.address(address, isIn: locations.map(\.address)) { return true }
         if let phone = record.phone, !phone.isEmpty, !CustomerFacts.phone(phone, isIn: contacts.compactMap(\.phone)) { return true }
         if let email = record.email, !email.isEmpty, !CustomerFacts.email(email, isIn: contacts.compactMap(\.email)) { return true }
@@ -1204,14 +1205,29 @@ struct CustomerDetailView: View {
                     if let email = record.email, !email.isEmpty, !CustomerFacts.email(email, isIn: contacts.compactMap(\.email)) {
                         detailLine("Email") { ContactActions(phone: nil, email: email, emailContext: "customer:\(customer.id)") }
                     }
-                    if let industry = record.industry { detailLine("Industry") { Text(industry) } }
-                    if let preferred = record.preferredContact { detailLine("Contact preference") { Text(preferred.statusLabel) } }
-                    if let terms = record.billingTerms { detailLine("Billing terms") { Text(terms) } }
+                    accountLines(record)
                 }
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("customer-details")
+        }
+    }
+    /// The rest of the account, as the web's Account card: how to reach them, what was agreed on
+    /// billing and whether they pay tax. A website is read here, not opened.
+    @ViewBuilder private func accountLines(_ record: CustomerRecord) -> some View {
+        if let industry = record.industry, !industry.isEmpty { detailLine("Industry") { Text(industry) } }
+        if let website = record.website, !website.isEmpty { detailLine("Website") { Text(verbatim: website).textSelection(.enabled) } }
+        if let preferred = record.preferredContact, !preferred.isEmpty {
+            detailLine("Contact preference") { Text(EditCustomerDraft.contactLabel(preferred)) }
+        }
+        if let source = record.referralSource, !source.isEmpty { detailLine("How they found us") { Text(source) } }
+        if let terms = record.billingTerms, !terms.isEmpty { detailLine("Billing terms") { Text(terms.statusLabel) } }
+        if let limit = record.creditLimit { detailLine("Credit limit") { Text(summaryMoney(limit, currency: "USD")) } }
+        if record.taxExempt == true {
+            detailLine("Tax exempt") {
+                Text(verbatim: record.taxExemptId.flatMap { $0.isEmpty ? nil : $0 } ?? "Yes").textSelection(.enabled)
+            }
         }
     }
     /// A muted label left, its value right; a long value wraps under the label.
@@ -1590,6 +1606,9 @@ struct CustomerDetailView: View {
                                     AddressLink(address: location.address, coordinates: location.coordinates)
                                         .labelStyle(.titleOnly).font(Theme.font(15)).tint(Theme.foreground)
                                     if let notes = location.notes { Text(notes).font(Theme.font(15)).foregroundStyle(Theme.muted) }
+                                    // What a tech needs at the door, named as on the property's own page.
+                                    if let gate = location.gateCode, !gate.isEmpty { detailRow("Gate code", value: gate) }
+                                    if let alarm = location.alarmCode, !alarm.isEmpty { detailRow("Alarm", value: alarm) }
                                     if let parking = location.parking { detailRow("Parking", value: parking) }
                                     // A hazard on site reads in the warning tint, with its own glyph.
                                     if let dogs = location.dogOnSite { hazardRow("Dogs on site", value: dogs) }

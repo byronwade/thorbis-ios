@@ -18,10 +18,20 @@ struct EditCustomerUpdate: Encodable {
     var address: FieldContactPatch<String> = .unchanged
     var referralSource: FieldContactPatch<String> = .unchanged
     var preferredContact: FieldContactPatch<String> = .unchanged
+    var accountType: FieldContactPatch<String> = .unchanged
+    var industry: FieldContactPatch<String> = .unchanged
+    var website: FieldContactPatch<String> = .unchanged
+    var billingTerms: FieldContactPatch<String> = .unchanged
+    /// Whole cents.
+    var creditLimit: FieldContactPatch<Int> = .unchanged
+    var taxExempt: Bool? = nil
+    var taxExemptId: FieldContactPatch<String> = .unchanged
 
     var isEmpty: Bool {
-        guard name == nil else { return false }
-        for patch in [email, phone, address, referralSource, preferredContact] {
+        guard name == nil, taxExempt == nil else { return false }
+        guard case .unchanged = creditLimit else { return false }
+        for patch in [email, phone, address, referralSource, preferredContact, accountType, industry, website, billingTerms,
+                      taxExemptId] {
             if case .unchanged = patch { continue }
             return false
         }
@@ -36,12 +46,22 @@ struct EditCustomerUpdate: Encodable {
         try Self.encode(address, forKey: .address, in: &container)
         try Self.encode(referralSource, forKey: .referralSource, in: &container)
         try Self.encode(preferredContact, forKey: .preferredContact, in: &container)
+        try Self.encode(accountType, forKey: .accountType, in: &container)
+        try Self.encode(industry, forKey: .industry, in: &container)
+        try Self.encode(website, forKey: .website, in: &container)
+        try Self.encode(billingTerms, forKey: .billingTerms, in: &container)
+        try Self.encode(creditLimit, forKey: .creditLimit, in: &container)
+        try container.encodeIfPresent(taxExempt, forKey: .taxExempt)
+        try Self.encode(taxExemptId, forKey: .taxExemptId, in: &container)
     }
 
-    private enum CodingKeys: String, CodingKey { case name, email, phone, address, referralSource, preferredContact }
+    private enum CodingKeys: String, CodingKey {
+        case name, email, phone, address, referralSource, preferredContact
+        case accountType, industry, website, billingTerms, creditLimit, taxExempt, taxExemptId
+    }
 
-    private static func encode(_ value: FieldContactPatch<String>, forKey key: CodingKeys,
-                               in container: inout KeyedEncodingContainer<CodingKeys>) throws {
+    private static func encode<Value: Encodable>(_ value: FieldContactPatch<Value>, forKey key: CodingKeys,
+                                                 in container: inout KeyedEncodingContainer<CodingKeys>) throws {
         switch value {
         case .unchanged: break
         case .clear: try container.encodeNil(forKey: key)
@@ -98,6 +118,11 @@ struct EditCustomerDraft: Equatable {
     static let contactOptions = [ContactOption(value: "sms", label: "Text"), ContactOption(value: "phone", label: "Call"),
                                  ContactOption(value: "email", label: "Email")]
 
+    /// "Text" for `sms`, as the choice above names it.
+    static func contactLabel(_ value: String) -> String {
+        contactOptions.first { $0.value == value }?.label ?? value.statusLabel
+    }
+
     private(set) var original: CustomerRecord
     private(set) var originalService: ServiceLocationRecord?
     private(set) var originalBilling: ServiceLocationRecord?
@@ -111,6 +136,15 @@ struct EditCustomerDraft: Equatable {
     var referralSource: String
     var preferredContact: String?
     var notes: String
+    var accountType: String?
+    var industry: String
+    var website: String
+    /// Empty when no terms were agreed.
+    var billingTerms: String
+    /// As typed, in dollars.
+    var creditLimit: String
+    var taxExempt: Bool
+    var taxExemptId: String
 
     init(record: CustomerRecord, locations: [ServiceLocationRecord]) {
         original = record
@@ -121,6 +155,13 @@ struct EditCustomerDraft: Equatable {
         email = record.email ?? ""
         referralSource = record.referralSource ?? ""
         preferredContact = record.preferredContact
+        accountType = record.accountType
+        industry = record.industry ?? ""
+        website = record.website ?? ""
+        billingTerms = record.billingTerms ?? ""
+        creditLimit = CustomerCreditLimit.text(record.creditLimit)
+        taxExempt = record.taxExempt ?? false
+        taxExemptId = record.taxExemptId ?? ""
         let service = originalService?.address ?? record.address ?? ""
         serviceAddress = service
         notes = originalService?.notes ?? ""
@@ -143,6 +184,13 @@ struct EditCustomerDraft: Equatable {
 
     /// "Billing same as service" shows only when billing has somewhere of its own to live.
     var offersBillingChoice: Bool { billingStore != nil }
+
+    /// A business's billing and tax fields show for a commercial account, and for anyone who
+    /// already has one of them, so a stored answer is never out of reach.
+    var showsBusinessFields: Bool {
+        if accountType == "commercial" || taxExempt { return true }
+        return ![industry, website, billingTerms, creditLimit, taxExemptId].allSatisfy { Self.clean($0).isEmpty }
+    }
 
     /// Notes need a service location to hold them.
     var holdsNotes: Bool { originalService != nil }
@@ -203,9 +251,21 @@ struct EditCustomerDraft: Equatable {
 
     var notesError: String? { Self.clean(notes).count > 2000 ? "Keep notes to 2,000 characters." : nil }
 
+    var industryError: String? { Self.clean(industry).count > 120 ? "Keep this to 120 characters." : nil }
+
+    var websiteError: String? { Self.clean(website).count > 300 ? "Keep the website to 300 characters." : nil }
+
+    var creditLimitError: String? {
+        if Self.clean(creditLimit).isEmpty || CustomerCreditLimit.cents(creditLimit) != nil { return nil }
+        return "Enter a dollar amount up to 21,474,836, like 5,000."
+    }
+
+    var taxExemptIdError: String? { Self.clean(taxExemptId).count > 120 ? "Keep this to 120 characters." : nil }
+
     var isValid: Bool {
-        nameError == nil && phoneError == nil && emailError == nil && serviceAddressError == nil &&
-        billingAddressError == nil && referralError == nil && notesError == nil
+        let problems = [nameError, phoneError, emailError, serviceAddressError, billingAddressError, referralError, notesError,
+                        industryError, websiteError, creditLimitError, taxExemptIdError]
+        return problems.allSatisfy { $0 == nil }
     }
 
     // MARK: Save plan
@@ -220,6 +280,16 @@ struct EditCustomerDraft: Equatable {
         if preferredContact != original.preferredContact {
             update.preferredContact = preferredContact.map { .value($0) } ?? .clear
         }
+        if accountType != original.accountType {
+            update.accountType = accountType.map { .value($0) } ?? .clear
+        }
+        update.industry = Self.patch(industry, from: original.industry)
+        update.website = Self.patch(website, from: original.website)
+        update.billingTerms = Self.patch(billingTerms, from: original.billingTerms)
+        let limit = CustomerCreditLimit.cents(creditLimit)
+        if limit != original.creditLimit { update.creditLimit = limit.map { .value($0) } ?? .clear }
+        if taxExempt != (original.taxExempt ?? false) { update.taxExempt = taxExempt }
+        update.taxExemptId = Self.patch(taxExemptId, from: original.taxExemptId)
         if serviceStore == AddressStore.customer {
             update.address = Self.patch(serviceAddress, from: original.address)
         } else if billingStore == AddressStore.customer, let billing = desiredBilling {
@@ -370,7 +440,7 @@ struct EditCustomerSheet: View {
     @State private var editingReferral = false
     @FocusState private var focused: Field?
 
-    private enum Field: Hashable { case name, phone, email, service, billing, notes }
+    private enum Field: Hashable { case name, phone, email, service, billing, notes, industry, website, credit, exempt }
 
     init(customerID: String, onSaved: @escaping (CustomerRecord) -> Void = { _ in }, onArchive: (() -> Void)? = nil) {
         self.customerID = customerID
@@ -511,6 +581,8 @@ struct EditCustomerSheet: View {
             .accessibilityIdentifier("edit-customer-preferred-contact")
         }
 
+        accountCard(draft)
+
         card {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Notes").font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -556,6 +628,44 @@ struct EditCustomerSheet: View {
         .padding(.top, 12)
     }
 
+    /// Home or business and, for a business, what the office agreed on billing and tax.
+    private func accountCard(_ draft: Binding<EditCustomerDraft>) -> some View {
+        let value = draft.wrappedValue
+        return card {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Account type").font(Theme.font(13)).foregroundStyle(Theme.muted)
+                ThorbisSegmented(options: [(value: "residential", label: "Residential"), (value: "commercial", label: "Commercial")],
+                                 selection: Binding(get: { draft.wrappedValue.accountType ?? "" },
+                                                    set: { draft.wrappedValue.accountType = $0.isEmpty ? nil : $0 }))
+            }
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
+            .accessibilityIdentifier("edit-customer-account-type")
+            if value.showsBusinessFields { businessFields(draft) }
+        }
+    }
+
+    @ViewBuilder private func businessFields(_ draft: Binding<EditCustomerDraft>) -> some View {
+        let value = draft.wrappedValue
+        WellDivider(leading: 16)
+        field("Industry", text: draft.industry, example: "Property management", focus: .industry,
+              error: showErrors ? value.industryError : nil, identifier: "edit-customer-industry")
+        WellDivider(leading: 16)
+        field("Website", text: draft.website, example: "blueridgediner.com", focus: .website, content: .URL, keyboard: .URL,
+              error: showErrors ? value.websiteError : nil, identifier: "edit-customer-website")
+        WellDivider(leading: 16)
+        CustomerTermsRow(terms: draft.billingTerms)
+        WellDivider(leading: 16)
+        field("Credit limit", text: draft.creditLimit, example: "5,000", focus: .credit, keyboard: .decimalPad,
+              error: showErrors ? value.creditLimitError : nil, identifier: "edit-customer-credit-limit")
+        WellDivider(leading: 16)
+        CustomerTaxExemptRow(isOn: draft.taxExempt)
+        if value.taxExempt {
+            WellDivider(leading: 16)
+            field("Tax exemption certificate", text: draft.taxExemptId, example: "Certificate ID", focus: .exempt,
+                  error: showErrors ? value.taxExemptIdError : nil, identifier: "edit-customer-tax-exempt-id")
+        }
+    }
+
     // MARK: Pieces
 
     /// One Paper card: the card tone, radius 20, rows separated by an inset hairline.
@@ -577,7 +687,7 @@ struct EditCustomerSheet: View {
                 .font(Theme.font(17, weight: .medium))
                 .textContentType(content)
                 .keyboardType(keyboard)
-                .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
+                .textInputAutocapitalization(keyboard == .emailAddress || keyboard == .URL ? .never : .words)
                 .autocorrectionDisabled(keyboard != .default)
                 .lineLimit(axis == .vertical ? 1...3 : 1...1)
                 .focused($focused, equals: focus)
