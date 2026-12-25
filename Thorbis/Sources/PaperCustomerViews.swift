@@ -1896,7 +1896,6 @@ struct CustomerDetailView: View {
                     }
                 }
             }
-            paymentsReceived
         } else {
             Label("Invoices are unavailable with your current access.", systemImage: "lock")
                 .font(Theme.font(15)).foregroundStyle(Theme.muted).padding(.top, 20)
@@ -1923,6 +1922,7 @@ struct CustomerDetailView: View {
                 }
             }
         }
+        if compiled.invoicesAccessible { paymentsReceived }
         if let pricing, pricing.isMember {
             // Paper 48E "How she pays": the app keeps no card on file and no autopay, so the
             // membership is the one row, and it opens the Membership page.

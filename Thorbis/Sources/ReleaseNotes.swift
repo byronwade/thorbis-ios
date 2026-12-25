@@ -29,7 +29,7 @@ enum ReleaseNotes {
                 .init(symbol: "photo.on.rectangle", title: "Photos the office added, on the job",
                       detail: "Photos added to a job on the web now show with the ones taken on a phone."),
                 .init(symbol: "calendar", title: "Open any day on Schedule",
-                      detail: "Pick a day, past or coming, from the filter menu. A visit can also start and end at any time you set."),
+                      detail: "Pick a day, past or coming, from the filter menu. A visit can also start at any time you set."),
                 .init(symbol: "clock", title: "Tell the customer when you\u{2019}ll arrive",
                       detail: "On my way uses your drive time, or the time you pick, in the email the customer gets."),
                 .init(symbol: "questionmark.circle", title: "Write to Thorbis from Help",
