@@ -282,11 +282,16 @@ struct ThorbisApp: App {
             }
             .task(id: outbox.nextRetry) {
                 // Work the server failed on is tried again when its wait is over, while the app is
-                // open. The sync runs on its own: it changes the time this waits on.
+                // open. The sync runs on its own: it changes the time this waits on. A sync that
+                // stops before it reaches that work leaves the time as it was, so this keeps going.
                 guard let due = outbox.nextRetry else { return }
-                try? await Task.sleep(for: .seconds(max(5, due.timeIntervalSinceNow)))
-                guard !Task.isCancelled, session.phase == .ready, !session.isOffline else { return }
-                Task { await resync() }
+                var wait = OutboxRetry.sleep(until: due, from: .now)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard !Task.isCancelled else { return }
+                    if session.phase == .ready, !session.isOffline { Task { await resync() } }
+                    wait = OutboxRetry.longestWait
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 // Re-check without tearing down the session, the loaded work or navigation.

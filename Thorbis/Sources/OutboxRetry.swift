@@ -82,6 +82,13 @@ struct OutboxRetry: Codable, Equatable {
     static let longAfter: TimeInterval = 30 * 60
     var isLong: Bool { failures >= 3 && last.timeIntervalSince(since) >= Self.longAfter }
 
+    /// How long the open app sleeps before it tries held work again: a second past the time, so it
+    /// never wakes just before it. Never longer than the longest wait there is, so a clock set back
+    /// a day doesn't keep it asleep for a day.
+    static func sleep(until due: Date, from now: Date) -> TimeInterval {
+        min(max(5, due.timeIntervalSince(now) + 1), max(longestWait, OutboxPhotoHold.askAfter) + 1)
+    }
+
     var reason: String {
         "Thorbis tried \(failures) times and couldn\u{2019}t save this. It\u{2019}s safe on this phone, and we keep trying. Later changes to this job wait for it."
     }

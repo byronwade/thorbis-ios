@@ -60,6 +60,13 @@ final class OutboxRetryRuleTests: XCTestCase {
         XCTAssertTrue(retry.isLong, "The first failure was stamped a day ahead; the wait counts from the clock as it is now")
     }
 
+    func testTheOpenAppSleepsUntilTheNextTryAndNeverForADay() {
+        XCTAssertEqual(OutboxRetry.sleep(until: start.addingTimeInterval(240), from: start), 241)
+        XCTAssertEqual(OutboxRetry.sleep(until: start.addingTimeInterval(-60), from: start), 5, "Overdue goes almost at once, never in a tight loop")
+        XCTAssertEqual(OutboxRetry.sleep(until: start.addingTimeInterval(OutboxPhotoHold.askAfter), from: start), OutboxPhotoHold.askAfter + 1)
+        XCTAssertEqual(OutboxRetry.sleep(until: start.addingTimeInterval(86_400), from: start), 30 * 60 + 1, "The clock was set back a day")
+    }
+
     func testAFinishedJobAsksAboutItsPhotosAfterHalfAnHourThenEveryFifteenMinutes() {
         var hold = OutboxPhotoHold(at: start)
         XCTAssertFalse(hold.shouldAsk(at: start.addingTimeInterval(29 * 60), personAsked: false))
