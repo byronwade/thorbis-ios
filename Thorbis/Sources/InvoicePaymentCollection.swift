@@ -519,6 +519,7 @@ struct InvoicePaymentsSection: View {
                 api: api,
                 actorID: session.user?.id,
                 canRefund: session.can("invoice.refund", feature: "payments"),
+                canEmailReceipt: session.can("invoice.payment.create", feature: "payment_receipt_email"),
                 intentStore: paymentRefundIntentStore(for: payment),
                 onRefundCompleted: { await model.load() }
             )
@@ -635,6 +636,8 @@ struct InvoiceDetailFooter: View {
 private struct InvoicePaymentDetailSheet: View {
     let invoiceReference: String?
     let canRefund: Bool
+    let canEmailReceipt: Bool
+    let api: APIClient
     let onRefundCompleted: () async -> Void
     @StateObject private var refundModel: InvoicePaymentRefundModel
     @Environment(\.dismiss) private var dismiss
@@ -649,11 +652,14 @@ private struct InvoicePaymentDetailSheet: View {
         api: APIClient,
         actorID: String?,
         canRefund: Bool,
+        canEmailReceipt: Bool,
         intentStore: PaymentRefundIntentStoring,
         onRefundCompleted: @escaping () async -> Void
     ) {
         self.invoiceReference = invoiceReference
         self.canRefund = canRefund
+        self.canEmailReceipt = canEmailReceipt
+        self.api = api
         self.onRefundCompleted = onRefundCompleted
         _refundModel = StateObject(wrappedValue: InvoicePaymentRefundModel(
             api: api,
@@ -709,6 +715,13 @@ private struct InvoicePaymentDetailSheet: View {
                         }
                         .padding(.horizontal, PaperCardMetrics.inset)
                     }
+
+                    PaymentReceiptCard(
+                        paymentID: refundModel.payment.id,
+                        // The server won't send a receipt for money that went back in full.
+                        canEmail: canEmailReceipt && refundModel.payment.status != .refunded,
+                        api: api
+                    )
 
                     // Paper 39M: what a refund does, in 13 under the cards, while one can be started.
                     if refundEntryTitle != nil {

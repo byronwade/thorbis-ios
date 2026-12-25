@@ -48,6 +48,8 @@ enum ReleaseNotes {
                       detail: "Open Schedule on the job and clear the time. The job waits with the unscheduled ones."),
                 .init(symbol: "person.badge.key", title: "Ready-made roles for your team",
                       detail: "Make someone a manager or CSR in one tap, or start a new role from one and change it."),
+                .init(symbol: "envelope", title: "Send a payment receipt again",
+                      detail: "Open a payment on its invoice to see the receipt, or email it to the customer again."),
             ]
         ),
         ReleaseNote(
