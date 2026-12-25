@@ -624,10 +624,10 @@ final class FieldOutbox: ObservableObject {
                 let run = oneAtATime || first.retry != nil ? [first]
                     : Array(queue.prefix { $0.viaCommand && !waitsOnPhotos($0) && $0.retry == nil }.prefix(50))
                 switch await sendCommands(run, api: api, current: current) {
-                case .answered(let applied, let unanswered):
+                case .answered(let applied, let waiting):
                     sent += applied
-                    // The server did not say what became of these: hold their jobs rather than spin.
-                    for entry in unanswered where heldJobs.insert(entry.jobID).inserted { noteFailure(entry.id) }
+                    // Hold their jobs rather than spin; the first of each job is the one that failed.
+                    for entry in waiting where heldJobs.insert(entry.jobID).inserted { noteFailure(entry.id) }
                 case .failed where run.count > 1:
                     oneAtATime = true
                 case .failed:
@@ -691,8 +691,9 @@ final class FieldOutbox: ObservableObject {
     }
 
     private enum BatchResult {
-        /// The server answered: how many changes it now has, and any it left out of its answer.
-        case answered(applied: Int, unanswered: [OutboxEntry])
+        /// The server answered: how many changes it now has, and those that still wait, in order. It
+        /// failed on them, left them out of its answer, or refused them behind one of those.
+        case answered(applied: Int, waiting: [OutboxEntry])
         /// A server error. It does not say which change caused it.
         case failed
         /// No signal, the sign-in ended or too many requests: everything stays queued.
@@ -736,31 +737,39 @@ final class FieldOutbox: ObservableObject {
             guard current() else { return .stop }
             let result: Result = try await api.send("POST", "/v1/commands", body: Batch(commands: envelopes))
             guard current() else { return .stop }
-            for outcome in result.outcomes {
+            let outcomes = Dictionary(result.outcomes.map { ($0.commandId, $0) }, uniquingKeysWith: { first, _ in first })
+            var waiting: [OutboxEntry] = [], waitingJobs = Set<String>()
+            func keep(_ entry: OutboxEntry) { waiting.append(entry); waitingJobs.insert(entry.jobID) }
+            for entry in batch {
                 guard current() else { return .stop }
+                guard let outcome = outcomes[entry.id] else { keep(entry); continue }
                 if outcome.status == "applied" || outcome.status == "duplicate" {
-                    finish(outcome.commandId)
+                    finish(entry.id)
                     sent += 1
-                } else if outcome.category == "policy_superseded",
-                          let index = entries.firstIndex(where: { $0.id == outcome.commandId }) {
-                    entries[index].restOnly = true
-                } else if let entry = entries.first(where: { $0.id == outcome.commandId }), outcome.category == "conflict" {
-                    let applied = await alreadyApplied(entry, api: api, current: current)
-                    guard current() else { return .stop }
+                } else if outcome.category == "policy_superseded" {
+                    if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].restOnly = true }
+                } else if waitingJobs.contains(entry.jobID) || !OutboxSendFailure.isRefusal(category: outcome.category) {
+                    // The server failed on this change, or on an earlier one of the same job that this
+                    // one needs ("Arrived" is refused while "On my way" is missing). Neither is an
+                    // answer about this change, so both are sent again.
+                    keep(entry)
+                } else {
+                    var applied = false
+                    if outcome.category == "conflict" {
+                        applied = await alreadyApplied(entry, api: api, current: current)
+                        guard current() else { return .stop }
+                    }
                     if applied {
-                        finish(outcome.commandId)
+                        finish(entry.id)
                         sent += 1
                     } else {
-                        reject(outcome.commandId, reason: ServerWords.plain(category: outcome.category, detail: outcome.detail))
+                        reject(entry.id, reason: ServerWords.plain(category: outcome.category, detail: outcome.detail))
                     }
-                } else {
-                    reject(outcome.commandId, reason: ServerWords.plain(category: outcome.category, detail: outcome.detail))
                 }
             }
             guard current() else { return .stop }
             persist()
-            let answered = Set(result.outcomes.map(\.commandId))
-            return .answered(applied: sent, unanswered: batch.filter { !answered.contains($0.id) })
+            return .answered(applied: sent, waiting: waiting)
         } catch let problem as Problem where Self.isRefusal(status: problem.status) {
             // The server refused the whole batch before running any of it, so one bad entry would
             // hold back the rest forever. Each REST route refuses only its own entry, with the
@@ -777,7 +786,7 @@ final class FieldOutbox: ObservableObject {
                 }
             }
             persist()
-            return .answered(applied: 0, unanswered: [])
+            return .answered(applied: 0, waiting: [])
         } catch is CancellationError {
             return .stop
         } catch {

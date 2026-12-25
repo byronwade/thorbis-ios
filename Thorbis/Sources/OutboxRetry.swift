@@ -16,15 +16,27 @@ enum OutboxSendFailure: Equatable {
     ///   - lostConnection: the request found no signal or got no answer in time.
     ///   - pictureStorage: the failure came from picture storage, a different server. Our own server
     ///     had just answered, so the other jobs' work is still tried. If the signal really went, the
-    ///     next request finds that out and stops everything.
+    ///     next request finds that out and stops everything. Whatever its status, it never refuses
+    ///     the change itself: a 403 there is an upload address that ran out, and the next try gets a
+    ///     new one.
     static func of(status: Int?, lostConnection: Bool, pictureStorage: Bool = false) -> OutboxSendFailure {
-        if pictureStorage, status == nil || status.map({ $0 >= 500 }) == true { return .holdsTheJob }
+        if pictureStorage { return .holdsTheJob }
         if lostConnection { return .stopsEverything }
         guard let status else { return .holdsTheJob }
         switch status {
         case 401, 408, 429: return .stopsEverything
         case 400..<500: return .refused
         default: return .holdsTheJob
+        }
+    }
+
+    /// Whether `/v1/commands` turned this one change down for good. It answers 200 for the batch and
+    /// names the kind of failure for each change. In these kinds the server failed, or was too busy,
+    /// and applied nothing, so the change waits like any other the server failed on.
+    static func isRefusal(category: String?) -> Bool {
+        switch category {
+        case "internal", "dependency", "capacity", "rate_limited", "timeout", "unauthenticated": false
+        default: true
         }
     }
 }

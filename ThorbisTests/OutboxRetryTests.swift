@@ -19,7 +19,14 @@ final class OutboxRetryRuleTests: XCTestCase {
         XCTAssertEqual(OutboxSendFailure.of(status: 200, lostConnection: false), .holdsTheJob, "An answer this app can't read is about that change")
         XCTAssertEqual(OutboxSendFailure.of(status: nil, lostConnection: true, pictureStorage: true), .holdsTheJob,
                        "Picture storage is another server; ours had just answered")
-        XCTAssertEqual(OutboxSendFailure.of(status: 403, lostConnection: false, pictureStorage: true), .refused)
+        XCTAssertEqual(OutboxSendFailure.of(status: 403, lostConnection: false, pictureStorage: true), .holdsTheJob,
+                       "Storage turning down an upload address is not our server refusing the signature")
+        for category in ["internal", "dependency", "capacity", "rate_limited", "timeout", "unauthenticated"] {
+            XCTAssertFalse(OutboxSendFailure.isRefusal(category: category), category)
+        }
+        for category in ["conflict", "authorization", "validation", "not_found", "feature_unavailable", "something_new", nil] {
+            XCTAssertTrue(OutboxSendFailure.isRefusal(category: category), category ?? "none")
+        }
     }
 
     func testTheWaitDoublesFromAMinuteToFifteen() {
@@ -263,6 +270,82 @@ final class OutboxRetryTests: XCTestCase {
         XCTAssertEqual(box.entries.map(\.id), [silent])
         XCTAssertEqual(box.lastSyncSent, 2)
         XCTAssertEqual(URLProtocolFixture.recorded.count, 2, "It is not asked again in the same sync")
+    }
+
+    private func refusal(_ id: String, _ category: String, _ detail: String) -> String {
+        #"{"commandId":"\#(id)","status":"rejected","category":"\#(category)","detail":"\#(detail)"}"#
+    }
+
+    /// `/v1/commands` answers 200 also when it failed on one change ("internal"): nothing was applied
+    /// and the same id may be sent again. What the server then refused of that job was refused for
+    /// want of the first change.
+    func testAChangeTheServerFailedOnInsideABatchWaitsInsteadOfBeingRefused() async throws {
+        let box = outbox()
+        let failed = try XCTUnwrap(box.enqueue(.progress(.init(jobId: jobA, to: "en_route")), policyVersion: 1)).id
+        let arrived = try XCTUnwrap(box.enqueue(.progress(.init(jobId: jobA, to: "arrived")), policyVersion: 1)).id
+        let other = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Second")), policyVersion: 1)).id
+        let answer = #"{"outcomes":[\#(refusal(failed, "internal", "the command could not be applied")),\#(refusal(arrived, "conflict", "cannot move job from scheduled to arrived")),{"commandId":"\#(other)","status":"applied","result":{}}]}"#
+
+        await box.drain(api: api([.init(200, answer)]), useCommandEndpoint: true)
+
+        XCTAssertEqual(box.entries.map(\.id), [failed, arrived])
+        XCTAssertTrue(box.entries.allSatisfy { $0.state == .pending }, "Neither is refused")
+        XCTAssertEqual(box.entries.map { $0.retry?.failures }, [1, nil])
+        XCTAssertEqual(box.lastSyncSent, 1)
+        XCTAssertEqual(paths, ["/v1/commands"], "The job's later step is not looked up or sent on its own")
+
+        pass(minutes: 1)
+        await box.drain(api: api([.init(200, outcomes([failed])), .init(200, outcomes([arrived]))]), useCommandEndpoint: true)
+        XCTAssertEqual(try sentCommandIDs(), [[failed], [arrived]], "The same ids, in order")
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    // MARK: - Killed, signed out or switched while a change is on its way
+
+    func testWorkTheServerHasButTheAppNeverHeardAboutIsSentAgainUnderTheSameIDs() async throws {
+        let box = outbox()
+        let step = try XCTUnwrap(box.enqueue(.progress(.init(jobId: jobA, to: "en_route")), policyVersion: 1)).id
+        box.enqueue(.payment(cash(jobB, key: "cash-1")), policyVersion: 1)
+        await box.drain(api: api([URLProtocolFixture.timedOut]), useCommandEndpoint: true)
+        // The app is killed here, before anything is removed from the queue.
+        let relaunched = outbox()
+        let duplicate = #"{"outcomes":[{"commandId":"\#(step)","status":"duplicate","result":{}}]}"#
+        await relaunched.drain(api: api([.init(200, duplicate), .init(201, payment("cash-1"))]), useCommandEndpoint: true)
+        XCTAssertEqual(try sentCommandIDs(), [[step]])
+        XCTAssertTrue(relaunched.entries.isEmpty)
+        XCTAssertTrue(outbox().entries.isEmpty, "Nothing is left on disk to send a third time")
+    }
+
+    func testSigningOutWhileAChangeIsOnItsWayLeavesNothingBehind() async throws {
+        let box = outbox()
+        box.enqueue(.payment(cash(jobA, key: "cash-1")), policyVersion: 1)
+        let gate = URLProtocolFixture.Gate()
+        let client = api([.init(500, #"{"title":"internal","status":500}"#, gate: gate)])
+        let sync = Task { await box.drain(api: client, useCommandEndpoint: false) }
+        while URLProtocolFixture.recorded.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        box.clearAll()
+        gate.release()
+        await sync.value
+        XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertFalse(box.syncing)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("Outbox").path), "The late answer writes nothing")
+    }
+
+    func testAnAnswerForAnotherWorkspaceNeverTouchesTheOneShowing() async throws {
+        let box = outbox()
+        box.enqueue(.payment(cash(jobA, key: "cash-1")), policyVersion: 1)
+        let gate = URLProtocolFixture.Gate()
+        let client = api([.init(500, #"{"title":"internal","status":500}"#, gate: gate)])
+        let sync = Task { await box.drain(api: client, useCommandEndpoint: false) }
+        while URLProtocolFixture.recorded.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        box.bind(actorID: actor, organizationID: jobC)
+        let here = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Other company")), policyVersion: 1))
+        gate.release()
+        await sync.value
+        XCTAssertEqual(box.entries, [here])
+        box.bind(actorID: actor, organizationID: org)
+        XCTAssertEqual(box.entries.count, 1, "The payment is still saved in its own workspace")
+        XCTAssertEqual(box.entries.first?.state, .pending)
     }
 
     // MARK: - A finished job whose photos can't upload
