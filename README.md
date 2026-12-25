@@ -49,7 +49,7 @@ each test is in exactly one shard, so a test never drops out of the split unnoti
 
 Route list. `scripts/ios_routes.py --check` (guard job) fails on a request path missing from the web's
 route list (pinned copy `scripts/ios-endpoints.json`), on a method the list lacks for that path (the
-method is compared when it is a literal or fixed by the request function), or on a path it cannot
+method is compared when it is a literal or fixed by the request function), and warns about a path it cannot
 read, unless the site is on its short in-file list with a reason. A path kept in a local is read only
 when the local is bound once, before the call, and never changed. The bindings it knows are `let` or
 `var` before the name (also `if let`, `guard let`), a later name in a comma list, an unlabeled element

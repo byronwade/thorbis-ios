@@ -5,12 +5,14 @@ and reads it with the script. The helper declarations below are the app's own, t
 so the pins in HELPERS and GUARDED hold for them too. The last test reads the real tree.
 """
 import contextlib
+import dataclasses
 import hashlib
 import io
 import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from scripts import ios_routes
@@ -881,6 +883,19 @@ extension APIClient {
                                       "POST /v1/customers"))
         self.assertOnlyProblem(self.run_check(unreadable=table), "Billing.swift:5:",
                                "declares /v1/customers", "cannot send")
+
+    def test_the_command_warns_about_an_unread_call_and_fails_on_a_wrong_path(self):
+        unread, wrong = f"A.swift:1: {ios_routes.UNREAD} to send", "B.swift:2: GET /v1/x is not on the list"
+        real = ios_routes.check(ROOT)
+        for problems, code in (([unread], 0), ([wrong], 1), ([unread, wrong], 1)):
+            with self.subTest(problems):
+                fake = dataclasses.replace(real, problems=problems)
+                out, err = io.StringIO(), io.StringIO()
+                with unittest.mock.patch.object(ios_routes, "check", return_value=fake), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(main(["--check"]), code)
+                self.assertEqual(unread in out.getvalue(), unread in problems)
+                self.assertEqual(wrong in err.getvalue(), wrong in problems)
 
     # 4. Pins.
     def test_a_copy_of_the_list_with_one_byte_changed_fails_the_pin(self):
