@@ -574,7 +574,7 @@ struct VendorDetailView: View {
             tile("Ordered this year", PurchaseOrderMath.money(PurchaseOrderMath.spend(book.orders, vendorID: vendor.id, year: year)),
                  ink: Theme.foreground)
             let onOrder = PurchaseOrderMath.onOrder(book.orders, vendorID: vendor.id)
-            tile("Still on order", PurchaseOrderMath.money(onOrder), ink: onOrder > 0 ? Theme.warning : Theme.foreground)
+            tile("Still on order", PurchaseOrderMath.money(onOrder), ink: Theme.foreground)
         }
         PaperCard {
             VStack(alignment: .leading, spacing: 0) {

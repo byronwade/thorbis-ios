@@ -292,7 +292,7 @@ struct CompanyPaymentsView: View {
                                     subtitle: subtitle(payment),
                                     divider: index > 0,
                                     compact: true,
-                                    amountTint: wentBack(payment) ? Theme.destructive : Theme.foreground)
+                                    amountTint: wentBack(payment) ? Theme.muted : Theme.foreground)
                 }
                 .buttonStyle(RowPressStyle())
                 .disabled(payment.invoiceID.isEmpty)

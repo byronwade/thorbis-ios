@@ -281,7 +281,7 @@ struct SavedWorkReviewView: View {
                         statusWord(row)
                     }
                     if let reason = row.state.reason {
-                        Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.destructive : Theme.muted)
+                        Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.foreground : Theme.muted)
                     }
                     Text(row.date.stampLabel()).font(Theme.monoFont(13)).foregroundStyle(Theme.muted)
                 }
@@ -315,7 +315,7 @@ struct SavedWorkReviewView: View {
         let noSignal = session.isOffline && (row.state == .waitingToSync || row.state == .waitingToUpload)
         let word = sending ? "Sending" : (noSignal ? "Waiting for signal" : row.state.title)
         return Text(word).font(Theme.font(14, weight: .medium))
-            .foregroundStyle(sending ? Theme.brandText : (noSignal ? Theme.warning : Theme.muted))
+            .foregroundStyle(sending || noSignal ? Theme.foreground : Theme.muted)
     }
 
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.

@@ -254,7 +254,7 @@ struct RecordListRow: View {
     var trailing: Trailing = .none
     /// Finished or cancelled records read quieter.
     var quiet = false
-    /// The muted line in the error hue (a late visit, an overdue invoice).
+    /// A late visit or an overdue invoice: a red dot leads the line, whose words say it.
     var urgent = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -269,10 +269,7 @@ struct RecordListRow: View {
                     .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
                 if !detail.isEmpty {
-                    Text(detail).font(Theme.font(14))
-                        .foregroundStyle(urgent ? Theme.destructive : Theme.muted)
-                        .lineLimit(stacked ? nil : 1)
-                        .fixedSize(horizontal: false, vertical: true)
+                    MarkedDetail(text: detail, mark: urgent ? Theme.statusAttention : nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -291,5 +288,25 @@ struct RecordListRow: View {
         .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// A row's second line: 13 muted, with a small mark in front when it needs a look. The hue is on
+/// the mark only (MA-10); the words ("Late", "25 min behind") carry the meaning.
+struct MarkedDetail: View {
+    let text: String
+    var mark: Color? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            if let mark {
+                Circle().fill(mark).frame(width: 6, height: 6).accessibilityHidden(true)
+            }
+            Text(text).font(Theme.font(13)).monospacedDigit()
+                .foregroundStyle(mark == nil ? Theme.muted : Theme.subtle)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

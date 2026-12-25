@@ -285,6 +285,23 @@ struct BannerPill: View {
 
 // MARK: - Errors and permissions
 
+/// MA-15: one line for something that did not save or is not filled in. The words stay body
+/// colour; only the mark is red.
+struct ProblemLine: View {
+    let message: String
+    var font: Font = Theme.font(13)
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.circle").font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.statusAttention)
+                .accessibilityHidden(true)
+            Text(message).font(font).foregroundStyle(Theme.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// MA-15: errors name the exit. The words stay body colour, only the glyph is tinted, and when
 /// the screen can do something about it the strip offers one quiet action ("Try again",
 /// "Open Settings", "Sign in"). It sits where the problem is, never as a toast.

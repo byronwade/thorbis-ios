@@ -267,7 +267,7 @@ struct TimeClockStatusChip: View {
     }
 }
 
-/// A commit pill from the ramp (50 tall, 16 Semibold): brand for the one main action, quiet for
+/// A commit pill from the ramp (50 tall, 17 Medium): ink for the one main action, quiet for
 /// the other. `height` and `size` are kept so older call sites compile; the ramp decides.
 struct TimeClockPill: View {
     let title: String
@@ -276,7 +276,7 @@ struct TimeClockPill: View {
     var size: CGFloat = 16
 
     var body: some View {
-        Text(title).paperButton(.commit, tone: primary ? .brand : .quiet, fills: true)
+        Text(title).paperButton(.commit, tone: primary ? .ink : .quiet, fills: true)
     }
 }
 
@@ -394,7 +394,7 @@ struct TimeClockView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if let problem = model.actionError ?? model.loadError {
-                Text(problem).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: problem)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4).padding(.bottom, 12)
                     .accessibilityIdentifier("timeclock-error")
@@ -732,7 +732,7 @@ struct TimeClockEntriesView: View {
                                    subtitle: entries.isEmpty ? "On this phone" : "\(entries.count == 1 ? "1 entry" : "\(entries.count) entries")\(TimeClockWords.dot)On this phone",
                                    identifier: "timeclock-entries")
                 if let problem = model.actionError {
-                    Text(problem).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: problem)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 12)
                 }
                 if entries.isEmpty {
@@ -997,7 +997,7 @@ struct TimeClockTimeOffView: View {
                         .accessibilityIdentifier("timeclock-timeoff-create")
                 }
                 if let problem = model.actionError {
-                    Text(problem).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: problem)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 12)
                 }
                 if requests.isEmpty {

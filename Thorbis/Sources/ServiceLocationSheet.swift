@@ -46,7 +46,7 @@ struct ServiceLocationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(13)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 4)

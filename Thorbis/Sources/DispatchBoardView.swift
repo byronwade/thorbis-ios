@@ -323,12 +323,12 @@ struct DispatchBoardView: View {
 
     private func techStateRow(_ person: FieldAssignee) -> some View {
         let state = Self.techState(today.filter { $0.assignedToUserId == person.userId })
-        let tint: Color = state.tone == .late ? Theme.warning : (state.tone == .good ? Theme.success : Theme.muted)
+        let tint: Color? = state.tone == .late ? Theme.statusAttention : (state.tone == .good ? Theme.statusDone : nil)
         return HStack(spacing: 8) {
             Text(person.displayName).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             Spacer(minLength: 8)
-            Text(state.word).font(Theme.font(14, weight: .medium)).foregroundStyle(tint)
+            StatusWord(text: state.word, tint: tint)
         }
         .padding(.horizontal, PaperCardMetrics.inset)
         .frame(minHeight: 56)
@@ -437,8 +437,6 @@ struct DispatchBoardView: View {
         // Paper 53: "AC tune-up · 88 Birch Ln"; the job no one has reads "Drain backup — 214 Maple St".
         let joiner = assignChip ? " \u{2014} " : " \u{00B7} "
         let title = "\(job.title)\(joiner)\(street ?? customer)"
-        let detailTint: Color = assignChip ? Theme.muted
-            : behind ? Theme.destructive : (ScheduleLead.activeStatuses.contains(job.status) ? Theme.warning : Theme.muted)
         return HStack(spacing: 0) {
             Button { menuJob = job } label: {
                 HStack(spacing: 0) {
@@ -457,10 +455,7 @@ struct DispatchBoardView: View {
                         Text(title).font(Theme.font(16, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        // Paper 53: a visit under way reads in the warning hue.
-                        Text(detail).font(Theme.font(14)).monospacedDigit()
-                            .foregroundStyle(detailTint)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        MarkedDetail(text: detail, mark: behind && !assignChip ? Theme.statusAttention : nil)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if !assignChip {
@@ -488,7 +483,7 @@ struct DispatchBoardView: View {
             .accessibilityHint("Assign, reschedule or open this job")
             .accessibilityIdentifier("board-row-\(job.id)")
             if assignChip {
-                Button { assigning = job } label: { brandChip("Assign") }
+                Button { assigning = job } label: { rowAction("Assign") }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Assign \(job.title)")
                     .padding(.trailing, 10)
@@ -522,7 +517,7 @@ struct DispatchBoardView: View {
             .accessibilityHint("Assign, reschedule or open this job")
             .accessibilityIdentifier("board-row-\(job.id)")
             if canAssign {
-                Button { scheduling = job } label: { Text("Schedule").paperButton(.compact, tone: .quiet) }
+                Button { scheduling = job } label: { rowAction("Schedule") }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Schedule \(job.title)")
                     .padding(.trailing, 10)
@@ -530,9 +525,8 @@ struct DispatchBoardView: View {
         }
     }
 
-    /// The brand chip Paper uses for a row's one action (Assign, Schedule): the compact 36pt pill,
-    /// the same as the waiting rows' Schedule, so a long title keeps the row's width.
-    private func brandChip(_ title: String) -> some View {
+    /// A row's one action (Assign, Schedule): the compact quiet button, the same on every row.
+    private func rowAction(_ title: String) -> some View {
         Text(title).paperButton(.compact, tone: .quiet)
     }
 

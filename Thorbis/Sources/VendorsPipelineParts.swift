@@ -208,8 +208,7 @@ struct SalesProblemLine: View {
     let message: String
 
     var body: some View {
-        Text(message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
-            .fixedSize(horizontal: false, vertical: true)
+        ProblemLine(message: message)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
     }

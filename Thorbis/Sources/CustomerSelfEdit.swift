@@ -1141,7 +1141,7 @@ struct CustomerSelfEditForm: View {
                     .focused($focused)
                     .accessibilityLabel(label)
                 if let error {
-                    Text(error).font(Theme.customerFont(CustomerModeStyle.smallest)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: error, font: Theme.customerFont(CustomerModeStyle.smallest))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1188,7 +1188,7 @@ struct CustomerSelfEditReview: View {
                 Text("Check the last change").font(Theme.customerFont(24, weight: .medium))
                 Text("A previous request may have saved. Your other edits are kept on this device. Check the customer record before continuing.")
                     .font(Theme.customerFont(15)).foregroundStyle(Theme.muted)
-                if let message = model.saveError { Text(message).font(Theme.customerFont(13)).foregroundStyle(Theme.destructive) }
+                if let message = model.saveError { ProblemLine(message: message, font: Theme.customerFont(13)) }
                 if let evidence = model.recoveryEvidence {
                     Text("Current customer record").font(Theme.customerFont(17, weight: .medium))
                     Text(evidence.record.name).font(Theme.customerFont(15))
@@ -1267,7 +1267,7 @@ struct CustomerSelfEditReview: View {
                 .padding(.horizontal, 16)
                 .panelBackground(cornerRadius: Theme.cardRadius)
                 if let saveError = model.saveError {
-                    Text(saveError).font(Theme.customerFont(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: saveError, font: Theme.customerFont(13))
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: 10))
                 }

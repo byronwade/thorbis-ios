@@ -43,8 +43,7 @@ struct PaperRecordRow<Trailing: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let status, !status.isEmpty {
-                        Text(status).font(Theme.font(14, weight: .medium)).foregroundStyle(statusColor)
-                            .lineLimit(stacked ? nil : 1).fixedSize(horizontal: !stacked, vertical: true)
+                        StatusWord(text: status, tint: statusColor == Theme.muted ? nil : statusColor)
                     }
                 }
                 if let subtitle, !subtitle.isEmpty {

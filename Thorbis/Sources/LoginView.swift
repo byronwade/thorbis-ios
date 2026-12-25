@@ -247,16 +247,12 @@ struct FieldProblem: View {
     let message: String
 
     var body: some View {
-        // Paper 09A "Error text": 13/18 in the red text colour, 4 in from the field's edge, no mark.
-        HStack(spacing: 0) {
-            Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Error: \(message)")
-        .accessibilityIdentifier("field-problem")
+        ProblemLine(message: message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Error: \(message)")
+            .accessibilityIdentifier("field-problem")
     }
 }
 

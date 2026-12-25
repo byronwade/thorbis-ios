@@ -119,14 +119,14 @@ struct WorkspaceRevenueView: View {
     }
 
     /// A receivable as Paper 59's card: 13 Semibold label, the amount in bold tabular, one line
-    /// under it (in the destructive word colour while something is overdue).
+    /// under it.
     private func receivableTile(label: String, value: String, detail: String, alert: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
             Text(value).font(Theme.monoFont(24, weight: .bold)).foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)
             Text(detail).font(Theme.font(14)).monospacedDigit()
-                .foregroundStyle(alert ? Theme.destructive : Theme.muted)
+                .foregroundStyle(alert ? Theme.foreground : Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         // Paper 59: 14 above and under, 16 at the sides.
@@ -677,7 +677,7 @@ private struct WorkspacePriceBookDetailView: View {
         // design 2026-10-30: price first, the full description, the facts on one panel.
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if let error { Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive) }
+                if let error { ProblemLine(message: error) }
                 if let detail {
                     PriceBookItemSummary(description: detail.revision.description,
                                          price: money(detail.revision.sellPrice.amount, currency: detail.revision.sellPrice.currency),

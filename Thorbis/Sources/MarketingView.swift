@@ -151,7 +151,7 @@ struct MarketingView: View {
                 PaperHeader(title: "Marketing", subtitle: "Reviews, reminders and campaigns")
                 VStack(alignment: .leading, spacing: 16) {
                     if let error = actionError ?? model.storeError {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     reviewCard
@@ -563,7 +563,7 @@ private struct MarketingCampaignEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     LearnCard {

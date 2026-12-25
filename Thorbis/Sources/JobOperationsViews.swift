@@ -2060,7 +2060,7 @@ struct FollowUpBookingSheet: View {
                     }
                     .padding(.top, 8)
                     if let result { Label(result, systemImage: "checkmark.circle").font(Theme.font(15)).foregroundStyle(Theme.success) }
-                    if let error { Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive) }
+                    if let error { ProblemLine(message: error) }
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
             }

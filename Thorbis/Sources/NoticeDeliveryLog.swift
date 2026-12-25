@@ -208,7 +208,7 @@ struct NoticeDeliveryLogView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     DotLine(parts)
                         .font(Theme.font(14))
-                        .foregroundStyle(item.tone == .bad ? Theme.destructive : Theme.muted)
+                        .foregroundStyle(item.tone == .bad ? Theme.foreground : Theme.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 NoticeOutcomePill(text: item.status.statusLabel, tone: item.tone)

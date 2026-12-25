@@ -264,7 +264,7 @@ struct TruckStockView: View {
                         .accessibilityIdentifier("truckstock-filter")
                 }
                 if let message = actionError ?? model.error {
-                    Text(message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: message)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, Theme.gutter).padding(.top, 14)
                 }
@@ -412,7 +412,7 @@ private struct TruckStockItemView: View {
             .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             .padding(.bottom, 4)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             }
@@ -550,7 +550,7 @@ private struct TruckStockEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                     }

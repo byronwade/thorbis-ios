@@ -523,7 +523,7 @@ struct CustomerEstimatePresentation: View {
                 .allowsHitTesting(handoff?.submissionStarted != true)
             }
             if let error {
-                Text(error).font(Theme.customerFont(type.body)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: error, font: Theme.customerFont(type.body))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1117,7 +1117,7 @@ struct CustomerInvoicePresentation: View {
                 if payChoice?.selected == .overTime { applyReview }
             }
             if let error {
-                Text(error).font(Theme.customerFont(type.body)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: error, font: Theme.customerFont(type.body))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1244,7 +1244,7 @@ struct CustomerInvoicePresentation: View {
                 }
             }
             if let error {
-                Text(error).font(Theme.customerFont(type.body)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: error, font: Theme.customerFont(type.body))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

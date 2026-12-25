@@ -87,7 +87,7 @@ struct ScorecardView: View {
 
         if card.truncated {
             Text("Some older work wasn't counted, so these numbers may be low.")
-                .font(Theme.font(13)).foregroundStyle(Theme.warning).padding(.top, 10).padding(.horizontal, 4)
+                .font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.top, 10).padding(.horizontal, 4)
         }
 
         // TG-13: a number this role can't see shows a dash, never a zero and never a missing row.

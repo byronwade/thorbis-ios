@@ -311,7 +311,7 @@ struct DeleteAccountSheet: View {
                         .padding(.top, 6)
                 }
                 if let message = outcome?.message {
-                    Text(message).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: message)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 10)
                         .accessibilityIdentifier("account-delete-outcome")

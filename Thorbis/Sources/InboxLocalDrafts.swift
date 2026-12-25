@@ -156,7 +156,7 @@ struct InboxLocalDraftView: View {
                 PaperHeader(title: "Message drafts", subtitle: subtitle(bound: bound))
                 VStack(alignment: .leading, spacing: 12) {
                     if let actionError {
-                        Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: actionError)
                             .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
                     }
                     if bound {
@@ -259,7 +259,7 @@ private struct InboxLocalComposerView: View {
                     }
                     Text("Queued means held on this screen. No message will be delivered or sent automatically.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
-                    if let error { Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive) }
+                    if let error { ProblemLine(message: error) }
                 }
                 .padding(.horizontal, Theme.gutter).padding(.top, 8).padding(.bottom, 24)
             }

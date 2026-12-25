@@ -297,7 +297,7 @@ struct ReceiptsView: View {
                     }
                 }
                 if let message = actionError ?? model.error {
-                    Text(message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: message)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, Theme.gutter).padding(.top, 14)
                 }
@@ -468,7 +468,7 @@ private struct ReceiptDetailView: View {
             }
             .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             }
@@ -674,7 +674,7 @@ private struct ReceiptEditor: View {
                     PaperPageTitle(title: existing == nil ? "Add receipt" : "Edit receipt",
                                    columnInset: PaperCardMetrics.margin, underBar: false)
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                     }

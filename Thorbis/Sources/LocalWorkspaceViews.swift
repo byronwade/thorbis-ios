@@ -384,7 +384,7 @@ struct LocalWorkspaceView: View {
                                  : nil)
                 VStack(alignment: .leading, spacing: 0) {
                     if let error = actionError ?? model.error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
                     }
                     if section == .equipment {
@@ -573,7 +573,7 @@ private struct LocalVehicleDetail: View {
         return VStack(alignment: .leading, spacing: 20) {
             PaperPageTitle(title: draft.required("name"), subtitle: line, columnInset: PaperCardMetrics.margin)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             }
@@ -687,7 +687,7 @@ private struct LocalWorkspaceEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                     }

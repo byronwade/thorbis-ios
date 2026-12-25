@@ -1487,7 +1487,7 @@ struct CustomerDetailView: View {
     }
 
     private func mutationError(_ message: String, id: String) -> some View {
-        Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
+        ProblemLine(message: message)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .accessibilityIdentifier(id)
@@ -1848,9 +1848,7 @@ struct CustomerDetailView: View {
                         if index > 0 { WellDivider(leading: 16) }
                         Button { openedRoute = .invoice(invoice.id) } label: {
                             CustomerFigureRow(title: invoice.heading, line: invoice.line(),
-                                              lineColor: invoice.isOpen ? Theme.warning : Theme.muted,
                                               figure: invoice.isVoid ? nil : invoice.total.map { summaryMoney($0, currency: invoice.currency) },
-                                              figureColor: invoice.status == "paid" ? Theme.success : Theme.foreground,
                                               figureWeight: invoice.isOpen ? .semibold : .medium)
                         }
                         .buttonStyle(RowPressStyle())

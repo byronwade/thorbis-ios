@@ -27,7 +27,7 @@ struct SavedSignatureView: View {
                 }
                 .padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 16)
                 if let problem {
-                    Text(problem).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: problem)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).padding(.bottom, 12)
                         .accessibilityIdentifier("saved-signature-problem")

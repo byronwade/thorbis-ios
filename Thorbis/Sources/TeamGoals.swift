@@ -433,7 +433,7 @@ struct TeamGoalsView: View {
 
     @ViewBuilder private func status(for key: String, fallback: String) -> some View {
         if let refusal = model.refused[key] {
-            Text(refusal).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            ProblemLine(message: refusal)
         } else if model.waiting.contains(key) {
             Text("Waiting to sync").font(Theme.font(14)).foregroundStyle(Theme.muted)
         } else {

@@ -334,7 +334,7 @@ struct TrainingView: View {
                     .padding(.top, 16)
                 VStack(alignment: .leading, spacing: 0) {
                     if let error = actionError ?? model.error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 14)
                     }
@@ -596,7 +596,7 @@ private struct TrainingCredentialDetail: View {
             // The shared title's place; the second line keeps its own colour (it is the licence's state).
             .padding(.horizontal, 4).padding(.top, PaperHeaderMetrics.titleTopUnderBar)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
             if let photo {
@@ -752,7 +752,7 @@ private struct TrainingCredentialEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     LearnCard {
@@ -916,7 +916,7 @@ private struct TrainingCourseEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     LearnCard {

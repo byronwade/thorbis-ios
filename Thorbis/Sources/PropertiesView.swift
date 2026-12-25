@@ -121,7 +121,7 @@ struct PropertiesView: View {
                 // Web parity: a property opens its own page (property-detail.tsx), not the customer.
                 Button { opened = row } label: {
                     PaperRecordRow(title: row.location.address, subtitle: subtitle(row),
-                                   status: open.contains(row.location.id) ? "Open job" : nil, statusColor: Theme.warning)
+                                   status: open.contains(row.location.id) ? "Open job" : nil, statusColor: Theme.brand)
                 }
                 .buttonStyle(RowPressStyle())
                 .accessibilityElement(children: .combine)
