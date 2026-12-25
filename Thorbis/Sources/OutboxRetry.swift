@@ -33,7 +33,7 @@ enum OutboxSendFailure: Equatable {
 struct OutboxRetry: Codable, Equatable {
     private(set) var failures: Int
     /// The first failure in a row.
-    let since: Date
+    private(set) var since: Date
     private(set) var last: Date
 
     init(at date: Date) {
@@ -45,6 +45,9 @@ struct OutboxRetry: Codable, Equatable {
     mutating func failedAgain(at date: Date) {
         failures += 1
         last = date
+        // The clock was set back since: count from the time it shows now, or the person is not told
+        // until it has caught up.
+        if date < since { since = date }
     }
 
     /// Waits 1, 2, 4 and 8 minutes, then 15 minutes between every try. Short enough that a brief

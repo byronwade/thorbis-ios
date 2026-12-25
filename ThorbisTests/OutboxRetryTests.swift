@@ -47,6 +47,12 @@ final class OutboxRetryRuleTests: XCTestCase {
         XCTAssertTrue(retry.reason.contains("tried 3 times"))
     }
 
+    func testAClockSetBackStillTellsThePersonHalfAnHourLater() {
+        var retry = OutboxRetry(at: start.addingTimeInterval(86_400))
+        for minute in [0.0, 1, 3, 7, 15, 30] { retry.failedAgain(at: start.addingTimeInterval(minute * 60)) }
+        XCTAssertTrue(retry.isLong, "The first failure was stamped a day ahead; the wait counts from the clock as it is now")
+    }
+
     func testAFinishedJobAsksAboutItsPhotosAfterHalfAnHourThenEveryFifteenMinutes() {
         var hold = OutboxPhotoHold(at: start)
         XCTAssertFalse(hold.shouldAsk(at: start.addingTimeInterval(29 * 60), personAsked: false))
