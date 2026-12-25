@@ -4,7 +4,8 @@ import SwiftUI
 struct RecordActivityItem: Decodable, Identifiable, Hashable {
     let id: String
     let action: String
-    let description: String
+    /// The server's words, put in plain ones by `readable`.
+    var description: String
     let actorType: String?
     let occurredAt: String
     /// Set when the change was made offline and synced later.
@@ -89,7 +90,7 @@ struct RecordActivitySection: View {
     private static func meta(_ item: RecordActivityItem) -> [String?] {
         [item.reason,
          item.clientOccurredAt != nil ? "done offline, synced later" : nil,
-         item.actorType.flatMap { $0 == "user" ? nil : $0.capitalized }]
+         item.actorType.flatMap(ActivityWords.actor)]
     }
 
     /// The whole trail, newest first, behind "All activity".
@@ -175,8 +176,15 @@ struct RecordActivitySection: View {
 
     private func load() async {
         do {
-            let page = try await api.recordActivity(recordType, id: recordID)
-            items = page.items
+            var page = try await api.recordActivity(recordType, id: recordID)
+            var found = RecordActivityItem.readable(page.items)
+            // A page with only the software's own steps on it shows nothing: read on to the one that does.
+            while found.isEmpty, let cursor = page.nextCursor {
+                page = try await api.recordActivity(recordType, id: recordID, cursor: cursor)
+                found = RecordActivityItem.readable(page.items)
+                if page.nextCursor == cursor { page.nextCursor = nil }
+            }
+            items = found
             nextCursor = page.nextCursor
             loaded = true
         } catch is CancellationError {
@@ -193,7 +201,7 @@ struct RecordActivitySection: View {
         do {
             let page = try await api.recordActivity(recordType, id: recordID, cursor: cursor)
             let seen = Set(items.map(\.id))
-            items += page.items.filter { !seen.contains($0.id) }
+            items += RecordActivityItem.readable(page.items).filter { !seen.contains($0.id) }
             nextCursor = page.nextCursor == cursor ? nil : page.nextCursor
             moreFailed = false
         } catch is CancellationError {
