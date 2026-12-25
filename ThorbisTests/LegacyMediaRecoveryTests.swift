@@ -201,6 +201,7 @@ final class LegacyMediaRecoveryTests: XCTestCase {
         XCTAssertEqual(queue.items.map(\.id), [id])
         XCTAssertEqual(try queue.read(candidate.media), Data("hello".utf8))
         XCTAssertNotNil(queue.errors[id])
+        XCTAssertEqual(queue.setAside, [id], "Another try ends the same way, so it holds no Complete")
         XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("\(id).jpg")), Data("different".utf8))
         let relaunched = PendingMediaStore(directory: root); relaunched.bind(scope)
         XCTAssertEqual(relaunched.items.map(\.id), [id]); XCTAssertEqual(relaunched.legacyCount, 1)

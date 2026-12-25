@@ -833,6 +833,104 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertEqual(files.items, [photo])
     }
 
+    /// Returns once this many requests have gone out.
+    private func untilSent(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<500 where URLProtocolFixture.recorded.count < count { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, count, file: file, line: line)
+    }
+
+    func testTheCompletionGoesWhenAnyScreensSendOfItsLastPhotoEnds() async throws {
+        let box = outbox(), media = mediaStore(), photo = file()
+        try media.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        let gate = URLProtocolFixture.Gate()
+        let network = URLProtocolFixture.session([.init(201, registered(photo)), .init(200, "{}"), .init(200, stored(photo), gate: gate), applied(complete)])
+        let api = APIClient(session: network, baseURL: "https://app.thorbis.com")
+        let sent = expectation(description: "The held completion was sent")
+        box.follow(media) {
+            await box.drain(api: api, useCommandEndpoint: true)
+            sent.fulfill()
+        }
+
+        // The job's Photos screen sends its files by itself, while a sync finds the completion held.
+        let photos = Task { await media.drain(api: api, jobID: self.jobA, canUpload: { true }, storageSession: network) }
+        await untilSent(3)
+        await box.drain(api: api, useCommandEndpoint: true)
+        XCTAssertEqual(box.pending.map(\.id), [complete.id], "Its photo is still on the way")
+        gate.release()
+        await photos.value
+
+        await fulfillment(of: [sent], timeout: 5)
+        XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertEqual(sentPaths.last, "/v1/commands")
+    }
+
+    func testASendThatFreesNoCompletionStartsNoSync() async throws {
+        let box = outbox(), media = mediaStore()
+        for job in [jobA, jobB] { try media.save(file(job: job), data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext)) }
+        box.enqueue(.note(.init(jobId: jobA, body: "On site")), policyVersion: 1)
+        box.enqueue(.complete(.init(jobId: jobB)), policyVersion: 1)
+        let synced = expectation(description: "A sync started")
+        synced.isInverted = true
+        box.follow(media) { synced.fulfill() }
+        let network = URLProtocolFixture.session([refusedFile])
+        await media.drain(api: APIClient(session: network, baseURL: "https://app.thorbis.com"), jobID: jobA, canUpload: { true }, storageSession: network)
+        await fulfillment(of: [synced], timeout: 0.1)
+        XCTAssertEqual(box.photosToSend, [jobB: 1], "The other job's photo has not been sent")
+    }
+
+    func testAfterARestartACompletionIsHeldBeforeAnyScreenOpens() async throws {
+        let first = outbox(), saved = mediaStore()
+        try saved.save(file(), data: Data("hello".utf8), context: try XCTUnwrap(saved.captureContext))
+        let complete = try XCTUnwrap(first.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+
+        // A Lock Screen step wakes the app: the stores open for this person, and only changes are sent.
+        let box = FieldOutbox(directory: directory, defaults: UserDefaults(suiteName: "outbox.\(UUID().uuidString)")!)
+        let media = PendingMediaStore(directory: directory.appendingPathComponent("media"))
+        box.follow(media) {}
+        box.bind(actorID: actor, organizationID: org)
+        media.bind(.init(actorID: actor, organizationID: org, origin: "https://app.thorbis.com"))
+        let step = try XCTUnwrap(box.enqueue(.progress(.init(jobId: jobB, to: "en_route")), policyVersion: 1))
+        await box.drain(api: api([applied(step)]), useCommandEndpoint: true)
+
+        XCTAssertEqual(box.pending.map(\.id), [complete.id])
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+        XCTAssertEqual(box.completionHold(for: jobA), "Waiting for 1 photo to send")
+    }
+
+    func testAPhotoSavedDuringASyncHoldsItsJobsCompletion() async throws {
+        let box = outbox(), media = mediaStore()
+        box.follow(media) {}
+        let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "On site")), policyVersion: 1))
+        let gate = URLProtocolFixture.Gate()
+        let client = api([.init(200, applied(note).body, gate: gate)])
+        let sync = Task { await box.drain(api: client, useCommandEndpoint: true) }
+        await untilSent(1)
+        try media.save(file(job: jobB), data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobB)), policyVersion: 1))
+        let later = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Key under the mat")), policyVersion: 1))
+        gate.release()
+        await sync.value
+
+        XCTAssertEqual(box.pending.map(\.id), [complete.id, later.id])
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+    }
+
+    func testSendNowKeepsACompletionBackUntilItsRefusedPhotoIsTriedAgain() async throws {
+        let box = outbox(), media = mediaStore(), photo = file()
+        try media.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        await sendAll(box, media, [refusedFile])
+        XCTAssertTrue(box.photosToSend.isEmpty)
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "On site")), policyVersion: 1))
+
+        await box.drain(api: api([applied(note)]), useCommandEndpoint: true, holding: [jobA])
+        XCTAssertEqual(box.pending.map(\.id), [complete.id], "Other jobs' changes do not wait")
+
+        await sendAll(box, media, [.init(201, registered(photo)), .init(200, "{}"), .init(200, stored(photo)), applied(complete)])
+        XCTAssertTrue(box.entries.isEmpty); XCTAssertTrue(media.items.isEmpty)
+    }
+
     func testACompletionRefusedForMissingPhotosStaysForReview() async throws {
         let reason = "company policy requires 2 photo(s); the job has 0"
         for useCommands in [true, false] {

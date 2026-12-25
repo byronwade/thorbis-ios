@@ -57,12 +57,14 @@ final class PendingMediaStore: ObservableObject {
     /// Items whose last attempt met storage that was not answering (502 or 504). Waiting, not failed.
     @Published private(set) var waitingForStorage: Set<String> = []
     /// Items that cannot be sent as they are: refused for good, or unreadable on this phone. They
-    /// stay here, failed with their reason, and every later try judges them again. Kept in memory
-    /// like `errors`: the media drain always runs before a waiting completion is judged
-    /// (`FieldOutbox.drain(after:)`), so a restart learns it again first.
+    /// stay here, failed with their reason, and every later try judges them again: while one is
+    /// under way the file is not set aside. Kept in memory like `errors`, so after a restart a
+    /// refused photo holds its job's completion until it has been tried once more.
     @Published private(set) var setAside: Set<String> = []
     /// How far each big file has got, by item. Kept beside the file, so it is here after a restart.
     @Published private(set) var progress: [String: MediaUploadProgress] = [:]
+    /// Called when a drain ends, whichever screen started it (`FieldOutbox.follow`).
+    var onDrainEnded: (@MainActor () -> Void)?
     /// Said once when a big clip had to be swapped for its 8 MB copy on a server that can't take
     /// big files yet. The screen showing the queue reads it and clears it.
     @Published var fallbackNotice: String?
@@ -323,7 +325,9 @@ final class PendingMediaStore: ObservableObject {
 
     func reload() {
         storageWarning = nil
-        items = []; unverifiedIDs = []
+        // Listed first and published once: a photo must not look gone while the folder is read.
+        var found: [PendingMedia] = []
+        unverifiedIDs = []
         var kept: [String: MediaUploadProgress] = [:]
         if let scope {
             do {
@@ -338,7 +342,7 @@ final class PendingMediaStore: ObservableObject {
                             let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
                             guard envelope.scope == scope, envelope.media.id == path.lastPathComponent,
                                   UUID(uuidString: envelope.media.id) != nil else { throw StorageError.unreadable }
-                            items.append(envelope.media)
+                            found.append(envelope.media)
                             if let saved = try? Data(contentsOf: path.appendingPathComponent("upload.json")),
                                let far = try? JSONDecoder().decode(MediaUploadProgress.self, from: saved) { kept[envelope.media.id] = far }
                             if !validated.contains(envelope.media) { unverifiedIDs.insert(envelope.media.id) }
@@ -352,12 +356,13 @@ final class PendingMediaStore: ObservableObject {
                         } catch { storageWarning = "Some saved media cannot be read. It remains on this phone and needs recovery." }
                     }
                 }
-                items.sort(by: MediaQueue.sendsBefore)
+                found.sort(by: MediaQueue.sendsBefore)
             } catch { storageWarning = "Saved media could not be opened. Unlock the phone and retry." }
         }
         #if DEBUG
         if previewFrozen { kept = previewProgress; errors = previewErrors; waitingForStorage = previewStorageDown }
         #endif
+        items = found
         progress = kept
         recount()
     }
@@ -400,8 +405,14 @@ final class PendingMediaStore: ObservableObject {
         recount()
     }
 
+    /// Another try would end the same way: the server refused the file, this phone cannot read it,
+    /// or two different saved photos share its ID.
     private static func isSetAside(_ error: Error) -> Bool {
-        (error as? StorageError) == .unreadable || MediaTransfer.isRefusedForGood(error)
+        switch error as? StorageError {
+        case .unreadable, .recoveryConflict: true
+        case nil: MediaTransfer.isRefusedForGood(error)
+        default: false
+        }
     }
 
     /// One foreground drain for both manual retry and reconnect. Every item keeps its
@@ -414,7 +425,7 @@ final class PendingMediaStore: ObservableObject {
         let token = binding, generation = api.requestGeneration
         func current() -> Bool { binding == token && scope == owner && api.requestGeneration == generation && api.normalizedOrigin == owner.origin && canUpload() && !Task.isCancelled }
         draining = true
-        defer { draining = false; uploadingID = nil }
+        defer { draining = false; uploadingID = nil; onDrainEnded?() }
         reload()
         var pending = items.filter { jobID == nil || $0.jobID == jobID }
         var place = 0
@@ -423,6 +434,7 @@ final class PendingMediaStore: ObservableObject {
             place += 1
             guard current() else { return }
             uploadingID = item.id
+            setAside.remove(item.id)
             do {
                 if let size = savedSize(item, owner: owner), MediaParts.isLarge(size) {
                     // A big file: checked and sent from disk in parts, never loaded whole.
@@ -445,7 +457,7 @@ final class PendingMediaStore: ObservableObject {
                 }
                 try FileManager.default.removeItem(at: unit(item, scope: owner))
                 errors[item.id] = nil
-                waitingForConnection.remove(item.id); waitingForStorage.remove(item.id); setAside.remove(item.id)
+                waitingForConnection.remove(item.id); waitingForStorage.remove(item.id)
                 reload()
             } catch {
                 guard current() else { return }
@@ -458,7 +470,7 @@ final class PendingMediaStore: ObservableObject {
                 }
                 if !(error is CancellationError) {
                     errors[item.id] = error.localizedDescription
-                    if Self.isSetAside(error) { setAside.insert(item.id) } else { setAside.remove(item.id) }
+                    if Self.isSetAside(error) { setAside.insert(item.id) }
                 }
                 if error.isConnectivityFailure { waitingForConnection.insert(item.id) } else { waitingForConnection.remove(item.id) }
                 let storageDown = MediaTransfer.isStorageUnavailable(error)

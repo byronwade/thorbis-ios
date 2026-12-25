@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Thorbis
 
@@ -403,6 +404,35 @@ final class PendingMediaStoreTests: XCTestCase {
         XCTAssertTrue(queue.items.isEmpty); XCTAssertTrue(queue.setAside.isEmpty); XCTAssertNil(queue.errors[photo.id])
     }
 
+    func testARefusedFileCountsAsWaitingWhileItIsTriedAgain() async throws {
+        let queue = store(); queue.bind(scope)
+        let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        let first = URLProtocolFixture.session([refusal(422)])
+        await queue.drain(api: APIClient(session: first, baseURL: scope.origin), canUpload: { true }, storageSession: first)
+        XCTAssertEqual(queue.photosToSend(for: job), 0)
+
+        let gate = URLProtocolFixture.Gate()
+        let network = URLProtocolFixture.session([.init(422, refusal(422).body, gate: gate)])
+        let api = APIClient(session: network, baseURL: scope.origin)
+        let retry = Task { await queue.drain(api: api, canUpload: { true }, storageSession: network) }
+        await untilSent(1)
+        XCTAssertEqual(queue.photosToSend(for: job), 1, "Nobody knows this answer yet")
+        gate.release()
+        await retry.value
+        XCTAssertEqual(queue.photosToSend(for: job), 0, "Refused again")
+        XCTAssertEqual(queue.setAside, [photo.id])
+    }
+
+    func testAChangeToTheListNeverPublishesAnEmptyOne() throws {
+        let queue = store(); queue.bind(scope)
+        try queue.save(media(), data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        var counts: [Int] = []
+        let link = queue.$items.dropFirst().sink { counts.append($0.count) }
+        try queue.save(media(document: true), data: Data("%PDF".utf8), context: try XCTUnwrap(queue.captureContext))
+        XCTAssertEqual(counts, [2], "A photo must not look sent while the folder is read again")
+        link.cancel()
+    }
+
     func testStorageThatDidNotKeepTheBytesIsNotARefusal() async throws {
         let queue = store(); queue.bind(scope)
         let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
@@ -430,6 +460,11 @@ final class PendingMediaStoreTests: XCTestCase {
         XCTAssertTrue(queue.setAside.isEmpty)
     }
 
+    /// Returns once this many requests have gone out.
+    private func untilSent(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<500 where URLProtocolFixture.recorded.count < count { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, count, file: file, line: line)
+    }
     private func refusal(_ status: Int) -> URLProtocolFixture.Reply {
         .init(status, #"{"title":"Refused","status":\#(status),"detail":"This file was refused."}"#)
     }

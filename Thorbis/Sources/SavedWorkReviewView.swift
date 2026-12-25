@@ -349,7 +349,10 @@ struct SavedWorkReviewView: View {
         work = Task { @MainActor in
             await session.revalidate()
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), canSend: {
+            // Every photo here is about to be tried again, a refused one too, so its job's completion
+            // waits for the second pass.
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                               holding: Set(media.items.filter(\.isJobPhoto).map(\.jobID)), canSend: {
                 scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
             })
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }

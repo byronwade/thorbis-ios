@@ -19,6 +19,9 @@ final class AppUpdateGate: ObservableObject {
 
     private let defaults: UserDefaults
     private let build: Int?
+    /// The app has just opened or come back from the background, the only two moments to ask.
+    /// Control Center, a call banner or Face ID only makes it inactive for a moment.
+    private var arrived = true
 
     init(defaults: UserDefaults = .standard, build: String = WhatsNew.currentBuild, debug: Bool = AppUpdateGate.isDebugBuild) {
         let own = Self.comparable(build, debug: debug)
@@ -35,9 +38,13 @@ final class AppUpdateGate: ObservableObject {
         if isNeeded != needed { isNeeded = needed }
     }
 
-    /// Opens the sheet at most once a day, and only on a quiet screen. However it is closed, it
-    /// was asked today.
+    func wentToBackground() { arrived = true }
+
+    /// Opens the sheet at most once a day, once per arrival, and only on a quiet screen. However it
+    /// is closed, it was asked today.
     func askIfNeeded(on screen: AppUpdateScreen, now: Date = Date(), calendar: Calendar = .current) {
+        guard arrived else { return }
+        arrived = false
         guard isNeeded, !asking, screen.isQuiet else { return }
         if let last = defaults.object(forKey: Self.askedKey) as? Date, calendar.isDate(last, inSameDayAs: now) { return }
         defaults.set(now, forKey: Self.askedKey)
@@ -90,7 +97,7 @@ struct AppUpdateScreen: Equatable {
     var isQuiet: Bool { signedIn && !customerMode && !sheetUp && !typing && !openedForRecord }
 }
 
-/// Asks from the signed-in app, a moment after it opens or comes back to the front. Never in the
+/// Asks from the signed-in app, a moment after it opens or comes back from the background. Never in the
 /// middle of work: a number heard while the person is busy waits for the next time.
 struct AppUpdatePrompt: ViewModifier {
     @EnvironmentObject private var appUpdate: AppUpdateGate
@@ -111,6 +118,7 @@ struct AppUpdatePrompt: ViewModifier {
                 if store.openedForRecord { whatsNew.skipThisLaunch = true }
                 store.openedForRecord = false
                 launching = false
+                appUpdate.wentToBackground()
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }

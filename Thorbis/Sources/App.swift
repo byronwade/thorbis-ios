@@ -1,4 +1,3 @@
-import Combine
 import CoreSpotlight
 import SwiftUI
 
@@ -133,6 +132,11 @@ struct ThorbisApp: App {
             case .customer(let id): store?.requestedRecord = .customer(id)
             }
         }
+        outbox.follow(pendingMedia) { [weak session, weak api, weak outbox, weak store] in
+            guard let session, let api, let outbox, session.phase == .ready, !session.isOffline else { return }
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
+            if outbox.lastSyncSent > 0 { await store?.refresh(api) }
+        }
         // Lock Screen and Dynamic Island step buttons run here, through the same session and outbox.
         JobStepIntentRunner.configure(api: api, session: session, outbox: outbox, store: store)
         PushNotifications.shared.start(api: api, store: store, pushOn: { [weak session] in session?.isOn(.staffPush) ?? false })
@@ -234,10 +238,6 @@ struct ThorbisApp: App {
             .environmentObject(connectivity)
             .environmentObject(outbox)
             .environmentObject(pendingMedia)
-            // OF-03: media waiting on the phone counts in the sync line and holds a queued Complete.
-            .onReceive(pendingMedia.$items.combineLatest(pendingMedia.$setAside)) { items, setAside in
-                outbox.notePendingMedia(items, setAside: setAside)
-            }
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)
             .environmentObject(appUpdate)

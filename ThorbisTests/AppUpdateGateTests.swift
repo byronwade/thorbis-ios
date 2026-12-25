@@ -74,12 +74,14 @@ final class AppUpdateGateTests: XCTestCase {
         gate.askIfNeeded(on: quiet, now: morning, calendar: calendar)
         XCTAssertTrue(gate.asking)
         gate.asking = false
+        gate.wentToBackground()
         gate.askIfNeeded(on: quiet, now: morning.addingTimeInterval(15 * 3600), calendar: calendar)
         XCTAssertFalse(gate.asking, "11 that night is still the same day")
 
         let relaunched = makeGate(store)
         relaunched.askIfNeeded(on: quiet, now: morning.addingTimeInterval(3600), calendar: calendar)
         XCTAssertFalse(relaunched.asking, "A relaunch does not ask again the same day")
+        relaunched.wentToBackground()
         relaunched.askIfNeeded(on: quiet, now: morning.addingTimeInterval(24 * 3600), calendar: calendar)
         XCTAssertTrue(relaunched.asking)
     }
@@ -92,10 +94,24 @@ final class AppUpdateGateTests: XCTestCase {
         for screen in busy {
             gate.askIfNeeded(on: screen, now: morning, calendar: calendar)
             XCTAssertFalse(gate.asking, "\(screen)")
+            gate.wentToBackground()
         }
         XCTAssertTrue(gate.isNeeded, "Settings still says so")
         gate.askIfNeeded(on: quiet, now: morning, calendar: calendar)
         XCTAssertTrue(gate.asking)
+    }
+
+    func testAPauseThatNeverLeftTheAppAsksNothing() {
+        let gate = makeGate()
+        // Opened before any answer named a number, then Control Center was pulled down and closed.
+        gate.askIfNeeded(on: quiet, now: morning, calendar: calendar)
+        gate.heard("121")
+        gate.askIfNeeded(on: quiet, now: morning, calendar: calendar)
+        XCTAssertFalse(gate.asking, "The person is in the middle of something")
+
+        gate.wentToBackground()
+        gate.askIfNeeded(on: quiet, now: morning, calendar: calendar)
+        XCTAssertTrue(gate.asking, "Coming back to the app is the time to ask")
     }
 
     func testTheHighestNumberIsRememberedWithNoSignal() {

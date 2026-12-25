@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// A field change made without signal (design.thorbis.com/offline, OF-01). It is saved to disk
@@ -259,6 +260,7 @@ final class FieldOutbox: ObservableObject {
     private var identity: (actorID: String, organizationID: String)?
     private var binding = UUID()
     private var activeDrain: UUID?
+    private var mediaLink: AnyCancellable?
     /// Opaque read-only proof of the current verified queue binding.
     struct CaptureContext: Equatable {
         fileprivate let actorID: String
@@ -355,7 +357,32 @@ final class FieldOutbox: ObservableObject {
             .flatMap { try? JSONDecoder().decode([OutboxEntry.PaymentPayload].self, from: $0) } ?? []
     }
 
-    /// Follows the media waiting on this phone (`PendingMediaStore.items` and `setAside`) after it changes.
+    /// Set up once, when the app starts, so it also holds when no screen is open (a Lock Screen
+    /// step wakes the app in the background). OF-03: photos on this phone count in the sync line
+    /// and hold their job's Complete, and `sendHeld` runs when a send of files, started by any
+    /// screen, leaves a Complete free to go.
+    func follow(_ media: PendingMediaStore, sendHeld: @escaping @MainActor () async -> Void) {
+        mediaLink = media.$items.combineLatest(media.$setAside).sink { [weak self] items, setAside in
+            self?.notePendingMedia(items, setAside: setAside)
+        }
+        media.onDrainEnded = { [weak self] in
+            guard let self, self.sendable().contains(where: { if case .complete = $0.action { true } else { false } }) else { return }
+            Task { await sendHeld() }
+        }
+    }
+
+    /// What can go now, oldest first (OF-06). A completion waits while its job still has photos to
+    /// send, because the closeout counts them, and that job's later changes wait behind it. Other
+    /// jobs keep syncing.
+    private func sendable(holding jobs: Set<String> = []) -> [OutboxEntry] {
+        var held = Set<String>()
+        return pending.filter { entry in
+            if case .complete = entry.action, photosToSend[entry.jobID] != nil || jobs.contains(entry.jobID) { held.insert(entry.jobID) }
+            return !held.contains(entry.jobID)
+        }
+    }
+
+    /// Takes in what the media store holds (`PendingMediaStore.items` and `setAside`).
     func notePendingMedia(_ items: [PendingMedia], setAside: Set<String> = []) {
         var toSend: [String: Int] = [:]
         for item in items where item.holdsCompletion(setAside: setAside) { toSend[item.jobID, default: 0] += 1 }
@@ -578,8 +605,9 @@ final class FieldOutbox: ObservableObject {
 
     /// Sends queued changes oldest first, in order (OF-06). Runs of offline commands go to the
     /// command endpoint when the workspace has it; signatures, payments and everything on a
-    /// workspace without it go through the same REST routes the app uses online.
-    func drain(api: APIClient, useCommandEndpoint: Bool, canSend: @MainActor () -> Bool = { true }) async {
+    /// workspace without it go through the same REST routes the app uses online. `jobs` keep their
+    /// Complete for a later pass: their files are about to be tried again.
+    func drain(api: APIClient, useCommandEndpoint: Bool, holding jobs: Set<String> = [], canSend: @MainActor () -> Bool = { true }) async {
         guard !syncing, !pending.isEmpty, let owner = identity, let origin = api.normalizedOrigin, canSend(), !Task.isCancelled else { return }
         let token = binding, generation = api.requestGeneration, operation = UUID()
         func current() -> Bool {
@@ -594,18 +622,10 @@ final class FieldOutbox: ObservableObject {
             }
         }
         var sent = 0
-        // A completion waits while its job still has photos to send: the closeout counts them.
-        let photos = photosToSend
-        func waitsOnPhotos(_ entry: OutboxEntry) -> Bool {
-            if case .complete = entry.action { photos[entry.jobID] != nil } else { false }
-        }
-        // A job held for its photos keeps its later changes in order; other jobs keep syncing.
-        var heldJobs = Set<String>()
-        var queue: [OutboxEntry] { pending.filter { !heldJobs.contains($0.jobID) } }
-        while current(), let first = queue.first {
-            if waitsOnPhotos(first) { heldJobs.insert(first.jobID); continue }
+        // Judged again before every send: a photo can be saved, or finish sending, in between.
+        while current(), case let queue = sendable(holding: jobs), let first = queue.first {
             if useCommandEndpoint && first.viaCommand {
-                let run = Array(queue.prefix { $0.viaCommand && !waitsOnPhotos($0) }.prefix(50))
+                let run = Array(queue.prefix { $0.viaCommand }.prefix(50))
                 guard let applied = await sendCommands(run, api: api, current: current) else { break }
                 sent += applied
             } else {
