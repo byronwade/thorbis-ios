@@ -311,7 +311,7 @@ struct AnchoredPopover<PopoverContent: View>: ViewModifier {
 /// So the keyboard goes first, and the popover opens once the layout has settled, from where its
 /// control now sits.
 @MainActor enum ThorbisKeyboard {
-    private static var visible = false
+    private(set) static var visible = false
     private static var observers: [NSObjectProtocol] = []
 
     /// Starts listening (idempotent); called at launch (`ThorbisApp.init`) and by every popover.

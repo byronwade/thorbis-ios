@@ -50,7 +50,8 @@ struct SavedWorkReviewView: View {
     private var snapshot: SavedWorkSnapshot {
         .make(scope: scope, entries: outbox.entries, media: media.items, mediaErrors: media.errors,
               unverifiedMediaIDs: media.unverifiedIDs, uploadingMediaID: media.uploadingID,
-              commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning)
+              commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning,
+              photosToSend: outbox.photosToSend)
     }
 
     var body: some View {
@@ -312,7 +313,11 @@ struct SavedWorkReviewView: View {
     /// goes, "Waiting for signal" in the warning tone with no connection, otherwise its own state.
     private func statusWord(_ row: SavedWorkRow) -> some View {
         let sending = row.state == .uploading
-        let noSignal = session.isOffline && (row.state == .waitingToSync || row.state == .waitingToUpload)
+        let waits: Bool = switch row.state {
+        case .waitingToSync, .waitingForPhotos, .waitingToUpload: true
+        default: false
+        }
+        let noSignal = session.isOffline && waits
         let word = sending ? "Sending" : (noSignal ? "Waiting for signal" : row.state.title)
         return Text(word).font(Theme.font(14, weight: .medium))
             .foregroundStyle(sending ? Theme.brandText : (noSignal ? Theme.warning : Theme.muted))
@@ -348,7 +353,10 @@ struct SavedWorkReviewView: View {
                 scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
             })
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
-            await media.drain(api: api, canUpload: { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline })
+            // The files, then a completion that waited for them.
+            let allowed: @MainActor () -> Bool = { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline }
+            await outbox.drain(after: media, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                               canUpload: allowed, canSend: allowed)
             finishWork(id)
         }
     }

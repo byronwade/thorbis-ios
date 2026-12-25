@@ -231,8 +231,9 @@ final class FieldOutbox: ObservableObject {
     @Published private(set) var lastSyncSent = 0
     /// Photos and files waiting in `PendingMediaStore`, counted in the one sync line (OF-03).
     @Published private(set) var waitingPhotos = 0
-    /// Jobs that still have media on this phone; a queued Complete on one of them waits.
-    private var photoJobIDs: Set<String> = []
+    /// By job, the photos its closeout counts that can still be sent; a queued Complete waits for
+    /// them. A document, a video or a file refused for good never holds one.
+    @Published private(set) var photosToSend: [String: Int] = [:]
     /// Bumped after a sync sends anything, so open screens reload what the server now has.
     @Published private(set) var syncGeneration = 0
     /// Payments this session recorded from the queue. They keep holding their amount on an
@@ -354,10 +355,11 @@ final class FieldOutbox: ObservableObject {
             .flatMap { try? JSONDecoder().decode([OutboxEntry.PaymentPayload].self, from: $0) } ?? []
     }
 
-    /// Follows the media waiting on this phone (`PendingMediaStore.items`) after it changes.
-    func notePendingMedia(_ items: [PendingMedia]) {
-        let jobs = Set(items.map(\.jobID))
-        if photoJobIDs != jobs { photoJobIDs = jobs }
+    /// Follows the media waiting on this phone (`PendingMediaStore.items` and `setAside`) after it changes.
+    func notePendingMedia(_ items: [PendingMedia], setAside: Set<String> = []) {
+        var toSend: [String: Int] = [:]
+        for item in items where item.holdsCompletion(setAside: setAside) { toSend[item.jobID, default: 0] += 1 }
+        if photosToSend != toSend { photosToSend = toSend }
         // Photos left the phone: open screens reload, so a closeout sees the server's photo count.
         if items.count < waitingPhotos { syncGeneration += 1 }
         if waitingPhotos != items.count { waitingPhotos = items.count }
@@ -370,7 +372,7 @@ final class FieldOutbox: ObservableObject {
         entries = []
         recordedPayments = []
         waitingPhotos = 0
-        photoJobIDs = []
+        photosToSend = [:]
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -551,8 +553,27 @@ final class FieldOutbox: ObservableObject {
         pending.last { $0.jobID == jobID && $0.expectedStatus != nil }?.expectedStatus
     }
 
+    /// Why a saved completion is still here, when it waits for this job's photos.
+    func completionHold(for jobID: String) -> String? {
+        guard let count = photosToSend[jobID], pendingStatus(for: jobID) == "completed" else { return nil }
+        return Self.photoHoldWords(count)
+    }
+
+    nonisolated static func photoHoldWords(_ count: Int) -> String {
+        count == 1 ? String(localized: "Waiting for 1 photo to send") : String(localized: "Waiting for \(count) photos to send")
+    }
+
     func pendingNotes(for jobID: String) -> [OutboxEntry] {
         entries.filter { $0.jobID == jobID && { if case .note = $0.action { true } else { false } }($0) }
+    }
+
+    /// Photos first, then the queued changes: a completion is judged only after its photos have had
+    /// their try, so a file refused in this same pass no longer holds it, also after a restart.
+    func drain(after media: PendingMediaStore, jobID: String? = nil, api: APIClient, useCommandEndpoint: Bool,
+               canUpload: @MainActor () -> Bool, canSend: @MainActor () -> Bool = { true }, storageSession: URLSession? = nil) async {
+        await media.drain(api: api, jobID: jobID, canUpload: canUpload, storageSession: storageSession)
+        notePendingMedia(media.items, setAside: media.setAside)
+        await drain(api: api, useCommandEndpoint: useCommandEndpoint, canSend: canSend)
     }
 
     /// Sends queued changes oldest first, in order (OF-06). Runs of offline commands go to the
@@ -573,10 +594,10 @@ final class FieldOutbox: ObservableObject {
             }
         }
         var sent = 0
-        // A completion waits while its job still has photos on this phone: the closeout may count them.
-        let photoJobs = photoJobIDs
+        // A completion waits while its job still has photos to send: the closeout counts them.
+        let photos = photosToSend
         func waitsOnPhotos(_ entry: OutboxEntry) -> Bool {
-            if case .complete = entry.action { photoJobs.contains(entry.jobID) } else { false }
+            if case .complete = entry.action { photos[entry.jobID] != nil } else { false }
         }
         // A job held for its photos keeps its later changes in order; other jobs keep syncing.
         var heldJobs = Set<String>()

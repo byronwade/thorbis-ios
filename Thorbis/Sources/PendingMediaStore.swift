@@ -33,6 +33,10 @@ struct PendingMedia: Codable, Identifiable, Hashable, Sendable {
     var caption: String? = nil
 
     var isSignature: Bool { JobPhotoRules.isSignature(tags: tags) }
+    /// A photo the job's closeout counts. Documents, videos and signatures are not.
+    var isJobPhoto: Bool { kind == "photo" && !isSignature }
+    /// What a waiting completion waits for: a photo the closeout counts that can still be sent.
+    func holdsCompletion(setAside: Set<String>) -> Bool { isJobPhoto && !setAside.contains(id) }
 
     var title: String { kind == "document" ? filename : caption ?? (kind == "video" ? "Video clip" : tags.first.map { "\($0) photo" } ?? "Photo") }
 }
@@ -52,6 +56,11 @@ final class PendingMediaStore: ObservableObject {
     @Published private(set) var waitingForConnection: Set<String> = []
     /// Items whose last attempt met storage that was not answering (502 or 504). Waiting, not failed.
     @Published private(set) var waitingForStorage: Set<String> = []
+    /// Items that cannot be sent as they are: refused for good, or unreadable on this phone. They
+    /// stay here, failed with their reason, and every later try judges them again. Kept in memory
+    /// like `errors`: the media drain always runs before a waiting completion is judged
+    /// (`FieldOutbox.drain(after:)`), so a restart learns it again first.
+    @Published private(set) var setAside: Set<String> = []
     /// How far each big file has got, by item. Kept beside the file, so it is here after a restart.
     @Published private(set) var progress: [String: MediaUploadProgress] = [:]
     /// Said once when a big clip had to be swapped for its 8 MB copy on a server that can't take
@@ -71,6 +80,11 @@ final class PendingMediaStore: ObservableObject {
         guard let origin = APIClient.normalizedOrigin(requested.origin),
               scope == PendingMediaScope(actorID: requested.actorID, organizationID: requested.organizationID, origin: origin) else { return nil }
         return captureContext
+    }
+
+    /// Photos of this job that can still reach the server and count in its closeout.
+    func photosToSend(for jobID: String) -> Int {
+        items.filter { $0.jobID == jobID && $0.holdsCompletion(setAside: setAside) }.count
     }
 
     private struct Envelope: Codable {
@@ -111,7 +125,7 @@ final class PendingMediaStore: ObservableObject {
                   let origin = APIClient.normalizedOrigin(value.origin) else { return nil }
             return PendingMediaScope(actorID: value.actorID, organizationID: value.organizationID, origin: origin)
         }
-        if scope != normalized { binding = UUID(); errors = [:]; validated = []; waitingForConnection = []; waitingForStorage = []; fallbackNotice = nil }
+        if scope != normalized { binding = UUID(); errors = [:]; validated = []; waitingForConnection = []; waitingForStorage = []; setAside = []; fallbackNotice = nil }
         scope = normalized
         reload()
     }
@@ -232,7 +246,7 @@ final class PendingMediaStore: ObservableObject {
             }
             try FileManager.default.removeItem(at: path)
         } catch { return nil }
-        errors[item.id] = nil; progress[item.id] = nil
+        errors[item.id] = nil; progress[item.id] = nil; setAside.remove(item.id)
         fallbackNotice = MediaUploadWords.keptFirstPart(seconds: kept.trimmedSeconds)
         reload()
         return kept.media
@@ -375,7 +389,7 @@ final class PendingMediaStore: ObservableObject {
 
     func clearAll() {
         binding = UUID(); scope = nil; items = []; errors = [:]; validated = []; unverifiedIDs = []; waitingForConnection = []
-        waitingForStorage = []; progress = [:]; fallbackNotice = nil
+        waitingForStorage = []; setAside = []; progress = [:]; fallbackNotice = nil
         var failed = false
         for folder in [directory, legacyDirectory] where FileManager.default.fileExists(atPath: folder.path) {
             do { try FileManager.default.removeItem(at: folder) }
@@ -384,6 +398,10 @@ final class PendingMediaStore: ObservableObject {
         cleanupWarning = failed ? "Some saved media could not be removed from this phone. Sign in and try signing out again to retry cleanup." : nil
         storageWarning = nil
         recount()
+    }
+
+    private static func isSetAside(_ error: Error) -> Bool {
+        (error as? StorageError) == .unreadable || MediaTransfer.isRefusedForGood(error)
     }
 
     /// One foreground drain for both manual retry and reconnect. Every item keeps its
@@ -427,7 +445,7 @@ final class PendingMediaStore: ObservableObject {
                 }
                 try FileManager.default.removeItem(at: unit(item, scope: owner))
                 errors[item.id] = nil
-                waitingForConnection.remove(item.id); waitingForStorage.remove(item.id)
+                waitingForConnection.remove(item.id); waitingForStorage.remove(item.id); setAside.remove(item.id)
                 reload()
             } catch {
                 guard current() else { return }
@@ -438,7 +456,10 @@ final class PendingMediaStore: ObservableObject {
                     pending.append(smaller)
                     continue
                 }
-                if !(error is CancellationError) { errors[item.id] = error.localizedDescription }
+                if !(error is CancellationError) {
+                    errors[item.id] = error.localizedDescription
+                    if Self.isSetAside(error) { setAside.insert(item.id) } else { setAside.remove(item.id) }
+                }
                 if error.isConnectivityFailure { waitingForConnection.insert(item.id) } else { waitingForConnection.remove(item.id) }
                 let storageDown = MediaTransfer.isStorageUnavailable(error)
                 if storageDown { waitingForStorage.insert(item.id) } else { waitingForStorage.remove(item.id) }
