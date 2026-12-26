@@ -22,7 +22,7 @@ final class ProblemFieldMessageTests: XCTestCase {
     func testNoWordsForTheFieldGiveNilSoTheFallbackExpressionGivesTheDescription() {
         let problem = refusal([ProblemIssue(path: "body", message: "Remove the hidden character.")])
         XCTAssertNil(problem.message(for: "value"))
-        XCTAssertEqual(problem.message(for: "value") ?? problem.localizedDescription, "validation failed: see errors")
+        XCTAssertEqual(problem.message(for: "value") ?? problem.localizedDescription, "Remove the hidden character.")
         XCTAssertNil(refusal(nil).message(for: "value"), "No errors list is no entry")
     }
 
@@ -95,9 +95,9 @@ final class CompanyDetailsFieldWordsTests: XCTestCase {
         XCTAssertEqual(model.drafts["legal_name"], "Wade Plumbing LLC", "The typed value stays on screen")
     }
 
-    func testARefusalForAnotherFieldKeepsTodaysWords() async throws {
+    func testARefusalForAnotherFieldShowsItsWordsWithoutTheServersPrefix() async throws {
         let model = try await saveRefused(#"{"title":"Bad Request","status":400,"detail":"validation failed: body","errors":[{"path":"body","message":"Remove the hidden character."}]}"#)
-        XCTAssertEqual(model.fieldErrors["legal_name"], "validation failed: body")
+        XCTAssertEqual(model.fieldErrors["legal_name"], "Remove the hidden character.")
     }
 
     /// With no words for the value the field shows the plain words for the refusal (an HTTP 403

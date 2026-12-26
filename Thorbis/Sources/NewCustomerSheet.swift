@@ -498,6 +498,7 @@ struct NewCustomerSheet: View {
         let current: @MainActor () -> Bool = {
             session.generation == generation && session.activeOrganization?.id == organizationID
         }
+        let personAlreadySaid = missedPerson
         do {
             let outcome: NewCustomerSave.Outcome
             if let owed {
@@ -532,8 +533,10 @@ struct NewCustomerSheet: View {
             // The customer is kept either way; a property that didn't save is said in the error line.
             let notices = [outcome.owed?.notice, missedPerson].compactMap { $0 }
             error = notices.isEmpty ? nil : notices.joined(separator: " ")
-            if thenBook {
+            if thenBook, missedPerson == personAlreadySaid {
                 // The booking still opens: Book job tries an owed property again and says how it went.
+                // It says nothing about a person who was not added, so this form stays to say that
+                // first, and the next press opens the booking.
                 focused = nil
                 bookFor = outcome.customer
             } else if notices.isEmpty {
@@ -618,7 +621,7 @@ enum NewCustomerSave {
     }
 
     static func savedEarlierNotice(_ customer: Customer) -> String {
-        "\(customer.name) was already saved from your first try. What you changed after that isn\u{2019}t on their record."
+        "\(customer.name) was already saved from your first try. Their record doesn\u{2019}t have what you changed after that, or any property or contact you typed here."
     }
 
     /// The saved customer, with the details the form can be compared with.

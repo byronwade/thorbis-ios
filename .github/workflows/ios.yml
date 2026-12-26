@@ -63,6 +63,10 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 45
+    # Handed over before the unit tests run: a failing unit test still turns this job red, but the
+    # UI tests run too, so one run names every failure instead of one kind for each push.
+    outputs:
+      handed: ${{ steps.hand.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -88,6 +92,17 @@ jobs:
             -clonedSourcePackagesDirPath "${{ runner.temp }}/SourcePackages" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= build-for-testing
+      - name: Pack the build for the UI test shards
+        # tar keeps the bundles' symlinks, executable bits and ad hoc signatures intact.
+        run: tar -C "${{ runner.temp }}/ThorbisDerivedData/Build" -cf "${{ runner.temp }}/ThorbisTestBuild.tar" Products
+      - name: Hand the build to the UI test shards
+        id: hand
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-build
+          path: ${{ runner.temp }}/ThorbisTestBuild.tar
+          if-no-files-found: error
+          retention-days: 1
       - name: Unit tests
         run: |
           simulator_id=$(scripts/ci-simulator-id.sh)
@@ -106,16 +121,6 @@ jobs:
           path: ${{ runner.temp }}/ThorbisUnitTests.xcresult
           if-no-files-found: ignore
           retention-days: 14
-      - name: Pack the build for the UI test shards
-        # tar keeps the bundles' symlinks, executable bits and ad hoc signatures intact.
-        run: tar -C "${{ runner.temp }}/ThorbisDerivedData/Build" -cf "${{ runner.temp }}/ThorbisTestBuild.tar" Products
-      - name: Hand the build to the UI test shards
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-test-build
-          path: ${{ runner.temp }}/ThorbisTestBuild.tar
-          if-no-files-found: error
-          retention-days: 1
 
   # Every other job here builds and tests the Debug configuration. Nothing compiled the one that
   # ships, so a reference to a debug-only symbol passed every check and would fail only when
@@ -185,7 +190,7 @@ jobs:
     name: UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: [build, already-tested]
     # A run where the answer is missing tests.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.already-tested.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true' }}
     runs-on: macos-15
     # Shards are balanced by measured seconds (scripts/ui_test_weights.tsv), and a class longer than
     # one shard's share is cut by test. Four iPhone jobs and one iPad job fit the five macOS jobs this
@@ -370,7 +375,7 @@ jobs:
   ui-ipad:
     name: iPad UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: [build, ipad-scope, already-tested]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.already-tested.outputs.tested != 'true' && needs.ipad-scope.outputs.run == 'true' }}
+    if: ${{ !cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true' && needs.ipad-scope.outputs.run == 'true' }}
     runs-on: macos-15
     # 120, not 90: a job that runs out of time loses its results. The iPad classes run as one job, so
     # it and the four iPhone jobs fit the five macOS jobs run at once (BYR-1897). With one job its

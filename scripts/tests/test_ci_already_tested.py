@@ -111,8 +111,11 @@ class AlreadyTestedTests(unittest.TestCase):
             self.assertEqual(self.ask(before, event=event), "false")
 
     def test_the_workflow_skips_only_the_ui_tests_and_only_on_a_yes(self):
-        rule = "!cancelled() && needs.build.result == 'success' && needs.already-tested.outputs.tested != 'true'"
+        rule = "!cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true'"
         self.assertEqual(WORKFLOW.count(rule), 2)
+        self.assertIn("handed: ${{ steps.hand.outcome }}", WORKFLOW)
+        # Before the unit tests, so that a failing one does not hide what the UI tests find.
+        self.assertLess(WORKFLOW.index("        id: hand"), WORKFLOW.index("      - name: Unit tests"))
         self.assertEqual(WORKFLOW.count("needs.already-tested.outputs.tested != 'true'"), 2)
         self.assertIn(rule + " && needs.ipad-scope.outputs.run == 'true'", WORKFLOW)
         self.assertIn('[[ "$UI" == "success" || ( "$UI" == "skipped" && "$TESTED" == "true" ) ]]', WORKFLOW)
