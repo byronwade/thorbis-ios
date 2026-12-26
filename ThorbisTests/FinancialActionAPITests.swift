@@ -325,7 +325,7 @@ final class FinancialActionAPITests: XCTestCase {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, invoice), .init(200, invoice)]), baseURL: "https://app.thorbis.com")
 
         for _ in 1...2 {
-            _ = try await client.discountFieldInvoice(invoiceID, lineID: line, amountCents: 15_000, reason: "Loyalty")
+            _ = try await client.discountFieldInvoice(invoiceID, lineID: line, expectedLinesRevision: 3, amountCents: 15_000, reason: "Loyalty")
         }
 
         XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
@@ -334,6 +334,7 @@ final class FinancialActionAPITests: XCTestCase {
             XCTAssertEqual(request.url?.path, "/v1/invoices/\(invoiceID)/discount")
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any])
             XCTAssertEqual(body["lineId"] as? String, "018f0000-0000-7000-8000-00000000f201", "The server reads ids in lower case.")
+            XCTAssertEqual(body["expectedLinesRevision"] as? Int, 3)
             XCTAssertEqual(body["description"] as? String, "Loyalty")
             XCTAssertEqual((body["amount"] as? [String: Any])?["amount"] as? Int, 15_000)
         }

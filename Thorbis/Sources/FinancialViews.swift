@@ -973,6 +973,8 @@ struct InvoiceDetailView: View {
     @StateObject private var customerWindowAnchor = CustomerWindowAnchor()
     @State private var showPDF = false
     @State private var showDiscount = false
+    /// A discount was sent and no clear answer came back.
+    @State private var discountUnsure = false
     @State private var openCustomer: Customer?
     /// The related row's job and estimate pills, and whether the header has scrolled under the bar.
     @State private var openJob: Job?
@@ -1143,9 +1145,19 @@ struct InvoiceDetailView: View {
         .thorbisDestination(item: $openCustomer) { CustomerDetailView(customer: $0) }
         .thorbisDestination(item: $openJob) { JobDetailView(jobId: $0.id) }
         .thorbisDestination(item: $openEstimateID) { EstimateDetailView(id: $0) }
-        .sheet(isPresented: $showDiscount) { SheetSurface {
-            if let record, canDiscountInvoice(record) {
-                InvoiceDiscountSheet(invoice: record, canApply: { canDiscountInvoice(record) }) { updated in _ = accept(updated) }
+        // After a press that failed, the lines on screen may be old: the server can have saved the discount.
+        .sheet(isPresented: $showDiscount, onDismiss: {
+            guard discountUnsure else { return }
+            discountUnsure = false
+            Task { await load() }
+        }) { SheetSurface {
+            // The form stays when the signal goes: closing it would lose the id that keeps the discount single.
+            if let record {
+                InvoiceDiscountSheet(invoice: record, canApply: { canDiscountInvoice(record) },
+                                     failed: { discountUnsure = true }) { updated in
+                    discountUnsure = false
+                    _ = accept(updated)
+                }
             }
         } }
         .sheet(isPresented: $showSignature) { SheetSurface {
@@ -1851,8 +1863,10 @@ enum InvoiceDiscountReason {
 struct InvoiceDiscountSheet: View {
     let invoice: InvoiceRecord
     let canApply: () -> Bool
+    let failed: () -> Void
     let applied: (InvoiceRecord) -> Void
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
     /// The new line's id for as long as this sheet is open, so pressing Add again never takes it off twice.
     @State private var lineID = UUID()
@@ -1954,9 +1968,13 @@ struct InvoiceDiscountSheet: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The answer can be lost after the server saved the discount, so this never says it wasn't.
+    private static let noSignal = "No signal. Press Add again when you\u{2019}re back online. The discount is only taken off once."
+
     /// Validate on commit: say what's missing under the field instead of locking the button.
     private func press() async {
         guard !busy else { return }
+        guard !session.isOffline else { error = Self.noSignal; return }
         guard canApply(), let total else { error = "Invoice total unavailable. Refresh before applying a discount."; return }
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let cents else { amountProblem = "Enter an amount, like 50.00."; return }
@@ -1966,13 +1984,13 @@ struct InvoiceDiscountSheet: View {
         busy = true
         defer { busy = false }
         do {
-            let updated = try await api.discountFieldInvoice(invoice.id, lineID: lineID, amountCents: cents, reason: trimmed)
+            let updated = try await api.discountFieldInvoice(invoice.id, lineID: lineID, expectedLinesRevision: invoice.linesRevision,
+                                                             amountCents: cents, reason: trimmed)
             applied(updated)
             dismiss()
         } catch {
-            // The answer can be lost after the server saved the discount, so this never says it wasn't.
-            self.error = error.isConnectivityFailure ? "No signal. Press Add again when you\u{2019}re back online. The discount is only taken off once."
-                                                     : error.localizedDescription
+            failed()
+            self.error = error.isConnectivityFailure ? Self.noSignal : error.localizedDescription
         }
     }
 }
