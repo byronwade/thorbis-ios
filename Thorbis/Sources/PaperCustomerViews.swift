@@ -139,6 +139,8 @@ struct CustomersView: View {
             .padding(.bottom, 24)
         }
         .refreshable { await store.refresh(api); await SavedCopies.$liveOnly.withValue(true) { await loadCustomers() } }
+        // The jobs on the rows come from the store, which listens for itself.
+        .onLiveChange([.any(.customer)]) { await loadCustomers() }
         .onScrollPhaseChange { _, phase in if phase != .idle { swipes.close() } }
         .background(Theme.canvas).toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
@@ -147,7 +149,10 @@ struct CustomersView: View {
                 FloatingCreateButton(title: "New customer", disabled: busy) { showNew = true }
             }
         }
-        .task(id: store.customers.map(\.id).sorted().joined(separator: "|")) { await loadCustomers() }
+        .task(id: store.customers.map(\.id).sorted().joined(separator: "|")) {
+            // The names arrive by themselves too; the book is then read without a placeholder or an error.
+            if records.isEmpty { await loadCustomers() } else { await LiveRefresh.quietly { await loadCustomers() } }
+        }
         .sheet(isPresented: $showNew) { SheetSurface {
             NewCustomerSheet(onCreated: { _ in Task { await loadCustomers() } }, offersBooking: true)
         } }
@@ -323,9 +328,12 @@ struct CustomersView: View {
 
     private func loadCustomers() async {
         guard session.can("customer.view", feature: "core_crm") else { return }
+        let quiet = LiveRefresh.quiet
+        if quiet { await LiveRefresh.settled { recordsLoading } }
+        guard !Task.isCancelled else { return }
         loadGeneration += 1
         let request = loadGeneration
-        recordsLoading = true
+        if !quiet { recordsLoading = true }
         defer { if loadGeneration == request { recordsLoading = false } }
         do {
             let loaded = try await api.fieldCustomers(includeArchived: true)
@@ -334,7 +342,7 @@ struct CustomersView: View {
             error = nil
         } catch is CancellationError {
         } catch {
-            guard loadGeneration == request else { return }
+            guard loadGeneration == request, !quiet else { return }
             self.error = error.localizedDescription
         }
     }
@@ -747,6 +755,13 @@ struct CustomerDetailView: View {
                 if tab == "Jobs" { await loadJobRecords() }
             }
         }
+        .onLiveChange(liveInterests, paused: savingHere) {
+            await load()
+            await loadActivity(reset: true)
+            await loadSharedNotes()
+            await loadSmsConsent()
+            await loadJobEmails()
+        }
         // New job and the location sheets present from whichever screen is showing: here, or the
         // pushed hub page (`hubPresentations`), never both.
         .sheet(isPresented: openPart == nil ? $showNewJob : Binding<Bool>.constant(false)) { SheetSurface { NewJobSheet(preselected: customer) } }
@@ -1108,6 +1123,15 @@ struct CustomerDetailView: View {
                 if part == .notes { await loadSharedNotes() }
             }
         }
+        // The customer screen under this page does not hear anything while it is covered.
+        .onLiveChange(liveInterests, paused: savingHere) {
+            await load()
+            if part.isTabbed { await loadSelectedRecords() }
+            if part == .activity { await loadActivity(reset: true) }
+            if part == .notes { await loadSharedNotes() }
+            if part == .details { await loadSmsConsent(); await loadJobEmails() }
+        }
+        .onLiveChange(newRecordInterests(on: part)) { await loadNewRecords() }
         // The pushed page presents its own New job and location sheets; the covered customer
         // screen stands down while a page is open.
         .sheet(isPresented: $showNewJob) { SheetSurface { NewJobSheet(preselected: customer) } }
@@ -1465,7 +1489,9 @@ struct CustomerDetailView: View {
     private func loadJobEmails() async {
         guard session.can("customer.view", feature: "core_crm") else { return }
         // An older server or no access: leave the row out rather than show a guess.
-        jobEmails = try? await api.customerJobEmailsEnabled(customer.id)
+        let enabled = try? await api.customerJobEmailsEnabled(customer.id)
+        guard enabled != nil || !LiveRefresh.quiet else { return }
+        jobEmails = enabled
     }
 
     private func saveJobEmails(_ enabled: Bool) async {
@@ -1709,6 +1735,11 @@ struct CustomerDetailView: View {
     private var visibleRecords: CustomerJobCompilation? {
         let scope = recordsScope
         return scope != nil && recordsPublishedScope == scope ? records : nil
+    }
+
+    private var visibleMoneyRecords: CustomerJobCompilation? {
+        let scope = recordsScope
+        return scope != nil && moneyRecordsPublishedScope == scope ? moneyRecords : nil
     }
 
     /// CustomerJobs.dc.html: open jobs, then past jobs with a date column, the job's notes and a
@@ -2058,6 +2089,41 @@ struct CustomerDetailView: View {
         jobRecords = loaded.filter { $0.customerId == customer.id && $0.organizationId == organizationID }
     }
 
+    /// What the page shows by name: this customer, their jobs, and the estimates and invoices read so far.
+    private var liveInterests: [LiveInterest] {
+        let compiled = [visibleRecords, visibleMoneyRecords].compactMap { $0 }
+        let estimates = compiled.reduce(into: Set<String>()) { $0.formUnion($1.estimateIDs) }
+        let invoices = compiled.reduce(into: Set<String>()) { $0.formUnion($1.invoiceIDs) }
+        var interests: [LiveInterest] = [.one(.customer, customer.id)]
+        interests += jobs.map { LiveInterest.one(.job, $0.id) }
+        interests += estimates.map { LiveInterest.one(.estimate, $0) }
+        interests += invoices.map { LiveInterest.one(.invoice, $0) }
+        return interests
+    }
+
+    private func newRecordInterests(on part: CustomerHubPart) -> [LiveInterest] {
+        part.isTabbed ? [.any(.job), .any(.estimate), .any(.invoice)] : []
+    }
+
+    /// A save or a question about this customer is open here; nothing is read under it.
+    private var savingHere: Bool { isMutatingContact || isRemovingLocation || jobEmailsSaving || smsConsentChoice != nil }
+
+    /// A new estimate or invoice names itself, not whose it is. This customer's lists are asked, and
+    /// the whole page is read again only when one of them is not on it yet.
+    private func loadNewRecords() async {
+        if tab == "Jobs" { await loadJobRecords() }
+        await LiveRefresh.settled { recordsLoading || moneyRecordsLoading }
+        guard let scope = recordsScope, let shown = tab == "Billing" ? visibleMoneyRecords : visibleRecords else { return }
+        var isNew = false
+        if scope.access.estimates, let read = try? await api.fieldEstimates(customerID: customer.id) {
+            isNew = !Set(read.map(\.id)).isSubset(of: shown.estimateIDs)
+        }
+        if !isNew, scope.access.invoices, let read = try? await api.fieldInvoices(customerID: customer.id) {
+            isNew = !Set(read.map(\.id)).isSubset(of: shown.invoiceIDs)
+        }
+        if isNew, !Task.isCancelled { await loadSelectedRecords() }
+    }
+
     private func loadSelectedRecords() async {
         switch tab {
         case "Billing": await loadMoneyRecords()
@@ -2068,12 +2134,15 @@ struct CustomerDetailView: View {
 
     private func loadMoneyRecords() async {
         guard let scope = recordsScope else { return }
-        guard !moneyRecordsLoading || moneyRecordsRequestedScope != scope else { return }
+        let shown = visibleMoneyRecords
+        let quiet = LiveRefresh.quiet && shown != nil
+        if quiet { await LiveRefresh.settled { moneyRecordsLoading } }
+        guard !Task.isCancelled, !moneyRecordsLoading || moneyRecordsRequestedScope != scope else { return }
         moneyRecordsLoadGeneration += 1
         let request = moneyRecordsLoadGeneration
         moneyRecordsLoading = true
         moneyRecordsRequestedScope = scope
-        moneyRecordsError = nil
+        if !quiet { moneyRecordsError = nil }
         defer { if moneyRecordsLoadGeneration == request { moneyRecordsLoading = false } }
         do {
             let recordsSession = session
@@ -2081,6 +2150,8 @@ struct CustomerDetailView: View {
                 organizationID: scope.organizationID, api: api, access: scope.access, moneyOnly: true,
                 isCurrent: { scope.isCurrent(session: recordsSession) })
             guard !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            // Half an answer does not replace the whole one that is on screen.
+            if quiet, !compiled.isComplete, shown?.isComplete == true { return }
             moneyRecords = compiled
             moneyRecordsPublishedScope = scope
             moneyRecordsError = nil
@@ -2091,19 +2162,22 @@ struct CustomerDetailView: View {
             received = ReceivedPayments(scope: scope, payments: page.payments, complete: page.complete)
         } catch is CancellationError {
         } catch {
-            guard !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            guard !Task.isCancelled, !quiet, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
             moneyRecordsError = error.localizedDescription
         }
     }
 
     private func loadRecords() async {
         guard let scope = recordsScope else { return }
-        guard !recordsLoading || recordsRequestedScope != scope else { return }
+        let shown = visibleRecords
+        let quiet = LiveRefresh.quiet && shown != nil
+        if quiet { await LiveRefresh.settled { recordsLoading } }
+        guard !Task.isCancelled, !recordsLoading || recordsRequestedScope != scope else { return }
         recordsLoadGeneration += 1
         let request = recordsLoadGeneration
         recordsLoading = true
         recordsRequestedScope = scope
-        recordsError = nil
+        if !quiet { recordsError = nil }
         defer { if recordsLoadGeneration == request { recordsLoading = false } }
         do {
             let recordsSession = session
@@ -2111,12 +2185,13 @@ struct CustomerDetailView: View {
                 organizationID: scope.organizationID, api: api, access: scope.access,
                 isCurrent: { scope.isCurrent(session: recordsSession) })
             guard !Task.isCancelled, recordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            if quiet, !compiled.isComplete, shown?.isComplete == true { return }
             records = compiled
             recordsPublishedScope = scope
             recordsError = nil
         } catch is CancellationError {
         } catch {
-            guard !Task.isCancelled, recordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            guard !Task.isCancelled, !quiet, recordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
             recordsError = error.localizedDescription
         }
     }
@@ -2378,8 +2453,23 @@ struct CustomerDetailView: View {
         return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
+    /// The activity read again as far as it is shown. Someone loading earlier rows meanwhile keeps theirs.
+    private func loadActivityQuietly() async {
+        await LiveRefresh.settled { activityLoading }
+        let shown = activity
+        guard let read = try? await LiveRefresh.pages(covering: shown.count, read: { cursor in
+            let page = try await api.fieldCustomerHistory(customer.id, cursor: cursor)
+            return (page.items, page.nextCursor)
+        }), !Task.isCancelled, !activityLoading, activity == shown else { return }
+        activity = read.items
+        activityCursor = read.next
+        activityError = nil
+    }
+
     private func loadActivity(reset: Bool) async {
-        guard session.can("customer.view", feature: "core_crm"), !activityLoading else { return }
+        guard session.can("customer.view", feature: "core_crm") else { return }
+        if LiveRefresh.quiet, !activity.isEmpty { await loadActivityQuietly(); return }
+        guard !activityLoading else { return }
         if reset {
             activityLoadGeneration += 1
             activityCursor = nil
@@ -2402,7 +2492,7 @@ struct CustomerDetailView: View {
             activityError = nil
         } catch is CancellationError {
         } catch {
-            guard activityLoadGeneration == request else { return }
+            guard activityLoadGeneration == request, !LiveRefresh.quiet else { return }
             activityError = error.localizedDescription
         }
     }
@@ -2449,10 +2539,12 @@ struct CustomerDetailView: View {
     private func unavailable(_ title: String, _ message: String) -> some View { VStack(alignment: .leading, spacing: 6) { sectionTitle(title); emptyText(message) } }
     private func load(currentAuthority: @escaping @MainActor () -> Bool = { true }) async {
         guard currentAuthority() else { return }
+        // Before the first answer there is nothing to keep: that read shows its placeholder and its error.
+        let quiet = LiveRefresh.quiet && record != nil && contactsLoaded
         loadGeneration += 1
         let requestGeneration = loadGeneration
         let locationRequestGeneration = locationState.beginLoad()
-        let contactRequestGeneration = contactState.beginLoading()
+        let contactRequestGeneration = contactState.beginLoading(quietly: quiet)
         do {
             let loadedRecord = try await api.fieldCustomer(customer.id)
             guard currentAuthority(), loadGeneration == requestGeneration else { return }
@@ -2467,7 +2559,7 @@ struct CustomerDetailView: View {
             }
             error = nil
         } catch is CancellationError {} catch {
-            guard loadGeneration == requestGeneration else { return }
+            guard loadGeneration == requestGeneration, !quiet else { return }
             self.error = error.localizedDescription
         }
     }
@@ -2543,6 +2635,7 @@ private struct RecentlyArchivedCustomersPage: View {
             }
         }
         .task { await load() }
+        .onLiveChange([.any(.customer)]) { await load() }
     }
 
     private func load() async {
@@ -2552,6 +2645,7 @@ private struct RecentlyArchivedCustomersPage: View {
             error = nil
         } catch is CancellationError {
         } catch {
+            guard !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
     }

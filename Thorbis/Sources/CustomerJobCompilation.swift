@@ -38,6 +38,14 @@ struct CustomerJobCompilation: Equatable {
     let invoicesIncomplete: Bool
     let activityIncomplete: Bool
 
+    /// Every part this person may see came through.
+    var isComplete: Bool {
+        mediaIncompleteJobIDs.isEmpty && documentIncompleteJobIDs.isEmpty && !identityIncomplete && !notesIncomplete
+            && !estimatesIncomplete && !invoicesIncomplete && !activityIncomplete
+    }
+    var estimateIDs: Set<String> { Set(estimates.flatMap { $0.items.map(\.id) } + estimatesOffJob.map(\.id)) }
+    var invoiceIDs: Set<String> { Set(invoices.flatMap { $0.items.map(\.id) } + invoicesOffJob.map(\.id)) }
+
     var photoCount: Int { photos.reduce(0) { $0 + $1.count } }
     var noteCount: Int { notes.reduce(0) { $0 + $1.count } }
     var documentCount: Int { documents.reduce(0) { $0 + $1.count } }

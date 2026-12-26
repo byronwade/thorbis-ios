@@ -368,6 +368,12 @@ enum LiveRefresh {
         }
     }
 
+    /// Waits for a read the screen already has running. It may have started before the change, so the
+    /// quiet read goes after it, never instead of it.
+    @MainActor static func settled(while busy: @MainActor () -> Bool) async {
+        while busy(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
     /// Reads a paged list again as far as it is shown, so a list someone scrolled does not shrink.
     /// The caller puts the rows in at once.
     @MainActor static func pages<Row: Identifiable>(

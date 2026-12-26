@@ -370,9 +370,10 @@ struct CustomerContactCollectionState {
     private(set) var isLoaded = false
     private var generation = 0
 
-    mutating func beginLoading() -> Int {
+    /// Quietly, what is loaded stays usable while the new answer is on its way.
+    mutating func beginLoading(quietly: Bool = false) -> Int {
         generation += 1
-        isLoaded = false
+        if !quietly { isLoaded = false }
         return generation
     }
 
