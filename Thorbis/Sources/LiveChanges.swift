@@ -96,6 +96,18 @@ enum LiveNews: Equatable, Sendable {
             }
         }
     }
+
+    /// The records it names among those a screen cares about, in lowercase. Nil when any of it is
+    /// not named, so anything may have changed.
+    func named(_ interests: [LiveInterest]) -> Set<String>? {
+        guard case .changes(let changes) = self else { return nil }
+        var ids = Set<String>()
+        for change in changes where interests.contains(where: { LiveNews.changes([change]).concerns($0) }) {
+            guard let id = change.id else { return nil }
+            ids.insert(id.lowercased())
+        }
+        return ids
+    }
 }
 
 // MARK: - The line's rules
@@ -361,6 +373,9 @@ enum LiveRefresh {
     /// person asked. Such a read shows nothing but new facts: no spinner, no placeholder rows, and a
     /// read that failed leaves what is on screen as it is, with no error.
     @TaskLocal static var quiet = false
+    /// The records the changes named, in lowercase, for a long list that can read those alone. Nil
+    /// when it is not known, so all of it has to be read.
+    @TaskLocal static var changed: Set<String>?
 
     @MainActor static func quietly(_ read: @MainActor () async -> Void) async {
         await SavedCopies.$liveOnly.withValue(true) {
@@ -372,6 +387,21 @@ enum LiveRefresh {
     /// quiet read goes after it, never instead of it.
     @MainActor static func settled(while busy: @MainActor () -> Bool) async {
         while busy(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    /// A list that holds every row reads only the ones the change named, each in its place. Nil when the
+    /// whole list has to be read: something new, something gone, or many at once.
+    @MainActor static func updated<Row: Identifiable>(
+        _ rows: [Row], read: @MainActor (_ id: String) async throws -> Row
+    ) async -> [Row]? where Row.ID == String {
+        guard quiet, let changed, !changed.isEmpty, changed.count <= 5 else { return nil }
+        var fresh = rows
+        for id in changed {
+            guard let index = fresh.firstIndex(where: { $0.id.lowercased() == id }),
+                  let row = try? await read(fresh[index].id), !Task.isCancelled else { return nil }
+            fresh[index] = row
+        }
+        return fresh
     }
 
     /// Reads a paged list again as far as it is shown, so a list someone scrolled does not shrink.
@@ -405,6 +435,8 @@ final class LiveRefresher: ObservableObject {
     private var reading: Task<Void, Never>?
     /// Something it shows changed while it could not be read.
     private var missed = false
+    /// What changed since the last read started. Nil when part of it came without a name.
+    private var named: Set<String>? = []
 
     /// On screen: not covered by a page pushed over it.
     var visible = false { didSet { if visible != oldValue { openOrHold() } } }
@@ -419,6 +451,7 @@ final class LiveRefresher: ObservableObject {
 
     func hear(_ news: LiveNews) {
         guard interests.contains(where: { news.concerns($0) }) else { return }
+        if let known = named, let more = news.named(interests) { named = known.union(more) } else { named = nil }
         arrived()
     }
 
@@ -438,6 +471,7 @@ final class LiveRefresher: ObservableObject {
             reading = nil
             burst = LiveBurst()
             missed = true
+            named = nil
         }
     }
 
@@ -447,7 +481,9 @@ final class LiveRefresher: ObservableObject {
                 try? await Task.sleep(for: LiveBurst.wait)
                 guard !Task.isCancelled, let self, let action = self.action else { return }
                 self.burst.waited()
-                await LiveRefresh.quietly(action)
+                let named = self.named
+                self.named = []
+                await LiveRefresh.$changed.withValue(named) { await LiveRefresh.quietly(action) }
                 guard !Task.isCancelled, self.burst.finished() else { return }
             }
         }

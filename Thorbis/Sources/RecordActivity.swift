@@ -185,9 +185,16 @@ struct RecordActivitySection: View {
             }
         }
         .task(id: "\(recordType)|\(recordID)|\(session.generation)") { await load() }
+        // The whole trail stays put while someone reads it.
+        .onLiveChange(liveInterests, paused: showAll) { await load() }
         .sheet(isPresented: $showAll) {
             allActivity.presentationDetents([.medium, .large]).thorbisSheetSurface()
         }
+    }
+
+    private var liveInterests: [LiveInterest] {
+        guard let type = LiveChangeType(rawValue: recordType) else { return [] }
+        return [.one(type, recordID)]
     }
 
     /// "Sat 2:15 PM · Ramon M.": when, then why and who where the server says.
@@ -297,7 +304,7 @@ struct RecordActivitySection: View {
         } catch is CancellationError {
         } catch {
             // No access, or an older server: leave the section out rather than show a guess.
-            loaded = false
+            if !LiveRefresh.quiet { loaded = false }
         }
     }
 

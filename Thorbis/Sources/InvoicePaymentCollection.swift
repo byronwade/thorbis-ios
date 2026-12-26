@@ -60,6 +60,8 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     private var acceptedPaymentID: String?
     private var verifiedHistoryGeneration: UUID?
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Goes up with every read and every change made here, so a quiet read that was overtaken is dropped.
+    private var turn = 0
 
     init(api: APIClient, invoiceID: String,
          intentStore: InvoicePaymentIntentStore = .shared,
@@ -104,7 +106,11 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     }
 
     var paymentTotalCents: Int? {
-        guard historyComplete else { return nil }
+        historyComplete ? Self.received(payments) : nil
+    }
+
+    /// What came in and stayed, in cents. Nil when a payment can't be added up safely.
+    private static func received(_ payments: [FieldPaymentRecord]) -> Int? {
         var total = 0
         for payment in payments {
             let received = payment.netAmount ?? (payment.status == .refunded
@@ -161,6 +167,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     func load() async {
         guard !isLoading else { return }
         let generation = api.requestGeneration
+        turn += 1
         isLoading = true
         historyComplete = false
         verifiedHistoryGeneration = nil
@@ -199,18 +206,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             guard validHistory(loadedPayments, for: loadedInvoice) else {
                 throw Problem(title: "Payment history couldn't be verified. Refresh this invoice to try again.", status: nil, detail: nil)
             }
-            payments = loadedPayments
-            JobDetailCache.save(payments: loadedPayments, invoiceID: invoiceID)
-            // Saved with the payments in it, so the saved copy now holds them (OF-08).
-            outbox?.forgetRecorded(seen: Set(loadedPayments.map(\.idempotencyKey)))
-            verifiedHistoryGeneration = generation
-            historyComplete = true
-            loadError = nil
-            if acceptedPaymentID == nil, let request = pendingRequest,
-               let recovered = payments.first(where: { $0.idempotencyKey == request.idempotencyKey }) {
-                acceptedPaymentID = recovered.id
-            }
-            reconcileAcceptedPayment()
+            take(loadedPayments, generation: generation)
         } catch is CancellationError {
             invoice = nil
             payments = []
@@ -225,6 +221,50 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             }
             loadError = error.localizedDescription
         }
+    }
+
+    /// The payments of a live read, checked against the invoice it came with.
+    private func take(_ loadedPayments: [FieldPaymentRecord], generation: UUID) {
+        payments = loadedPayments
+        JobDetailCache.save(payments: loadedPayments, invoiceID: invoiceID)
+        // Saved with the payments in it, so the saved copy now holds them (OF-08).
+        outbox?.forgetRecorded(seen: Set(loadedPayments.map(\.idempotencyKey)))
+        verifiedHistoryGeneration = generation
+        historyComplete = true
+        loadError = nil
+        if acceptedPaymentID == nil, let request = pendingRequest,
+           let recovered = payments.first(where: { $0.idempotencyKey == request.idempotencyKey }) {
+            acceptedPaymentID = recovered.id
+        }
+        reconcileAcceptedPayment()
+    }
+
+    /// The invoice and its payments read again because something changed somewhere else. Both are read
+    /// off screen and put in together, so the money on screen is never half of an answer. A failed
+    /// read, a payment being taken, or anything done here meanwhile leaves everything as it is.
+    @discardableResult
+    func refreshQuietly() async -> Bool {
+        guard !isLoading, !isRecording, invoice != nil else { return false }
+        let generation = api.requestGeneration
+        let started = turn
+        var answer: (invoice: InvoiceRecord, payments: [FieldPaymentRecord])?
+        // A payment landing between the two reads makes them disagree; the second try has both.
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(400)) }
+            guard let loadedInvoice = try? await api.fieldInvoice(invoiceID),
+                  api.savedCopyDate("/v1/invoices/\(invoiceID)") == nil,
+                  let loadedPayments = try? await api.fieldPayments(invoiceID), !Task.isCancelled,
+                  loadedInvoice.id == invoiceID, expectedJobScope?.contains(loadedInvoice) != false,
+                  validHistory(loadedPayments, for: loadedInvoice) else { return false }
+            answer = (loadedInvoice, loadedPayments)
+            if Self.received(loadedPayments) == loadedInvoice.amountPaid { break }
+        }
+        guard let fresh = answer, turn == started, !isLoading, !isRecording, generation == api.requestGeneration else { return false }
+        invoice = fresh.invoice
+        offlineCopy = false
+        JobDetailCache.save(invoice: fresh.invoice)
+        take(fresh.payments, generation: generation)
+        return true
     }
 
     /// Wait for a read started by another owner without changing the model's
@@ -289,6 +329,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             loadError = "This invoice couldn't be verified. Refresh the job before continuing."
             return false
         }
+        turn += 1
         invoice = updated
         return true
     }

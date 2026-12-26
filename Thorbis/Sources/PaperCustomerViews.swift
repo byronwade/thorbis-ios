@@ -336,8 +336,10 @@ struct CustomersView: View {
         if !quiet { recordsLoading = true }
         defer { if loadGeneration == request { recordsLoading = false } }
         do {
-            let loaded = try await api.fieldCustomers(includeArchived: true)
-            guard loadGeneration == request else { return }
+            let changed = await LiveRefresh.updated(records) { try await api.fieldCustomer($0) }
+            let loaded: [CustomerRecord]
+            if let changed { loaded = changed } else { loaded = try await api.fieldCustomers(includeArchived: true) }
+            guard !Task.isCancelled, loadGeneration == request else { return }
             records = loaded
             error = nil
         } catch is CancellationError {

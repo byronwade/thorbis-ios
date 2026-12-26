@@ -682,6 +682,8 @@ struct InvoiceChangesSection: View {
         } catch {
             // A refusal, an older server or no signal: no section, and nothing claimed about it.
             guard !Task.isCancelled else { return }
+            // The invoice changed by itself just as the signal went: what was read of it still stands.
+            if error.isConnectivityFailure, history?.invoiceId == invoice.id { return }
             history = nil
             onLoaded(nil)
         }
