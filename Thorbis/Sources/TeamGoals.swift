@@ -523,7 +523,7 @@ struct TeamGoalsView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     (Text(row.person.displayName).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                      + Text(me ? " \u{00B7} You" : "").font(Theme.font(16)).foregroundStyle(Theme.muted))
-                        
+
                         .fixedSize(horizontal: false, vertical: true)
                     status(for: key, fallback: detail)
                 }
