@@ -250,7 +250,7 @@ struct DataPlateScannerSheet: View {
     }
     private var cameraDenied: Bool { [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) }
     private var noteText: String? { DataPlateParser.note(brand: brand, model: model, serial: serial, made: made) }
-    private var canEditEquipment: Bool { session.can("customer.edit", feature: "core_crm") }
+    private var canEditEquipment: Bool { session.can("customer.edit", feature: AlphaFeature.equipmentMemberships) }
     private var saved: Bool { result?.succeeded == true }
 
     var body: some View {

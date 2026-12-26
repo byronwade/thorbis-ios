@@ -672,8 +672,15 @@ struct CustomerDetailView: View {
         .task { await load() }
         .task { await loadSmsConsent() }
         .task { await loadJobEmails() }
-        .task(id: customer.id) { pricing = try? await api.memberPricing(customer.id) }
-        .task(id: customer.id) { equipment = try? await api.customerEquipment(customer.id) }
+        // Keyed on the switch too, so turning it on while the page is open fills the rows.
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
+            guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
+            pricing = try? await api.memberPricing(customer.id)
+        }
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
+            guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
+            equipment = try? await api.customerEquipment(customer.id)
+        }
         // The hub's Texts and calls and Notes rows: this sign-in's call log and on-phone books.
         .task(id: session.generation) {
             comms.messagingOn = InboxMessaging.on(session)
@@ -849,10 +856,13 @@ struct CustomerDetailView: View {
         var rows = [CustomerHubRow(part: .jobs, subtitle: jobsSummary)]
         if session.can("estimate.view", feature: "estimates") { rows.append(CustomerHubRow(part: .estimates, subtitle: nil)) }
         if session.can("invoice.view", feature: "invoicing") { rows.append(CustomerHubRow(part: .money, subtitle: nil)) }
-        rows += [CustomerHubRow(part: .property, subtitle: propertySummary),
-                 CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
-                 CustomerHubRow(part: .membership, subtitle: membershipSummary),
-                 CustomerHubRow(part: .media, subtitle: nil)]
+        rows.append(CustomerHubRow(part: .property, subtitle: propertySummary))
+        // Equipment and the plan are out of the alpha (BYR-2004) until the company has them.
+        if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
+            rows += [CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
+                     CustomerHubRow(part: .membership, subtitle: membershipSummary)]
+        }
+        rows.append(CustomerHubRow(part: .media, subtitle: nil))
         if session.user?.id != nil && session.activeOrganization?.id != nil {
             rows.append(CustomerHubRow(part: .comms, subtitle: commsSummary))
         }

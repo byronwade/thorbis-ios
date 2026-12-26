@@ -19,7 +19,7 @@ struct CustomerEquipmentSection: View {
     @State private var opened: EquipmentRecord?
     @State private var error: String?
 
-    private var canEdit: Bool { editable && session.can("customer.edit", feature: "core_crm") }
+    private var canEdit: Bool { editable && session.can("customer.edit", feature: AlphaFeature.equipmentMemberships) }
     private var shown: [EquipmentRecord] {
         guard let onlyLocationID else { return items }
         return items.filter { $0.locationId == nil || $0.locationId == onlyLocationID }
@@ -866,12 +866,12 @@ struct CompanyEquipmentBook: View {
         .task(id: session.generation) { await load() }
         .thorbisDestination(item: $opened) { unit in
             EquipmentDetailView(unit: unit, locations: [],
-                                canEdit: session.can("customer.edit", feature: "core_crm")) { await load() }
+                                canEdit: session.can("customer.edit", feature: AlphaFeature.equipmentMemberships)) { await load() }
         }
     }
 
     private func load() async {
-        guard session.can("customer.view", feature: "core_crm") else { onLoaded(false); onCount(0); return }
+        guard session.can("customer.view", feature: AlphaFeature.equipmentMemberships) else { onLoaded(false); onCount(0); return }
         do {
             let loaded = try await api.allEquipment()
             items = loaded
@@ -1039,7 +1039,7 @@ struct CompanyAgreementsBook: View {
     }
 
     private func load() async {
-        guard session.can("customer.view", feature: "core_crm") else { onLoaded(false); onCount(0); return }
+        guard session.can("customer.view", feature: AlphaFeature.equipmentMemberships) else { onLoaded(false); onCount(0); return }
         do {
             let loaded = try await api.allMemberships()
             items = loaded

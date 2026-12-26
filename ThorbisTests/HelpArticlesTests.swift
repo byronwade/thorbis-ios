@@ -112,4 +112,16 @@ final class HelpArticlesTests: XCTestCase {
         XCTAssertEqual(HelpTours.title(HelpTours.firstJob), "Your first job, start to finish")
         XCTAssertEqual(HelpTours.title(HelpTours.gettingPaid), "Getting paid on site")
     }
+
+    /// The alpha keeps Messages, review requests and the phone-only books put away (BYR-2004);
+    /// Help does not describe them until their switch is on.
+    func testAlphaHidesArticlesAboutPutAwayPlaces() {
+        let hidden: Set<String> = ["messages", "text-not-received", "on-this-phone", "reviews"]
+        let off = Set(HelpCatalog.shown(isFeatureOn: { _ in false }).map(\.id))
+        XCTAssertTrue(off.isDisjoint(with: hidden))
+        XCTAssertEqual(off.union(hidden), Set(HelpCatalog.articles.map(\.id)))
+        XCTAssertEqual(HelpCatalog.shown(isFeatureOn: { _ in true }).count, HelpCatalog.articles.count)
+        let reviewsWithTextsOnly = HelpCatalog.shown(isFeatureOn: { $0 == AlphaFeature.jobTexts })
+        XCTAssertFalse(reviewsWithTextsOnly.contains { $0.id == "reviews" })
+    }
 }
