@@ -25,8 +25,13 @@ struct StartupDestinationScope {
 
     var key: String {
         // Encode each component separately to avoid ambiguous delimiter collisions.
-        let parts = [actor, workspace, origin].map { Data($0.utf8).base64EncodedString() }
-        return "thorbis.startupDestination.v1." + parts.joined(separator: ".")
+        let parts = [workspace, origin].map { Data($0.utf8).base64EncodedString() }
+        return Self.prefix(actor: actor) + parts.joined(separator: ".")
+    }
+
+    /// What every key of one person starts with, whatever the workspace.
+    static func prefix(actor: String) -> String {
+        "thorbis.startupDestination.v1.\(Data(actor.utf8).base64EncodedString())."
     }
 }
 

@@ -67,6 +67,12 @@ final class SavedSignatureStore {
         return root.appendingPathComponent("\(digest).json")
     }
 
+    /// Removes one person's signature from the phone, also when the file can't be read.
+    static func erase(actorID: String, directory: URL? = nil) throws {
+        let url = try fileURL(actorID: actorID, directory: directory)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
     /// Whether this person has one on file, without opening it.
     static func isOnFile(actorID: String?, directory: URL? = nil) -> Bool {
         guard let actorID, let url = try? fileURL(actorID: actorID, directory: directory) else { return false }

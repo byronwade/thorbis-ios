@@ -177,6 +177,17 @@ final class ScopedRecordFavorites: ObservableObject {
         }
     }
 
+    /// Forgets one person's favorites in every workspace, for an account that was deleted.
+    func forget(actorID: String) {
+        let actor = actorID.lowercased()
+        if scope?.actorID.lowercased() == actor { bind(nil) }
+        byOwner = byOwner.filter { key, _ in
+            Data(base64Encoded: key).flatMap { try? JSONDecoder().decode(Owner.self, from: $0) }?.actorID != actor
+        }
+        if byOwner.isEmpty { defaults.removeObject(forKey: Self.storageKey) }
+        else if let data = try? JSONEncoder().encode(byOwner) { defaults.set(data, forKey: Self.storageKey) }
+    }
+
     private func ownerKey(_ scope: Scope) -> String? {
         let owner = Owner(actorID: scope.actorID.lowercased(), organizationID: scope.organizationID.lowercased(), origin: scope.origin)
         let encoder = JSONEncoder()

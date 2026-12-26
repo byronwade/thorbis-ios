@@ -384,6 +384,12 @@ final class TimeClockStore {
         return root.appendingPathComponent("\(digest).json")
     }
 
+    /// Removes one person's hours for one workspace from the phone, also when the file can't be read.
+    static func erasePartition(userID: String, organizationID: String, directory: URL? = nil) throws {
+        let url = try partitionURL(userID: userID, organizationID: organizationID, directory: directory)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
     init(userID: String, organizationID: String, directory: URL? = nil) throws {
         fileURL = try Self.partitionURL(userID: userID, organizationID: organizationID, directory: directory)
         if FileManager.default.fileExists(atPath: fileURL.path) {

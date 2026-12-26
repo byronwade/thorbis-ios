@@ -169,6 +169,12 @@ final class TruckStockStore {
         book = TruckStockBook()
     }
 
+    /// The same without opening the book, so a file that can't be read still goes.
+    static func erasePartition(organizationID: String, userID: String, directory: URL? = nil) throws {
+        let url = try partitionURL(organizationID: organizationID, userID: userID, directory: directory)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
     /// How many items are low for this person in this workspace, for the menu's "2 low".
     /// Zero when there is no file yet or it cannot be read. Safe to call from any actor.
     nonisolated static func lowCount(organizationID: String, userID: String, directory: URL? = nil) -> Int {

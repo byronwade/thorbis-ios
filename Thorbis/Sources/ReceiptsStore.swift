@@ -225,10 +225,16 @@ final class ReceiptsStore {
 
     /// Removes this person's receipts and photos for this workspace from the phone.
     func erasePartition() throws {
-        let manager = FileManager.default
-        if manager.fileExists(atPath: fileURL.path) { try manager.removeItem(at: fileURL) }
-        if manager.fileExists(atPath: imagesURL.path) { try manager.removeItem(at: imagesURL) }
+        try Self.erasePartition(organizationID: organizationID, userID: userID, directory: fileURL.deletingLastPathComponent())
         book = ReceiptsBook()
+    }
+
+    /// The same without opening the book, so a file that can't be read still goes.
+    static func erasePartition(organizationID: String, userID: String, directory: URL? = nil) throws {
+        let urls = try partition(organizationID: organizationID, userID: userID, directory: directory)
+        let manager = FileManager.default
+        if manager.fileExists(atPath: urls.file.path) { try manager.removeItem(at: urls.file) }
+        if manager.fileExists(atPath: urls.images.path) { try manager.removeItem(at: urls.images) }
     }
 }
 

@@ -209,11 +209,16 @@ final class TrainingRecords {
     var credentials: [TrainingCredential] { book.credentials }
     var courses: [TrainingCourse] { book.courses }
 
-    init(actorID: String, organizationID: String, directory: URL? = nil) throws {
+    private static func partition(actorID: String, organizationID: String, directory: URL?) throws -> (file: URL, photos: URL) {
         let name = try LearnPartition.name(kind: "training", actorID: actorID, organizationID: organizationID)
         let root = LearnPartition.root(directory)
-        fileURL = root.appendingPathComponent("\(name).json")
-        photosURL = root.appendingPathComponent("\(name)-cards", isDirectory: true)
+        return (root.appendingPathComponent("\(name).json"), root.appendingPathComponent("\(name)-cards", isDirectory: true))
+    }
+
+    init(actorID: String, organizationID: String, directory: URL? = nil) throws {
+        let urls = try Self.partition(actorID: actorID, organizationID: organizationID, directory: directory)
+        fileURL = urls.file
+        photosURL = urls.photos
         if FileManager.default.fileExists(atPath: fileURL.path) {
             book = try JSONDecoder().decode(TrainingBook.self, from: Data(contentsOf: fileURL))
         } else {
@@ -299,5 +304,13 @@ final class TrainingRecords {
         if manager.fileExists(atPath: fileURL.path) { try manager.removeItem(at: fileURL) }
         if manager.fileExists(atPath: photosURL.path) { try manager.removeItem(at: photosURL) }
         book = TrainingBook()
+    }
+
+    /// The same without opening the book, so a file that can't be read still goes.
+    static func erasePartition(actorID: String, organizationID: String, directory: URL? = nil) throws {
+        let urls = try partition(actorID: actorID, organizationID: organizationID, directory: directory)
+        let manager = FileManager.default
+        if manager.fileExists(atPath: urls.file.path) { try manager.removeItem(at: urls.file) }
+        if manager.fileExists(atPath: urls.photos.path) { try manager.removeItem(at: urls.photos) }
     }
 }
