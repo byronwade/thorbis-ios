@@ -96,8 +96,7 @@ struct JobAtAddressView<Extras: View>: View {
                         section("Who was notified") {
                             ForEach(Array(notices.enumerated()), id: \.element.id) { index, notice in
                                 row(title: notice.who,
-                                    subtitle: [JobFiltering.date(notice.scheduledFor)?.tradeTime, notice.statusWord.lowercased()]
-                                        .compactMap { $0 }.joined(separator: " \u{00B7} "),
+                                    subtitle: notice.sentence,
                                     first: index == 0)
                                     .accessibilityElement(children: .combine)
                             }
