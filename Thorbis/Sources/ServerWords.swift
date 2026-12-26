@@ -156,6 +156,9 @@ enum ServerWords {
         if let match = detail.firstMatch(of: #/^(invoice|estimate)\b.* changed: expected \d+, current \d+/#) {
             return "Someone else changed this \(match.1). Please review the current \(match.1), then try again."
         }
+        if detail.hasPrefix("estimate draft changed since it was read") {
+            return "Someone else changed this estimate. Please review the current estimate, then try again."
+        }
         if detail.hasPrefix("not permitted: ") { return roleRefused }
         if isSwitchedOff(detail) { return notTurnedOn }
         if detail.firstMatch(of: #/^[a-z][a-z -]* not found: /#) != nil { return missing }

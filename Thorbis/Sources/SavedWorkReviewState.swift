@@ -168,9 +168,14 @@ struct SavedWorkSnapshot: Equatable {
         let customerNames = Dictionary(customers.map { ($0.id, $0.name) } + entries.compactMap { entry in
             if case .newCustomer(let customer) = entry.action { (entry.id, customer.name) } else { nil }
         }, uniquingKeysWith: { _, typed in typed })
-        // A new estimate is listed with the job it is for, or with its customer.
+        // An estimate and an invoice are listed with the job they are for, or with their customer.
         func group(_ entry: OutboxEntry) -> String {
-            if case .newEstimate(let estimate) = entry.action { estimate.jobId ?? estimate.customerId } else { entry.jobID }
+            switch entry.action {
+            case .newEstimate(let estimate): estimate.jobId ?? estimate.customerId
+            case .sendEstimate(let estimate): estimate.jobId ?? estimate.customerId ?? entry.jobID
+            case .issueInvoice(let invoice): invoice.jobId ?? invoice.customerId ?? entry.jobID
+            default: entry.jobID
+            }
         }
         let customerWork = Set(entries.filter(\.isAboutACustomer).map(group))
         let newJobs = Dictionary(entries.compactMap { entry in
@@ -199,7 +204,8 @@ struct SavedWorkSnapshot: Equatable {
             case .newContact: "person.crop.circle"
             case .newProperty: "house"
             case .newJob: "briefcase"
-            case .newEstimate: "doc.text"
+            case .newEstimate, .issueInvoice: "doc.text"
+            case .sendEstimate: "paperplane"
             case .schedule: "calendar"
             case .assign: "person.badge.plus"
             case .customerNote: "note.text"

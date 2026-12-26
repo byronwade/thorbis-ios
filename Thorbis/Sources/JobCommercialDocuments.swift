@@ -240,6 +240,8 @@ final class JobDocumentCollections: ObservableObject {
             knownIDs: JobInvoiceMemory.ids(scope.jobID), retaining: invoices, isCurrent: current),
               current(), !Task.isCancelled else { return false }
         invoices = read
+        // Each one opens without signal later, not only the one whose payments were read.
+        for record in read.records where read.freshIDs.contains(record.id) { JobDetailCache.save(invoice: record) }
         if read.isComplete {
             JobInvoiceMemory.replace(read.records.map(\.id), jobID: scope.jobID)
             // OF-04: the job's invoices as last seen, so an offline closeout still counts cash and check.

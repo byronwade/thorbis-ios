@@ -28,6 +28,8 @@ struct WaitingRecords: Equatable, Sendable {
     private(set) var visits: [String: Visit] = [:]
     /// Edits that wait for a customer the server has, by customer, in the order they were made.
     private(set) var customerEdits: [String: [EditCustomerUpdate]] = [:]
+    /// Drafts on their way to the customer: estimates to send and invoices to issue, by their id.
+    private(set) var going: [String: Draft] = [:]
     /// Records and customer notes the server refused, and those that wait behind one: they wait for
     /// the person.
     private(set) var refused: Set<String> = []
@@ -42,6 +44,15 @@ struct WaitingRecords: Equatable, Sendable {
         var assign: AssignPayload?
         var edits: [FieldJobUpdate] = []
         fileprivate var isEmpty: Bool { schedule == nil && assign == nil && edits.isEmpty }
+    }
+
+    /// Where a draft that is on its way belongs.
+    struct Draft: Equatable, Sendable {
+        let job: String?
+        let customer: String?
+        /// What is said at its top.
+        let words: String
+        let isRefused: Bool
     }
 
     /// Set where the server's own answer is wanted, without what waits here: the queue's requests,
@@ -112,6 +123,12 @@ struct WaitingRecords: Equatable, Sendable {
                 visits[payload.jobId, default: Visit()].assign = payload
             case .edit(let payload) where !entry.isRefused:
                 visits[payload.jobId, default: Visit()].edits.append(payload.update)
+            case .sendEstimate(let payload):
+                going[payload.estimateId] = Draft(job: payload.jobId, customer: payload.customerId, words: "Waiting to go to your customer",
+                                                  isRefused: entry.state != .pending)
+            case .issueInvoice(let payload):
+                going[payload.invoiceId] = Draft(job: payload.jobId, customer: payload.customerId, words: "Waiting to be issued",
+                                                 isRefused: entry.state != .pending)
             default:
                 break
             }
@@ -161,6 +178,7 @@ struct WaitingRecords: Equatable, Sendable {
         guard !ids.contains(id), !customerNotes.contains(where: { $0.id == id }) else {
             return refused.contains(id) ? Self.reviewWords : Self.waitingWords
         }
+        if let draft = going[current(id)] { return draft.isRefused ? Self.reviewWords : draft.words }
         if customerEdits[current(id)] != nil { return "Your changes are waiting to send" }
         guard let visit = visits[current(id)] else { return nil }
         switch (visit.schedule, visit.assign, visit.edits.isEmpty) {
@@ -185,6 +203,7 @@ struct WaitingRecords: Equatable, Sendable {
         parts += contacts.filter { $0.customerId == id }.map(\.id)
         parts += customerNotes.filter { $0.customerId == id }.map(\.id)
         parts += estimates.filter { $0.customerId == id }.map(\.id)
+        parts += going.filter { $0.value.customer == id }.keys.sorted()
         parts += (customerEdits[id] ?? []).map { _ in "edit" }
         return parts
     }
@@ -194,9 +213,13 @@ struct WaitingRecords: Equatable, Sendable {
         let id = current(job)
         var parts: [String] = ids.contains(id) ? [id] : []
         parts += estimates(forJob: id).map(\.id)
+        parts += going.filter { $0.value.job == id }.keys.sorted()
         if visits[id] != nil { parts.append("visit") }
         return parts
     }
+
+    /// This draft is on its way to the customer from here, and nothing has refused it.
+    func isGoing(_ id: String) -> Bool { going[current(id)]?.isRefused == false }
 
     static let waitingWords = "Waiting to send"
     static let reviewWords = "Not sent. Open Saved work to see why."

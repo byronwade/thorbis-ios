@@ -99,8 +99,14 @@ final class InvoicePaymentCollectionModel: ObservableObject {
 
     var collectableCents: Int? { outstandingCents.map { max(0, $0 - waitingCents) } }
 
+    /// Still a draft in the copy on this phone, with its issue waiting here: cash and check taken now
+    /// go right behind it.
+    private var issueWaits: Bool {
+        invoice?.status == "draft" && offlineCopy && outbox?.waitsToIssue(invoiceID: invoiceID) == true
+    }
+
     var canOfferCollection: Bool {
-        invoice?.status == "issued" && invoice?.currency == "USD" && (collectableCents ?? 0) > 0
+        (invoice?.status == "issued" || issueWaits) && invoice?.currency == "USD" && (collectableCents ?? 0) > 0
     }
 
     var paymentTotalCents: Int? {
@@ -411,7 +417,7 @@ struct InvoicePaymentsSection: View {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Payments").font(Theme.font(15)).foregroundStyle(Theme.foreground)
-                        Text(invoice.status == "draft" ? "None yet \u{00B7} issue the invoice to take one"
+                        Text(invoice.status == "draft" && !model.canOfferCollection ? "None yet \u{00B7} issue the invoice to take one"
                              : invoice.status == "void" ? "None \u{00B7} this invoice is void" : "None yet")
                             .font(Theme.font(13)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -459,8 +465,8 @@ struct InvoicePaymentsSection: View {
                             .padding(.vertical, 8)
                     } else if model.payments.isEmpty && outbox.waitingPayments(invoiceID: invoice.id).isEmpty {
                         // Empty names the one action (design.thorbis.com States).
-                        Text(invoice.status == "draft" ? "No payments. Issue the invoice to take one."
-                             : invoice.status == "issued" ? "No payments yet"
+                        Text(invoice.status == "draft" && !model.canOfferCollection ? "No payments. Issue the invoice to take one."
+                             : invoice.status == "issued" || invoice.status == "draft" ? "No payments yet"
                              : "No payments recorded.")
                             .font(Theme.font(14))
                             .foregroundStyle(Theme.muted)

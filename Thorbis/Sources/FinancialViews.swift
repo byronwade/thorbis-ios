@@ -227,10 +227,13 @@ struct EstimateDetailView: View {
     @State private var madeJobs: [RelatedRecord] = []
     @State private var madeInvoices: [RelatedRecord] = []
     @State private var openedRoute: PaperRoute?
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.waitingRecords) private var waiting
     @Environment(\.noSignal) private var noSignal
-    /// Made on this phone and not in Thorbis yet: it can be read, and nothing else can happen to it.
+    /// Made on this phone and not in Thorbis yet: it can be read and sent, and nothing else can happen to it.
     private var isWaitingHere: Bool { waiting.holds(id) }
+    /// A send made now waits on this phone.
+    private var sendWaits: Bool { noSignal || isWaitingHere }
     /// Paper 35C: the reference and status pill, the customer at 28 Bold, what it's for and its total;
     /// then (16 from the edges) the progress card, the lines on one card, Edit, and the activity.
     private var scrollContent: some View {
@@ -240,13 +243,17 @@ struct EstimateDetailView: View {
                 if isWaitingHere {
                     VStack(alignment: .leading, spacing: 4) {
                         NotSentYetLabel(id: id)
-                        Text("Once it is sent you can edit it, send it or show it to your customer.")
+                        Text(waiting.isGoing(id) ? "It goes to your customer once it is saved in Thorbis."
+                             : "Once it is saved in Thorbis you can edit it or show it to your customer.")
                             .font(Theme.font(13)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 4)
                 } else {
                     SavedCopyNote(savedAt: api.savedCopyDate("/v1/estimates/\(id)"))
+                    if waiting.note(for: id) != nil {
+                        NotSentYetLabel(id: id).padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 4)
+                    }
                 }
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
@@ -642,9 +649,10 @@ struct EstimateDetailView: View {
         var items: [ThorbisMenuItem] = []
         // Paper 35C/35D: Edit is the pill under the lines, so the menu keeps the rest.
         if record.status == "draft", jobID != nil, TechJobFlow.canShow(record, can: estimateAbilities),
-           session.can("estimate.send", feature: "estimates") {
+           session.can("estimate.send", feature: "estimates"), !noSignal, !waiting.isGoing(id) {
             // The commit shows (and so sends) it; sending without showing stays one tap away.
-            items.append(ThorbisMenuItem("Send estimate", icon: "paperplane") { action = "Send"; confirm = true }.needingSignal(noSignal))
+            // Without signal the commit is the send.
+            items.append(ThorbisMenuItem("Send estimate", icon: "paperplane") { action = "Send"; confirm = true })
         }
         if record.status == "sent", session.can("estimate.approve", feature: "estimates") {
             items.append(ThorbisMenuItem(jobID != nil && (record.options ?? []).isEmpty ? "Approve without a signature" : "Approve estimate",
@@ -711,7 +719,9 @@ struct EstimateDetailView: View {
         }
         .safeAreaInset(edge: .bottom) { estimateBar }
         .sensoryFeedback(.success, trigger: succeeded)
-        .thorbisConfirm("\(action) this estimate?", isPresented: $confirm,
+        .thorbisConfirm("\(action) this estimate?",
+                        message: action == "Send" && sendWaits ? "It is kept on this phone and goes to your customer when you\u{2019}re back online." : nil,
+                        isPresented: $confirm,
                         actions: [ThorbisConfirmAction(action, role: action == "Decline" ? .destructive : nil) { Task { await performAction() } }])
         .sheet(isPresented: $showRevisionEditor) { SheetSurface {
             if let record {
@@ -727,6 +737,7 @@ struct EstimateDetailView: View {
         }
         .task { await loadAndMaybePresent() }
         .onChange(of: isWaitingHere) { _, waits in if !waits { Task { await load() } } }
+        .onChange(of: waiting.isGoing(id)) { _, goes in if !goes { Task { await load() } } }
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
         .onDisappear { if busy { presentTask?.cancel() } }
     }
@@ -754,15 +765,21 @@ struct EstimateDetailView: View {
         }
     }
     @ViewBuilder private var estimateBar: some View {
-        if isWaitingHere {
+        if waiting.isGoing(id) || (isWaitingHere && waiting.refused.contains(id)) {
+            EmptyView()
+        } else if sendWaits, let record, record.status == "draft", session.can("estimate.send", feature: "estimates") {
+            PaperActionBar(title: "Send estimate", symbol: "paperplane", busy: busy,
+                           hint: "It goes to your customer when you\u{2019}re back online. Showing it on this phone needs a connection.") {
+                action = "Send"; confirm = true
+            }
+        } else if isWaitingHere {
             EmptyView()
         } else if let record, record.status == "draft", jobID != nil, TechJobFlow.canShow(record, can: estimateAbilities) {
             // TF-05: on site, showing is sending. The draft is issued as it's handed over, no second step.
             PaperActionBar(title: "Show customer", symbol: "iphone", busy: busy,
                            needsSignal: "Your customer approves the estimate Thorbis has, so this needs a connection.") { Task { await handToCustomer() } }
         } else if let record, record.status == "draft", session.can("estimate.send", feature: "estimates") {
-            PaperActionBar(title: "Send estimate", symbol: "paperplane", busy: busy,
-                           needsSignal: "Sending an estimate needs a connection.") { action = "Send"; confirm = true }
+            PaperActionBar(title: "Send estimate", symbol: "paperplane", busy: busy) { action = "Send"; confirm = true }
         } else if let record, record.status == "sent", canShowSent(record) {
             // On site, the next step is the customer's yes: hand them the options to choose and sign.
             // Options (and estimates without a job) are signed through an issued link, which needs estimate.send.
@@ -866,7 +883,12 @@ struct EstimateDetailView: View {
         defer { busy = false }
         do {
             switch action {
-            case "Send": record = try await sendDraft(current)
+            case "Send":
+                let generation = session.generation
+                // Nil when the send waits here: it stays a draft on screen, marked as on its way.
+                if let sent = try await outbox.sendOrKeep(.sendEstimate(SendEstimatePayload(current, jobID: jobID, isOnlyHere: isWaitingHere)),
+                                                          api: api, session: session, isCurrent: { session.generation == generation },
+                                                          send: { try await sendDraft(current) }) { record = sent }
             case "Approve":
                 guard let revision = current.currentRevisionNumber else { return }
                 record = try await api.approveFieldEstimate(id, revisionNumber: revision)
@@ -940,6 +962,7 @@ struct InvoicesView: View {
     var filter: RecordFilter? = nil
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var store: Store
+    @Environment(\.waitingRecords) private var waiting
     @State private var showAll = false
     @State private var missing = 0
     @State private var records: [InvoiceRecord] = []
@@ -1081,7 +1104,7 @@ struct InvoicesView: View {
         var parts = ["INV-\(RecordReference.tail(record.id))"]
         switch record.status {
         case "draft":
-            parts.append("not sent")
+            parts.append(waiting.mark(for: record.id)?.lowercased() ?? "not sent")
         case "paid":
             parts.append(JobFiltering.date(record.paidAt).map { "paid \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? "paid")
         case "void", "voided":
@@ -1162,6 +1185,8 @@ struct InvoiceDetailView: View {
     @State private var openJob: Job?
     @State private var openEstimateID: String?
     @State private var headerCollapsed = false
+    @Environment(\.waitingRecords) private var waiting
+    @Environment(\.noSignal) private var noSignal
     /// The invoice's versions, once its Changes section has read them (nil: unread or refused).
     @State private var revisionHistory: InvoiceRevisionHistory?
 
@@ -1197,8 +1222,8 @@ struct InvoiceDetailView: View {
             })
         }
         // Paper 40C: Edit is the pill under the payments.
-        if canDiscountInvoice(record) {
-            items.append(ThorbisMenuItem("Add discount or credit", icon: "tag") { if canDiscountInvoice(record) { showDiscount = true } })
+        if mayDiscount(record) {
+            items.append(ThorbisMenuItem("Add discount or credit", icon: "tag") { if canDiscountInvoice(record) { showDiscount = true } }.needingSignal(noSignal))
         }
         // An issued invoice goes to the customer's inbox with a link to view, download and pay by card.
         if record.status != "draft", record.status != "void", session.can("invoice.issue", feature: "invoicing") {
@@ -1206,12 +1231,12 @@ struct InvoiceDetailView: View {
                                          subtitle: canBePaid(record) ? "With a link to view and pay" : "With a link to view it",
                                          isDisabled: emailing) {
                 Task { await emailToCustomer() }
-            })
+            }.needingSignal(noSignal))
         }
-        items.append(ThorbisMenuItem("View PDF", icon: "doc.text") { showPDF = true })
+        items.append(ThorbisMenuItem("View PDF", icon: "doc.text") { showPDF = true }.needingSignal(noSignal))
         if let application = financingApplications.first, application.isOpen,
            session.can("invoice.payment.create", feature: FinancingWords.feature) {
-            items.append(ThorbisMenuItem("Cancel financing application", icon: "xmark.circle", role: .destructive) { confirmCancelFinancing = true })
+            items.append(ThorbisMenuItem("Cancel financing application", icon: "xmark.circle", role: .destructive) { confirmCancelFinancing = true }.needingSignal(noSignal))
         }
         if session.can("customer.view", feature: "core_crm"), let customer = store.customers.first(where: { $0.id == record.customerId }) {
             items.append(ThorbisMenuItem(customer.name, icon: "person", subtitle: "Customer") { openCustomer = customer })
@@ -1239,6 +1264,9 @@ struct InvoiceDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 OfflineBanner()
                 SavedCopyNote(savedAt: api.savedCopyDate("/v1/invoices/\(id)"))
+                if waiting.note(for: id) != nil {
+                    NotSentYetLabel(id: id).padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 4)
+                }
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
@@ -1399,7 +1427,7 @@ struct InvoiceDetailView: View {
                 InvoiceDetailFooter(
                     model: paymentModel,
                     canCollect: record.flatMap(invoiceAmounts) != nil && session.can("invoice.payment.create", feature: "payments"),
-                    canIssue: record.flatMap(invoiceAmounts) != nil && session.can("invoice.issue", feature: "invoicing"),
+                    canIssue: record.flatMap(invoiceAmounts) != nil && session.can("invoice.issue", feature: "invoicing") && !waiting.isGoing(id),
                     issueTitle: issueCollects ? "Issue and collect payment" : "Issue invoice",
                     busy: busy,
                     onCollect: { startCollection() },
@@ -1411,7 +1439,8 @@ struct InvoiceDetailView: View {
             }
         }
         .sensoryFeedback(.success, trigger: issued)
-        .thorbisConfirm(InvoiceRevisionWords.issueConfirm(flagOn: session.isFeatureOn(InvoiceRevisionWords.flag)), isPresented: $confirmIssue,
+        .thorbisConfirm(InvoiceRevisionWords.issueConfirm(flagOn: session.isFeatureOn(InvoiceRevisionWords.flag)),
+                        message: noSignal ? "You have no signal, so it is issued when you\u{2019}re back online." : nil, isPresented: $confirmIssue,
                         actions: [ThorbisConfirmAction(issueCollects ? "Issue and collect" : "Issue invoice") { Task { await issueThenCollect() } }])
         .thorbisConfirm(InvoiceVoiding.title(record.map(displayReference) ?? "this invoice"),
                         message: record.map(InvoiceVoiding.message),
@@ -1461,6 +1490,7 @@ struct InvoiceDetailView: View {
             }
             #endif
         }
+        .onChange(of: waiting.isGoing(id)) { _, goes in if !goes { Task { await load() } } }
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
     }
     /// Paper 40C: "INV-002188" with the status pill, the customer at 28 Bold (opens them), then the
@@ -1725,9 +1755,11 @@ struct InvoiceDetailView: View {
         return session.can("invoice.edit", feature: "invoicing")
     }
 
-    private func canDiscountInvoice(_ invoice: InvoiceRecord) -> Bool {
-        guard let current = record, current == invoice, current.status == "draft",
-              invoiceAmounts(current) != nil, !session.isOffline else { return false }
+    private func canDiscountInvoice(_ invoice: InvoiceRecord) -> Bool { !session.isOffline && mayDiscount(invoice) }
+
+    /// The same, with or without signal.
+    private func mayDiscount(_ invoice: InvoiceRecord) -> Bool {
+        guard let current = record, current == invoice, current.status == "draft", invoiceAmounts(current) != nil else { return false }
         return session.can("invoice.discount", feature: "invoicing")
     }
 
@@ -1756,8 +1788,15 @@ struct InvoiceDetailView: View {
         busy = true
         defer { busy = false }
         do {
-            let issued = try await api.issueFieldInvoice(id, expectedLinesRevision: current.linesRevision)
-            guard accept(issued) else { return false }
+            let generation = session.generation
+            let issue = IssueInvoicePayload(invoiceId: id, jobId: current.jobId, customerId: current.customerId,
+                                            expectedLinesRevision: current.linesRevision)
+            let issued = try await outbox.sendOrKeep(.issueInvoice(issue), label: displayReference(current), api: api, session: session,
+                                                     isCurrent: { session.generation == generation }) {
+                try await api.issueFieldInvoice(id, expectedLinesRevision: current.linesRevision)
+            }
+            // Nil when it waits here. Cash and check can then wait right behind it.
+            if let issued { guard accept(issued) else { return false } }
             error = nil
             self.issued += 1
             await paymentModel?.load()

@@ -1700,7 +1700,7 @@ struct JobDetailView: View {
             links.append(RelatedLink(id: "job-customer-name", title: name, hint: "") {})
         }
         if session.can("estimate.view", feature: "estimates"), estimatesLoaded, !jobEstimates.isEmpty {
-            if jobEstimates.count == 1, let estimate = jobEstimates.first, estimateRead?.freshIDs.contains(estimate.id) == true {
+            if jobEstimates.count == 1, let estimate = jobEstimates.first, opens(estimate.id, in: estimateRead?.freshIDs) {
                 links.append(RelatedLink(id: "job-related-estimates", title: "Estimate",
                                          detail: DocumentStatus(estimateStatus: estimate.status).word, hint: "Opens the estimate") {
                     openEstimate = OpenedEstimate(id: estimate.id, present: false)
@@ -1713,7 +1713,7 @@ struct JobDetailView: View {
         let bills = invoices.filter { $0.status != "void" }
         if session.can("invoice.view", feature: "invoicing"), invoicesLoaded, !invoicesFailed, !bills.isEmpty {
             let current = overviewInvoicesAuthority?.isCurrent(api: api, session: session) == true
-            if bills.count == 1, let invoice = bills.first, current, invoiceRead?.freshIDs.contains(invoice.id) == true {
+            if bills.count == 1, let invoice = bills.first, current, opens(invoice.id, in: invoiceRead?.freshIDs) {
                 let due = TechJobFlow.due(invoice)
                 let detail = invoice.status == "draft" ? "Draft"
                     : due.map { $0 > 0 ? "\(money($0, currency: invoice.currency)) due" : "Paid" } ?? DocumentStatus(invoice: invoice).word
@@ -4115,11 +4115,12 @@ struct JobDetailView: View {
             ForEach(jobEstimates) { estimate in
                 NavigationLink { EstimateDetailView(id: estimate.id, jobID: jobId).thorbisBackButton() } label: {
                     JobDocumentRow(estimate: estimate, fresh: estimateRead?.freshIDs.contains(estimate.id) == true)
+                        .waiting(outbox.waitingRecords.mark(for: estimate.id))
                         .asJobEstimateCard().onWell()
                 }
                 .buttonStyle(RowPressStyle())
                 .accessibilityIdentifier("job-estimate-\(estimate.id)")
-                .disabled(estimateRead?.freshIDs.contains(estimate.id) != true)
+                .disabled(!opens(estimate.id, in: estimateRead?.freshIDs))
                 if canAddToInvoice(estimate), let invoice = jobInvoiceForEstimates {
                     EstimateAddToInvoiceRow(estimate: estimate, adder: estimateAdder) {
                         invoiceOffer = EstimateInvoiceOffer(estimate: estimate, invoice: invoice)
@@ -4191,11 +4192,15 @@ struct JobDetailView: View {
         }
     }
 
+    /// A row opens once Thorbis has confirmed it. Without signal nothing can, so what this phone last
+    /// read opens: that screen says it is a saved copy, and takes only what can wait here.
+    private func opens(_ id: String, in fresh: Set<String>?) -> Bool { fresh?.contains(id) == true || session.isOffline }
+
     private func openOverviewInvoice(_ invoice: InvoiceRecord, job: JobRecord) {
         guard session.can("job.view", feature: "jobs"), session.can("invoice.view", feature: "invoicing"),
               overviewInvoicesAuthority?.isCurrent(api: api, session: session) == true,
               documentGeneration == session.generation, let scope = scope(for: job),
-              let read = invoiceRead, read.scope == scope, read.freshIDs.contains(invoice.id),
+              let read = invoiceRead, read.scope == scope, opens(invoice.id, in: read.freshIDs),
               scope.contains(invoice),
               let authority = CustomerHandoffExitAuthority.capture(api: api, session: session) else { return }
         selectedInvoiceID = invoice.id
@@ -4356,12 +4361,13 @@ struct JobDetailView: View {
                                             dueWords: invoice.dueWords(), isLate: (invoice.daysLate() ?? 0) > 0)
                         .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 16)
                 } else {
-                    JobDocumentRow(invoice: invoice, fresh: fresh, invoiceReference: reference).onWell()
+                    JobDocumentRow(invoice: invoice, fresh: fresh, invoiceReference: reference)
+                        .waiting(outbox.waitingRecords.mark(for: invoice.id)).onWell()
                 }
             }
             .buttonStyle(RowPressStyle())
             .accessibilityIdentifier("job-invoice-\(invoice.id)")
-            .disabled(!fresh || !current)
+            .disabled(!opens(invoice.id, in: invoiceRead?.freshIDs) || !current)
             .jobPanelJoinsNext(step != nil)
             if let step {
                 // Paper 24: Collect payment is a brand-surface pill in the invoice's card.

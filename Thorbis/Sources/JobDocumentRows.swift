@@ -20,9 +20,14 @@ struct JobDocumentRow: View {
     var invoiceWord: String? = nil
     /// "3 days late" or "Due Jan 24" on an unpaid invoice (only the day on the customer's row).
     var dueWords: String? = nil
-    /// "Waiting to send" on an estimate that is only on this phone, in place of what happens next.
+    /// "Waiting to send" on paper this phone still has to send or make, in place of what happens next.
     var waitingWords: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.noSignal) private var noSignal
+
+    /// Without signal there is no fresher status to wait for: the office's own rows show the last one
+    /// this phone read, under the page's offline line. The customer's never do.
+    private var showsStatus: Bool { fresh || noSignal }
 
     var body: some View {
         Group {
@@ -45,7 +50,7 @@ struct JobDocumentRow: View {
         return row
     }
 
-    /// The row of an estimate made on this phone that Thorbis doesn't have yet.
+    /// The row of paper this phone still has to send: an estimate made or sent here, an invoice issued.
     func waiting(_ words: String?) -> JobDocumentRow {
         var row = self
         row.waitingWords = words
@@ -80,7 +85,7 @@ struct JobDocumentRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
                     .fixedSize(horizontal: false, vertical: true)
-                if fresh {
+                if showsStatus {
                     statusLine(estimateNotes).font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel(estimateSpokenSubtitle)
@@ -156,8 +161,8 @@ struct JobDocumentRow: View {
                 Text(title == "Invoice" ? reference : "\(reference) · \(title)")
                     .font(Theme.font(16, weight: .medium)).tracking(-0.16).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
-                if fresh {
-                    statusLine([detail ?? amount, dueWords].compactMap { $0 })
+                if showsStatus {
+                    statusLine([waitingWords, detail ?? amount, dueWords].compactMap { $0 })
                         .font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {

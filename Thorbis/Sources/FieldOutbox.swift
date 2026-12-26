@@ -32,6 +32,10 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         /// A customer's own details (`customers.update`), and a note about one (`customers.addNote`).
         case customerEdit(CustomerEditPayload)
         case customerNote(CustomerNotePayload)
+        /// A draft goes to the customer: an estimate sent (`estimates.send`), an invoice issued. The
+        /// invoice has no offline command (REST only).
+        case sendEstimate(SendEstimatePayload)
+        case issueInvoice(IssueInvoicePayload)
     }
 
     /// `jobs.progress` input (domains/jobs progressJobInputSchema, a strict object).
@@ -199,8 +203,9 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .assign: "jobs.assign"
         case .customerEdit: "customers.update"
         case .customerNote: "customers.addNote"
+        case .sendEstimate: "estimates.send"
         // Follow-ups are never sent to /v1/commands (restOnly).
-        case .invoiceSignature, .payment, .organizationFact, .followUp, .newProperty, .newContact, .schedule: nil
+        case .invoiceSignature, .payment, .organizationFact, .followUp, .newProperty, .newContact, .schedule, .issueInvoice: nil
         }
     }
 
@@ -252,6 +257,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .assign(let payload): payload.userId == nil ? "Tech taken off the job" : label.map { "Tech: \($0)" } ?? "Tech for the job"
         case .customerEdit: "Customer details"
         case .customerNote: "Customer note"
+        case .sendEstimate(let payload): "Send estimate \(payload.title)"
+        case .issueInvoice: label.map { "Issue \($0)" } ?? "Issue the invoice"
         }
     }
 }
@@ -661,6 +668,11 @@ final class FieldOutbox: ObservableObject {
         (replayableOnly ? pending : entries).compactMap { if case .payment(let payment) = $0.action, payment.invoiceId == invoiceID { payment } else { nil } }
     }
 
+    /// The invoice's issue waits here and nobody has refused it, so what is taken for it can wait behind it.
+    func waitsToIssue(invoiceID: String) -> Bool {
+        pending.contains { if case .issueInvoice(let payload) = $0.action { payload.invoiceId == invoiceID } else { false } }
+    }
+
     func waitingSignature(invoiceID: String) -> OutboxEntry.SignaturePayload? {
         pending.lazy.compactMap { if case .invoiceSignature(let payload) = $0.action, payload.invoiceId == invoiceID { payload } else { nil } }.last
     }
@@ -754,6 +766,13 @@ final class FieldOutbox: ObservableObject {
         case .customerEdit(let payload):
             guard let saved = try? await api.fieldCustomer(payload.customerId, requireFresh: true) else { return false }
             applied = saved.applying(payload.update) == saved
+        case .sendEstimate(let payload):
+            // Also when the customer has answered it since.
+            guard let estimate = try? await api.fieldEstimate(payload.estimateId, requireFresh: true) else { return false }
+            applied = estimate.status != "draft" && estimate.currentRevisionNumber == payload.expectedRevisionNumber + 1
+        case .issueInvoice(let payload):
+            guard let invoice = try? await api.fieldInvoice(payload.invoiceId) else { return false }
+            applied = invoice.issuedAt != nil && invoice.linesRevision == payload.expectedLinesRevision
         case .note, .followUp, .edit, .newCustomer, .newProperty, .newContact, .newJob, .newEstimate, .customerNote:
             return false
         }
@@ -1016,8 +1035,9 @@ final class FieldOutbox: ObservableObject {
                     try fields.encode(payload.customerId, forKey: .customerId)
                     try fields.encodeIfPresent(payload.expected, forKey: .expected)
                 case .customerNote(let payload): try payload.encode(to: encoder)
+                case .sendEstimate(let payload): try payload.encodeCommand(to: encoder)
                 // Never batched: `command` is nil.
-                case .invoiceSignature, .payment, .organizationFact, .followUp, .newProperty, .newContact, .schedule: break
+                case .invoiceSignature, .payment, .organizationFact, .followUp, .newProperty, .newContact, .schedule, .issueInvoice: break
                 }
             }
             private enum Target: String, CodingKey { case jobId, customerId, expected }
@@ -1241,6 +1261,12 @@ final class FieldOutbox: ObservableObject {
                 _ = try await api.assignFieldJob(payload.jobId, request: payload.request)
             case .customerEdit(let payload):
                 _ = try await api.saveCustomerEdit(payload.customerId, request: payload.update, expected: payload.expected)
+            // The server knows a repeat of either by the revision it names.
+            case .sendEstimate(let payload):
+                _ = try await api.sendFieldEstimate(payload.estimateId, expectedRevisionNumber: payload.expectedRevisionNumber,
+                                                    expectedUpdatedAt: payload.expectedUpdatedAt)
+            case .issueInvoice(let payload):
+                _ = try await api.issueFieldInvoice(payload.invoiceId, expectedLinesRevision: payload.expectedLinesRevision)
             case .customerNote(let payload):
                 if entry.attempted == true {
                     let earlier = await customerNoteExists(payload, since: entry.lookupStart, actorID: entry.actorId, api: api)

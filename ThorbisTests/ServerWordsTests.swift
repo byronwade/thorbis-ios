@@ -101,6 +101,8 @@ final class ServerWordsTests: XCTestCase {
 
     func testAChangeSomeoneElseMadeFirst() {
         XCTAssertEqual(words(409, "estimate revision changed: expected 1, current 2"), "Someone else changed this estimate. Please review the current estimate, then try again.")
+        XCTAssertEqual(words(409, "estimate draft changed since it was read; reload it before sending"),
+                       "Someone else changed this estimate. Please review the current estimate, then try again.")
         XCTAssertEqual(words(409, "stale invoice lines revision: expected 3, current 4; review the current invoice"),
                        "Someone else changed this invoice. Please review the current invoice, then try again.")
         XCTAssertEqual(words(409, nil, title: "conflict"), "Someone else changed this. Refresh to see the latest, then try again.")

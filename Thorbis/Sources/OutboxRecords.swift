@@ -130,6 +130,48 @@ struct NewEstimatePayload: Codable, Equatable {
     }
 }
 
+/// `estimates.send` input (sendEstimateInputSchema): the draft this person read, by the revision it
+/// was on and when it last changed. A draft someone changed since is refused, never sent. For an
+/// estimate made here there is no such time yet: the server gives it one when it makes it.
+///
+/// It is shown as waiting, never as sent (OF-02): the server writes to the customer when it lands.
+struct SendEstimatePayload: Codable, Equatable {
+    var estimateId: String
+    let expectedRevisionNumber: Int
+    var expectedUpdatedAt: String? = nil
+    /// What the review calls it, and what it is listed under. Not sent.
+    var title = ""
+    var customerId: String? = nil
+    var jobId: String? = nil
+
+    private struct Command: Encodable {
+        let estimateId: String
+        let expectedRevisionNumber: Int
+        let expectedUpdatedAt: String?
+    }
+
+    func encodeCommand(to encoder: Encoder) throws {
+        try Command(estimateId: estimateId, expectedRevisionNumber: expectedRevisionNumber, expectedUpdatedAt: expectedUpdatedAt).encode(to: encoder)
+    }
+}
+
+extension SendEstimatePayload {
+    /// - Parameter isOnlyHere: the draft was made on this phone and the server has not had it yet.
+    init(_ draft: EstimateRecord, jobID: String?, isOnlyHere: Bool) {
+        self.init(estimateId: draft.id, expectedRevisionNumber: draft.currentRevisionNumber ?? 0,
+                  expectedUpdatedAt: isOnlyHere ? nil : draft.updatedAt, title: draft.title, customerId: draft.customerId, jobId: jobID)
+    }
+}
+
+/// `POST /v1/invoices/{id}/issue` for the exact lines this person read. No offline command exists
+/// for it; a repeat for the same lines answers with the invoice as it is.
+struct IssueInvoicePayload: Codable, Equatable {
+    var invoiceId: String
+    var jobId: String? = nil
+    var customerId: String? = nil
+    let expectedLinesRevision: Int
+}
+
 /// `POST /v1/jobs/{id}/schedule`. No offline command exists for it. Sending the same time twice
 /// leaves the job where it is, and `expected` refuses it when the office moved the visit meanwhile.
 struct SchedulePayload: Codable, Equatable {
@@ -345,6 +387,11 @@ extension OutboxEntry {
         case (.assign(let before), .assign(var after)) where before.jobId == after.jobId && state == .pending:
             after.expected = before.expected
             return .assign(after)
+        // Pressed again, also after a refusal: the draft as it is read now.
+        case (.sendEstimate(let before), .sendEstimate(let after)) where before.estimateId == after.estimateId && state != .held:
+            return .sendEstimate(after)
+        case (.issueInvoice(let before), .issueInvoice(let after)) where before.invoiceId == after.invoiceId && state != .held:
+            return .issueInvoice(after)
         default:
             return nil
         }
@@ -357,6 +404,8 @@ extension OutboxEntry {
         switch action {
         case .newCustomer, .newProperty, .newContact, .customerEdit, .customerNote: true
         case .newEstimate(let payload): payload.jobId == nil
+        case .sendEstimate(let payload): payload.jobId == nil
+        case .issueInvoice(let payload): payload.jobId == nil
         default: false
         }
     }
@@ -421,6 +470,9 @@ extension OutboxEntry.Action {
         case .assign(let payload): payload.jobId
         case .customerEdit(let payload): payload.customerId
         case .customerNote(let payload): payload.customerId
+        case .sendEstimate(let payload): payload.estimateId
+        // With its job's work and its payments, which come after it.
+        case .issueInvoice(let payload): payload.jobId ?? payload.invoiceId
         }
     }
 
