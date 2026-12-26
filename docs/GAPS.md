@@ -39,7 +39,8 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 
 | Route | Web PR | Until it merges |
 | --- | --- | --- |
-| `POST /v1/account-lifecycle/reauthentications` | #1605 (BYR-1606), then #1606 and #1607 | Delete account says it is not available yet. #1607 also approves the retention policy, so deletion works only after all three. |
+| `GET /v1/account-lifecycle/deletion` | Not on the web repository's route list yet, so `scripts/ios_routes.py --check` names it until that list has it | A server without it answers 404. Account and data then offers no Delete my account and starts an email to support instead; it does the same while the answer says `available: false`. |
+| `POST /v1/account-lifecycle/reauthentications` | #1605 (BYR-1606), then #1606 and #1607 | Not reached: the password is asked for only when the route above says that deletion is available. #1607 also approves the retention policy, so deletion works only after all three. |
 | `GET /v1/jobs/{id}/service-context` | #1608 (BYR-1599) | The job reads the customer, contacts and locations separately (`JobServiceContextLoader`). |
 | `GET`/`POST /v1/jobs/checklist-templates` and its `{templateId}`, `archive`, `restore` routes | #1617 (BYR-1599) | Checklists are hidden: the `job_checklists` feature is off. |
 | `GET`/`POST /v1/jobs/{id}/checklist-runs`, `.../answers`, `.../complete` | #1617 (BYR-1599) | Same as above. |

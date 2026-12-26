@@ -10,7 +10,7 @@ The status column below is the starting point. Since then:
 
 - **Restyled to Paper** (layout, words, sizes): every Update row in these areas — Schedule and Jobs (18, 18C, 19, 79, 80, 20, 20A, 57F), Job details (21, 21A, 21B, 21K, 23, 24), job and field tools (21C, 21D, 21F, 21H, 21M, 21N, 21O, 21P, 21U, 53, 53A, 53B, 75, 82, 83, 83A, F7, P1), Customers (47, 48N, 47A), customer records (48F, 85, 85C, 86, 86A, 86C, 87, 87A, 87B, 88, 88A, 88B), Messages and Search (49N, 49C, 51, 76, 77, 73B), Dashboard and Money (52, 58, 54, 59, 54A, 60, 20E, 20F), estimates and invoices (33, 34, 34A, 35, 35A–E, 35L, 36, 40, 40A–D, 40L, 89, 89A), payments and customer pages (37, 38, 38A–C, 38F, 38H, 39, 39A, 39C, 39E, 39F, 39H, 39I, 39M, 39T), login and setup (04–17, 09A, 09B, 11A, 11B, 14A, 15A, 29A, 61, 61N, 61A, 61B, 97), team and settings (55, 61D, 62, 62A–E, 63, 65, 65A, 65F, 65G, 73A, 91, 91A, 96), and the drawer/sidebar (29N, 57N, 58N and their tablet sidebars). Each kept what the app's data supports; the gaps are listed in the port plan.
 - **Shared styles follow Paper**: canvas, 20pt cards, Paper type sizes with 34 Bold titles, blue pill commits, 22 Bold sheet titles, filled fields, section labels with trailing counts, segments, list rows.
-- **New screens built**: 01–03 intro, 05A–05C and 29B join a team, 21R Running late, F3A Can't start, 30/32 Add materials (scan, paste), 48C Edit customer, 65B Edit profile, 65C My notifications, 67 Account and data, 67B Change password, 68 Delete account (server refuses until it issues a re-authentication proof), 69 Privacy and permissions, 85B Cancel membership, 98C guided tour (one step), P5 legal page (no legal text supplied yet).
+- **New screens built**: 01–03 intro, 05A–05C and 29B join a team, 21R Running late, F3A Can't start, 30/32 Add materials (scan, paste), 48C Edit customer, 65B Edit profile, 65C My notifications, 67 Account and data, 67B Change password, 68 Delete account (offered only when the server says that it is available), 69 Privacy and permissions, 85B Cancel membership, 98C guided tour (one step), P5 legal page (no legal text supplied yet).
 - **Still New, not buildable today**: 20B/20C saved views (no route), 39D Enter card, 39J/39R card reader, 39Q Scan a check (no route or SDK), 85A autopay and 85E book tune-ups (no routes), 85D plan editor (route exists, no phone design), 95 Customer display settings, TE7 Insert link, 11B direct connect (no route), 12D apprentice role.
 - **Second pass, also restyled**: field mode (F1 stop card and progress card, F2 driving, F3 arrived, F6 paid then next stop, F7 quick capture, F8 menu rows), 21E pause sheet, 21T status menu, menus generally, the text editor (TE1 full-screen editor, TE6 customer view), states (73, 73C, 73E, 74, toasts), patterns (P2 chip, P3 picker, P4 confirm, P6 export title), system surfaces (94 Lock Screen and island, 94D widgets, 94B one title), tablet-only (T01, T10B, T12C, T12E, T54A), the delivery log (96B), call playback, review requests and the customer view home.
 - **Left out in the second pass, and why**:
@@ -376,10 +376,10 @@ Preview names are `--paper-preview-screen <name>` (with `--paper-preview`). "she
 | 65E | Sign out | `SettingsView` confirm | state-signing-out | Update | |
 | 65F | What's new | `WhatsNewHistoryView` / `WhatsNewSheet` | whats-new | Update | |
 | 65G | Appearance | `SettingsView` appearance | settings | Update | |
-| 67 | Account and data | — | — | New | deletion-requests route |
+| 67 | Account and data | — | — | New | `GET /v1/account-lifecycle/deletion` decides what the danger zone shows |
 | 67A | Two-step sign in | — | — | Needs API | No twoFactor plugin |
 | 67B | Change password | — | — | New | Better Auth change password |
-| 68 | Delete account — confirm | — | — | New | /v1/account-lifecycle/deletion-requests; App Store rule |
+| 68 | Delete account — confirm | — | — | New | /v1/account-lifecycle/deletion-requests; App Store rule. Paper asks the person to type DELETE; the app lists what stays, asks for the password and then asks one last question |
 | 69 | Privacy and permissions | — | — | New | OS settings only |
 | 70 | Permission — Location | `PermissionPrimerView` (location) | — | Built | Explainer before the drive-time prompt |
 | 71 | Permission — Notifications | `PushNotifications` | — | Update | System prompt only |

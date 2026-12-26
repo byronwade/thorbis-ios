@@ -235,11 +235,12 @@ enum HelpCatalog {
             steps: [
                 HelpStep(symbol: "gearshape", text: "Open the menu and tap the gear at the bottom."),
                 HelpStep(symbol: "person.crop.circle", text: "Your name at the top opens Account and data: change your name or password, and see Privacy and permissions."),
+                HelpStep(symbol: "trash", text: "Deleting your account is at the bottom of Account and data."),
                 HelpStep(symbol: "bell", text: "Notifications turns notifications on for this phone."),
                 HelpStep(symbol: "circle.lefthalf.filled", text: "Appearance is Light, Dark or Match device. It changes right away, on this phone only."),
                 HelpStep(symbol: "sparkles", text: "What's new lists what changed in each update."),
             ],
-            keywords: ["password", "dark mode", "theme", "sign out", "log out", "notifications", "privacy", "account"],
+            keywords: ["password", "dark mode", "theme", "sign out", "log out", "notifications", "privacy", "account", "delete account"],
             related: ["menu-edit"]),
         HelpArticle(
             id: "team-add", category: "Menu and settings", title: "How do I add a technician?",
