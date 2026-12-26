@@ -469,6 +469,11 @@ final class FieldOutbox: ObservableObject {
                                 organizationId: identity.organizationID, policyVersion: policyVersion,
                                 createdAt: Date(), action: action)
         entry.label = label
+        // A change saved after a refusal must wait just like one already in the queue when the
+        // refusal arrived. Otherwise Review can replay older words over a newer save.
+        if case .edit(let edit) = action, entries.contains(where: { $0.jobID == edit.jobId && $0.state != .pending }) {
+            entry.state = .held
+        }
         if case .followUp = action {
             entry.restOnly = true
             entry.attempted = attemptedSince == nil ? nil : true
@@ -556,7 +561,7 @@ final class FieldOutbox: ObservableObject {
     /// Sends a refused change again, with the job's held changes after it. One the server kept
     /// failing on is tried at the next sync, without its wait.
     func retry(_ entry: OutboxEntry) {
-        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }), entries[index].state != .held else { return }
         entries[index].state = .pending
         entries[index].retry = nil
         release(jobID: entry.jobID)
@@ -613,9 +618,9 @@ final class FieldOutbox: ObservableObject {
         }
     }
 
-    /// An edit of this job is waiting to be sent.
+    /// Include refused and held edits: either may be released from Review later.
     func holdsEdit(of jobID: String) -> Bool {
-        pending.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
+        entries.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
     }
 
     /// Why a saved completion is still here, when it waits for this job's photos.

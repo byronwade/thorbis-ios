@@ -121,6 +121,21 @@ final class EditJobTests: XCTestCase {
         XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: false, hasInvoices: false, isOffline: true), EditJob.needsSignal)
     }
 
+    func testAnAddressWaitsForBothDocumentListsAndTheCustomerLocations() {
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: nil, hasInvoices: false, isOffline: false), EditJob.checking)
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: false, hasInvoices: nil, isOffline: false), EditJob.checking)
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: false, hasInvoices: false, isOffline: false,
+                                          locationsReady: false), EditJob.checking)
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: false, hasInvoices: false, isOffline: false,
+                                          failed: true), EditJob.readFailed)
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: nil, hasInvoices: false, isOffline: false,
+                                          permitted: false), EditJob.cannotCheck)
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: nil, hasInvoices: true, isOffline: false,
+                                          locationsReady: false, failed: true), EditJob.onPaper)
+        XCTAssertEqual(EditJob.addressLock(estimateID: nil, hasEstimates: nil, hasInvoices: nil, isOffline: true,
+                                          locationsReady: false, failed: true), EditJob.needsSignal)
+    }
+
     func testRefusalsUseTheOfficesWords() {
         func refused(_ code: String) -> Problem { Problem(title: "Conflict", status: 409, detail: "server words", code: code) }
         XCTAssertEqual(EditJob.refusal(refused("job_address_on_paper")), EditJob.onPaper)
@@ -159,6 +174,77 @@ final class EditJobTests: XCTestCase {
         XCTAssertEqual(try sentBody() as? [String: String], ["title": "Replace water heater"])
         XCTAssertEqual(box.needsReview.count, 1)
         XCTAssertEqual(box.applyingEdits(to: try job()).title, "Repair")
+    }
+
+    func testHeldJobEditsCannotOvertakeANewerSaveWhileReviewIsOpen() async throws {
+        let box = outbox()
+        let refusal = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "First")), policyVersion: 3))
+        let earlier = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Earlier")), policyVersion: 3))
+        box.markRejectedForTesting(refusal.id, reason: "Review the job")
+        XCTAssertTrue(box.holdsEdit(of: jobID))
+        XCTAssertFalse(box.holdsEdit(of: "another-job"))
+        let latest = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Latest")), policyVersion: 3))
+        XCTAssertEqual(latest.state, .held)
+        XCTAssertEqual(box.applyingEdits(to: try job()).title, "Latest")
+        let api = api([.init(200, jobJSON(title: "Earlier")), .init(200, jobJSON(title: "Latest"))])
+        await box.drain(api: api, useCommandEndpoint: false)
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty, "The earlier change is waiting for review")
+        let reopened = outbox()
+        XCTAssertTrue(reopened.holdsEdit(of: jobID))
+        reopened.dismiss(refusal)
+        XCTAssertEqual(reopened.pending.map(\.id), [earlier.id, latest.id])
+        await reopened.drain(api: api, useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        guard URLProtocolFixture.recorded.count == 2 else { return }
+        XCTAssertEqual(try sentBody(0)["title"] as? String, "Earlier")
+        XCTAssertEqual(try sentBody(1)["title"] as? String, "Latest")
+    }
+
+    func testANewEditWaitsEvenWhenTheOnlyOlderEditIsRefused() throws {
+        let box = outbox()
+        let refusal = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Earlier")), policyVersion: 3))
+        box.markRejectedForTesting(refusal.id, reason: "Review the job")
+        XCTAssertTrue(box.holdsEdit(of: jobID))
+        XCTAssertEqual(box.applyingEdits(to: try job()).title, "Repair")
+        let later = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Latest")), policyVersion: 3))
+        XCTAssertEqual(later.state, .held)
+        box.retry(refusal)
+        XCTAssertEqual(box.pending.map(\.id), [refusal.id, later.id])
+    }
+
+    func testListsShowTheLatestWaitingTitleAcrossRefreshAndRelaunchButNeverCacheItAsConfirmed() async throws {
+        let box = outbox()
+        let listed = try JSONDecoder().decode(Job.self, from: Data(jobJSON().utf8))
+        let store = Store { _ in ([listed], []) }
+        store.cache = WorkspaceCache(directory: directory.appendingPathComponent("cache"))
+        store.bindCache(actorID: actor, organizationID: org, edits: box)
+        let client = api([])
+        await store.refresh(client)
+        let first = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Earlier")), policyVersion: 3))
+        XCTAssertEqual(store.jobs.first?.title, "Earlier")
+        let later = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Latest")), policyVersion: 3))
+        box.enqueue(.edit(.init(jobId: jobID, notes: "A separate note")), policyVersion: 3)
+        XCTAssertEqual(store.jobs.first?.title, "Latest")
+        await store.refresh(client)
+        XCTAssertEqual(store.jobs.first?.title, "Latest")
+        XCTAssertEqual(store.cache.load(actorID: actor, organizationID: org)?.jobs.first?.title, "Repair")
+
+        let relaunched = Store()
+        relaunched.cache = store.cache
+        let reopened = outbox()
+        relaunched.bindCache(actorID: actor, organizationID: org, edits: reopened)
+        XCTAssertEqual(relaunched.jobs.first?.title, "Latest")
+        reopened.markRejectedForTesting(first.id, reason: "Check the customer")
+        XCTAssertEqual(relaunched.jobs.first?.title, "Latest", "Held work is still on this phone")
+        reopened.dismiss(later)
+        XCTAssertEqual(relaunched.jobs.first?.title, "Repair", "A rejected title stays in Review")
+
+        store.invalidate()
+        store.bindCache(actorID: "another-person", organizationID: org, edits: box)
+        await store.refresh(client)
+        XCTAssertEqual(store.jobs.first?.title, "Repair")
+        box.enqueue(.edit(.init(jobId: jobID, title: "Private")), policyVersion: 3)
+        XCTAssertEqual(store.jobs.first?.title, "Repair")
     }
 
     func testEditJobSitsAfterAssignInTheJobsMenu() {

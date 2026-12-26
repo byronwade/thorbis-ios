@@ -1,0 +1,21 @@
+{
+  "id": "2026-12-26-job-edit-review",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "briefcase",
+      "title": "Job titles stay in sync on this phone",
+      "detail": "Jobs and Schedule show the latest title you saved, even while an earlier change waits for review."
+    },
+    {
+      "symbol": "mappin.and.ellipse",
+      "title": "See why a job address stays",
+      "detail": "Edit job explains when paperwork locks an address and lets you retry if the check fails."
+    },
+    {
+      "symbol": "doc.text",
+      "title": "Check an estimate before sending",
+      "detail": "If someone changed the draft and you lose signal, you can reload it before you send it."
+    }
+  ]
+}

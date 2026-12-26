@@ -1,4 +1,5 @@
 import CoreSpotlight
+import Combine
 import SwiftUI
 
 @main
@@ -99,7 +100,8 @@ struct ThorbisApp: App {
             } else {
                 inboxBoard?.clear()
             }
-            store?.bindCache(actorID: actorID, organizationID: organizationID)
+            outbox?.bind(actorID: actorID, organizationID: organizationID)
+            store?.bindCache(actorID: actorID, organizationID: organizationID, edits: outbox)
             if let actorID, let organizationID {
                 let scope = SavedCopies.scope(actorID: actorID, organizationID: organizationID)
                 if api?.savedCopyScope != scope { SavedCopyStore.shared.prune(scope: scope) }
@@ -111,7 +113,6 @@ struct ThorbisApp: App {
                 TodaySnapshot.clear()
             }
             PushNotifications.shared.identityChanged(signedIn: actorID != nil && organizationID != nil)
-            outbox?.bind(actorID: actorID, organizationID: organizationID)
             if let actorID, let organizationID, let origin = api?.normalizedOrigin {
                 pendingMedia?.bind(PendingMediaScope(actorID: actorID, organizationID: organizationID, origin: origin))
             } else { pendingMedia?.bind(nil) }
@@ -363,6 +364,34 @@ struct WorkspaceSelectionView: View {
 @MainActor
 final class Store: ObservableObject {
     @Published var jobs: [Job] = []
+    /// Keep the server's list separate. Review can remove a waiting title, and the cache must
+    /// never turn it into something the server confirmed.
+    private var listedJobs: [Job] = []
+    private var waitingTitles: [String: String] = [:]
+    private var editLink: AnyCancellable?
+
+    private func showJobs() {
+        guard !waitingTitles.isEmpty else { jobs = listedJobs; return }
+        jobs = listedJobs.map { row in
+            guard let title = waitingTitles[row.id] else { return row }
+            return Job(id: row.id, customerId: row.customerId, title: title, status: row.status,
+                       createdAt: row.createdAt, updatedAt: row.updatedAt, allowedTransitions: row.allowedTransitions,
+                       scheduledFor: row.scheduledFor, assignedToUserId: row.assignedToUserId, locationId: row.locationId)
+        }
+    }
+
+    private func followEdits(_ entries: [OutboxEntry]) {
+        var titles = [String: String]()
+        if let identity = cacheIdentity {
+            for entry in entries where entry.actorId == identity.actorID && entry.organizationId == identity.organizationID {
+                if case .rejected = entry.state { continue }
+                if case .edit(let payload) = entry.action, let title = payload.title { titles[payload.jobId] = title }
+            }
+        }
+        guard titles != waitingTitles else { return }
+        waitingTitles = titles
+        showJobs()
+    }
     /// A job a Live Activity or link asked to open; RootView pushes it and clears this.
     @Published var requestedJobID: String? {
         didSet { if requestedJobID != nil { openedForRecord = true } }
@@ -498,7 +527,7 @@ final class Store: ObservableObject {
                 if updated != self.customers { self.customers = updated }
             }
             guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
-            self.cache.save(.init(savedAt: Date(), jobs: self.jobs, customers: self.customers),
+            self.cache.save(.init(savedAt: Date(), jobs: self.listedJobs, customers: self.customers),
                             actorID: identity.actorID, organizationID: identity.organizationID)
         }
     }
@@ -511,6 +540,9 @@ final class Store: ObservableObject {
         nameFill = nil
         generation = UUID()
         refreshID = UUID()
+        editLink = nil
+        waitingTitles = [:]
+        listedJobs = []
         jobs = []
         customers = []
         error = nil
@@ -521,16 +553,26 @@ final class Store: ObservableObject {
 
     /// Binds the on-device copy to the verified actor and workspace and shows it until
     /// the server answers. A nil pair (sign-out) deletes every cached workspace.
-    func bindCache(actorID: String?, organizationID: String?) {
+    func bindCache(actorID: String?, organizationID: String?, edits: FieldOutbox? = nil) {
+        editLink = nil
+        if let previous = cacheIdentity, previous.actorID != actorID || previous.organizationID != organizationID {
+            invalidate()
+        }
         guard let actorID, let organizationID else {
             cacheIdentity = nil
             return
         }
         cacheIdentity = (actorID, organizationID)
-        if jobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
-            jobs = cached.jobs
+        if listedJobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
+            listedJobs = cached.jobs
+            showJobs()
             customers = cached.customers
             cachedAt = cached.savedAt
+        }
+        if let edits {
+            editLink = edits.$entries.sink { [weak self] entries in self?.followEdits(entries) }
+        } else {
+            followEdits([])
         }
     }
 
@@ -548,7 +590,8 @@ final class Store: ObservableObject {
             }
             guard generation == currentGeneration, refreshID == requestID else { return .superseded }
             let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: customers)
-            jobs = newJobs
+            listedJobs = newJobs
+            showJobs()
             customers = named
             error = nil
             cachedAt = nil

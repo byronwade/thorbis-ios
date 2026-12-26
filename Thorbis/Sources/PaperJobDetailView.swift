@@ -1780,6 +1780,41 @@ struct JobDetailView: View {
         return JobLocationPolicy.accountLocations(locations, customerID: job.customerId, organizationID: job.organizationId)
     }
 
+    /// A missing or partial read cannot prove that the job has no paperwork. Keep the sheet
+    /// connected to the same authorized reads as the job, even if it opened before they finished.
+    private func editAddresses(for editing: JobRecord) -> EditJob.Addresses {
+        guard let job, job.id == editing.id, job.customerId == editing.customerId,
+              job.organizationId == editing.organizationId, let context = customerContext(job) else {
+            return .init(locations: [], lock: EditJob.cannotCheck)
+        }
+        let canRead = session.can("estimate.view", feature: "estimates") && session.can("invoice.view", feature: "invoicing")
+        let offers = estimateRead
+        let bills = invoiceRead.flatMap { read in
+            read.scope == scope(for: job) && documentGeneration == session.generation &&
+                overviewInvoicesAuthority?.isCurrent(api: api, session: session) == true ? read : nil
+        }
+        func hasPaper<T>(_ read: JobDocumentRead<T>?) -> Bool? {
+            guard let read else { return nil }
+            if !read.records.isEmpty || !read.unavailableIDs.isEmpty { return true }
+            return read.isComplete ? false : nil
+        }
+        let failed = locationsFailed || documents.estimatePageError != nil ||
+            offers?.issue != nil || bills?.issue != nil || (offers?.isComplete == false && !documents.loadingEstimatePage)
+        let lock = EditJob.addressLock(estimateID: job.estimateId, hasEstimates: hasPaper(offers),
+                                       hasInvoices: hasPaper(bills), isOffline: session.isOffline,
+                                       locationsReady: locationsContext == context, permitted: canRead, failed: failed)
+        return .init(locations: customerLocations, lock: lock)
+    }
+
+    private func retryEditAddresses(for editing: JobRecord) async {
+        guard let job, job.id == editing.id, job.customerId == editing.customerId,
+              job.organizationId == editing.organizationId, customerContext(job) != nil else { return }
+        async let places: Void = loadLocations(job)
+        async let offers: Void = loadJobEstimates(job)
+        async let bills: Void = loadInvoices()
+        _ = await (places, offers, bills)
+    }
+
     /// Paper 21's bar: Call, Text and Directions as card circles, 8 apart, after the commit.
     /// Directions go where the header says: for a job with no site, the customer's own address when
     /// it is their only one on file (JobFallbackAddress); else the one location on file, or a choice
@@ -2549,8 +2584,8 @@ struct JobDetailView: View {
         Color.clear
             .sheet(isPresented: $showEditJob, onDismiss: { Task { await load() } }) { SheetSurface {
                 if let job {
-                    EditJobSheet(job: job, locations: customerLocations, hasEstimates: !jobEstimates.isEmpty,
-                                 hasInvoices: !invoices.isEmpty) { updated in self.job = updated }
+                    EditJobSheet(job: job, addresses: Binding(get: { editAddresses(for: job) }, set: { _ in }),
+                                 retryReads: { await retryEditAddresses(for: job) }) { updated in self.job = updated }
                 }
             } }
         Color.clear

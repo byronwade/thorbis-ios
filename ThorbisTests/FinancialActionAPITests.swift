@@ -172,6 +172,33 @@ final class FinancialActionAPITests: XCTestCase {
         XCTAssertEqual(bodies[2]["revisionNumber"] as? Int, 1)
     }
 
+    func testAStaleDraftReloadRequiresANewLiveAnswerForTheSamePaper() async throws {
+        let draftJSON = estimate.replacingOccurrences(of: #""status":"sent""#, with: #""status":"draft""#)
+        let old = try JSONDecoder().decode(EstimateRecord.self, from: Data(draftJSON.utf8))
+        let changed = draftJSON.replacingOccurrences(of: "Quote", with: "New lines")
+            .replacingOccurrences(of: "12:00:00Z", with: "12:10:00Z")
+        let other = changed.replacingOccurrences(of: estimateID, with: invoiceID)
+        let client = APIClient(session: URLProtocolFixture.session([
+            URLProtocolFixture.offline, .init(200, other), .init(200, changed)
+        ]), baseURL: "https://app.thorbis.com")
+        do {
+            _ = try await EstimateDetailView.reloadedDraft(old, api: client)
+            XCTFail("An outage cannot announce new lines")
+        } catch {
+            XCTAssertTrue(error.isConnectivityFailure, "Keep the reload error visible")
+        }
+        do {
+            _ = try await EstimateDetailView.reloadedDraft(old, api: client)
+            XCTFail("Another paper cannot replace this estimate")
+        } catch {
+            XCTAssertNotNil(error as? Problem)
+        }
+        let latest = try await EstimateDetailView.reloadedDraft(old, api: client)
+        XCTAssertEqual(latest.title, "New lines")
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "GET", "GET"])
+        XCTAssertTrue(URLProtocolFixture.recorded.allSatisfy { $0.url?.path == "/v1/estimates/\(estimateID)" })
+    }
+
     func testEstimateReviseAndInvoiceIssuePreserveReviewedLineRevisions() async throws {
         let updatedInvoice = invoice.replacingOccurrences(of: #""linesRevision":3"#, with: #""linesRevision":4"#)
         let client = APIClient(session: URLProtocolFixture.session([.init(200, estimate), .init(200, updatedInvoice), .init(200, updatedInvoice)]), baseURL: "https://app.thorbis.com")

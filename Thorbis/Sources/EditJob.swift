@@ -11,13 +11,26 @@ enum EditJob {
     }
 
     /// Why the address can't change here; nil when it can.
-    static func addressLock(estimateID: String?, hasEstimates: Bool, hasInvoices: Bool, isOffline: Bool) -> String? {
-        if estimateID != nil || hasEstimates || hasInvoices { return onPaper }
-        return isOffline ? needsSignal : nil
+    static func addressLock(estimateID: String?, hasEstimates: Bool?, hasInvoices: Bool?, isOffline: Bool,
+                            locationsReady: Bool = true, permitted: Bool = true, failed: Bool = false) -> String? {
+        if estimateID != nil || hasEstimates == true || hasInvoices == true { return onPaper }
+        if isOffline { return needsSignal }
+        if !permitted { return cannotCheck }
+        if failed { return readFailed }
+        if !locationsReady || hasEstimates == nil || hasInvoices == nil { return checking }
+        return nil
+    }
+
+    struct Addresses {
+        let locations: [ServiceLocationRecord]
+        let lock: String?
     }
 
     static let onPaper = "The address is on this job\u{2019}s estimate or invoice, so it stays. Book a new job for another address."
     static let needsSignal = "Changing the address needs signal."
+    static let cannotCheck = "Changing the address needs access to the customer, estimates and invoices."
+    static let readFailed = "We couldn\u{2019}t check the addresses and paperwork. The current address stays for now."
+    static let checking = "Checking the customer\u{2019}s addresses, estimates and invoices\u{2026}"
 
     static func refusal(_ problem: Problem) -> String {
         switch problem.code {
@@ -89,11 +102,9 @@ extension JobRecord {
 /// title and notes are saved on the phone and sent in order.
 struct EditJobSheet: View {
     let job: JobRecord
-    /// The customer's addresses this phone has read; empty hides the address.
-    let locations: [ServiceLocationRecord]
-    /// The job has an estimate or an invoice, as this screen last read them.
-    let hasEstimates: Bool
-    let hasInvoices: Bool
+    /// The job page may still be loading the customer or the paperwork when this sheet opens.
+    @Binding private var addresses: EditJob.Addresses
+    let retryReads: () async -> Void
     let onSaved: (JobRecord) -> Void
 
     @EnvironmentObject private var api: APIClient
@@ -105,20 +116,15 @@ struct EditJobSheet: View {
     @State private var titleProblem: String?
     @State private var problem: String?
     @State private var busy = false
+    @State private var retrying = false
 
-    init(job: JobRecord, locations: [ServiceLocationRecord], hasEstimates: Bool, hasInvoices: Bool,
+    init(job: JobRecord, addresses: Binding<EditJob.Addresses>, retryReads: @escaping () async -> Void,
          onSaved: @escaping (JobRecord) -> Void) {
         self.job = job
-        self.locations = locations
-        self.hasEstimates = hasEstimates
-        self.hasInvoices = hasInvoices
+        _addresses = addresses
+        self.retryReads = retryReads
         self.onSaved = onSaved
         _draft = State(initialValue: EditJobDraft(job: job))
-    }
-
-    private var addressLock: String? {
-        EditJob.addressLock(estimateID: job.estimateId, hasEstimates: hasEstimates, hasInvoices: hasInvoices,
-                            isOffline: session.isOffline)
     }
 
     var body: some View {
@@ -141,7 +147,7 @@ struct EditJobSheet: View {
                     .accessibilityLabel("Description")
                     .accessibilityIdentifier("edit-job-notes")
             }
-            if !locations.isEmpty { address }
+            address
             if let problem { FieldProblem(message: problem) }
         }
         .interactiveDismissDisabled(busy || draft.isChanged)
@@ -149,11 +155,13 @@ struct EditJobSheet: View {
 
     /// One row per address on file. Locked, it shows the one the job is at and says why it stays.
     private var address: some View {
-        ThorbisSheetField(label: "Address", help: addressLock) {
+        let read = addresses
+        return ThorbisSheetField(label: "Address", help: read.lock) {
             ThorbisSheetGroup {
-                let shown = addressLock == nil ? locations : locations.filter { $0.id == job.locationId }
+                let shown = read.lock == nil ? read.locations : read.locations.filter { $0.id == job.locationId }
                 if shown.isEmpty {
-                    PaperListRow(title: "No address on this job", subtitle: nil) { EmptyView() }
+                    PaperListRow(title: job.locationId == nil ? "No address on this job" : "Current address unavailable",
+                                 subtitle: nil) { EmptyView() }
                 }
                 ForEach(shown) { place in
                     let chosen = draft.locationID == place.id
@@ -167,11 +175,35 @@ struct EditJobSheet: View {
                         }
                     }
                     .buttonStyle(RowPressStyle())
-                    .disabled(busy || addressLock != nil)
+                    .disabled(busy || read.lock != nil)
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
             }
+            if read.lock == EditJob.readFailed {
+                Button {
+                    guard !retrying else { return }
+                    retrying = true
+                    Task { await retryReads(); retrying = false }
+                } label: {
+                    Text(retrying ? "Checking\u{2026}" : "Try again").paperButton(.secondary, tone: .quiet)
+                }
+                .buttonStyle(PressStyle())
+                .disabled(busy || retrying)
+                .accessibilityIdentifier("edit-job-check-address")
+            }
+            if draft.locationID != job.locationId && !canSaveLocation {
+                Button { draft.locationID = job.locationId; problem = nil } label: {
+                    Text("Keep current address").paperButton(.secondary, tone: .quiet)
+                }
+                .buttonStyle(PressStyle())
+                .disabled(busy)
+            }
         }
+    }
+
+    private var canSaveLocation: Bool {
+        let read = addresses
+        return read.lock == nil && read.locations.contains { $0.id == draft.locationID }
     }
 
     private func attemptSave() {
@@ -179,6 +211,10 @@ struct EditJobSheet: View {
         guard titleProblem == nil, draft.notesProblem == nil, !busy else { return }
         let update = draft.update
         guard !update.isEmpty else { dismiss(); return }
+        if update.locationId != nil && !canSaveLocation {
+            problem = "We can\u{2019}t use that address now. Keep the current address to save the other changes."
+            return
+        }
         if session.isOffline { keep(update); return }
         // An edit of this job still waiting here goes first, so the later words win.
         if outbox.holdsEdit(of: job.id) {
@@ -221,7 +257,12 @@ struct EditJobSheet: View {
             return
         }
         onSaved(job.applying(update))
-        if !session.isOffline { Task { await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync")) } }
+        if !session.isOffline {
+            Task {
+                await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
+                if outbox.lastSyncSent > 0 { await store.refresh(api) }
+            }
+        }
         dismiss()
     }
 }

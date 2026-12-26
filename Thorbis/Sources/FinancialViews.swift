@@ -193,6 +193,8 @@ struct EstimateDetailView: View {
     @State private var record: EstimateRecord?
     /// The copy this phone last read, on screen until the live one lands. Looked at, never acted on.
     @State private var savedCopy: EstimateRecord?
+    /// A stale-draft refusal removes the old lines from all actions until a live read succeeds.
+    @State private var staleDraft: EstimateRecord?
     @State private var error: String?
     @State private var busy = false
     /// "Show customer" in flight; leaving the estimate cancels its job lookup.
@@ -723,7 +725,15 @@ struct EstimateDetailView: View {
             return try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0,
                                                    expectedUpdatedAt: current.updatedAt)
         } catch let problem as Problem where problem.code == "stale_draft" {
-            await load()
+            staleDraft = current
+            record = nil
+            savedCopy = current
+            // Let a failed reload reach the banner, with Try again. The old copy is read-only.
+            do { try await readEstimate() }
+            catch {
+                if !error.isConnectivityFailure { savedCopy = nil }
+                throw error
+            }
             throw Problem(title: "Estimate changed", status: problem.status,
                           detail: "Someone changed this estimate since you opened it. Check it, then send it again.")
         }
@@ -824,15 +834,34 @@ struct EstimateDetailView: View {
                 : error.localizedDescription
         }
     }
-    private func load() async {
-        do {
-            let loaded = try await api.fieldEstimate(id)
-            record = loaded
-            savedCopy = nil
-            JobDetailCache.save(estimate: loaded)
-            error = nil
-            await loadAround(loaded)
+    static func reloadedDraft(_ stale: EstimateRecord, api: APIClient) async throws -> EstimateRecord {
+        let latest = try await api.liveFieldEstimate(stale.id)
+        guard latest.id == stale.id, latest.organizationId == stale.organizationId, latest.customerId == stale.customerId,
+              latest.updatedAt != stale.updatedAt || latest.currentRevisionNumber != stale.currentRevisionNumber ||
+                  latest.status != stale.status else {
+            throw Problem(title: "Estimate changed", status: 409,
+                          detail: "We couldn\u{2019}t check the new estimate. Try again before sending it.")
         }
+        return latest
+    }
+
+    private func readEstimate() async throws {
+        let generation = session.generation
+        let loaded: EstimateRecord
+        if let staleDraft { loaded = try await Self.reloadedDraft(staleDraft, api: api) }
+        else { loaded = try await api.fieldEstimate(id) }
+        guard !Task.isCancelled, session.generation == generation, loaded.id == id,
+              loaded.organizationId == session.activeOrganization?.id else { throw CancellationError() }
+        record = loaded
+        staleDraft = nil
+        savedCopy = nil
+        JobDetailCache.save(estimate: loaded)
+        error = nil
+        await loadAround(loaded)
+    }
+
+    private func load() async {
+        do { try await readEstimate() }
         catch is CancellationError {} catch {
             // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
             if !error.isConnectivityFailure { savedCopy = nil }
