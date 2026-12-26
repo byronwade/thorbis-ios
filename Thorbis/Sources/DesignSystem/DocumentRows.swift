@@ -10,7 +10,8 @@ import SwiftUI
 /// Estimates: draft → dashed ring, sent → ring, viewed → quarter, approved → check, declined → ×.
 /// Invoices: draft → dashed ring, issued → ring ("Unpaid"), issued with some paid → half ("Part
 /// paid"), paid → teal $, overdue → red ! , void → ×. "Viewed" and "Overdue" show only when the server
-/// sends that status: the records carry no viewed time or due date, so neither is derived (no fake data).
+/// sends that status: neither is derived. How late an unpaid invoice is stands beside its status in
+/// words ("3 days late", `InvoiceRecord.dueWords`).
 struct DocumentStatus: Equatable {
     let tone: StatusTone
     let word: String

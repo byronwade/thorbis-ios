@@ -86,6 +86,20 @@ final class JobTrailTests: XCTestCase {
         XCTAssertNil(JobTrail.moneyLine(item("invoice.lines_updated", "Invoice lines updated")))
     }
 
+    func testRefundsAndDisputesAreToldWithTheirOwnMark() {
+        for action in ["payment.refunded", "payment.partially_refunded", "payment.refund_requested", "payment.refund_refused", "payment.refund_failed"] {
+            XCTAssertEqual(JobTrail.moneyLine(item(action, "Refund of $25.00 sent to Stripe"))?.kind, "refund", action)
+        }
+        for action in ["payment.disputed", "payment.dispute_closed"] {
+            XCTAssertEqual(JobTrail.moneyLine(item(action, "Dispute of $25.00 won. The money stays with you"))?.kind, "dispute", action)
+        }
+        // Both still open the payment they are about.
+        for kind in ["payment", "refund", "dispute"] {
+            XCTAssertEqual(ActivityDestinationMapping.destination(for: ActivityFeedSubject(kind: kind, subjectID: "p1", jobID: "j1", invoiceID: "i1")),
+                           .payment(invoiceID: "i1", paymentID: "p1"), kind)
+        }
+    }
+
     func testWhoDidItIsSaidOnlyForPeople() {
         XCTAssertEqual(JobTrail.who(item("job.progressed", actor: jorge), people: people), "Jorge Alvarez")
         XCTAssertEqual(JobTrail.who(item("job.progressed", actor: me), people: people), "You")

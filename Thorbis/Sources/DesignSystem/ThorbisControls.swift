@@ -313,6 +313,8 @@ struct ThorbisConfirmReason {
     /// When true the action is still pressable; pressed with no reason it says what is missing
     /// under the field and does not run.
     var required = false
+    /// The fewest characters a required reason may have, when the server asks for more than one.
+    var minimumLength = 1
     var missingMessage: String = "Add a reason."
     var identifier: String = "confirm-reason"
     /// What the field starts with (renaming something starts from its name).
@@ -336,6 +338,7 @@ struct ThorbisReasonConfirmCard: View {
 
     private var isDestructive: Bool { role == .destructive }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var tooShort: Bool { trimmed.count < max(1, reason.minimumLength) }
 
     var body: some View {
         ThorbisConfirmShell {
@@ -351,7 +354,7 @@ struct ThorbisReasonConfirmCard: View {
                         .onSubmit { focused = false }
                         .fieldWell()
                         .accessibilityIdentifier(reason.identifier)
-                    if showMissing && trimmed.isEmpty {
+                    if showMissing && tooShort {
                         FieldProblem(message: reason.missingMessage)
                     }
                 }
@@ -376,7 +379,7 @@ struct ThorbisReasonConfirmCard: View {
 
     private var actionButton: some View {
         Button {
-            if reason.required && trimmed.isEmpty {
+            if reason.required && tooShort {
                 showMissing = true
                 focused = true
             } else {

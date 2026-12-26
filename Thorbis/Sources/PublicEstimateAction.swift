@@ -18,6 +18,9 @@ struct PublicEstimateAction: Decodable, Equatable {
     let consentVersion: String?
     let consentText: String?
     let acceptance: Acceptance?
+    /// Who the estimate is from and for, its dates, and the company's license line and terms. Nil from a server
+    /// that only sends the issued paper as a page.
+    let paper: CustomerPaper?
 
     enum Status: String, Decodable, Equatable {
         case sent
@@ -39,6 +42,10 @@ struct PublicEstimateAction: Decodable, Equatable {
         let description: String
         @PublicEstimateAmount var totalAmount: Double
         let currency: String
+        /// The work in this option. Nil from a server that only sends its total.
+        let lines: [ScopeLine]?
+
+        var isListed: Bool { lines?.isEmpty == false }
     }
 
     struct Acceptance: Decodable, Equatable {
@@ -53,7 +60,30 @@ struct PublicEstimateAction: Decodable, Equatable {
     var amountsAvailableForApproval: Bool {
         guard currency == "USD", totalAmount >= 0, PublicEstimateMoney.format(totalAmount, currency: currency) != nil else { return false }
         guard (options ?? []).allSatisfy({ $0.currency == "USD" && $0.totalAmount >= 0 && PublicEstimateMoney.format($0.totalAmount, currency: $0.currency) != nil }) else { return false }
-        return (scopeLines ?? []).allSatisfy { PublicEstimateMoney.lineTotal(quantity: $0.quantity, unitPrice: $0.unitPrice) != nil }
+        let lines = (scopeLines ?? []) + (options ?? []).flatMap { $0.lines ?? [] }
+        return lines.allSatisfy { PublicEstimateMoney.lineTotal(quantity: $0.quantity, unitPrice: $0.unitPrice) != nil }
+    }
+
+    /// Every option says what is in it.
+    var optionsListed: Bool {
+        guard let options, !options.isEmpty else { return false }
+        return options.allSatisfy(\.isListed)
+    }
+
+    /// The app can draw the whole paper itself: the company, the work, and the terms. Without all of it the
+    /// issued page the server sends stands in, so nobody is asked to approve work they can't read.
+    var isDrawn: Bool {
+        guard paper != nil else { return false }
+        return options?.isEmpty == false ? optionsListed : scopeLines?.isEmpty == false
+    }
+
+    /// The option the customer signed for, when this estimate has options.
+    var approvedOption: Option? { acceptance?.optionId.flatMap { id in options?.first { $0.id == id } } }
+
+    /// The estimate waits for an answer, but this link can't take an approval right now (the company's signing
+    /// is off, or the issued paper is missing). The customer is told, instead of finding no button.
+    var approvalIsHeld: Bool {
+        status == .sent && nonce != nil && allowedActions.contains("approve") && !signingOffered && !plainApprovalOffered
     }
 
     var plainApprovalOffered: Bool {
@@ -104,7 +134,8 @@ struct PublicEstimateAction: Decodable, Equatable {
             options: patch.options ?? options,
             consentVersion: patch.consentVersion ?? consentVersion,
             consentText: patch.consentText ?? consentText,
-            acceptance: patch.acceptance ?? acceptance
+            acceptance: patch.acceptance ?? acceptance,
+            paper: patch.paper ?? paper
         )
     }
 
@@ -129,6 +160,17 @@ struct PublicEstimateActionPatch: Decodable {
     let consentVersion: String?
     let consentText: String?
     let acceptance: PublicEstimateAction.Acceptance?
+    let paper: CustomerPaper?
+}
+
+extension Error {
+    /// The server's own sentence for a customer who answers an estimate that already has its answer, from another
+    /// phone, another link, or the office: "This estimate was already approved by Dana Reyes." Nil for any other
+    /// failure.
+    var alreadyDecidedSentence: String? {
+        guard let problem = self as? Problem, problem.code == "already_decided" else { return nil }
+        return CustomerPaper.typed(problem.detail) ?? "This estimate already has an answer."
+    }
 }
 
 @MainActor
@@ -139,6 +181,9 @@ final class PublicEstimateActionModel: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var actionError: String?
     @Published private(set) var unavailableMessage: String?
+    /// What the server said when somebody else had already answered. While it is set the estimate takes no
+    /// decision here: the customer reads the sentence and the answer that was given.
+    @Published private(set) var alreadyDecided: String?
     /// The failure behind `loadError` / `actionError` when it came from the server or the network,
     /// so the screen can say it in the customer's words instead of the raw text.
     private(set) var loadFailure: Error?
@@ -164,6 +209,7 @@ final class PublicEstimateActionModel: ObservableObject {
             actionError = nil
             loadError = nil
             unavailableMessage = nil
+            alreadyDecided = nil
             isSubmitting = false
         }
         loadGeneration += 1
@@ -183,6 +229,8 @@ final class PublicEstimateActionModel: ObservableObject {
             let loaded = try await api.publicDocumentAction(token: token)
             guard requestGeneration == loadGeneration, currentToken == token else { return }
             action = loaded
+            // The sentence stays above the answer it speaks of. An estimate that is open again has none.
+            if loaded.status == .sent { alreadyDecided = nil }
         } catch is CancellationError {
             return
         } catch {
@@ -198,7 +246,7 @@ final class PublicEstimateActionModel: ObservableObject {
     }
 
     func submit(_ decision: PublicEstimateActionDecision, api: APIClient, token: String) async {
-        guard !isSubmitting, currentToken == token, let current = action else { return }
+        guard !isSubmitting, currentToken == token, alreadyDecided == nil, let current = action else { return }
         switch decision {
         case .approve, .approvePlainly:
             guard current.amountsAvailableForApproval else {
@@ -235,7 +283,17 @@ final class PublicEstimateActionModel: ObservableObject {
             return
         } catch {
             guard requestGeneration == flowGeneration, currentToken == token else { return }
-            if Self.isUnavailable(error) {
+            if let sentence = error.alreadyDecidedSentence {
+                selectedOptionID = nil
+                signerName = ""
+                consent = false
+                changeMessage = ""
+                alreadyDecided = sentence
+                // Without signal the sentence stands alone, with its own way to see the answer.
+                guard let answered = try? await api.publicDocumentAction(token: token),
+                      requestGeneration == flowGeneration, currentToken == token else { return }
+                action = answered
+            } else if Self.isUnavailable(error) {
                 action = nil
                 selectedOptionID = nil
                 signerName = ""

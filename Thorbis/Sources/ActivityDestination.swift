@@ -58,7 +58,8 @@ enum ActivityDestinationMapping {
         case "note":
             guard let jobID = id(subject.jobID), let noteID = id(subject.subjectID) else { return nil }
             return .note(jobID: jobID, noteID: noteID)
-        case "payment":
+        // A refund and a dispute are told on the payment they are about.
+        case "payment", "refund", "dispute":
             guard let invoiceID = id(subject.invoiceID), let paymentID = id(subject.subjectID) else { return nil }
             return .payment(invoiceID: invoiceID, paymentID: paymentID)
         case "contact":

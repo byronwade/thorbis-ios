@@ -67,8 +67,13 @@ enum JobTrail {
             return JobTrailLine(title: "Invoice voided", kind: "invoice", detail: item.reason)
         case "document_dispatch.provider_accepted":
             return JobTrailLine(title: "Invoice emailed to the customer", kind: "invoice")
-        case "payment.recorded", "payment.refunded", "payment.partially_refunded", "payment.refund_failed":
+        case "payment.recorded":
             return JobTrailLine(title: sentence(item.description), kind: "payment", detail: item.reason)
+        case "payment.refunded", "payment.partially_refunded", "payment.refund_requested",
+             "payment.refund_refused", "payment.refund_failed":
+            return JobTrailLine(title: sentence(item.description), kind: "refund", detail: item.reason)
+        case "payment.disputed", "payment.dispute_closed":
+            return JobTrailLine(title: sentence(item.description), kind: "dispute")
         default:
             return nil
         }

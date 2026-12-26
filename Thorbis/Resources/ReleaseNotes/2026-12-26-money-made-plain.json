@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-26-money-made-plain",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "arrow.uturn.backward",
+      "title": "Refund part of a payment",
+      "detail": "Type how much to give back. The payment shows what was refunded and what is left."
+    },
+    {
+      "symbol": "calendar",
+      "title": "See when an invoice is due",
+      "detail": "Each invoice says its due day, and how many days late it is when that day has passed."
+    },
+    {
+      "symbol": "xmark.circle",
+      "title": "Void an invoice sent by mistake",
+      "detail": "From the invoice’s menu, with a reason. An invoice with a payment on it can’t be voided."
+    },
+    {
+      "symbol": "text.bubble",
+      "title": "See what a customer wants changed",
+      "detail": "When a customer asks for changes to an estimate, their words are on it, with Revise beside them."
+    },
+    {
+      "symbol": "doc.text",
+      "title": "Your license and terms, on screen",
+      "detail": "Customers read your license line and your terms on the phone before they sign."
+    }
+  ],
+  "fixes": 6
+}

@@ -2027,7 +2027,8 @@ struct CustomerDetailView: View {
             let amounts = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)
             return CustomerBillingInvoice(id: invoice.id, reference: "INV-\(RecordReference.tail(invoice.id))", title: title,
                                           status: invoice.status, total: amounts?.total, due: amounts?.due, paid: invoice.amountPaid, currency: invoice.currency,
-                                          issuedAt: JobFiltering.date(invoice.issuedAt ?? invoice.createdAt), paidAt: JobFiltering.date(invoice.paidAt))
+                                          issuedAt: JobFiltering.date(invoice.issuedAt ?? invoice.createdAt), paidAt: JobFiltering.date(invoice.paidAt),
+                                          dueWords: invoice.dueWords(inLine: true))
         }
         let all = compiled.invoices.flatMap { group in group.items.map { make($0, title: group.title) } }
             + compiled.invoicesOffJob.map { make($0, title: nil) }

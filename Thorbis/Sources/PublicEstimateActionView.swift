@@ -18,7 +18,7 @@ struct PublicEstimateActionView: View {
     }
 
     private var approvalEnabled: Bool {
-        guard let action = model.action, action.amountsAvailableForApproval else { return false }
+        guard model.alreadyDecided == nil, let action = model.action, action.amountsAvailableForApproval else { return false }
         if action.signingOffered {
             return action.canApprove(signerName: model.signerName, consent: model.consent, selectedOptionID: model.selectedOptionID)
         }
@@ -70,8 +70,12 @@ struct PublicEstimateActionView: View {
         .onChange(of: model.actionError) { _, message in
             if let message { UIAccessibility.post(notification: .announcement, argument: message) }
         }
+        .onChange(of: model.alreadyDecided) { _, sentence in
+            if let sentence { UIAccessibility.post(notification: .announcement, argument: sentence) }
+        }
         .onChange(of: model.action?.status) { _, status in
-            guard let status, status != .sent else { return }
+            // Somebody else's answer is announced in the server's own sentence.
+            guard let status, status != .sent, model.alreadyDecided == nil else { return }
             let message: String = switch status {
             case .approved: "Estimate approved."
             case .declined: "Estimate declined."
@@ -139,13 +143,15 @@ struct PublicEstimateActionView: View {
 
     @ViewBuilder
     private func estimateContent(_ action: PublicEstimateAction) -> some View {
+        if let business = action.paper?.business { CustomerPaperCompany(business: business, reachable: true) }
+
         // Paper 39E: a centred hero. The quiet label, the price in the largest Bold, what it is for.
         VStack(alignment: .center, spacing: 2) {
             // Paper 39E shows no status over an estimate still waiting on the customer.
             if action.status != .sent { statusLabel(action.status) }
             // MF-01/CP-02: the price is the biggest thing on the estimate, labelled.
             // Paper 39E: the price is the hero (52 Bold), what it is for under it (15). Paper also
-            // names the business above and "valid 30 days"; the link's payload carries neither.
+            // says "valid 30 days"; the link's payload has no such date.
             Text(money(selectedOption?.totalAmount ?? action.totalAmount, currency: selectedOption?.currency ?? action.currency))
                 .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
                 .lineLimit(1).minimumScaleFactor(0.5)
@@ -158,15 +164,35 @@ struct PublicEstimateActionView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            if let paper = action.paper {
+                ForEach([paper.forWords("Estimate"), paper.sentWords].compactMap { $0 }, id: \.self) { words in
+                    Text(words)
+                        .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
 
+        if let sentence = model.alreadyDecided, action.status == .sent {
+            // Somebody else answered, and the answer hasn't reached this phone yet.
+            CustomerProblemBanner(message: sentence, symbol: "info.circle",
+                                  actionTitle: model.isSubmitting ? nil : "See the answer") {
+                await model.load(api: api, token: token)
+            }
+            .accessibilityIdentifier("public-estimate-already-decided")
+        }
         if let message = model.actionError {
             // The server's own words are for staff; a homeowner reads what happened and what to do.
             CustomerProblemBanner(message: model.actionFailure?.customerSentence(.approve, handBack: false) ?? message)
         }
 
-        if let preview = action.html {
+        if action.isDrawn {
+            drawnScope(action)
+            // CP-20: after the work, above the button. While options are picked they follow the choice instead.
+            if !choosesInForm(action), let terms = action.paper?.terms { CustomerPaperTerms(terms: terms) }
+        } else if let preview = action.html {
             VStack(alignment: .leading, spacing: 10) {
                 sectionTitle("Issued estimate")
                 IssuedEstimatePreview(html: preview)
@@ -175,56 +201,35 @@ struct PublicEstimateActionView: View {
                     .accessibilityLabel("Issued estimate document preview")
             }
         } else if let lines = action.scopeLines, !lines.isEmpty {
-            // Paper 39E: the lines on one card with hairlines between, then the total row.
-            VStack(spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(line.description).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("\(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency)) each")
-                                .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 8)
-                        Text(action.currency == "USD" ? (PublicEstimateMoney.lineTotal(quantity: line.quantity, unitPrice: line.unitPrice).map { PublicEstimateMoney.format(cents: $0) } ?? "Amount unavailable") : "Amount unavailable")
-                            .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                    }
-                    .padding(.vertical, 14)
-                    if index != lines.count - 1 { WellDivider(leading: 0) }
-                }
-                WellDivider(leading: 0)
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("Total").font(Theme.font(15)).foregroundStyle(Theme.muted)
-                    Spacer(minLength: 8)
-                    Text(money(action.totalAmount, currency: action.currency))
-                        .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                }
-                .padding(.vertical, 14)
-                .accessibilityElement(children: .combine)
-            }
-            .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            scopeCard(lines, total: action.totalAmount, currency: action.currency)
         }
 
         if action.status == .approved {
-            statusCard(title: "Approved", symbol: "checkmark.circle.fill", color: Theme.success) {
-                if let acceptance = action.acceptance {
+            statusCard(title: model.alreadyDecided ?? "Approved", symbol: "checkmark.circle.fill", color: Theme.success) {
+                if model.alreadyDecided == nil, let acceptance = action.acceptance {
                     Text("Your approval was saved for \(money(acceptance.totalAmount, currency: action.currency)). Signed by \(acceptance.signerName).")
+                } else if let decided = decidedWords(action, verb: "Approved") {
+                    Text(decided)
                 } else {
-                    Text("The company has your approval for the issued revision.")
+                    Text("The company has the approval for this estimate.")
                 }
             }
         } else if action.status == .declined {
-            statusCard(title: "Declined", symbol: "xmark.circle.fill", color: Theme.muted) {
-                Text("No further action is needed on this link.")
+            statusCard(title: model.alreadyDecided ?? "Declined", symbol: "xmark.circle.fill", color: Theme.muted) {
+                Text([decidedWords(action, verb: "Declined"), "No further action is needed on this link."].compactMap { $0 }.joined(separator: " "))
             }
         } else if action.status == .changesRequested {
-            statusCard(title: "Changes requested", symbol: "bubble.left.and.bubble.right.fill", color: Theme.brand) {
+            statusCard(title: model.alreadyDecided ?? "Changes requested", symbol: "bubble.left.and.bubble.right.fill", color: Theme.brand) {
                 Text("The company will send a new estimate. This issued paper remains unchanged.")
             }
-        } else {
+        } else if model.alreadyDecided == nil {
             approvalForm(action)
+            if action.approvalIsHeld {
+                Text("You can’t approve this estimate here right now. Try again later, or ask the company to send it again.")
+                    .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("public-estimate-approval-held")
+            }
             // Paper 39E: the actions 10 apart, 16 under the estimate.
             VStack(spacing: 10) {
                 approvalButton
@@ -232,6 +237,93 @@ struct PublicEstimateActionView: View {
             }
             .padding(.top, -2)
         }
+    }
+
+    /// The work in the app's own words and prices. While the customer is choosing, the options stand in the
+    /// approval form below, each with its lines; after the answer only the chosen one is left to read.
+    @ViewBuilder
+    private func drawnScope(_ action: PublicEstimateAction) -> some View {
+        if let options = action.options, !options.isEmpty {
+            if let chosen = action.approvedOption {
+                optionCard(chosen, chosen: true)
+            } else if !choosesInForm(action) {
+                ForEach(options) { option in optionCard(option, chosen: false) }
+            }
+        } else if let lines = action.scopeLines, !lines.isEmpty {
+            scopeCard(lines, total: action.totalAmount, currency: action.currency)
+        }
+    }
+
+    private func choosesInForm(_ action: PublicEstimateAction) -> Bool {
+        action.signingOffered && model.alreadyDecided == nil && action.options?.isEmpty == false
+    }
+
+    /// Paper 39E: the lines on one card with hairlines between, then the total row.
+    private func scopeCard(_ lines: [PublicEstimateAction.ScopeLine], total: Double, currency: String) -> some View {
+        VStack(spacing: 0) {
+            scopeLines(lines, currency: currency)
+            WellDivider(leading: 0)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("Total").font(Theme.font(15)).foregroundStyle(Theme.muted)
+                Spacer(minLength: 8)
+                Text(money(total, currency: currency))
+                    .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+            }
+            .padding(.vertical, 14)
+            .accessibilityElement(children: .combine)
+        }
+        .padding(.horizontal, 16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+    }
+
+    private func scopeLines(_ lines: [PublicEstimateAction.ScopeLine], currency: String) -> some View {
+        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(line.description).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("\(quantity(line.quantity)) × \(money(line.unitPrice, currency: currency)) each")
+                        .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Text(currency == "USD" ? (PublicEstimateMoney.lineTotal(quantity: line.quantity, unitPrice: line.unitPrice).map { PublicEstimateMoney.format(cents: $0) } ?? "Amount unavailable") : "Amount unavailable")
+                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+            }
+            .padding(.vertical, 14)
+            .accessibilityElement(children: .combine)
+            if index != lines.count - 1 { WellDivider(leading: 0) }
+        }
+    }
+
+    /// One option to read, not to pick: its lines, its total, and whether it is the one that was approved.
+    private func optionCard(_ option: PublicEstimateAction.Option, chosen: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if chosen {
+                    Text("Approved option").font(Theme.font(14)).foregroundStyle(Theme.muted)
+                }
+                Text(option.title).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if !option.description.isEmpty {
+                    Text(option.description).font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 4)
+            scopeCard(option.lines ?? [], total: option.totalAmount, currency: option.currency)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// "Approved on December 26, 2026 at 3:10 PM. Signed by Dana Reyes.", from the paper's own words.
+    private func decidedWords(_ action: PublicEstimateAction, verb: String) -> String? {
+        let words = [action.paper?.decidedOn.map { "\(verb) on \($0)." },
+                     (action.paper?.signedBy ?? action.acceptance?.signerName).map { "Signed by \($0)." }].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " ")
     }
 
     @ViewBuilder
@@ -245,6 +337,7 @@ struct PublicEstimateActionView: View {
                     Text("Choose one complete option")
                         .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                     ForEach(options) { option in optionButton(option) }
+                    if action.isDrawn, let terms = action.paper?.terms { CustomerPaperTerms(terms: terms) }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Full name").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
@@ -276,9 +369,12 @@ struct PublicEstimateActionView: View {
                 sectionTitle("Approve without signing")
                 Text("This records your approval of the issued scope and price without an electronic signature.")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
-                ForEach(action.scopeLines ?? []) { line in
-                    Label("\(line.description) — \(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency)) each", systemImage: "checkmark")
-                        .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.foreground)
+                // The lines already stand above when the app draws the paper itself.
+                if !action.isDrawn {
+                    ForEach(action.scopeLines ?? []) { line in
+                        Label("\(line.description) — \(quantity(line.quantity)) × \(money(line.unitPrice, currency: action.currency)) each", systemImage: "checkmark")
+                            .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.foreground)
+                    }
                 }
             }
             .padding(16)
@@ -289,18 +385,32 @@ struct PublicEstimateActionView: View {
     private func optionButton(_ option: PublicEstimateAction.Option) -> some View {
         let selected = model.selectedOptionID == option.id
         return Button { model.selectedOptionID = option.id } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(option.title).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
-                        Spacer(minLength: 6)
-                        Text(money(option.totalAmount, currency: option.currency)).moneyStyle(.total).foregroundStyle(Theme.foreground)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(option.title).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 6)
+                            Text(money(option.totalAmount, currency: option.currency)).moneyStyle(.total).foregroundStyle(Theme.foreground)
+                        }
+                        if !option.description.isEmpty {
+                            Text(option.description).font(Theme.font(15)).foregroundStyle(Theme.muted)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    Text(option.description).font(Theme.font(15)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(selected ? Theme.brand : Theme.muted)
                 }
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(selected ? Theme.brand : Theme.muted)
+                // CP-02: what each option buys, before it is picked.
+                if let lines = option.lines, !lines.isEmpty {
+                    VStack(spacing: 0) {
+                        WellDivider(leading: 0)
+                        scopeLines(lines, currency: option.currency)
+                    }
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)

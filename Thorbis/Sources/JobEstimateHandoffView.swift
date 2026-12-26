@@ -10,6 +10,8 @@ private struct CustomerHandoffEstimateDetails: View {
     @State private var loading = false
     @State private var receipt: CustomerEstimateAcceptanceReceipt?
     @State private var unsigned = false
+    /// The license line and terms this estimate was sent with.
+    @State private var paper: CustomerPaper?
     @State private var error: String?
 
     init(model: JobEstimateHandoffModel, record: EstimateRecord) {
@@ -44,6 +46,7 @@ private struct CustomerHandoffEstimateDetails: View {
                     CustomerStateMessage(symbol: "lock", title: "This estimate needs a refresh",
                                          message: "Hand the device back to your technician to reopen this estimate.")
                 } else if let revision, revisionMatches {
+                    CustomerPaperLicenseTop(paper: paper, companyName: model.session.activeOrganization?.name)
                     Text(revision.title).font(Theme.customerFont(type.heading, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                     if record.status == "approved", let receipt {
@@ -77,6 +80,7 @@ private struct CustomerHandoffEstimateDetails: View {
                         lines(revision.lines, currency: revision.currency, total: revision.totalAmount,
                               context: "Estimate EST-\(RecordReference.tail(record.id))")
                     }
+                    if let terms = paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
                 } else if revision != nil {
                     CustomerStateMessage(symbol: "lock", title: "This estimate needs a refresh",
                                          message: "Hand the device back to your technician to reopen this estimate.")
@@ -140,6 +144,11 @@ private struct CustomerHandoffEstimateDetails: View {
                 receipt = signed
                 unsigned = signed == nil
             }
+            // Reading only: what can't be read is left out here. The signature screens read it again.
+            let words = try await IssuedPapers.paper(IssuedPaperSource(estimate: record), api: model.api,
+                                                     organizationID: model.scope.organizationID, required: false)
+            guard current, !Task.isCancelled else { return }
+            paper = words
             revision = issued
         } catch is CancellationError {} catch {
             guard current else { return }
@@ -235,6 +244,7 @@ struct JobEstimateHandoffView: View {
     @State private var batchName = ""
     @State private var batchStrokes: [[CGPoint]] = []
     @State private var batchConsent: String?
+    @State private var batchTerms: [JobEstimateBatchTerms] = []
     @State private var preparingBatch = false
     @State private var batchError: String?
     private var signsTogether: Bool { reviewing && model.reviewed.count > 1 }
@@ -777,6 +787,8 @@ struct JobEstimateHandoffView: View {
             do {
                 // Package estimates get their customer links first, so their consent is read before signing.
                 batchConsent = try await model.prepareBatch()
+                // One signature covers the terms of each, so they are read before the signature opens.
+                batchTerms = try await readBatchTerms()
             } catch is CancellationError { return } catch {
                 batchError = error.customerSentence(.approve); return
             }
@@ -786,8 +798,19 @@ struct JobEstimateHandoffView: View {
         reviewing = true
     }
 
+    /// The company's terms on the estimates being signed. Estimates sent with the same words show them once.
+    private func readBatchTerms() async throws -> [JobEstimateBatchTerms] {
+        var papers: [(reference: String, paper: CustomerPaper?)] = []
+        for item in model.reviewed {
+            let paper = try await IssuedPapers.paper(IssuedPaperSource(estimate: item.estimate), api: model.api,
+                                                     organizationID: model.scope.organizationID, required: model.session.serverPrintsTerms)
+            papers.append(("EST-\(RecordReference.tail(item.id))", paper))
+        }
+        return JobEstimateBatchTerms.each(papers)
+    }
+
     private func forgetBatchSignature() {
-        model.endBatch(); batchStrokes = []; batchConsent = nil
+        model.endBatch(); batchStrokes = []; batchConsent = nil; batchTerms = []
     }
 
     private var batch: JobEstimateBatchApproval? { model.batch }
@@ -836,6 +859,19 @@ struct JobEstimateHandoffView: View {
             .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 4)
+            // CP-19 and CP-20: whose license, and every word the signature covers, above the signature.
+            ForEach(batchTerms) { terms in
+                VStack(alignment: .leading, spacing: 10) {
+                    // Said only when the words don't stand for every estimate being signed.
+                    if terms.references.count < model.reviewed.count {
+                        Text("For \(terms.references.joined(separator: ", "))").font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                    }
+                    CustomerPaperLicenseTop(paper: terms.paper, companyName: model.session.activeOrganization?.name)
+                    if let words = terms.paper.terms { CustomerPaperTerms(terms: words).padding(.horizontal, 4) }
+                }
+            }
             signatureCard
         }
     }

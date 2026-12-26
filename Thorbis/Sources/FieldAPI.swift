@@ -706,6 +706,14 @@ struct FieldLineSource: Codable, Hashable, Sendable {
     }
 }
 
+/// What the server worked a sales tax line out from. It is on the server's own tax line only.
+struct FieldLineTax: Codable, Hashable, Sendable {
+    /// 8.25 means 8.25%.
+    let ratePercent: Double
+    /// The cents the rate was applied to, after discounts.
+    let taxableAmount: Int
+}
+
 struct FieldLine: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let description: String
@@ -716,6 +724,10 @@ struct FieldLine: Codable, Identifiable, Hashable, Sendable {
     var group: String? = nil
     /// EB-13: false folds this material into one customer "Materials" line. Missing reads as true.
     var showToCustomer: Bool? = nil
+    /// Whether sales tax is charged on this line. Missing reads as true.
+    var taxable: Bool? = nil
+    /// Set on the sales tax line the server adds and works out itself (`SalesTax`).
+    var tax: FieldLineTax? = nil
 }
 
 struct FieldEstimateOption: Codable, Identifiable, Hashable {
@@ -745,6 +757,23 @@ struct EstimateRecord: Codable, Identifiable, Hashable {
     let declinedAt: String?
     /// Present once the customer signed the approval on a technician's phone.
     var approvalSignature: FieldSignatureRecord? = nil
+    /// What the customer asked to change, while this is the draft their request reopened. The server sends it with
+    /// one estimate, never in a list, and drops it once the next version is sent.
+    var changeRequest: EstimateChangeRequest? = nil
+}
+
+/// The customer pressed "Ask for changes" on the estimate they were sent.
+struct EstimateChangeRequest: Codable, Hashable, Sendable {
+    /// The version they were looking at.
+    let revisionNumber: Int
+    let requestedAt: String
+    /// Their own words, when they wrote any.
+    var message: String? = nil
+
+    var words: String? {
+        let text = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
 }
 
 /// A signature recorded with an estimate approval or an invoice authorization.
@@ -788,6 +817,10 @@ struct InvoiceRecord: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: String
     /// The customer's latest signed authorization; current when its linesRevision matches.
     var customerAuthorization: FieldSignatureRecord? = nil
+    /// The company's terms when the invoice was issued ("net_30"), and the day it is due by them
+    /// ("2027-01-24", the company's own day). Neither is on a draft, nor on an older invoice.
+    var paymentTerms: String? = nil
+    var dueDate: String? = nil
 }
 
 extension InvoiceRecord {
@@ -827,15 +860,19 @@ struct FieldEstimateLineInput: Encodable {
     /// Sent only when the workspace stores line groups (`estimate_line_groups`).
     let group: String?
     let showToCustomer: Bool?
+    /// Sent only when the saved line said it, so a server without sales tax never sees the field.
+    let taxable: Bool?
 
     init(description: String, quantity: Int, unitPrice: FieldMoney,
-         source: FieldEstimateLineSourceInput? = nil, group: String? = nil, showToCustomer: Bool? = nil) {
+         source: FieldEstimateLineSourceInput? = nil, group: String? = nil, showToCustomer: Bool? = nil,
+         taxable: Bool? = nil) {
         self.description = description
         self.quantity = quantity
         self.unitPrice = unitPrice
         self.source = source
         self.group = group
         self.showToCustomer = showToCustomer
+        self.taxable = taxable
     }
 }
 
@@ -1228,13 +1265,21 @@ extension APIClient {
         try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/progress"), body: request)
     }
 
-    func fieldEstimates() async throws -> [EstimateRecord] { try await allFieldPages("/v1/estimates") }
+    func fieldEstimates() async throws -> [EstimateRecord] {
+        let estimates: [EstimateRecord] = try await allFieldPages("/v1/estimates")
+        if let taxed = estimates.first(where: { !$0.lines.salesTaxLines.isEmpty }) {
+            SalesTaxSeen.note(taxed.lines, companyID: taxed.organizationId)
+        }
+        return estimates
+    }
     func fieldEstimates(customerID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [EstimateRecord] {
         guard UUID(uuidString: customerID) != nil else { throw Problem(title: "Invalid record ID", status: nil, detail: customerID) }
         return try await allFieldPages("/v1/estimates", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent)
     }
     func fieldEstimate(_ id: String, requireFresh: Bool = false) async throws -> EstimateRecord {
-        try await send("GET", fieldPath("/v1/estimates", id: id), requireFresh: requireFresh)
+        let estimate: EstimateRecord = try await send("GET", fieldPath("/v1/estimates", id: id), requireFresh: requireFresh)
+        SalesTaxSeen.note(estimate.lines, companyID: estimate.organizationId)
+        return estimate
     }
     func fieldEstimateWithProvenance(_ id: String, requireFresh: Bool = false, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> APIRead<EstimateRecord> {
         try await sendWithProvenance(fieldPath("/v1/estimates", id: id), requireFresh: requireFresh, saveIfCurrent: saveIfCurrent)
@@ -1277,12 +1322,22 @@ extension APIClient {
         return try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/estimates/\(estimateID)/link"), body: [String: String]())
     }
 
-    func fieldInvoices() async throws -> [InvoiceRecord] { try await allFieldPages("/v1/invoices") }
+    func fieldInvoices() async throws -> [InvoiceRecord] {
+        let invoices: [InvoiceRecord] = try await allFieldPages("/v1/invoices")
+        if let taxed = invoices.first(where: { !$0.lines.salesTaxLines.isEmpty }) {
+            SalesTaxSeen.note(taxed.lines, companyID: taxed.organizationId)
+        }
+        return invoices
+    }
     func fieldInvoices(customerID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [InvoiceRecord] {
         guard UUID(uuidString: customerID) != nil else { throw Problem(title: "Invalid record ID", status: nil, detail: customerID) }
         return try await allFieldPages("/v1/invoices", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent)
     }
-    func fieldInvoice(_ id: String) async throws -> InvoiceRecord { try await send("GET", fieldPath("/v1/invoices", id: id)) }
+    func fieldInvoice(_ id: String) async throws -> InvoiceRecord {
+        let invoice: InvoiceRecord = try await send("GET", fieldPath("/v1/invoices", id: id))
+        SalesTaxSeen.note(invoice.lines, companyID: invoice.organizationId)
+        return invoice
+    }
     func fieldInvoiceWithProvenance(_ id: String) async throws -> APIRead<InvoiceRecord> {
         try await sendWithProvenance(fieldPath("/v1/invoices", id: id))
     }

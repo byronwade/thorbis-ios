@@ -36,6 +36,43 @@ extension EstimateCreationRecoveryTests {
         XCTAssertFalse(EstimateCreationRecovery.isDefinitiveRejection(Problem(title: "Server error", status: 500, detail: nil)))
     }
 
+    /// A server that keeps a form's key once gives the same estimate back, so a lost answer is not a dead end there.
+    func testALostAnswerCanBeSavedAgainOnlyWhereTheKeyIsKept() {
+        let lost = Problem(title: "Network error", status: nil, detail: nil, transportFailure: true)
+        XCTAssertEqual(EstimateCreationRecovery.failedCreate(lost, serverSavesOnce: true, wasOffline: false), .saveAgain)
+        XCTAssertEqual(EstimateCreationRecovery.failedCreate(lost, serverSavesOnce: false, wasOffline: false), .held)
+        let refused = Problem(title: "Invalid", status: 422, detail: nil)
+        XCTAssertEqual(EstimateCreationRecovery.failedCreate(refused, serverSavesOnce: false, wasOffline: false), .nothingSaved)
+    }
+
+    /// "No connection" proves nothing was sent only when there was no signal to begin with.
+    func testWithoutSignalNothingWasSavedAndTheFormSaysItNeedsAConnection() {
+        let unsent = Problem(title: "Network error", status: nil, detail: nil, neverSent: true, transportFailure: true)
+        XCTAssertEqual(EstimateCreationRecovery.failedCreate(unsent, serverSavesOnce: false, wasOffline: true), .nothingSaved)
+        XCTAssertEqual(EstimateCreationRecovery.failedCreate(unsent, serverSavesOnce: false, wasOffline: false), .held)
+        XCTAssertEqual(EstimateCreationRecovery.failedCreate(unsent, serverSavesOnce: true, wasOffline: false), .saveAgain)
+        XCTAssertEqual(EstimateCreationRecovery.refusalMessage(unsent, creating: true), EstimateCreationRecovery.needsConnection)
+        XCTAssertEqual(EstimateCreationRecovery.saveAgainMessage(unsent), EstimateCreationRecovery.needsConnection)
+        let lost = Problem(title: "Network error", status: nil, detail: nil, transportFailure: true)
+        XCTAssertEqual(EstimateCreationRecovery.saveAgainMessage(lost), EstimateCreationRecovery.saveAgain)
+    }
+
+    func testWhatTheCustomerAskedToChangeIsReadWithTheEstimate() throws {
+        func record(_ extra: String) throws -> EstimateRecord {
+            try JSONDecoder().decode(EstimateRecord.self, from: Data(#"{"id":"e","organizationId":"o","customerId":"c","createdByUserId":"u","status":"draft","currentRevisionNumber":2,"title":"Repipe","lines":[],"createdAt":"2026-12-20T10:00:00Z","updatedAt":"2026-12-26T10:00:00Z"\#(extra)}"#.utf8))
+        }
+        XCTAssertNil(try record("").changeRequest, "Older servers and lists don't send it")
+        let asked = try record(#","changeRequest":{"revisionNumber":2,"requestedAt":"2026-12-26T09:00:00Z","message":" Use the smaller heater. "}"#)
+        XCTAssertEqual(asked.changeRequest?.revisionNumber, 2)
+        XCTAssertEqual(asked.changeRequest?.words, "Use the smaller heater.")
+        XCTAssertNotNil(JobFiltering.date(asked.changeRequest?.requestedAt))
+        let silent = try record(#","changeRequest":{"revisionNumber":2,"requestedAt":"2026-12-26T09:00:00Z"}"#)
+        XCTAssertNotNil(silent.changeRequest)
+        XCTAssertNil(silent.changeRequest?.words)
+        // It survives the copy this phone keeps.
+        XCTAssertEqual(try JSONDecoder().decode(EstimateRecord.self, from: JSONEncoder().encode(asked)), asked)
+    }
+
     /// The create response a real server gave for a member customer (10% off): the price-book
     /// line comes back at the member price with the list price kept as the original.
     func testAMemberPricedPriceBookLineIsStillTheSubmittedLine() throws {

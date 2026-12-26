@@ -44,6 +44,9 @@ final class TapToPayController: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
+    /// The refusal that means this company can't take cards at all (CardPayments). The sheet says
+    /// it in place of the reader, so the reader itself goes back to rest.
+    private(set) var companyRefusal: Problem?
 
     static let feature = "tap_to_pay"
 
@@ -77,6 +80,7 @@ final class TapToPayController: ObservableObject {
             return
         }
         phase = .preparing
+        companyRefusal = nil
         do {
             let intent: CardPresentIntent
             if let cached = self.intent { intent = cached } else { intent = try await api.cardPresentIntent(invoiceID: invoiceID) }
@@ -96,6 +100,9 @@ final class TapToPayController: ObservableObject {
             // Money moved; Thorbis records it as soon as Stripe's confirmation arrives.
             phase = .failed("The card was charged. Thorbis is still recording the payment; check the invoice in a minute.")
         } catch is CancellationError {
+            phase = .idle
+        } catch let problem as Problem where CardPayments.refusal(problem) != nil {
+            companyRefusal = problem
             phase = .idle
         } catch {
             phase = .failed(Self.message(for: error))

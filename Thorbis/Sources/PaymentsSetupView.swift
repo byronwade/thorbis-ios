@@ -354,6 +354,7 @@ struct PaymentsSetupView: View {
             let value = try await api.merchantReadiness()
             guard session.generation == generation else { return }
             readiness = value
+            if value.chargesReady { session.cardPaymentsWork() }
             error = nil
         } catch is CancellationError {} catch {
             guard session.generation == generation else { return }
@@ -392,6 +393,7 @@ struct PaymentsSetupView: View {
             let value = try await api.reconcileMerchantOnboarding()
             guard session.generation == generation else { return }
             readiness = value
+            if value.chargesReady { session.cardPaymentsWork() }
             error = nil
             await loadMoney()
         } catch is CancellationError {} catch {

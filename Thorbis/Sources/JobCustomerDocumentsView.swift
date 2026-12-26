@@ -335,6 +335,7 @@ struct JobCustomerDocumentsView: View {
                                        reference: facts.reference,
                                        word: fresh ? word : "Needs refresh",
                                        tint: fresh ? StatusWord.documentTint(invoice.status) : nil,
+                                       detail: fresh ? facts.dueWords : nil,
                                        amount: facts.amount)
     }
 
@@ -627,13 +628,21 @@ private struct CustomerJobReadOnlyPaper: View {
     var estimate: EstimateRecord? = nil
     var invoice: InvoiceRecord? = nil
     let handBack: () -> Void
+    @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @StateObject private var issuedPaper = IssuedPaperReader()
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// None for a draft estimate, which isn't a paper yet.
+    private var paperSource: IssuedPaperSource? {
+        estimate.flatMap { IssuedPaperSource(estimate: $0) } ?? invoice.map { IssuedPaperSource(invoice: $0) }
+    }
 
     var body: some View {
         let type = CustomerType(sizeClass)
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    CustomerPaperLicenseTop(paper: issuedPaper.paper, companyName: session.activeOrganization?.name)
                     if let estimate {
                         Text(estimate.title).font(Theme.customerFont(type.heading, weight: .medium))
                         CustomerStatusWord(status: estimate.status, type: type)
@@ -649,6 +658,7 @@ private struct CustomerJobReadOnlyPaper: View {
                         CustomerStatusWord(status: invoice.status, type: type)
                         lines(invoice.lines, currency: invoice.currency, type: type)
                     }
+                    if let terms = issuedPaper.paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, Theme.gutter)
                 .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
@@ -656,11 +666,15 @@ private struct CustomerJobReadOnlyPaper: View {
             CustomerCommitButton(title: "Hand back to technician", icon: "lock", busy: false, action: handBack)
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 12)
         }
+        .task(id: paperSource) {
+            await issuedPaper.load(paperSource, api: api, organizationID: session.activeOrganization?.id, required: false)
+        }
     }
 
     @ViewBuilder private func lines(_ lines: [FieldLine], currency: String, type: CustomerType) -> some View {
         CustomerIncludedLabel(type: type)
-                    CustomerIncludedLines(lines: lines, type: type, rows: paperLinesTotal(lines).map { [CustomerAmountRow(label: "Total", amount: money($0, currency: currency), emphasis: true)] } ?? [])
+        CustomerIncludedLines(lines: lines, type: type, rows: CustomerDocumentAmounts(lines: lines, currency: currency)
+            .map { customerAmountRows($0, currency: currency, invoice: false) } ?? [])
     }
 
     @ViewBuilder private func estimateLines(_ lines: [FieldLine], currency: String, type: CustomerType, expectedTotal: Int? = nil) -> some View {

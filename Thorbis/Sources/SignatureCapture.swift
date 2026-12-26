@@ -25,6 +25,8 @@ struct SignatureCaptureSheet: View {
     var reference: String? = nil
     var lines: [SignatureSummaryLine] = []
     var totalText: String? = nil
+    /// The invoice as it was issued, for the company's license line and terms the signature covers (CP-19, CP-20).
+    var paper: IssuedPaperSource? = nil
     /// Saves the ink on the phone to send once online (OF-01); nil where signing needs signal.
     var queueOffline: (@MainActor (_ png: Data, _ clientAssetID: String, _ signerName: String, _ signedAt: String) -> Bool)? = nil
     /// Runs the approval or authorization with the uploaded signature; returns an error message on failure.
@@ -35,6 +37,7 @@ struct SignatureCaptureSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var issuedPaper = IssuedPaperReader()
     @State private var name = ""
     @State private var strokes: [[CGPoint]] = []
     @State private var busy = false
@@ -54,12 +57,16 @@ struct SignatureCaptureSheet: View {
         // A signature authorizes charges or approves work, so it is never kept to send later:
         // say so before the customer signs, not after.
         if session.isOffline { return "Signing needs a connection. The customer can sign once you have signal." }
+        if issuedPaper.failed { return "We couldn’t open the company’s terms, so this can’t be signed yet." }
+        if !issuedPaper.settled { return "Still opening the company’s terms. Try again in a moment." }
         if trimmedName.isEmpty { return "Add the customer's name to continue." }
         if trimmedName.count > 120 { return "Shorten the name to 120 characters." }
         if !hasInk { return "Have the customer sign above the line." }
         return nil
     }
-    private var canSubmit: Bool { hasInk && !trimmedName.isEmpty && trimmedName.count <= 120 && !busy && !session.isOffline }
+    private var canSubmit: Bool {
+        hasInk && !trimmedName.isEmpty && trimmedName.count <= 120 && !busy && !session.isOffline && issuedPaper.settled
+    }
 
     /// Paper 36: the 34 Bold heading, the summary of what is signed, the signer's name, "Sign to
     /// approve" with Clear, the pad with the signer under its line, then what signing means and
@@ -67,7 +74,7 @@ struct SignatureCaptureSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
-                if lines.isEmpty {
+                if lines.isEmpty, issuedPaper.paper == nil {
                     form
                     Spacer(minLength: 0)
                 } else {
@@ -98,7 +105,7 @@ struct SignatureCaptureSheet: View {
                         Task { await sign() }
                     }
                     .disabled(busy || session.isOffline)
-                    if !busy, session.isOffline || attempted, let reason = blockedReason {
+                    if !busy, session.isOffline || attempted || issuedPaper.failed, let reason = blockedReason {
                         Group {
                             if session.isOffline {
                                 Text(reason).font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -107,6 +114,12 @@ struct SignatureCaptureSheet: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
+                    }
+                    if issuedPaper.failed, !session.isOffline {
+                        Button("Try again") { Task { await loadPaper() } }
+                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("Try to open the terms again")
                     }
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 12)
@@ -142,13 +155,25 @@ struct SignatureCaptureSheet: View {
             }
             .onAppear { if name.isEmpty { name = suggestedName } }
         }
+        // Read again when signal comes back.
+        .task(id: session.isOffline) { await loadPaper() }
         .interactiveDismissDisabled(busy)
+    }
+
+    private func loadPaper() async {
+        await issuedPaper.load(paper, api: api, organizationID: session.activeOrganization?.id, required: session.serverPrintsTerms)
     }
 
     /// Everything above the consent sentence: heading, summary, name, and the pad.
     @ViewBuilder private var form: some View {
         PaperPageTitle(title: heading)
+        // CP-19 and CP-20: whose license, and every word the signature covers, above the signature.
+        CustomerPaperLicenseTop(paper: issuedPaper.paper, companyName: session.activeOrganization?.name)
+            .padding(.horizontal, PaperCardMetrics.margin)
         if !lines.isEmpty { summaryCard }
+        if let terms = issuedPaper.paper?.terms {
+            CustomerPaperTerms(terms: terms).padding(.horizontal, Theme.gutter).padding(.top, 22)
+        }
         VStack(alignment: .leading, spacing: 8) {
             Text("Customer's name").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                 .padding(.horizontal, 4)

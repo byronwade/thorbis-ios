@@ -580,6 +580,7 @@ func jobShortMoney(_ cents: Int, currency: String) -> String {
 
 /// An invoice's lines as design.thorbis.com draws them: the line, its quantity and its amount in
 /// tabular columns, two decimals always ("Service call   1   $186.00"). One VoiceOver item per line.
+/// Sales tax is in the totals under them, not a line.
 struct JobInvoiceLineRows: View {
     let lines: [FieldLine]
     let currency: String
@@ -592,7 +593,7 @@ struct JobInvoiceLineRows: View {
     }
 
     var body: some View {
-        ForEach(lines) { line in
+        ForEach(lines.charges) { line in
             let amount = Self.amount(line).map { money($0, currency: line.unitPrice.currency) }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                                                       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
@@ -691,10 +692,9 @@ struct JobEstimateSummaryCard: View {
     }
 }
 
-/// Paper 24's totals under an invoice's lines: Subtotal (and credits, when there are any) at 15,
-/// a hairline, then Total at 22 Bold; what has been paid and what is left once money has come in.
-/// Lines carry no separate tax, so no Tax row is drawn. Nothing shows when the lines can't be
-/// added up safely.
+/// Paper 24's totals under an invoice's lines: Subtotal, credits and sales tax (when there are any)
+/// at 15, a hairline, then Total at 22 Bold; what has been paid and what is left once money has come
+/// in. Nothing shows when the lines can't be added up safely.
 struct JobInvoiceTotals: View {
     let invoice: InvoiceRecord
 
@@ -702,10 +702,9 @@ struct JobInvoiceTotals: View {
         if let amounts = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency,
                                                  amountPaid: max(0, invoice.amountPaid)) {
             VStack(alignment: .leading, spacing: 8) {
-                if amounts.credits != 0 {
-                    row("Subtotal", amounts.subtotal)
-                    row("Credits", amounts.credits)
-                }
+                if amounts.credits != 0 || !amounts.taxes.isEmpty { row("Subtotal", amounts.subtotal) }
+                if amounts.credits != 0 { row("Credits", amounts.credits) }
+                ForEach(Array(amounts.taxes.enumerated()), id: \.offset) { row($0.element.label, $0.element.amount) }
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
@@ -748,6 +747,9 @@ struct JobInvoiceBalanceHeader: View {
     let amount: String
     /// What is already paid, so a part-paid invoice reads "Partly paid" (the shared money word table).
     var amountPaid = 0
+    /// "3 days late" or "Due Jan 24", under the amount; nil with no due date.
+    var dueWords: String? = nil
+    var isLate = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var statusWord: String {
@@ -784,11 +786,16 @@ struct JobInvoiceBalanceHeader: View {
                 .font(Theme.font(34, weight: .bold)).tracking(-0.85).monospacedDigit()
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.5)
+            if let dueWords {
+                Text(dueWords).font(Theme.font(14, weight: isLate ? .medium : .regular)).monospacedDigit()
+                    .foregroundStyle(isLate ? StatusTone.attention.text : Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(caption), \(statusWord), \(amount)")
+        .accessibilityLabel([caption, statusWord, amount, dueWords].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -796,7 +803,8 @@ struct JobInvoiceBalanceHeader: View {
 
 /// What kind of thing happened, for the timeline's glyph. Decorative: the row's words say it.
 struct JobActivityGlyph: View {
-    /// `ActivityFeedSubject.kind`: note, status, schedule, assign, estimate, invoice, payment, call, media.
+    /// `ActivityFeedSubject.kind`: note, status, schedule, assign, estimate, invoice, payment, refund,
+    /// dispute, call, media.
     let kind: String
     /// The entry's title; a status entry's word picks its status glyph ("Dispatched", "Arrived").
     let title: String
@@ -825,6 +833,8 @@ struct JobActivityGlyph: View {
         case "call": return ("phone", Theme.muted)
         case "invoice": return ("doc.plaintext", Theme.muted)
         case "payment": return ("creditcard", Theme.muted)
+        case "refund": return ("arrow.uturn.backward", Theme.muted)
+        case "dispute": return ("exclamationmark.bubble", Theme.muted)
         case "schedule": return ("calendar", Theme.muted)
         case "assign": return ("person", Theme.muted)
         default: return ("circle.fill", Theme.muted)

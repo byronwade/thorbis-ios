@@ -86,6 +86,7 @@ struct ThorbisApp: App {
             JobChecklistStore.clearAll()
             ChecklistDraftStore.clearAll()
             OfficeContact.clearAll()
+            IssuedPapers.clearAll()
             PendingTeamGoalEdits().clearAll()
             PendingOrganizationFacts().clearAll()
             BillingMoneyIntents().clearAll()

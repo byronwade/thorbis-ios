@@ -29,6 +29,20 @@ private struct SessionPayload: Decodable {
     let session: Session
 }
 
+/// A collection the server answers questions about. Only the names of its fields are read here.
+private struct CatalogResource: Decodable {
+    private struct Field: Decodable { let id: String }
+    private enum CodingKeys: String, CodingKey { case fields }
+
+    let fieldIDs: [String]
+
+    init(from decoder: Decoder) throws {
+        let values = try? decoder.container(keyedBy: CodingKeys.self)
+        let fields = try? values?.decodeIfPresent([Field].self, forKey: .fields)
+        fieldIDs = fields?.map(\.id) ?? []
+    }
+}
+
 private struct CatalogPayload: Decodable {
     struct Authority: Decodable {
         let actorId: String
@@ -40,8 +54,10 @@ private struct CatalogPayload: Decodable {
     let authority: Authority
     let authorityExpiresAt: String?
     let capabilities: [String]
-    let resources: [APIClient.EmptyResponse]
+    let resources: [CatalogResource]
     let views: [APIClient.EmptyResponse]
+
+    var fieldIDs: Set<String> { Set(resources.flatMap(\.fieldIDs)) }
 }
 
 private struct FeaturesPayload: Decodable {
@@ -87,6 +103,13 @@ final class SessionController: ObservableObject {
     @Published private(set) var activeOrganization: SessionOrganization?
     @Published private(set) var capabilities: Set<String> = []
     @Published private(set) var features: [String: FeatureDecision] = [:]
+    /// The fields the connected server says it keeps ("invoices.due_date"), from the catalogue read
+    /// that also carries the capabilities. A capability can be older than the route it is for, so
+    /// this is how a step is left out while the server has no way to do it. Empty until a check is
+    /// answered, and on a session opened from the saved copy with no signal.
+    @Published private(set) var serverFields: Set<String> = []
+    /// Companies the server said can't take cards, each with its sentence (CardPayments).
+    @Published var cardPaymentsOff: [String: String] = [:]
     @Published private(set) var error: String?
     /// The server could not be reached at the last check; cached authority and data are in use.
     @Published private(set) var isOffline = false
@@ -245,6 +268,7 @@ final class SessionController: ObservableObject {
             }
             capabilities = Set(catalog.capabilities)
             features = exposure.features
+            serverFields = catalog.fieldIDs
             sessionDeadline = sessionExpiry
             authorityDeadline = authorityExpiry
             policyVersion = binding.policyVersion
@@ -284,6 +308,7 @@ final class SessionController: ObservableObject {
         activeOrganization = snapshot.organization
         capabilities = Set(snapshot.capabilities)
         features = snapshot.features
+        serverFields = []
         sessionDeadline = snapshot.sessionDeadline
         authorityDeadline = snapshot.authorityDeadline
         policyVersion = snapshot.policyVersion
@@ -451,6 +476,8 @@ final class SessionController: ObservableObject {
         authorityDeadline = nil
         capabilities = []
         features = [:]
+        serverFields = []
+        cardPaymentsOff = [:]
         activeOrganization = nil
         organizations = []
         user = nil
@@ -596,6 +623,7 @@ final class SessionController: ObservableObject {
             self.activeOrganization = organization
             self.capabilities = Set(catalog.capabilities)
             self.features = exposure.features
+            self.serverFields = catalog.fieldIDs
             self.sessionDeadline = sessionExpiry
             self.authorityDeadline = authorityExpiry
             self.api.auth = .session

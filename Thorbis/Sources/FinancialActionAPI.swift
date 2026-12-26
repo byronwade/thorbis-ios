@@ -219,13 +219,16 @@ struct FieldInvoiceLineInput: Encodable, Hashable {
     let quantity: Int
     let unitPrice: FieldMoney
     let source: FieldInvoiceLineSourceInput?
+    /// Sent only when the saved line said it, so a server without sales tax never sees the field.
+    let taxable: Bool?
 
     init(description: String, quantity: Int, unitPrice: FieldMoney,
-         source: FieldInvoiceLineSourceInput? = nil) {
+         source: FieldInvoiceLineSourceInput? = nil, taxable: Bool? = nil) {
         self.description = description
         self.quantity = quantity
         self.unitPrice = unitPrice
         self.source = source
+        self.taxable = taxable
     }
 }
 
@@ -323,6 +326,15 @@ struct FieldPaymentRecord: Codable, Identifiable {
 
     /// Some of it went back to the customer, and some was kept.
     var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
+
+    /// What is still here after refunds. The list says it (`netAmount`); the answer to a refund may
+    /// say only how much went back.
+    var kept: FieldMoney {
+        netAmount ?? FieldMoney(
+            amount: status == .refunded ? 0 : max(0, amount.amount - (refundedAmount ?? 0)),
+            currency: amount.currency
+        )
+    }
 
     /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
     func statusWord(kept: String) -> String {
@@ -472,6 +484,23 @@ extension APIClient {
                               body: Body(expectedLinesRevision: expectedLinesRevision))
     }
 
+    /// The invoice stays on record as void and nobody can pay it. Sending the same void again gets
+    /// the voided invoice back, so a retry after a lost answer is safe.
+    func voidFieldInvoice(_ id: String, reason: String) async throws -> InvoiceRecord {
+        struct Body: Encodable { let reason: String }
+        let words = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard FieldRefundReason.fits(words) else {
+            throw Problem(title: FieldRefundReason.codePointCount(words) < FieldRefundReason.codePoints.lowerBound
+                          ? InvoiceVoiding.missingReason : InvoiceVoiding.longReason, status: nil, detail: nil)
+        }
+        let voided: InvoiceRecord = try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/void"),
+                                                   body: Body(reason: words))
+        guard voided.id == id, voided.status == "void" else {
+            throw Problem(title: "This invoice couldn't be checked after voiding it. Pull down to refresh.", status: nil, detail: nil)
+        }
+        return voided
+    }
+
     /// Web parity (invoice-detail): a draft takes a discount as one negative "Discount — reason" line.
     /// The server refuses a sent invoice, a discount above the total, or one past the role's limit.
     func discountFieldInvoice(_ id: String, amountCents: Int, reason: String) async throws -> InvoiceRecord {
@@ -534,8 +563,19 @@ extension APIClient {
         return try await send("POST", financialPath("/v1/invoices", id: invoiceID, suffix: "/payments"), body: request)
     }
 
-    func refundFieldPayment(_ paymentID: String, reason: String) async throws -> FieldPaymentRefundResponse {
-        struct Body: Encodable { let reason: String }
+    /// Gives a payment back. Without an amount it is everything that is left of it. Part of a
+    /// payment goes with its amount and a key that stays the same for every try of that amount.
+    func refundFieldPayment(
+        _ paymentID: String,
+        reason: String,
+        amount: FieldMoney? = nil,
+        idempotencyKey: String? = nil
+    ) async throws -> FieldPaymentRefundResponse {
+        struct Body: Encodable {
+            let reason: String
+            let amount: FieldMoney?
+            let idempotencyKey: String?
+        }
 
         let normalizedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard FieldRefundReason.fits(normalizedReason) else {
@@ -544,14 +584,15 @@ extension APIClient {
         }
         let path = try financialPath("/v1/payments", id: paymentID, suffix: "/refund")
         let (response, status) = try await sendWithStatus(
-            "POST", path, body: Body(reason: normalizedReason)
+            "POST", path, body: Body(reason: normalizedReason, amount: amount, idempotencyKey: idempotencyKey)
         ) as (value: FieldPaymentRefundResponse, status: Int)
 
         switch status {
         case 200:
+            // Part of a payment leaves it recorded, with what went back written on it.
             guard case let .completed(payment) = response,
                   payment.id == paymentID,
-                  case .refunded = payment.status else {
+                  payment.status == .refunded || (amount != nil && payment.isPartlyRefunded) else {
                 throw Problem(title: "Invalid refund response", status: status,
                               detail: "The server did not return the refunded payment.")
             }

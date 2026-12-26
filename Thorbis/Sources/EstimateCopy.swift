@@ -9,7 +9,7 @@ enum EstimateCopy {
 
     /// An estimate worth offering: it has lines of its own, all priced in US dollars.
     static func isCopyable(_ estimate: EstimateRecord) -> Bool {
-        !estimate.lines.isEmpty && estimate.lines.allSatisfy { $0.unitPrice.currency == "USD" }
+        !estimate.lines.charges.isEmpty && estimate.lines.allSatisfy { $0.unitPrice.currency == "USD" }
     }
 
     private static func newestFirst(_ estimates: [EstimateRecord]) -> [EstimateRecord] {
@@ -40,9 +40,9 @@ enum EstimateCopy {
     }
 
     /// Whether a line comes across: a price the new-estimate form can hold. Credits and discounts
-    /// (negative lines) never do.
+    /// (negative lines) never do, and sales tax is added again by the server.
     static func copies(_ line: FieldLine) -> Bool {
-        line.unitPrice.currency == "USD" && (0...100_000_000).contains(line.unitPrice.amount) && (1...100_000).contains(line.quantity)
+        !line.isSalesTax && line.unitPrice.currency == "USD" && (0...100_000_000).contains(line.unitPrice.amount) && (1...100_000).contains(line.quantity)
             && !line.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -53,13 +53,13 @@ enum EstimateCopy {
             EstimateRevisionLineDraft(description: line.description, quantity: String(line.quantity),
                                       unitPrice: priceText(line.unitPrice.amount), source: .manual,
                                       group: line.group.flatMap(EstimateLineGroup.init(rawValue:)) ?? .work,
-                                      showToCustomer: line.showToCustomer ?? true)
+                                      showToCustomer: line.showToCustomer ?? true, taxable: line.taxable)
         }
     }
 
     /// How many of the estimate's lines were left behind (discounts, credits, unpriceable lines).
     static func leftOut(_ estimate: EstimateRecord) -> Int {
-        estimate.lines.count - estimate.lines.filter(copies).count
+        estimate.lines.charges.count - estimate.lines.filter(copies).count
     }
 
     /// The copied name fills an empty Name; a name already typed is kept.
@@ -130,7 +130,7 @@ struct EstimateCopySheet: View {
                     Button { onChoose(estimate); dismiss() } label: {
                         PaperListRow(title: estimate.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Estimate" : estimate.title,
                                      subtitle: EstimateCopy.detail(estimate, customerName: showsCustomer ? store.customerName(estimate.customerId) : nil),
-                                     meta: "\(estimate.lines.count) item\(estimate.lines.count == 1 ? "" : "s")", subtitleLines: 2) { EmptyView() }
+                                     meta: estimate.lines.itemCountText, subtitleLines: 2) { EmptyView() }
                     }
                     .buttonStyle(RowPressStyle())
                     .accessibilityHint("Copies its name and items into the new estimate")

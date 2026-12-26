@@ -304,29 +304,17 @@ struct InvoiceLineEditorView: View {
         }
     }
 
-    /// The lines' sum in cents; nil while a line has no valid price or quantity.
-    private var linesTotal: Int? {
-        var sum = 0
-        for line in editor.lines {
-            guard let cents = InvoiceLineEditorState.priceCents(line.unitPrice),
-                  let quantity = Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
-            let (amount, overflow) = cents.multipliedReportingOverflow(by: quantity)
-            let (next, overflowSum) = sum.addingReportingOverflow(amount)
-            guard !overflow, !overflowSum else { return nil }
-            sum = next
-        }
-        return sum
-    }
-
-    /// Paper 40's totals card: the subtotal, then the total at 34 Bold.
+    /// Paper 40's totals card: the subtotal, the sales tax the server adds, then the total at 34 Bold.
     private var totalsCard: some View {
-        let value = linesTotal.map { money($0, currency: invoice.currency) } ?? "\u{2014}"
+        let subtotal = editor.subtotal.map { money($0, currency: invoice.currency) } ?? "\u{2014}"
+        let value = editor.total.map { money($0, currency: invoice.currency) } ?? "\u{2014}"
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Subtotal").font(Theme.font(15)).foregroundStyle(Theme.subtle)
                 Spacer(minLength: 8)
-                Text(value).font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+                Text(subtotal).font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
             }
+            ForEach(editor.salesTax) { SalesTaxLockedRow(row: $0, currency: invoice.currency) }
             HStack(alignment: .firstTextBaseline) {
                 Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                 Spacer(minLength: 8)
@@ -549,7 +537,7 @@ struct InvoiceLineEditorView: View {
                 .padding(.leading, 6).padding(.trailing, 12).frame(minHeight: 40)
                 .background(Theme.card, in: Capsule())
                 .accessibilityElement(children: .combine)
-                if let total = linesTotal {
+                if let total = editor.total {
                     headingPill(symbol: nil, text: money(total, currency: invoice.currency))
                 }
             }

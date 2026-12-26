@@ -18,6 +18,8 @@ struct JobDocumentRow: View {
     var statusNote: String? = nil
     /// An invoice's word from the record ("Partly paid" when part is paid); nil for an estimate.
     var invoiceWord: String? = nil
+    /// "3 days late" or "Due Jan 24" on an unpaid invoice (only the day on the customer's row).
+    var dueWords: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -146,7 +148,7 @@ struct JobDocumentRow: View {
                     .font(Theme.font(16, weight: .medium)).tracking(-0.16).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                 if fresh {
-                    statusLine([detail ?? amount].compactMap { $0 })
+                    statusLine([detail ?? amount, dueWords].compactMap { $0 })
                         .font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -243,6 +245,7 @@ extension JobDocumentRow {
         title = invoice.isDeposit ? "Deposit" : "Invoice"
         status = invoice.status
         invoiceWord = DocumentStatus(invoice: invoice).word
+        dueWords = customerFacing ? invoice.dueDayWords() : invoice.dueWords()
         if customerFacing {
             if let verified = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid) {
                 amount = money(verified.total, currency: invoice.currency)

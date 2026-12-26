@@ -33,7 +33,6 @@ struct MoneyOverviewView: View {
     struct Bucket: Identifiable {
         let id: String
         let label: String
-        let range: ClosedRange<Int>
         var amount = 0
         var count = 0
     }
@@ -49,16 +48,11 @@ struct MoneyOverviewView: View {
     }
     private var collected: Int { CompanyPayment.collected(payments) }
 
-    /// AR aging by days since the invoice was created (there is no due date on an invoice yet).
+    /// What is owed by how many days it is past due (`InvoiceAging`), the four groups the web shows.
     static func buckets(_ unpaid: [(InvoiceRecord, Int)], now: Date = .now) -> [Bucket] {
-        var buckets = [Bucket(id: "current", label: "0\u{2013}30 days", range: 0...30),
-                       Bucket(id: "b31", label: "31\u{2013}60 days", range: 31...60),
-                       Bucket(id: "b61", label: "61\u{2013}90 days", range: 61...90),
-                       Bucket(id: "b90", label: "90+ days", range: 91...Int.max)]
+        var buckets = InvoiceAging.labels(unpaid.map(\.0)).enumerated().map { Bucket(id: "aging-\($0.offset)", label: $0.element) }
         for (invoice, due) in unpaid {
-            let created = JobFiltering.date(invoice.createdAt) ?? now
-            let age = max(0, Calendar.current.dateComponents([.day], from: created, to: now).day ?? 0)
-            let index = buckets.firstIndex { $0.range.contains(age) } ?? buckets.count - 1
+            let index = InvoiceAging.group(invoice, now: now)
             buckets[index].amount += due
             buckets[index].count += 1
         }
@@ -210,22 +204,32 @@ struct MoneyOverviewView: View {
                         .padding(.leading, 16)
                         .accessibilityElement(children: .combine)
                     }
+                    if InvoiceAging.needsNoDueDateNote(chasing.map(\.0)) {
+                        Text(InvoiceAging.noDueDateNote).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16).padding(.bottom, 14)
+                    }
                 }
             }
         } accessory: {
-            if outstanding > 0 && !typeSize.isAccessibilitySize { Text("days since created").font(Theme.font(13)) }
+            if outstanding > 0 && !typeSize.isAccessibilitySize && !InvoiceAging.countsFromDueDate(chasing.map(\.0)) {
+                Text("days since created").font(Theme.font(13))
+            }
         }
     }
 
-    /// "balance due", or the status word when part of it is paid.
+    /// "3 days late" or "due Jan 24" once it has a due date; else "balance due", or the status word
+    /// when part of it is paid.
     private static func balanceWord(_ invoice: InvoiceRecord) -> String {
+        if let due = invoice.dueWords(inLine: true) { return due }
         let word = DocumentStatus(invoice: invoice).word
         return word == "Unpaid" ? "balance due" : word.lowercased()
     }
 
     /// Paper 54's "Get paid" card: who owes, biggest balance first. Each row is the customer over
-    /// "INV-008704 · sent Jun 15", with the balance over its word on the right; the word takes the
-    /// aging colour once the invoice is more than 30 days old. The open total sits beside the label.
+    /// "INV-008704 · due Jan 24" (or "· sent Jun 15" with no due date), with the balance over its
+    /// word on the right; the word takes the aging colour once the invoice is late. The open total
+    /// sits beside the label.
     private var chasingList: some View {
         VStack(alignment: .leading, spacing: 8) {
             PaperSection(title: chasing.isEmpty ? "Get paid" : "Get paid \u{00B7} \(chasing.count)", collapsed: $chasingCollapsed) {
@@ -262,22 +266,25 @@ struct MoneyOverviewView: View {
         }
     }
 
-    /// "INV-008704 · sent Jun 15"; the reference alone when the invoice carries no issue date.
+    /// "INV-008704 · due Jan 24", or "· sent Jun 15" when it has no due date; the reference alone
+    /// when the invoice carries neither.
     private static func chaseLine(_ invoice: InvoiceRecord) -> String {
         let reference = "INV-\(RecordReference.tail(invoice.id))"
+        if let due = InvoiceDue.label(invoice.dueDate) { return "\(reference) \u{00B7} due \(due)" }
         guard let issued = JobFiltering.date(invoice.issuedAt) else { return reference }
         return "\(reference) \u{00B7} sent \(documentDate(issued))"
     }
 
-    /// "Balance due", or the status word when part of it is paid.
+    /// "3 days late"; else "Balance due", or the status word when part of it is paid.
     private static func chaseWord(_ invoice: InvoiceRecord) -> String {
+        if let days = invoice.daysLate(), days > 0 { return InvoiceDue.lateWords(days) }
         let word = DocumentStatus(invoice: invoice).word
         return word == "Unpaid" ? "Balance due" : word
     }
 
-    /// Muted up to 30 days, then the aging colours (invoices carry no due date, so no "Overdue").
+    /// Muted until it is late, then the aging colours.
     private static func chaseTint(_ invoice: InvoiceRecord) -> Color {
-        let bucket = ageIndex(invoice)
+        let bucket = InvoiceAging.group(invoice)
         return bucket == 0 ? Theme.muted : tints[bucket]
     }
 
@@ -335,15 +342,6 @@ struct MoneyOverviewView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Which aging bucket an unpaid invoice is in (0: up to 30 days since it was created).
-    private static func ageIndex(_ invoice: InvoiceRecord, now: Date = .now) -> Int {
-        let created = JobFiltering.date(invoice.createdAt) ?? now
-        let age = max(0, Calendar.current.dateComponents([.day], from: created, to: now).day ?? 0)
-        if age <= 30 { return 0 }
-        if age <= 60 { return 1 }
-        return age <= 90 ? 2 : 3
-    }
-
     /// Paper T12E's "Needs attention": who to chase, biggest balance first, each with its age mark.
     private var tabletChasing: some View {
         PaperSection(title: "Needs attention", count: chasing.isEmpty ? nil : chasing.count) {
@@ -366,7 +364,7 @@ struct MoneyOverviewView: View {
 
     /// "INV-008704 · Danielle Marlowe" over "$2,480.00 · balance due", the age mark before it.
     private func tabletChaseRow(_ invoice: InvoiceRecord, due: Int, divider: Bool) -> some View {
-        let bucket = Self.ageIndex(invoice)
+        let bucket = InvoiceAging.group(invoice)
         let tint = Self.tints[bucket]
         return HStack(spacing: 12) {
             Circle().fill(tint.opacity(0.18)).frame(width: 36, height: 36)

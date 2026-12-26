@@ -518,7 +518,7 @@ struct OwnerHomeView: View {
                 let owed = unpaid.reduce(into: HomeAmounts()) { $0.add($1.1, $1.0.currency) }
                 rows.append(NeedItem(id: "unpaid", glyph: .alertClock, tint: Theme.warning,
                                      title: "\(PaperCount.text(unpaid.count)) invoice\(unpaid.count == 1 ? "" : "s") unpaid",
-                                     subtitle: "\(owed.text)\(oldest(unpaid.first?.0.issuedAt))",
+                                     subtitle: "\(owed.text)\(waitingLongest(unpaid.map(\.0)))",
                                      action: "Review", route: .homeList(.unpaid)))
             }
             if !stale.isEmpty {
@@ -566,6 +566,11 @@ struct OwnerHomeView: View {
                 .buttonStyle(RowPressStyle())
                 .modifier(OptionalIdentifier(identifier: item.identifier))
         }
+    }
+
+    /// " · up to 12 days late" once an invoice is past its due date; " · oldest 21 days" before that.
+    private func waitingLongest(_ unpaid: [InvoiceRecord]) -> String {
+        InvoiceAging.latest(unpaid).map { " · \($0)" } ?? oldest(unpaid.first?.issuedAt)
     }
 
     /// " · oldest 21 days" (Paper 52/58).
@@ -821,7 +826,7 @@ struct OwnerHomeListView: View {
                             NavigationLink(value: PaperRoute.invoice(invoice.id)) {
                                 let total = paperLinesTotal(invoice.lines) ?? 0
                                 PaperListRow(title: store.customerName(invoice.customerId),
-                                             subtitle: "INV-\(RecordReference.tail(invoice.id)) · \(invoice.status == "paid" ? "Paid" : balance != nil ? "Unpaid" : "Sent")",
+                                             subtitle: "INV-\(RecordReference.tail(invoice.id)) · \(invoice.status == "paid" ? "Paid" : invoice.dueWords() ?? (balance != nil ? "Unpaid" : "Sent"))",
                                              amount: money(balance ?? total, currency: invoice.currency))
                             }.buttonStyle(RowPressStyle())
                         }

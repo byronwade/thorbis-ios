@@ -1,6 +1,7 @@
 import Foundation
 struct FieldMoney { let amount: Int; let currency: String }
-struct FieldLine { let quantity: Int; let unitPrice: FieldMoney }
+struct FieldLineTax { let ratePercent: Double; let taxableAmount: Int }
+struct FieldLine { var description = "Line"; let quantity: Int; let unitPrice: FieldMoney; var tax: FieldLineTax? = nil }
 struct EstimateRecord { let status: String; let lines: [FieldLine] }
 struct InvoiceRecord { let status: String; let lines: [FieldLine]; let amountPaid: Int; let currency: String }
 // FINANCIAL_SOURCE
