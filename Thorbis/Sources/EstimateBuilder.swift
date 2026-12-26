@@ -325,19 +325,7 @@ extension Array where Element == EstimateRevisionLineDraft {
         guard self != old else { return !contains(where: \.needsDiscountCorrection) }
         guard contains(where: { EstimateDiscount.parse($0.description) != nil }) else { return true }
         let previous = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
-        // Two of a 10% credit are no longer 10% off. Leave a temporarily empty box alone.
-        for index in indices {
-            let line = self[index]
-            guard let before = previous[line.id], before.isCredit, before.description == line.description else { continue }
-            let quantity = line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
-            if (line.quantity != before.quantity && !quantity.isEmpty && quantity != "1") ||
-                (line.unitPrice != before.unitPrice && !line.isCredit) {
-                self[index].description = EstimateDiscount.withoutPercent(line.description)
-            }
-        }
-        let charges = filter { !$0.isCredit }
         let oldCharges = old.filter { !$0.isCredit }
-        guard var running = charges.memberTotal(memberPricing) ?? charges.subtotal() else { return false }
         var previousBases: [UUID: Int] = [:]
         if var subtotal = oldCharges.memberTotal(memberPricing) ?? oldCharges.subtotal() {
             for index in old.creditIndices(storesGroups: storesGroups) {
@@ -347,6 +335,29 @@ extension Array where Element == EstimateRevisionLineDraft {
                 subtotal += amount
             }
         }
+        for index in indices {
+            let line = self[index]
+            guard let before = previous[line.id], before.isCredit else { continue }
+            // Remember the price before the first edit, even when a charge has just been
+            // emptied for retyping. A second edit must not replace that agreed amount.
+            if line.savedCredit == nil, let base = previousBases[line.id], let rate = before.discountPercent,
+               let amount = before.lineTotal, amount < 0 {
+                self[index].savedCredit = .init(subtotal: base, rate: rate, amount: amount)
+            }
+            guard before.description == line.description else { continue }
+            // SwiftUI observes a calculated price once more. Only a person typing a price
+            // or multiplying a credit converts the percentage to a fixed amount.
+            let automatic = line.automaticCreditPrice != before.automaticCreditPrice && line.automaticCreditPrice == line.unitPrice
+            let quantity = line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (line.quantity != before.quantity && !quantity.isEmpty && quantity != "1") ||
+                (line.unitPrice != before.unitPrice && !automatic) {
+                self[index].description = EstimateDiscount.withoutPercent(line.description)
+                self[index].savedCredit = nil
+                self[index].automaticCreditPrice = nil
+            }
+        }
+        let charges = filter { !$0.isCredit }
+        guard var running = charges.memberTotal(memberPricing) ?? charges.subtotal() else { return false }
         for index in creditIndices(storesGroups: storesGroups) {
             let credit = self[index]
             if let percent = credit.discountPercent {
@@ -354,21 +365,20 @@ extension Array where Element == EstimateRevisionLineDraft {
                 // The quantity box can be briefly empty while retyping 1. That did not change
                 // the rate or the saved dollar amount.
                 let priorRate = before.flatMap { EstimateDiscount.parse($0.description)?.percent }
-                let off = EstimateDiscount.cents(percent: percent, of: running).flatMap { $0 <= 100_000_000 ? $0 : nil }
-                let amount = EstimateRevisionEditorState.parsePrice(credit.unitPrice)
-                if let before, before.description == credit.description, before.unitPrice != credit.unitPrice,
-                   amount != off.map({ -$0 }) {
-                    // A typed price stays fixed. The automatic update below also triggers onChange
-                    // once more, with exactly the calculated amount.
-                    self[index].description = EstimateDiscount.withoutPercent(credit.description)
-                } else if previousBases[credit.id] != running || priorRate != percent {
-                    guard let off else {
-                        // Keep the credit sign so the next edit can reprice this line, but clear
-                        // the old amount. Neither the total nor a save can use a bare sign.
-                        self[index].unitPrice = "-"
-                        return false
+                if previousBases[credit.id] != running || priorRate != percent {
+                    let price: String
+                    if let saved = credit.savedCredit, saved.subtotal == running, saved.rate == percent {
+                        price = EstimateRevisionEditorState.priceText(saved.amount)
+                    } else if let off = EstimateDiscount.cents(percent: percent, of: running), off <= 100_000_000 {
+                        price = EstimateRevisionEditorState.priceText(-off)
+                    } else {
+                        // The sign lets the next edit recover, but cannot be totaled or saved.
+                        price = "-"
                     }
-                    if amount != -off { self[index].unitPrice = EstimateRevisionEditorState.priceText(-off) }
+                    if price != credit.unitPrice {
+                        self[index].unitPrice = price
+                        self[index].automaticCreditPrice = price
+                    }
                 }
             }
             guard let amount = self[index].lineTotal else { return false }
@@ -381,9 +391,11 @@ extension Array where Element == EstimateRevisionLineDraft {
     /// server lines, while the price book source and wording stay.
     func copiedForNewOption() -> [EstimateRevisionLineDraft] {
         map { line in
-            EstimateRevisionLineDraft(description: line.description, quantity: line.quantity, unitPrice: line.unitPrice,
+            var copy = EstimateRevisionLineDraft(description: line.description, quantity: line.quantity, unitPrice: line.unitPrice,
                                       source: line.source, group: line.group, priceBookOriginal: line.priceBookOriginal,
                                       taxable: line.taxable, untaxedInPriceBook: line.untaxedInPriceBook)
+            copy.savedCredit = line.savedCredit
+            return copy
         }
     }
 
@@ -1737,6 +1749,12 @@ struct EstimateBuilderTotal: View {
 
 /// The words and the arithmetic of a percent discount, shared by the sheet and the line it makes.
 enum EstimateDiscount {
+    struct SavedCredit: Equatable {
+        let subtotal: Int
+        let rate: Decimal
+        let amount: Int
+    }
+
     struct Preview: Equatable {
         let previous: Int
         let cents: Int

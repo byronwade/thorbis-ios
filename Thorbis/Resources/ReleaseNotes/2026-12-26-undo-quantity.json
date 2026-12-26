@@ -1,0 +1,11 @@
+{
+  "id": "2026-12-26-undo-quantity",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "arrow.uturn.backward",
+      "title": "Undo a change to an estimate",
+      "detail": "Change a price or quantity back and the saved discount returns, including in each option."
+    }
+  ]
+}
