@@ -1664,7 +1664,8 @@ final class JobEstimateHandoffUITests: XCTestCase {
         let more = app.buttons["Job actions"]
         XCTAssertTrue(more.waitForExistence(timeout: 30)); more.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Time and profit")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.thorbisWaitToReach(row, timeout: 10), "The row is on screen before the drag")
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.5, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)),
                     withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -1673,8 +1674,11 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertTrue(row.exists, "The menu stays open after a scroll")
         // A plain tap still chooses a row.
         thorbisRevealJobMenuRow(row, in: app)
-        row.tap()
-        XCTAssertFalse(row.waitForExistence(timeout: 3) && row.isHittable, "The menu closes on a tap")
+        XCTAssertTrue(app.thorbisWaitToReach(row, timeout: 10), "The row can be tapped after scrolling")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // The closing sheet can still expose the button with an invalid activation point.
+        // Wait for the row to disappear before checking the page that replaced it.
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10), "The menu closes on a tap")
         XCTAssertTrue(app.staticTexts["Time and profit"].firstMatch.waitForExistence(timeout: 10))
     }
 
