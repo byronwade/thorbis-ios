@@ -1,0 +1,11 @@
+{
+  "id": "2026-12-26-service-addresses",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "mappin.and.ellipse",
+      "title": "Pick a service address for the job",
+      "detail": "Billing addresses stay on the customer and no longer appear as choices when booking or editing a job."
+    }
+  ]
+}

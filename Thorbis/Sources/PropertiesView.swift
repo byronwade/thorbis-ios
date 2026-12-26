@@ -351,7 +351,7 @@ struct PropertyDetailView: View {
         return parts.count > 1 ? parts[1] : ""
     }
     private var canEdit: Bool { session.can("customer.edit", feature: "core_crm") }
-    private var canCreateJob: Bool { session.can("job.create", feature: "jobs") }
+    private var canCreateJob: Bool { location.isJobSite && session.can("job.create", feature: "jobs") }
     private var mapsURL: URL? { Directions.url(address: location.address, coordinates: location.coordinates) }
     private var openJobs: [Job] { jobs.filter { !["completed", "canceled"].contains($0.status) } }
     private var pastJobs: [Job] { jobs.filter { ["completed", "canceled"].contains($0.status) } }

@@ -13,6 +13,31 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         checkSavedCreditQuantity(typed: true)
     }
 
+    func testUndoingAWorkQuantityChangeRestoresTheSavedCreditAndLeavesNothingToSave() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "estimate-revision", "--paper-preview-saved-credit"]
+        app.launch()
+        let repair = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Repair,")).firstMatch
+        XCTAssertTrue(repair.waitForExistence(timeout: 30))
+        for _ in 0..<4 where !repair.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(repair.isHittable)
+        repair.tap()
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save revised draft")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        let savedTitle = save.label
+        XCTAssertTrue(savedTitle.contains("925.00"))
+        XCTAssertFalse(save.isEnabled)
+        let increase = app.buttons["One more"]
+        XCTAssertTrue(increase.waitForExistence(timeout: 10))
+        increase.tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(save.label.replacingOccurrences(of: ",", with: "").contains("1800.00"))
+        app.buttons["Decrease quantity"].tap()
+        XCTAssertTrue(save.wait(for: \.label, toEqual: savedTitle, timeout: 10))
+        XCTAssertFalse(save.isEnabled)
+    }
+
     func testAZeroCentPercentExplainsWhySaveIsBlockedUntilTheChargeRecovers() {
         continueAfterFailure = false
         let app = XCUIApplication()

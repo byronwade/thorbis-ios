@@ -177,6 +177,8 @@ struct ServiceLocationRecord: Codable, Identifiable, Hashable {
     let customerId: String
     let label: String
     let kind: String
+    /// Billing records stay on the customer, but never become a new job assignment.
+    var isJobSite: Bool { kind == "service" }
     let address: String
     let notes: String?
     let coordinates: FieldCoordinates?

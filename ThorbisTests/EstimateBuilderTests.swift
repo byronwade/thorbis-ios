@@ -384,6 +384,106 @@ final class EstimateBuilderTests: XCTestCase {
         }
     }
 
+    private func savedPercentRevision() -> EstimateRevisionEditorState {
+        func saved(_ price: Int, credit: Int) -> [FieldLine] {
+            let net = price - credit
+            return [
+                .init(id: UUID().uuidString, description: "Heater", quantity: 1,
+                      unitPrice: .init(amount: price, currency: "USD"), source: nil),
+                .init(id: UUID().uuidString, description: EstimateDiscount.words(percent: "10"), quantity: 1,
+                      unitPrice: .init(amount: -credit, currency: "USD"), source: nil),
+                .init(id: UUID().uuidString, description: "Sales tax (10%)", quantity: 1,
+                      unitPrice: .init(amount: net / 10, currency: "USD"), source: nil,
+                      tax: .init(ratePercent: 10, taxableAmount: net))
+            ]
+        }
+        let option = FieldEstimateOption(id: UUID().uuidString, title: "Repair", description: "",
+                                         lines: saved(50_000, credit: 2_000), totalAmount: 52_800, currency: "USD")
+        let estimate = EstimateRecord(id: UUID().uuidString, organizationId: UUID().uuidString,
+                                      customerId: UUID().uuidString, createdByUserId: UUID().uuidString, locationId: nil,
+                                      status: "sent", currentRevisionNumber: 2, title: "Heater",
+                                      lines: saved(100_000, credit: 7_500), options: [option],
+                                      createdAt: "", updatedAt: "", sentAt: nil, approvedAt: nil, declinedAt: nil)
+        return EstimateRevisionEditorState(estimate: estimate)
+    }
+
+    /// SwiftUI observes both the person's edit and the price adjustment it triggers.
+    private func revise(_ state: inout EstimateRevisionEditorState, _ edit: (inout EstimateRevisionEditorState) -> Void) {
+        let before = state
+        edit(&state)
+        let typed = state
+        if state.hasChanges { state.settlePercentDiscounts(after: before) }
+        if state.hasChanges && state != typed { state.settlePercentDiscounts(after: typed) }
+    }
+
+    func testUndoingAQuantityChangeRestoresTheSavedCreditAndTaxEvenAfterARename() throws {
+        var state = savedPercentRevision()
+        XCTAssertEqual(state.total(), 101_750)
+        revise(&state) { $0.lines[0].quantity = "2" }
+        XCTAssertEqual(state.lines[1].unitPrice, "-200.00")
+        revise(&state) { $0.title = "Heater replacement" }
+        revise(&state) { $0.lines[0].quantity = "1" }
+        XCTAssertEqual(state.lines[1].unitPrice, "-75.00")
+        XCTAssertEqual(state.lines[1].description, EstimateDiscount.words(percent: "10"))
+        XCTAssertEqual(state.total(), 101_750)
+        let body = try state.makeRequest(optionsFeatureEnabled: true, canDiscount: true)
+        XCTAssertEqual(body.lines.map(\.unitPrice.amount), [100_000, -7_500])
+        XCTAssertEqual(body.options?[0].lines[1].unitPrice.amount, -2_000)
+        revise(&state) { $0.title = "Heater" }
+        XCTAssertFalse(state.hasChanges)
+    }
+
+    func testUndoingAnOptionPriceEditRestoresOnlyThatOptionsSavedDiscount() throws {
+        var state = savedPercentRevision()
+        let option = state.options[0].id
+        revise(&state) { $0.lines[0].quantity = "2" }
+        revise(&state) { $0.options[0].lines[0].unitPrice = "800" }
+        XCTAssertEqual(state.options[0].lines[1].unitPrice, "-80.00")
+        revise(&state) { $0.options[0].title = "Repair heater" }
+        revise(&state) { $0.options[0].lines[0].unitPrice = "500" }
+        XCTAssertEqual(state.total(optionID: option), 52_800)
+        XCTAssertEqual(state.options[0].lines[1].description, EstimateDiscount.words(percent: "10"))
+        let body = try state.makeRequest(optionsFeatureEnabled: true, canDiscount: true)
+        XCTAssertEqual(body.lines.map(\.unitPrice.amount), [100_000, -20_000])
+        XCTAssertEqual(body.options?[0].lines.map(\.unitPrice.amount), [50_000, -2_000])
+    }
+
+    func testUndoingWorkKeepsAnExplicitAmountOrMultipliedCreditFixed() throws {
+        var state = savedPercentRevision()
+        revise(&state) { $0.lines[0].quantity = "2"; $0.options[0].lines[0].quantity = "2" }
+        revise(&state) { $0.lines[1].unitPrice = "-125"; $0.options[0].lines[1].quantity = "2" }
+        revise(&state) { $0.lines[0].quantity = "1"; $0.options[0].lines[0].quantity = "1" }
+        XCTAssertEqual(state.lines[1].description, "Discount")
+        XCTAssertEqual(state.options[0].lines[1].description, "Discount")
+        let body = try state.makeRequest(optionsFeatureEnabled: true, canDiscount: true)
+        XCTAssertEqual(body.lines[1].unitPrice.amount, -12_500)
+        XCTAssertEqual(body.options?[0].lines[1].quantity, 2)
+        XCTAssertEqual(body.options?[0].lines[1].unitPrice.amount, -10_000)
+    }
+
+    func testRetypingAPriceKeepsTheOriginalCreditAndAManualAmountMatchingTheRateStaysFixed() throws {
+        var state = savedPercentRevision()
+        revise(&state) { $0.lines[0].unitPrice = "" }
+        revise(&state) { $0.lines[0].unitPrice = "1000" }
+        XCTAssertEqual(state.lines[1].unitPrice, "-75.00")
+        revise(&state) { $0.lines[1].unitPrice = "-100.00" }
+        revise(&state) { $0.lines[0].quantity = "2" }
+        XCTAssertEqual(state.lines[1].description, "Discount")
+        XCTAssertEqual(state.lines[1].unitPrice, "-100.00")
+    }
+
+    func testCopiedOptionAndLaterCreditRecoverTheirOwnSavedAmounts() throws {
+        var state = savedPercentRevision()
+        state.options[0].lines.addCreditLine(EstimateDiscount.words(percent: "5"), cents: 100)
+        revise(&state) { $0.options[0].lines[0].quantity = "2" }
+        XCTAssertEqual(state.options[0].lines.map(\.unitPrice), ["500.00", "-100.00", "-45.00"])
+        let copy = try XCTUnwrap(state.copyOption(id: state.options[0].id))
+        revise(&state) { $0.options[1].lines[0].quantity = "1" }
+        XCTAssertEqual(state.options[1].id, copy)
+        XCTAssertEqual(state.options[1].lines.map(\.unitPrice), ["500.00", "-20.00", "-1.00"])
+        XCTAssertEqual(state.options[0].lines.map(\.unitPrice), ["500.00", "-100.00", "-45.00"])
+    }
+
     func testTypingACreditQuantityRemovesOnlyThePercentAndRetainsTheAmountAndReason() {
         let label = EstimateDiscount.words(percent: "10") + " \u{2014} Loyalty"
         var lines: [EstimateRevisionLineDraft] = [.init(description: "Repair", quantity: "1", unitPrice: "1000")]

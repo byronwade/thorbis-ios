@@ -78,6 +78,9 @@ struct EstimateRevisionLineDraft: Identifiable, Equatable {
     /// The price book sells this item without sales tax. The server applies that itself; here it only
     /// keeps the expected tax right.
     var untaxedInPriceBook = false
+    /// These belong to the open editor only. Requests still carry just the agreed dollar amount.
+    var savedCredit: EstimateDiscount.SavedCredit?
+    var automaticCreditPrice: String?
 
     /// Counts toward the sales tax shown while editing.
     var countsForSalesTax: Bool { taxable ?? !untaxedInPriceBook }

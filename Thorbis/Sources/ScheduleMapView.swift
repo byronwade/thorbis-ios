@@ -217,7 +217,7 @@ struct ScheduleMapView: View {
     }
 
     private func newJobTarget(_ stop: Stop) -> NewJobTarget? {
-        guard session.can("job.create", feature: "jobs"),
+        guard stop.place.isJobSite, session.can("job.create", feature: "jobs"),
               let customer = store.customers.first(where: { $0.id == stop.job.customerId }) else { return nil }
         return NewJobTarget(customer: customer, locationID: stop.place.id)
     }
