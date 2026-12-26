@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-26-offline-company-access",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "lock.shield",
+      "title": "Keep company access up to date",
+      "detail": "If Thorbis confirms you no longer have access, losing signal won’t reopen that company."
+    }
+  ],
+  "fixes": 1
+}
