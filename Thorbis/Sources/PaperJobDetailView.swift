@@ -309,7 +309,6 @@ struct JobDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             OfflineBanner().padding(.top, 4)
-            CompanyTimeNote(top: 4, margin: PaperCardMetrics.margin)
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
             // Offline, a load with no saved copy clears `error` (the banner above says so); what is
             // left is an action that needs a connection, which must say so rather than fail silently.
@@ -1656,6 +1655,8 @@ struct JobDetailView: View {
                 RelatedRow(links: relatedLinks(job))
                     .padding(.horizontal, -Theme.gutter).padding(.top, 8)
             }
+            // Under the time of the visit; its own 4 taken off, so it lines up with the title.
+            if job.scheduledFor != nil { CompanyTimeNote(top: 8, margin: -4) }
             // What to know before touching anything leads Overview's cards (`fieldLead`).
         }
         .padding(.horizontal, Theme.gutter)
