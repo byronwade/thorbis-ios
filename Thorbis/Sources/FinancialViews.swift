@@ -457,7 +457,7 @@ struct EstimateDetailView: View {
 
     /// Paper 35C's lines card: each line's name and amount (15), a hairline between, then the total
     /// in 16 Bold over a stronger rule. Invoices use the same card. A label above it only when there
-    /// is more than one card (an estimate's options).
+    /// is more than one card (an estimate's options). Sales tax sits between the items and the total.
     struct LinesCard: View {
         var label: String? = nil
         var note: String = ""
@@ -480,9 +480,16 @@ struct EstimateDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 12)
                     }
-                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    ForEach(Array(lines.charges.enumerated()), id: \.element.id) { index, line in
                         lineRow(line)
                             .overlay(alignment: .top) { if index > 0 || !note.isEmpty { WellDivider(leading: 0) } }
+                    }
+                    if !lines.salesTaxLines.isEmpty, let subtotal = paperLinesTotal(lines.charges) {
+                        totalRow("Subtotal", money(subtotal, currency: currency), strong: false)
+                            .overlay(alignment: .top) { WellDivider(leading: 0) }
+                        ForEach(lines.salesTaxLines) { line in
+                            totalRow(line.description, paperLinesTotal([line]).map { money($0, currency: currency) } ?? "\u{2014}", strong: false)
+                        }
                     }
                     if lines.isEmpty {
                         Text("No line items yet.").font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -2052,7 +2059,10 @@ struct InvoiceDiscountSheet: View {
     @State private var busy = false
     @FocusState private var amountFocused: Bool
 
-    private var total: Int? { CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)?.total }
+    /// What a discount comes off: the lines before sales tax. The server works the tax out again on
+    /// what is left.
+    private var total: Int? { CustomerDocumentAmounts(lines: invoice.lines.charges, currency: invoice.currency)?.total }
+    private var beforeTax: Bool { !invoice.lines.salesTaxLines.isEmpty }
 
     /// "150", "150.5", "$1,250.00" → cents; nil when it isn't a plain amount.
     private var cents: Int? {
@@ -2127,7 +2137,8 @@ struct InvoiceDiscountSheet: View {
     private func newTotalCard(_ off: Int, total: Int) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(beforeTax ? "New total before sales tax" : "New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Was \(money(total, currency: invoice.currency))").font(Theme.font(14))
                     .foregroundStyle(Theme.muted)
             }
@@ -2152,7 +2163,11 @@ struct InvoiceDiscountSheet: View {
         guard canApply(), let total else { error = "Invoice total unavailable. Refresh before applying a discount."; return }
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let cents else { amountProblem = "Enter an amount, like 50.00."; return }
-        guard cents <= total else { amountProblem = "A discount can\u{2019}t be more than the invoice total."; return }
+        guard cents <= total else {
+            amountProblem = beforeTax ? "A discount can\u{2019}t be more than \(money(total, currency: invoice.currency)), the total before sales tax."
+                                      : "A discount can\u{2019}t be more than the invoice total."
+            return
+        }
         guard !trimmed.isEmpty else { reasonProblem = "Add a reason the customer will see, like Loyalty."; return }
         guard !InvoiceDiscountReason.isTooLong(trimmed) else { reasonProblem = InvoiceDiscountReason.tooLongMessage; return }
         busy = true
@@ -2184,11 +2199,12 @@ struct EstimateRevisionChange: Identifiable, Equatable {
 
     /// `lines` against `other`: matched by line id, then by wording. A line only in `lines` is
     /// removed; lines only in `other` come last as added. Display only: amounts are the same
-    /// quantity times unit price the lines card shows.
+    /// quantity times unit price the lines card shows. Sales tax follows the lines, so it is not a
+    /// change of its own.
     static func compare(_ lines: [FieldLine], with other: [FieldLine]) -> [EstimateRevisionChange] {
-        var remaining = other
+        var remaining = other.charges
         var changes: [EstimateRevisionChange] = []
-        for line in lines {
+        for line in lines.charges {
             let amount = paperLinesTotal([line]) ?? 0
             let name = LineText(line.description).name
             let byID = remaining.firstIndex(where: { $0.id == line.id })

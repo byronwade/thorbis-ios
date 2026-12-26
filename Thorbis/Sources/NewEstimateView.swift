@@ -530,7 +530,7 @@ struct NewEstimateView: View {
         .padding(.bottom, 28)
         .sheet(item: $discountTarget) { _ in SheetSurface {
             EstimateDiscountSheet(target: "this estimate", lines: lines, storesGroups: storesLineGroups,
-                                  memberPricing: memberPricing) { label, cents in
+                                  memberPricing: memberPricing, beforeTax: chargesSalesTax) { label, cents in
                 guard recovery.canEdit else { return }
                 withAnimation(EstimateLineGroupsEditor.spring) {
                     _ = lines.addCreditLine(label, cents: cents, storesGroups: storesLineGroups)
@@ -599,6 +599,10 @@ struct NewEstimateView: View {
         return "\(words[0]) \(last)."
     }
 
+    /// The company's papers carry sales tax. The server adds this one's when it is saved, so the
+    /// total here is named for what it is.
+    private var chargesSalesTax: Bool { SalesTaxSeen.charged(by: session.activeOrganization?.id) }
+
     /// Paper 35's totals card: the subtotal, then the total at 34 Bold, and a member's price under it.
     private var totalsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -615,7 +619,8 @@ struct NewEstimateView: View {
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                Text(chargesSalesTax ? "Total before sales tax" : "Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(total.map { money($0, currency: "USD") } ?? "\u{2014}")
                     .font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.36)
@@ -627,6 +632,14 @@ struct NewEstimateView: View {
             if let memberLine {
                 Text(memberLine).font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if chargesSalesTax {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "lock").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+                    Text(SalesTaxSeen.newDocumentNote).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 18)

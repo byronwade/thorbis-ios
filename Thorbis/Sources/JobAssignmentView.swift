@@ -331,7 +331,7 @@ struct JobAssignmentView: View {
                let places = try? await api.fieldLocations(freshJob.customerId) {
                 guard operation == loadID, generation == session.generation else { return }
                 let mine = places.filter { $0.customerId == freshJob.customerId && $0.organizationId == organizationID }
-                let place = mine.first(where: { $0.id == freshJob.locationId }) ?? (mine.count == 1 ? mine.first : nil)
+                let place = JobLocationPolicy.serviceSite(for: freshJob.locationId, in: mine)
                 street = place.flatMap {
                     NextStopPlace(jobID: freshJob.id, organizationID: organizationID, customerID: freshJob.customerId,
                                   address: $0.address).firstLine

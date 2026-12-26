@@ -65,6 +65,20 @@ extension Array where Element == EstimateRevisionLineDraft {
         return sum
     }
 
+    /// What sales tax is charged on: every taxable line with discounts taken off, at the member price
+    /// where `pricing` gives one. Nil while a line is unfinished.
+    func taxableAmount(_ pricing: MemberPricing? = nil) -> Int? {
+        var priced: [(cents: Int, quantity: Int, taxable: Bool)] = []
+        for line in self {
+            guard let cents = EstimateRevisionEditorState.parsePrice(line.unitPrice),
+                  let quantity = Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  (1...100_000).contains(quantity) else { return nil }
+            let charged = pricing.flatMap { line.chargesMemberPrice ? $0.memberPrice(cents) : nil } ?? cents
+            priced.append((cents: charged, quantity: quantity, taxable: line.countsForSalesTax))
+        }
+        return SalesTax.taxableAmount(priced)
+    }
+
     /// The quantity already on the estimate for one price book item, for "× 2" in results (EB-06).
     func quantity(ofPriceBookItem itemID: String) -> Int? {
         let matches = filter {
@@ -94,7 +108,8 @@ extension Array where Element == EstimateRevisionLineDraft {
             description: item.description, quantity: "1", unitPrice: price,
             source: .priceBookSelection(itemID: item.id, revision: item.revision),
             group: targetGroup,
-            priceBookOriginal: PriceBookLineOriginal(description: item.description, unitPrice: price)
+            priceBookOriginal: PriceBookLineOriginal(description: item.description, unitPrice: price),
+            untaxedInPriceBook: item.taxClassification == "non_taxable"
         )
         insertFollowingSwitch(line, at: insertionIndex(for: line.group))
         return line.id
@@ -116,7 +131,8 @@ extension Array where Element == EstimateRevisionLineDraft {
         let line = self[index]
         let copy = EstimateRevisionLineDraft(description: line.description, quantity: line.quantity,
                                              unitPrice: line.unitPrice, source: line.source, group: line.group,
-                                             priceBookOriginal: line.priceBookOriginal)
+                                             priceBookOriginal: line.priceBookOriginal,
+                                             taxable: line.taxable, untaxedInPriceBook: line.untaxedInPriceBook)
         insertFollowingSwitch(copy, at: index + 1)
         return copy.id
     }
@@ -349,12 +365,14 @@ extension Array where Element == EstimateRevisionLineDraft {
     func copiedForNewOption() -> [EstimateRevisionLineDraft] {
         map { line in
             EstimateRevisionLineDraft(description: line.description, quantity: line.quantity, unitPrice: line.unitPrice,
-                                      source: line.source, group: line.group, priceBookOriginal: line.priceBookOriginal)
+                                      source: line.source, group: line.group, priceBookOriginal: line.priceBookOriginal,
+                                      taxable: line.taxable, untaxedInPriceBook: line.untaxedInPriceBook)
         }
     }
 
-    /// What a member would pay for these lines (MF-05), or nil while a line is unreadable.
-    func memberTotal(_ pricing: MemberPricing?) -> Int? {
+    /// What a member would pay for these lines (MF-05), with sales tax where these lines have it, or
+    /// nil while a line is unreadable.
+    func memberTotal(_ pricing: MemberPricing?, salesTax: [SalesTaxRow] = []) -> Int? {
         guard let pricing, pricing.isMember, pricing.discountPercent > 0, !isEmpty else { return nil }
         var sum = 0
         // No line the server would charge the member price: no hint.
@@ -371,7 +389,9 @@ extension Array where Element == EstimateRevisionLineDraft {
             guard !overflow, !overflowSum else { return nil }
             sum = next
         }
-        return anyDiscounted ? sum : nil
+        guard anyDiscounted else { return nil }
+        guard let rate = salesTax.first?.ratePercent, let taxable = taxableAmount(pricing) else { return sum }
+        return sum.addingReportingOverflow(SalesTax.amount(taxable: taxable, ratePercent: rate)).partialValue
     }
 }
 
@@ -558,8 +578,8 @@ struct PriceBookResultsList: View {
         .onChange(of: kind) { _, _ in resetPage() }
         .onChange(of: context) { previous, current in
             if !previous.hasSameVerifiedScope(as: current) ||
-                !(catalog.isCurrent(previous, api: api) || catalog.isCurrent(current, api: api)) || catalog.isPartial ||
-                (catalog.loading && !catalog.keptSnapshot) {
+                !(catalog.isCurrent(previous, api: api) || catalog.isCurrent(current, api: api)) ||
+                !catalog.canKeepSnapshot {
                 resetPage()
             }
         }
@@ -1332,6 +1352,8 @@ struct EstimateBuilderSection<Header: View>: View {
     var addItemNote: String? = nil
     /// Paper 30/32: "Scan or paste materials" under the add field; nil leaves it out.
     var addMaterials: (() -> Void)? = nil
+    /// The server's sales tax for these lines, locked under them and counted in the section total.
+    var salesTax: [SalesTaxRow] = []
     @ViewBuilder var header: Header
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1396,6 +1418,7 @@ struct EstimateBuilderSection<Header: View>: View {
                             EstimateLineGroupsEditor(lines: $lines, disabled: disabled, focus: focus,
                                                      expandedLine: $expandedLine, materialsSwitch: materialsSwitch,
                                                      lineActionsLeading: lineActionsLeading, removed: removed)
+                            salesTaxRows
                             sectionTotal
                             discountRow
                         }
@@ -1431,18 +1454,28 @@ struct EstimateBuilderSection<Header: View>: View {
         .accessibilityIdentifier("estimate-add-item")
     }
 
+    @ViewBuilder private var salesTaxRows: some View {
+        if !lines.isEmpty {
+            ForEach(salesTax) { row in
+                SalesTaxLockedRow(row: row)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .overlay(alignment: .top) { WellDivider(leading: 16) }
+            }
+        }
+    }
+
     @ViewBuilder private var sectionTotal: some View {
         if showTotal, !lines.isEmpty {
             VStack(alignment: .trailing, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(totalLabel).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.muted)
                     Spacer(minLength: 8)
-                    Text(lines.subtotal().map { money($0, currency: "USD") } ?? "—")
+                    Text(SalesTax.total(lines.subtotal(), salesTax).map { money($0, currency: "USD") } ?? "—")
                         .font(Theme.monoFont(20, weight: .medium)).foregroundStyle(Theme.foreground)
                         .contentTransition(.numericText())
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
-                if let member = lines.memberTotal(memberPricing), let memberPricing {
+                if let member = lines.memberTotal(memberPricing, salesTax: salesTax), let memberPricing {
                     Text("Member \(money(member, currency: "USD")) · \(memberPricing.discountPercent)% off")
                         .font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
                 }
@@ -1519,6 +1552,7 @@ struct EstimateBuilderSection<Header: View>: View {
                     .accessibilityValue(label)
                     .accessibilityHint("Opens the price book")
                     .accessibilityIdentifier("estimate-add-item")
+                    salesTaxRows
                     sectionTotal
                     discountRow
                 }
@@ -1534,12 +1568,49 @@ extension EstimateBuilderSection where Header == EmptyView {
          lineActionsLeading: Bool = false, menuItems: [ThorbisMenuItem] = [],
          addItem: @escaping () -> Void, addDiscount: (() -> Void)? = nil,
          removed: @escaping (EstimateRevisionLineDraft, Int) -> Void,
-         addItemAbove: Bool = false, addItemNote: String? = nil, addMaterials: (() -> Void)? = nil) {
+         addItemAbove: Bool = false, addItemNote: String? = nil, addMaterials: (() -> Void)? = nil,
+         salesTax: [SalesTaxRow] = []) {
         self.init(label: label, caption: caption, lines: lines, disabled: disabled, focus: focus, expandedLine: expandedLine,
                   totalLabel: totalLabel, showTotal: showTotal, memberPricing: memberPricing,
                   materialsSwitch: materialsSwitch, lineActionsLeading: lineActionsLeading, menuItems: menuItems,
                   addItem: addItem, addDiscount: addDiscount, removed: removed,
-                  addItemAbove: addItemAbove, addItemNote: addItemNote, addMaterials: addMaterials) { EmptyView() }
+                  addItemAbove: addItemAbove, addItemNote: addItemNote, addMaterials: addMaterials, salesTax: salesTax) { EmptyView() }
+    }
+}
+
+// MARK: - Sales tax
+
+/// "Sales tax (8.25%)   $26.24" with a lock: the server adds it, so there is nothing to change here.
+struct SalesTaxLockedRow: View {
+    let row: SalesTaxRow
+    var currency = "USD"
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var amount: String { row.cents.map { money($0, currency: currency) } ?? "\u{2014}" }
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                                  : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        VStack(alignment: .leading, spacing: 2) {
+            layout {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(row.label).font(Theme.font(15)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "lock").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+                    .lineLimit(1).fixedSize()
+            }
+            if !row.isSaved {
+                Text(SalesTax.reworkedNote).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(row.label), \(row.cents == nil ? "not known yet" : amount)")
+        .accessibilityHint(row.isSaved ? "Added for you. It can\u{2019}t be changed here." : "Added for you. \(SalesTax.reworkedNote)")
+        .accessibilityIdentifier("sales-tax-row")
     }
 }
 
@@ -1711,6 +1782,8 @@ struct EstimateDiscountSheet: View {
     let lines: [EstimateRevisionLineDraft]
     let storesGroups: Bool
     let memberPricing: MemberPricing?
+    /// The estimate has sales tax, so the new total is named for what it is.
+    var beforeTax = false
     let apply: (_ description: String, _ cents: Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var percent = false
@@ -1799,7 +1872,8 @@ struct EstimateDiscountSheet: View {
     private func newTotalCard(_ preview: EstimateDiscount.Preview) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(beforeTax ? "New total before sales tax" : "New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Was \(money(preview.previous, currency: "USD"))").font(Theme.font(14)).monospacedDigit()
                     .foregroundStyle(Theme.muted)
             }
