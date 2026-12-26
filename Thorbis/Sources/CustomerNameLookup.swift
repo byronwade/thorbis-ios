@@ -4,8 +4,8 @@ import Foundation
 ///
 /// A technician gets an empty customer list by design and reads each customer through an assigned
 /// job. The names a person needs next come first: today's visits, then upcoming ones, then other
-/// open jobs. Those are read before the jobs show, every time, so a corrected name arrives too.
-/// Finished jobs only need a name once, so theirs are read afterwards and only while unknown.
+/// open jobs. Those are read on every refresh, the first ones before the jobs show, so a corrected
+/// name arrives too. Finished jobs only need a name once, so theirs are read only while unknown.
 /// Nothing is left out; `APIClient.customerNames` keeps it to six reads at once.
 enum CustomerNameLookup {
     struct Order: Equatable {
@@ -52,5 +52,12 @@ enum CustomerNameLookup {
     static func keepingKnown(_ customers: [Customer], jobs: [Job], known: [Customer]) -> [Customer] {
         let listed = Set(customers.map(\.id)), needed = Set(jobs.compactMap(\.customerId))
         return customers + known.filter { needed.contains($0.id) && !listed.contains($0.id) }
+    }
+
+    /// The list with what was just read: a customer already in it takes the new facts, in place.
+    static func keepingRead(_ customers: [Customer], read: [Customer]) -> [Customer] {
+        let latest = Dictionary(read.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let listed = Set(customers.map(\.id))
+        return customers.map { latest[$0.id] ?? $0 } + read.filter { !listed.contains($0.id) }
     }
 }

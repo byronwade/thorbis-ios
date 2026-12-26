@@ -467,13 +467,15 @@ final class Store: ObservableObject {
     /// How many names are read before the jobs show, and then between two updates of the lists.
     private static let nameBatch = 30
 
-    /// Reads every name the jobs on screen still miss, soonest needed first. A newer refresh takes
+    /// Reads the names this refresh did not bring, soonest needed first: every open job's, so a
+    /// corrected name arrives, and a finished job's while it is unknown. A newer refresh takes
     /// over; the names found so far are kept, so it carries on where this one stopped.
-    private func fillNames(_ api: APIClient) {
+    private func fillNames(_ api: APIClient, fresh: Set<String>) {
         nameFill?.cancel()
         nameFill = nil
         let known = Set(customers.map(\.id))
-        let missing = CustomerNameLookup.order(jobs).all.filter { !known.contains($0) }
+        let order = CustomerNameLookup.order(jobs)
+        let missing = order.open.filter { !fresh.contains($0) } + order.finished.filter { !known.contains($0) }
         guard !missing.isEmpty, let lookUpNames else { return }
         let currentGeneration = generation
         nameFill = Task { [weak self] in
@@ -481,9 +483,8 @@ final class Store: ObservableObject {
                 let ids = Array(missing[start..<min(start + Self.nameBatch, missing.count)])
                 let found = await lookUpNames(api, ids)
                 guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
-                let have = Set(self.customers.map(\.id))
-                let new = ids.compactMap { found[$0] }.filter { !have.contains($0.id) }
-                if !new.isEmpty { self.customers += new }
+                let updated = CustomerNameLookup.keepingRead(self.customers, read: ids.compactMap { found[$0] })
+                if updated != self.customers { self.customers = updated }
             }
             guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
             self.cache.save(.init(savedAt: Date(), jobs: self.jobs, customers: self.customers),
@@ -546,7 +547,7 @@ final class Store: ObservableObject {
                            actorID: identity.actorID, organizationID: identity.organizationID)
                 onRefreshed?(newJobs, named)
             }
-            fillNames(api)
+            fillNames(api, fresh: Set(newCustomers.map(\.id)))
             return .applied
         } catch is CancellationError {
             return .superseded

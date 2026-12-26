@@ -1152,7 +1152,7 @@ struct NewJobSheet: View {
             guard stillHere() else { return }
             let owedNotice = owedProperty.flatMap { $0.customer.id == job.customerId ? $0.notice : nil }
             let earlierNotice = savedEarlier == nil ? nil
-                : "This job was already saved from your first try. What you changed after that isn\u{2019}t on it. Open the job to change it."
+                : "This job was already saved from your first try. What you changed after that in its title, address or notes isn\u{2019}t on it. Open the job to change it."
             if !failed.isEmpty || owedNotice != nil || earlierNotice != nil {
                 let parts: [String?] = [failed.isEmpty ? nil : "The job was booked, but the \(failed.joined(separator: " and ")) didn't save. Tap Try again, or open the job to set it there.",
                                         owedNotice, earlierNotice]

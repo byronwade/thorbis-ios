@@ -77,6 +77,31 @@ final class StoreCustomerNamesTests: XCTestCase {
         XCTAssertTrue(jobs.allSatisfy { store.customerName($0.customerId) == "Name \($0.customerId!)" })
     }
 
+    func testACorrectedNameArrivesForEveryOpenJobNotOnlyTheFirstOnes() async {
+        let jobs = (0..<45).map { job("c\($0)") } + [job("done", "completed")]
+        // The refresh brings the first 30 names; the others were read after an earlier one.
+        let first = (0..<30).map { customer("c\($0)") }
+        var asked: [String] = []
+        var name = "Old"
+        let store = Store { _ in (jobs, first) }
+        store.lookUpNames = { _, ids in
+            asked += ids
+            return Dictionary(uniqueKeysWithValues: ids.map { ($0, Customer(id: $0, name: name, archived: nil, createdAt: nil)) })
+        }
+        await store.refresh(APIClient())
+        await store.waitForNames()
+        XCTAssertEqual(store.customerName("c44"), "Old")
+        name = "Corrected"
+        asked = []
+        await store.refresh(APIClient())
+        XCTAssertEqual(store.customerName("c44"), "Old", "The earlier name stays until the new one is read")
+        await store.waitForNames()
+        XCTAssertEqual(store.customerName("c44"), "Corrected")
+        XCTAssertEqual(asked.count, 15)
+        XCTAssertEqual(store.customerName("done"), "Old", "A finished job only needs a name once")
+        XCTAssertEqual(store.customers.count, 46, "Each customer once")
+    }
+
     func testANameThatCouldNotBeReadThisTimeIsKept() async {
         var answer = [customer("a")]
         let store = Store { [job] _ in ([job("a", "scheduled")], answer) }
