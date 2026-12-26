@@ -498,6 +498,14 @@ final class FieldOutbox: ObservableObject {
         return entry
     }
 
+    /// The value of a company detail that is still waiting here to be sent; nil when none is.
+    func waitingFact(_ factKey: String) -> String? {
+        for entry in entries.reversed() where entry.state == .pending {
+            if case .organizationFact(let fact) = entry.action, fact.factKey == factKey { return fact.value }
+        }
+        return nil
+    }
+
     /// A company detail saved online wins over an older value still waiting here.
     func discardPendingFact(_ factKey: String) {
         let before = entries.count
@@ -599,7 +607,10 @@ final class FieldOutbox: ObservableObject {
         case .payment(let payload):
             applied = (try? await api.fieldPayments(payload.invoiceId))?.contains { $0.idempotencyKey == payload.idempotencyKey } == true
         case .organizationFact(let payload):
-            applied = (try? await api.organizationProfile())?.value(payload.factKey) == payload.value
+            // Always the server's own answer, never the copy kept for offline. A detail taken away
+            // is left out of the profile, which is what an empty value asked for.
+            guard let profile = try? await api.organizationProfile(requireFresh: true) else { return false }
+            applied = (profile.value(payload.factKey) ?? "") == payload.value
         case .note, .followUp, .edit:
             return false
         }

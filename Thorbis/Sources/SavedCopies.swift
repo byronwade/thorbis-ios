@@ -19,6 +19,8 @@ enum SavedCopies {
         // The bare job and customer lists belong to the schedule's own cache (WorkspaceCache);
         // filtered lists (a customer's jobs, the Customers tab) are kept here.
         if path == "/v1/jobs" || path == "/v1/customers" { return query.contains { $0.name != "cursor" } }
+        // The company's own details, so its settings open without signal and a change can wait here.
+        if path == "/v1/organization/profile" { return true }
         let prefixes = ["/v1/jobs/", "/v1/customers/", "/v1/estimates", "/v1/invoices"]
         guard prefixes.contains(where: { path.hasPrefix($0) }) else { return false }
         let excluded = ["/payments", "/pay-link", "/refund", "/media", "/photos", "/document", "/recording",

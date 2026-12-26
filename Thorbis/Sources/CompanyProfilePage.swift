@@ -8,7 +8,11 @@ struct CompanyDetailsView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @StateObject private var model = CompanyDetailsModel()
+    @EnvironmentObject private var outbox: FieldOutbox
     @State private var editing: String?
+    @State private var paperText: PaperText?
+    /// What the last save of a text on papers did, said under its card.
+    @State private var paperTextSaid: String?
 
     private var canEdit: Bool { session.can("organization.settings.edit") }
 
@@ -43,6 +47,12 @@ struct CompanyDetailsView: View {
                 editing = nil
                 Task { await model.load(api: api) }
             }, focus: key)
+        }
+        .sheet(item: $paperText) { kind in
+            PaperTextSheet(kind: kind) { words in
+                paperTextSaid = words
+                Task { await model.load(api: api) }
+            }
         }
         .task { await model.load(api: api) }
     }
@@ -100,6 +110,7 @@ struct CompanyDetailsView: View {
                     }
                 }
             }
+            papers(profile)
             TeamCard {
                 NavigationLink { CompanyFeaturesView().thorbisBackButton() } label: { line("Plan and features", value: nil) }
                     .buttonStyle(RowPressStyle())
@@ -107,6 +118,35 @@ struct CompanyDetailsView: View {
             .padding(.top, 10)
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
+    }
+
+    /// The license line and the terms, printed word for word on every new paper. A server that does
+    /// not keep them has no names for them, and there is then nothing to show.
+    @ViewBuilder private func papers(_ profile: OrganizationProfile) -> some View {
+        let kinds = PaperText.allCases.filter { kind in profile.catalog.contains { $0.factKey == kind.factKey } }
+        if !kinds.isEmpty {
+            label("On your papers")
+            TeamCard {
+                ForEach(kinds) { kind in
+                    if kind != kinds.first { WellDivider(leading: 0) }
+                    let saved = outbox.waitingFact(kind.factKey) ?? profile.value(kind.factKey) ?? ""
+                    Button { paperText = kind } label: {
+                        line(profile.catalog.first { $0.factKey == kind.factKey }?.label ?? kind.name,
+                             value: saved.isEmpty ? (canEdit ? "Add" : "Not set") : kind.summary(saved))
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .accessibilityIdentifier("company-profile-\(kind.factKey)")
+                }
+            }
+            if kinds.contains(where: { outbox.waitingFact($0.factKey) != nil }) {
+                CompanyFactWaitingNote()
+            } else if let paperTextSaid {
+                Text(paperTextSaid).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("company-profile-paper-text-said")
+            }
+        }
     }
 
     private func answer(_ key: String) -> String? {

@@ -653,7 +653,8 @@ enum CompanyFact {
     /// Group order: what setup needs, what customers see, then the legal paperwork. 3 is shown elsewhere.
     static func group(_ entry: OrganizationProfile.Entry) -> Int {
         // Review requests have their own screen (Settings › Review requests).
-        if ["review_link", "review_requests"].contains(entry.factKey) { return 3 }
+        // The visit emails switch and the texts on papers have their own controls too.
+        if ["review_link", "review_requests", "visit_emails"].contains(entry.factKey) || PaperText.isKey(entry.factKey) { return 3 }
         if entry.required { return 0 }
         if entry.tier >= 2 || ["dba_names", "mailing_address"].contains(entry.factKey) { return 2 }
         return 1
