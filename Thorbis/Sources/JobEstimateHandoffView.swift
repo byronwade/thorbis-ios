@@ -145,7 +145,7 @@ private struct CustomerHandoffEstimateDetails: View {
                 unsigned = signed == nil
             }
             // Reading only: what can't be read is left out here. The signature screens read it again.
-            let words = try await IssuedPapers.paper(IssuedPaperSource(estimate: record), api: model.api,
+            let words = try await IssuedPapers.paper(IssuedPaperSource(estimate: record, serverPrintsTerms: model.session.serverPrintsTerms), api: model.api,
                                                      organizationID: model.scope.organizationID, required: false)
             guard current, !Task.isCancelled else { return }
             paper = words
@@ -802,8 +802,8 @@ struct JobEstimateHandoffView: View {
     private func readBatchTerms() async throws -> [JobEstimateBatchTerms] {
         var papers: [(reference: String, paper: CustomerPaper?)] = []
         for item in model.reviewed {
-            let paper = try await IssuedPapers.paper(IssuedPaperSource(estimate: item.estimate), api: model.api,
-                                                     organizationID: model.scope.organizationID, required: model.session.serverPrintsTerms)
+            let paper = try await IssuedPapers.paper(IssuedPaperSource(estimate: item.estimate, serverPrintsTerms: model.session.serverPrintsTerms),
+                                                     api: model.api, organizationID: model.scope.organizationID, required: true)
             papers.append(("EST-\(RecordReference.tail(item.id))", paper))
         }
         return JobEstimateBatchTerms.each(papers)

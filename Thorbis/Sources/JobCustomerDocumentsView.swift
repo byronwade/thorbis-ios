@@ -634,7 +634,8 @@ private struct CustomerJobReadOnlyPaper: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// None for a draft estimate, which isn't a paper yet.
     private var paperSource: IssuedPaperSource? {
-        estimate.flatMap { IssuedPaperSource(estimate: $0) } ?? invoice.map { IssuedPaperSource(invoice: $0) }
+        estimate.flatMap { IssuedPaperSource(estimate: $0, serverPrintsTerms: session.serverPrintsTerms) }
+            ?? invoice.flatMap { IssuedPaperSource(invoice: $0, serverPrintsTerms: session.serverPrintsTerms) }
     }
 
     var body: some View {

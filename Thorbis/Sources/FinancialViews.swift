@@ -1254,7 +1254,8 @@ struct InvoiceDetailView: View {
 
     private func voidOffer(_ record: InvoiceRecord) -> InvoiceVoiding.Offer {
         InvoiceVoiding.offer(record, allowed: session.can("invoice.void", feature: "invoicing"),
-                             serverCan: session.serverVoidsInvoices, offline: session.isOffline)
+                             serverCan: session.serverVoidsInvoices, offline: session.isOffline,
+                             paymentWaiting: paymentModel?.holdsUnrecordedPayment ?? !outbox.waitingPayments(invoiceID: record.id).isEmpty)
     }
 
     @State private var financingApplications: [FinancingApplication] = []
@@ -1405,7 +1406,7 @@ struct InvoiceDetailView: View {
                                       reference: displayReference(record),
                                       lines: signatureLines(record),
                                       totalText: money(amounts.total, currency: record.currency),
-                                      paper: IssuedPaperSource(invoice: record),
+                                      paper: IssuedPaperSource(invoice: record, serverPrintsTerms: session.serverPrintsTerms),
                                       queueOffline: { png, assetID, signer, signedAt in
                                           guard canSignInvoice(record) else { return false }
                                           // OF-01: the ink stays on the phone and authorizes this exact revision once online.
@@ -1810,8 +1811,11 @@ struct InvoiceDetailView: View {
     }
     /// Online only: the server ends the customer's payment link and frees the job's bill in one step.
     private func voidInvoice(_ reason: String) async {
-        guard let current = record, !voiding, voidOffer(current) == .ready else { return }
+        guard let current = record, !voiding else { return }
         voidReason = reason
+        // Checked again: signal can drop, or a payment be taken, while the reason is typed.
+        if case .blocked(let why) = voidOffer(current) { error = "\(why)."; return }
+        guard voidOffer(current) == .ready else { return }
         voiding = true
         defer { voiding = false }
         do {

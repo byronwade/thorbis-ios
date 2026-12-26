@@ -97,6 +97,10 @@ final class InvoicePaymentCollectionModel: ObservableObject {
         return queued + landed
     }
 
+    /// Money taken on this phone that the invoice doesn't show: waiting to send, refused and in Review, or sent
+    /// with no answer yet. Until it is recorded the invoice must stay one that can take it.
+    var holdsUnrecordedPayment: Bool { waitingCents > 0 || pendingRequest != nil }
+
     var collectableCents: Int? { outstandingCents.map { max(0, $0 - waitingCents) } }
 
     /// Still a draft in the copy on this phone, with its issue waiting here: cash and check taken now
