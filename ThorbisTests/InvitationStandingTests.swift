@@ -10,6 +10,20 @@ final class InvitationStandingTests: XCTestCase {
                        expiresAt: expires, delivery: delivery)
     }
 
+    func testSetupCountsOnlyTheReplacementAndDoesNotPromiseAnUnconfirmedEmail() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = invitation("old", expires: "2026-01-01T12:00:00Z", delivery: "sent")
+        let replacement = invitation("new", "ANA@example.com", delivery: "not_sent")
+        let expired = invitation("other", "ben@example.com", status: "expired", delivery: "sent")
+        let shown = TeamInvitationRules.shown([old, replacement, expired], now: now)
+        XCTAssertEqual(shown.map(\.id), ["new", "other"])
+        XCTAssertEqual(shown.map { TeamInvitationRules.setupStatus($0, now: now) }, ["Email not sent", "Invite expired"])
+        XCTAssertEqual(TeamInvitationRules.setupStatus(old, now: now), "Invite expired")
+        XCTAssertEqual(TeamInvitationRules.setupStatus(invitation("sent", delivery: "sent"), now: now), "Invite sent")
+        XCTAssertEqual(TeamInvitationRules.setupStatus(invitation("none", delivery: "not_configured"), now: now), "Email not sent")
+        XCTAssertEqual(TeamInvitationRules.setupStatus(invitation("pending"), now: now), "Invite pending")
+    }
+
     private func client(_ replies: [URLProtocolFixture.Reply], origin: String = "https://app.thorbis.com") -> APIClient {
         APIClient(session: URLProtocolFixture.session(replies), baseURL: origin)
     }

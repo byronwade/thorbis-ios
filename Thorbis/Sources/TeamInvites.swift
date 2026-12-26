@@ -40,6 +40,16 @@ enum TeamInvitationRules {
         return invitations.filter { !$0.isExpired(now: now) || !open.contains($0.email.lowercased()) }
     }
 
+    /// A listed invitation can be expired or have no delivery receipt.
+    static func setupStatus(_ invitation: TeamInvitation, now: Date = Date()) -> String {
+        if invitation.isExpired(now: now) { return "Invite expired" }
+        switch invitation.delivery {
+        case "sent": return "Invite sent"
+        case "not_sent", "not_configured": return "Email not sent"
+        default: return "Invite pending"
+        }
+    }
+
     /// The list after Send again: the old invitation ended, so its row becomes the one that came back.
     static func replacing(_ id: String, with sent: TeamInvitation, in invitations: [TeamInvitation]) -> [TeamInvitation] {
         var list = invitations.filter { $0.id != sent.id }

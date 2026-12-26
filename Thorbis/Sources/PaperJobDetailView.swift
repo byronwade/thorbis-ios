@@ -43,7 +43,8 @@ struct JobDetailView: View {
     @ObservedObject private var favorites = ScopedRecordFavorites.shared
     @EnvironmentObject private var pendingMedia: PendingMediaStore
     @Environment(\.dismiss) private var dismiss
-    @State private var job: JobRecord?
+    @State private var detailRecord = JobDetailRecord()
+    private var job: JobRecord? { detailRecord.shown(in: outbox) }
     /// False while `job` is only the phone's own copy, shown at once before the server answers.
     @State private var jobConfirmed = false
     @EnvironmentObject private var estimateHandoffPresenter: JobEstimateHandoffPresenter
@@ -368,6 +369,9 @@ struct JobDetailView: View {
                     // long, then short again every frame, never settling (the app hung). A scrollTo
                     // from there did not help: the offset never moved.
                     // The field steps coming or going changes the height the same way, so that resets it too.
+                    // A crossfade keeps the old scroll view alive. Tapping back before it finishes
+                    // can reuse that view at the bottom of Overview instead of opening at the tabs.
+                    .transition(.identity)
                     .id("\(selectedTab)-\(inField(job))")
                     // A section opened while the tabs are pinned (the pinned tabs, or Open and See all
                     // far down the page) starts at its top, with the tabs still pinned.
@@ -792,6 +796,10 @@ struct JobDetailView: View {
                 session.can("job.view", feature: "jobs")
             }
         }
+        .onReceive(outbox.deliveredEdits) { entry in
+            detailRecord.accept(entry, actorID: session.user?.id, organizationID: session.activeOrganization?.id,
+                                waiting: outbox.waitingRecords)
+        }
         // Coming back from Assign, Wrap up or Follow-ups: the job may have moved on.
         .onAppear {
             customerWindowAnchor.visible = true
@@ -853,7 +861,7 @@ struct JobDetailView: View {
         .sheet(isPresented: $showSchedule, onDismiss: { Task { await load() } }) { SheetSurface {
             if let job {
                 JobScheduleView(job: job, compact: true) { updatedJob in
-                    self.job = updatedJob
+                    detailRecord.confirmed = updatedJob
                 }
             }
         } }
@@ -1788,6 +1796,41 @@ struct JobDetailView: View {
         return JobLocationPolicy.accountLocations(locations, customerID: job.customerId, organizationID: job.organizationId)
     }
 
+    /// A missing or partial read cannot prove that the job has no paperwork. Keep the sheet
+    /// connected to the same authorized reads as the job, even if it opened before they finished.
+    private func editAddresses(for editing: JobRecord) -> EditJob.Addresses {
+        guard let job, job.id == editing.id, job.customerId == editing.customerId,
+              job.organizationId == editing.organizationId, let context = customerContext(job) else {
+            return .init(locations: [], lock: EditJob.cannotCheck)
+        }
+        let canRead = session.can("estimate.view", feature: "estimates") && session.can("invoice.view", feature: "invoicing")
+        let offers = estimateRead
+        let bills = invoiceRead.flatMap { read in
+            read.scope == scope(for: job) && documentGeneration == session.generation &&
+                overviewInvoicesAuthority?.isCurrent(api: api, session: session) == true ? read : nil
+        }
+        func hasPaper<T>(_ read: JobDocumentRead<T>?) -> Bool? {
+            guard let read else { return nil }
+            if !read.records.isEmpty || !read.unavailableIDs.isEmpty { return true }
+            return read.isComplete ? false : nil
+        }
+        let failed = locationsFailed || documents.estimatePageError != nil ||
+            offers?.issue != nil || bills?.issue != nil || (offers?.isComplete == false && !documents.loadingEstimatePage)
+        let lock = EditJob.addressLock(estimateID: job.estimateId, hasEstimates: hasPaper(offers),
+                                       hasInvoices: hasPaper(bills), isOffline: session.isOffline,
+                                       locationsReady: locationsContext == context, permitted: canRead, failed: failed)
+        return .init(locations: customerLocations, lock: lock)
+    }
+
+    private func retryEditAddresses(for editing: JobRecord) async {
+        guard let job, job.id == editing.id, job.customerId == editing.customerId,
+              job.organizationId == editing.organizationId, customerContext(job) != nil else { return }
+        async let places: Void = loadLocations(job)
+        async let offers: Void = loadJobEstimates(job)
+        async let bills: Void = loadInvoices()
+        _ = await (places, offers, bills)
+    }
+
     /// Paper 21's bar: Call, Text and Directions as card circles, 8 apart, after the commit.
     /// Directions go where the header says: for a job with no site, the customer's own address when
     /// it is their only one on file (JobFallbackAddress); else the one location on file, or a choice
@@ -2542,7 +2585,7 @@ struct JobDetailView: View {
         defer { busy = false }
         do {
             let updated = try await api.completeFieldJob(jobId, request: .init())
-            job = updated
+            detailRecord.confirmed = updated
             committed += 1
             closeout = nil
             await store.refresh(api)
@@ -2557,8 +2600,8 @@ struct JobDetailView: View {
         Color.clear
             .sheet(isPresented: $showEditJob, onDismiss: { Task { await load() } }) { SheetSurface {
                 if let job {
-                    EditJobSheet(job: job, locations: customerLocations, hasEstimates: !jobEstimates.isEmpty,
-                                 hasInvoices: !invoices.isEmpty) { updated in self.job = updated }
+                    EditJobSheet(job: job, addresses: Binding(get: { editAddresses(for: job) }, set: { _ in }),
+                                 retryReads: { await retryEditAddresses(for: job) }) { updated in detailRecord.confirmed = updated }
                 }
             } }
         Color.clear
@@ -2606,7 +2649,7 @@ struct JobDetailView: View {
         do {
             let updated = try await api.reopenFieldJob(jobId, request: request)
             guard updated.id == jobId else { await load(); return }
-            job = updated
+            detailRecord.confirmed = updated
             error = nil
             committed += 1
             closeout = nil
@@ -4496,7 +4539,7 @@ struct JobDetailView: View {
             busy = true
             defer { busy = false }
             do {
-                job = try await api.undoFieldReschedule(jobID, sourceAuditId: sourceAuditID)
+                detailRecord.confirmed = try await api.undoFieldReschedule(jobID, sourceAuditId: sourceAuditID)
                 committed += 1
                 await load()
                 await store.refresh(api)
@@ -5309,7 +5352,8 @@ struct JobDetailView: View {
             guard loadedJob.id == jobId, loadedJob.organizationId == session.activeOrganization?.id else {
                 throw Problem(title: "Job could not be verified", status: nil, detail: nil)
             }
-            job = outbox.applyingEdits(to: loadedJob)
+            let base = outbox.waitingRecords.base(for: loadedJob)
+            detailRecord.confirmed = base
             jobConfirmed = true
             // Record before the follow-up requests below, while the identity is known to match.
             RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
@@ -5321,7 +5365,7 @@ struct JobDetailView: View {
                 locationsFailed = false
             }
             outbox.learn(loadedJob)
-            JobDetailCache.save(loadedJob)
+            JobDetailCache.save(base)
             if ChecklistFeature.isOn(session), let owner = ChecklistDraftStore.owner(session) {
                 var sample = false
                 #if DEBUG
@@ -5360,12 +5404,12 @@ struct JobDetailView: View {
             guard session.generation == generation else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
-                if job == nil { job = (JobDetailCache.job(jobId) ?? listRecord()).map { outbox.applyingEdits(to: $0) } }
+                if job == nil { showWhatThePhoneKnows() }
                 if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
                 if job != nil { self.error = nil; return }
             } else if !jobConfirmed {
                 // The server refused or no longer has it: the phone's own copy must not stay up.
-                job = nil
+                detailRecord.confirmed = nil
             }
             self.error = error.localizedDescription
         }
@@ -5574,7 +5618,7 @@ struct JobDetailView: View {
         let known: JobRecord?
         if let saved, let row { known = row.updatedAt > saved.updatedAt ? row : saved } else { known = saved ?? row }
         guard let known else { return }
-        job = outbox.applyingEdits(to: known)
+        detailRecord.confirmed = known
         if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
     }
 
@@ -5612,7 +5656,7 @@ struct JobDetailView: View {
 
     /// A minimal record from the cached job list, so an unopened job still shows offline.
     private func listRecord() -> JobRecord? {
-        guard let item = store.jobs.first(where: { $0.id == jobId }), let customerID = item.customerId,
+        guard let item = store.confirmedJob(jobId), let customerID = item.customerId,
               let organizationID = session.activeOrganization?.id else { return nil }
         return JobRecord(id: item.id, organizationId: organizationID, customerId: customerID, estimateId: nil, estimateRevisionNumber: nil,
                          locationId: item.locationId, teamId: nil, title: item.title, notes: nil, status: item.status,
@@ -5671,7 +5715,7 @@ struct JobDetailView: View {
         busy = true
         defer { busy = false }
         do {
-            job = try await api.progressFieldJob(jobId, request: request)
+            detailRecord.confirmed = try await api.progressFieldJob(jobId, request: request)
             committed += 1
             // The progress response carries no allowedTransitions; re-read the job so the
             // next step (Mark arrived, Start work, ...) appears without a manual refresh.

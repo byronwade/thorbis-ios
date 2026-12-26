@@ -39,8 +39,8 @@ enum SetupStep: String, CaseIterable, Identifiable {
     /// Why we ask (GuidedFlow: reason-for-data on every step).
     var reason: String {
         switch self {
-        case .trade: "One quick answer and your workspace is ready for your kind of work. Everything can change later."
-        case .company: "This shows up on the estimates and invoices your customers see."
+        case .trade: "Choose the work you do. You can change your trade later in Settings."
+        case .company: "Add your business name, address and phone number for estimates and invoices."
         case .legal: "Optional. Payment providers and lenders ask for these, so you only type them once."
         case .messages: "Estimates and invoices are emailed in your company’s name, and replies come back to you."
         case .customers: "Bring your customers over now, or skip and add them as you go."
@@ -244,7 +244,10 @@ struct SetupWizardView: View {
             PriceBookItemEditor(api: api, existing: nil) { Task { await loadItems() } }
         }
         .sheet(isPresented: $inviting) {
-            InviteMemberSheet { invitation in invites.insert(invitation, at: 0) }.paperPageGround()
+            InviteMemberSheet { invitation in
+                invites.removeAll { $0.id == invitation.id }
+                invites.insert(invitation, at: 0)
+            }.paperPageGround()
         }
         .sheet(isPresented: $startingJob) { SheetSurface { NewJobSheet() } }
         .sheet(isPresented: $startingCustomer) { SheetSurface { NewCustomerSheet() } }
@@ -349,7 +352,7 @@ struct SetupWizardView: View {
             } label: {
                 HStack(spacing: 8) {
                     if facts.saving { ProgressView() }
-                    Text(step == .done ? "Open Today" : "Continue")
+                    Text(step == .done ? "Open workspace" : "Continue")
                 }
                 .inkCommit()
             }
@@ -362,7 +365,7 @@ struct SetupWizardView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 12).padding(.bottom, 8)
             } else if index == 0 {
-                Text("\(steps.count) short steps · skip any · answers save as you go")
+                Text("Answers save as you go. You can finish later in Settings.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .padding(.top, 12).padding(.bottom, 8)
@@ -520,25 +523,27 @@ struct SetupWizardView: View {
             // Paper 14/14A: who has been invited, then "Add another teammate" and the role note.
             // (Paper types the name and contact in place; inviting needs an email and a role, so
             // the row opens the invite sheet.)
+            let now = Date()
+            let visible = TeamInvitationRules.shown(invites, now: now)
             VStack(alignment: .leading, spacing: 0) {
-                if !invites.isEmpty {
-                    groupLabel("Invited", trailing: SetupPriceBookCount.total(invites.count, more: invitesMore)).padding(.top, -24)
+                if !visible.isEmpty {
+                    groupLabel("Invited", trailing: SetupPriceBookCount.total(visible.count, more: invitesMore)).padding(.top, -24)
                     PaperCard {
-                        ForEach(Array(invites.enumerated()), id: \.element.id) { index, invite in
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, invite in
                             if index > 0 { WellDivider() }
-                            PaperListRow(title: invite.email, subtitle: "\(invite.roleLabel) · invite sent")
+                            PaperListRow(title: invite.email, subtitle: "\(invite.roleLabel) · \(TeamInvitationRules.setupStatus(invite, now: now))")
                         }
                     }
                     .padding(.bottom, 10)
                     if invitesMore {
-                        Text(PartialList.note(shown: invites.count, of: "invitations"))
+                        Text(PartialList.note(shown: visible.count, of: "invitations"))
                             .font(Theme.font(13)).foregroundStyle(Theme.muted)
                             .padding(.horizontal, 4).padding(.bottom, 10)
                     }
                 }
-                addRow(invites.isEmpty ? "Invite a teammate" : "Add another teammate") { inviting = true }
-                note(invites.isEmpty ? "You choose each person’s role when you invite them. Change roles and permissions anytime from Business settings."
-                                     : "Each person gets an email with a link to join; setup goes on.")
+                addRow(visible.isEmpty ? "Invite a teammate" : "Add another teammate") { inviting = true }
+                note(visible.isEmpty ? "You choose each person’s role when you invite them. Change roles and permissions anytime from Business settings."
+                                     : "You can finish setup now. Open Team to send an invitation again or share a link.")
             }
         case .payments:
             // Paper 15/15A: "Customer payments" with its state, what it does, then the way into Stripe.
@@ -688,6 +693,7 @@ struct SetupWizardView: View {
                 .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                 .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("setup-trade")
             .accessibilityValue(shown.isEmpty ? "Not set" : shown)
             .sensoryFeedback(.selection, trigger: facts.drafts["industry"])
         }
@@ -719,6 +725,7 @@ struct SetupWizardView: View {
                 .focused($focused, equals: key)
                 .fieldWell()
                 .accessibilityLabel(title + (required ? ", required" : ""))
+                .accessibilityIdentifier("setup-" + key)
         }
     }
 

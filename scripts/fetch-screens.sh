@@ -10,7 +10,7 @@ repository=${GITHUB_REPOSITORY:-byronwade/thorbis-ios}
 
 mkdir -p "$output"
 gh api "repos/$repository/commits/$commit/status" \
-  --jq '.statuses[] | select(.context | startswith("screens (")) | .description | split(" ") | last' |
+  --jq '.statuses[] | select(.state == "success" and (.context | startswith("screens ("))) | .description | split(" ") | last' |
   while read -r blob; do
     gh api "repos/$repository/git/blobs/$blob" -H 'Accept: application/vnd.github.raw+json' |
       tar -xzf - -C "$output"

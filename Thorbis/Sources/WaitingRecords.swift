@@ -18,6 +18,8 @@ struct WaitingRecords: Equatable, Sendable {
     private(set) var customers: [CustomerRecord] = []
     private(set) var properties: [ServiceLocationRecord] = []
     private(set) var contacts: [CustomerContactRecord] = []
+    /// What creation alone will send, without a later edit or appointment still in the queue.
+    private(set) var createdJobs: [JobRecord] = []
     private(set) var jobs: [JobRecord] = []
     private(set) var estimates: [EstimateRecord] = []
     /// The job each of those estimates was made for.
@@ -90,7 +92,7 @@ struct WaitingRecords: Equatable, Sendable {
                     id: entry.id, organizationId: entry.organizationId, customerId: payload.customerId, name: person.name, role: person.role,
                     email: person.email, phone: person.phone, primary: person.primary ?? false, createdAt: made, updatedAt: made))
             case .newJob(let job):
-                jobs.append(JobRecord(
+                createdJobs.append(JobRecord(
                     id: entry.id, organizationId: entry.organizationId, customerId: job.customerId, estimateId: nil, estimateRevisionNumber: nil,
                     locationId: job.locationId, teamId: job.teamId, title: job.title, notes: job.notes, status: "scheduled",
                     assignedToUserId: nil, scheduledFor: nil, createdAt: made, updatedAt: made, dispatchedAt: nil, enRouteAt: nil, arrivedAt: nil,
@@ -133,7 +135,7 @@ struct WaitingRecords: Equatable, Sendable {
                 break
             }
         }
-        jobs = jobs.map(showing)
+        jobs = createdJobs.map(showing)
     }
 
     /// The steps a job nobody has started can take (domains/jobs workflow.ts), for a phone that has
@@ -226,6 +228,12 @@ struct WaitingRecords: Equatable, Sendable {
     static let notSentWords = "This is still waiting to send from this phone. Do this once it has been sent."
 
     // MARK: Showing
+
+    /// Opening a local job returns the projected row. Keep only its original creation as the
+    /// starting point, including edits folded into it before its first attempt.
+    func base(for job: JobRecord) -> JobRecord {
+        createdJobs.first { $0.id == job.id && $0.organizationId == job.organizationId } ?? job
+    }
 
     /// The job with the time, tech and words this phone still has to send.
     func showing(_ job: JobRecord) -> JobRecord {

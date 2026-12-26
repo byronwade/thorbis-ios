@@ -28,7 +28,9 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Called whenever the verified identity changes: a signed-in launch, a sign-in or a workspace switch.
-    func identityChanged(signedIn: Bool) {
+    func identityChanged(signedIn: Bool, startingSetup: Bool = false) {
+        let offer = Self.shouldOfferAlerts(pushEnabled: pushOn(), startingSetup: startingSetup,
+                                            alreadySignedIn: self.signedIn)
         self.signedIn = signedIn
         if !signedIn, !Self.disabled {
             // Signed out, possibly offline so the server never heard: stop this phone taking alerts
@@ -37,19 +39,27 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
             UIApplication.shared.unregisterForRemoteNotifications()
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         }
-        guard signedIn, !Self.disabled else { return }
+        guard signedIn, !Self.disabled, pushOn() else { return }
         Task {
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
+            guard self.signedIn, self.pushOn() else { return }
             if settings.authorizationStatus == .notDetermined {
+                guard offer else { return }
                 // Paper 71: say what alerts are for first; its commit shows the system prompt.
                 await PermissionPrimerPresenter.ask(.notifications)
             }
             let granted = await center.notificationSettings().authorizationStatus
-            guard [.authorized, .provisional, .ephemeral].contains(granted) else { return }
+            guard self.signedIn, self.pushOn(), [.authorized, .provisional, .ephemeral].contains(granted) else { return }
             UIApplication.shared.registerForRemoteNotifications()
             await register()
         }
+    }
+
+    /// A first-company wizard owns the screen. A background identity refresh
+    /// must not put a permission sheet over it. Existing grants still register.
+    nonisolated static func shouldOfferAlerts(pushEnabled: Bool, startingSetup: Bool, alreadySignedIn: Bool) -> Bool {
+        pushEnabled && !startingSetup && !alreadySignedIn
     }
 
     func received(deviceToken: Data) {

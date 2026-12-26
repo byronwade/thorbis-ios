@@ -178,6 +178,48 @@ final class WaitingRecordsTests: XCTestCase {
 
     // MARK: The app's lists
 
+    func testSendingANewJobDoesNotConfirmAnEditOrVisitStillInReview() async throws {
+        var attempted = job
+        attempted.attempted = true
+        let title = entry("e1", .edit(.init(jobId: jobID, title: "Another title", notes: "Waiting note")))
+        let tech = entry("a1", .assign(.init(jobId: jobID, userId: "u2")))
+        let store = Store()
+        let api = client([attempted, title, tech])
+        let waiting = WaitingRecords([attempted, title, tech])
+        let opened = try await api.fieldJob(jobID)
+        XCTAssertEqual(opened.title, "Another title")
+        XCTAssertEqual(opened.notes, "Waiting note")
+        XCTAssertEqual(waiting.base(for: opened).title, "AC not cooling")
+        XCTAssertNil(waiting.base(for: opened).notes)
+        XCTAssertNil(waiting.base(for: opened).assignedToUserId)
+        store.show(waiting)
+        XCTAssertEqual(store.jobs.first?.title, "Another title")
+        XCTAssertEqual(store.jobs.first?.assignedToUserId, "u2")
+
+        // The creation reached an older server, which gave it another id. The other two
+        // changes were queued separately after the original send lost its reply.
+        store.recordSent(jobID, as: server)
+        let ids = [jobID: server]
+        var laterTitle = title
+        laterTitle.action = title.action.naming(ids)
+        var laterTech = tech
+        laterTech.action = tech.action.naming(ids)
+        store.show(WaitingRecords([laterTitle, laterTech], sentAs: ids))
+        XCTAssertEqual(store.jobs.map(\.id), [server])
+        XCTAssertEqual(store.jobs.first?.title, "Another title")
+        XCTAssertEqual(store.confirmedJob(jobID)?.title, "AC not cooling")
+        XCTAssertNil(store.confirmedJob(jobID)?.assignedToUserId)
+
+        laterTitle.state = .rejected("Check the job")
+        laterTech.state = .rejected("Check the tech")
+        store.show(WaitingRecords([laterTitle, laterTech], sentAs: ids))
+        XCTAssertEqual(store.jobs.first?.title, "AC not cooling")
+        XCTAssertNil(store.jobs.first?.assignedToUserId)
+        store.show(WaitingRecords([], sentAs: ids))
+        XCTAssertEqual(store.jobs.first?.title, "AC not cooling")
+        XCTAssertNil(store.jobs.first?.assignedToUserId)
+    }
+
     func testTheListsShowARecordOnceBeforeDuringAndAfterItIsSent() async {
         var answer: ([Job], [Customer]) = ([Job(id: known, customerId: nil, title: "Water heater", status: "scheduled", createdAt: nil, updatedAt: nil, allowedTransitions: nil)], [])
         let store = Store { _ in answer }

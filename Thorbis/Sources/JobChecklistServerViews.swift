@@ -347,7 +347,7 @@ struct JobServerChecklistSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 (Text(item.label).font(Theme.font(16, weight: .medium))
                  + Text(item.required ? "  Needed" : "").font(Theme.font(13, weight: .medium)).foregroundColor(Theme.muted))
-                    
+
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if item.kind != .tick {

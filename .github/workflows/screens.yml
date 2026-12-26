@@ -65,15 +65,15 @@ jobs:
           SCREENS: ${{ inputs.screens }}
         run: |
           simulator_id=$(scripts/ci-simulator-id.sh)
-          xcrun simctl bootstatus "$simulator_id" -b
+          bounded() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          bounded 300 xcrun simctl bootstatus "$simulator_id" -b
           app=$(find "${{ runner.temp }}/ThorbisDerivedData/Build/Products" -maxdepth 2 -name 'Thorbis.app' | head -n 1)
-          xcrun simctl install "$simulator_id" "$app"
+          bounded 120 xcrun simctl install "$simulator_id" "$app"
           # The first launches on a fresh simulator are slow; this one is thrown away.
-          xcrun simctl launch "$simulator_id" com.thorbis.field --paper-preview >/dev/null 2>&1 || true
+          bounded 60 xcrun simctl launch "$simulator_id" com.thorbis.field --paper-preview >/dev/null 2>&1 || true
           sleep 45
-          # $SCREENS is a list of names and must split on spaces.
-          # shellcheck disable=SC2086
-          scripts/capture-screens.sh "$simulator_id" "${{ runner.temp }}/screens" ${{ matrix.look }} $SCREENS
+          read -r -a screens <<< "$SCREENS"
+          scripts/capture-screens.sh "$simulator_id" "${{ runner.temp }}/screens" ${{ matrix.look }} "${screens[@]}"
       - name: Save the pictures
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,7 +83,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Point the commit at the pictures
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}

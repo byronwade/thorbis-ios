@@ -323,6 +323,10 @@ final class FieldOutbox: ObservableObject {
     @Published private(set) var entries: [OutboxEntry] = [] { didSet { readWaitingRecords() } }
     /// The records those changes make and change, for the lists and screens that show them.
     @Published private(set) var waitingRecords = WaitingRecords()
+    /// An accepted job or edit becomes part of the record before the pending overlay goes away.
+    /// Refusing or discarding an edit must never make it part of the confirmed record.
+    private let deliveredEdit = PassthroughSubject<OutboxEntry, Never>()
+    var deliveredEdits: AnyPublisher<OutboxEntry, Never> { deliveredEdit.eraseToAnyPublisher() }
     @Published private(set) var syncing = false
     /// True while the queue on disk is behind what is held in memory.
     @Published private(set) var storageFailed = false
@@ -613,6 +617,11 @@ final class FieldOutbox: ObservableObject {
         }
         // Work on a record the server refused waits with it, so the review can say why.
         if entries.contains(where: { $0.creates && $0.state != .pending && entry.needs.contains($0.id) }) { entry.state = .held }
+        // A change saved after a refusal must wait just like one already in the queue when the
+        // refusal arrived. Otherwise Review can replay older words over a newer save.
+        if case .edit(let edit) = action, entries.contains(where: { $0.jobID == edit.jobId && $0.state != .pending }) {
+            entry.state = .held
+        }
         if case .followUp = action {
             entry.restOnly = true
             entry.attempted = attemptedSince == nil ? nil : true
@@ -747,7 +756,7 @@ final class FieldOutbox: ObservableObject {
     /// Sends a refused change again, with the job's held changes after it. One the server kept
     /// failing on is tried at the next sync, without its wait.
     func retry(_ entry: OutboxEntry) {
-        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }), entries[index].state != .held else { return }
         entries[index].state = .pending
         entries[index].retry = nil
         releaseHeld()
@@ -823,12 +832,15 @@ final class FieldOutbox: ObservableObject {
 
     /// The job with the words, time and tech this phone still holds, so a title typed without signal
     /// does not read as lost. A refused change is left out; it waits in Review.
-    func applyingEdits(to job: JobRecord) -> JobRecord { waitingRecords.showing(job) }
+    func applyingEdits(to job: JobRecord) -> JobRecord {
+        guard job.organizationId == identity?.organizationID else { return job }
+        return waitingRecords.showing(waitingRecords.base(for: job))
+    }
 
-    /// An edit of this job is waiting to be sent.
+    /// Refused and held edits can still be released from Review.
     func holdsEdit(of id: String) -> Bool {
         let jobID = waitingRecords.current(id)
-        return pending.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
+        return entries.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
     }
 
     /// A new time, or a new tech, for this job is waiting to be sent.
@@ -1505,7 +1517,7 @@ final class FieldOutbox: ObservableObject {
             persistRecorded()
         }
         let place = entries.firstIndex { $0.id == entry.id }
-        finish(entry.id)
+        finish(entry.id, delivered: true)
         if let correction, let place {
             entries.insert(OutboxEntry(id: UUID().uuidString.lowercased(), deviceId: entry.deviceId, actorId: entry.actorId, organizationId: entry.organizationId,
                                        policyVersion: entry.policyVersion, createdAt: entry.createdAt, action: correction), at: place)
@@ -1514,8 +1526,14 @@ final class FieldOutbox: ObservableObject {
     }
 
     /// Clears a change the server has, or one the person discarded, with the ink it no longer needs.
-    private func finish(_ id: String) {
+    private func finish(_ id: String, delivered: Bool = false) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        if delivered {
+            switch entries[index].action {
+            case .newJob, .edit: deliveredEdit.send(entries[index])
+            default: break
+            }
+        }
         if case .invoiceSignature(let payload) = entries[index].action {
             try? FileManager.default.removeItem(at: signatureDirectory.appendingPathComponent("\(payload.clientAssetId).png"))
         }

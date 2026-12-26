@@ -40,6 +40,20 @@ final class InvitationShapeTests: XCTestCase {
         XCTAssertEqual(body["callbackURL"] as? String, "/app/")
     }
 
+    @MainActor
+    func testConfirmationRequiresAPositiveReceipt() async {
+        for response in [#"{"status":false}"#, #"{"status":"true"}"#, "{}", "<html>Sign in</html>"] {
+            let client = APIClient(session: URLProtocolFixture.session([.init(200, response)]),
+                                   baseURL: "https://app.thorbis.com")
+            do {
+                try await client.sendInvitationVerificationEmail(email: "tech@example.invalid", invitationID: "inv_1234")
+                XCTFail("Unexpected confirmation without a receipt")
+            } catch {
+                XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+            }
+        }
+    }
+
     // MARK: No role
 
     func testInvitationWithANullRoleDecodes() throws {

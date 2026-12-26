@@ -3,7 +3,7 @@
 #
 #   scripts/capture-screens.sh <simulator id> <output folder> [light|dark|both] [screen ...]
 #
-# The screens come from scripts/design-screens.txt unless some are named. Each one is a fresh launch
+# The screens and their arguments come from scripts/design-screens.txt. Each one is a fresh launch
 # (`--paper-preview --paper-preview-screen <name>`), so no screen inherits another's state. A line in
 # the file may carry more launch arguments after the name; `name+suffix` names the picture apart from
 # the screen it opens. Pictures are JPEG, half the device's pixels wide: small enough to keep.
@@ -26,23 +26,44 @@ case "$appearance" in
   *) echo "appearance is light, dark or both" >&2; exit 2 ;;
 esac
 
+mkdir -p "$output"
+# Invalidate a previous run before doing anything that can fail. Only a complete set may be shared.
+for look in "${looks[@]}"; do
+  : > "$output/.captured-$look"
+done
+
+manifest=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  line=${line%%#*}
+  [[ "$line" =~ [^[:space:]] ]] && manifest+=("$line")
+done <"$here/design-screens.txt"
+(( ${#manifest[@]} )) || { echo "No screens in design-screens.txt" >&2; exit 2; }
+
 lines=()
 if (( $# )); then
-  lines=("$@")
+  for name in "$@"; do
+    found=false
+    for line in "${manifest[@]}"; do
+      read -r key _ <<<"$line"
+      if [[ "$key" == "$name" ]]; then
+        lines+=("$line")
+        found=true
+        break
+      fi
+    done
+    if [[ "$found" != true ]]; then echo "Unknown screen: $name" >&2; exit 2; fi
+  done
 else
-  while IFS= read -r line; do
-    line=${line%%#*}
-    [[ -n "${line// /}" ]] && lines+=("$line")
-  done <"$here/design-screens.txt"
+  lines=("${manifest[@]}")
 fi
 
-xcrun simctl status_bar "$simulator_id" override --time 9:41 --batteryState charged --batteryLevel 100 \
+bounded 20 xcrun simctl status_bar "$simulator_id" override --time 9:41 --batteryState charged --batteryLevel 100 \
   --wifiBars 3 --cellularBars 4 || true
 
 missed=()
 for look in "${looks[@]}"; do
   mkdir -p "$output/$look"
-  xcrun simctl ui "$simulator_id" appearance "$look"
+  bounded 20 xcrun simctl ui "$simulator_id" appearance "$look"
   for line in "${lines[@]}"; do
     read -r -a parts <<<"$line"
     name=${parts[0]}
@@ -59,6 +80,7 @@ for look in "${looks[@]}"; do
       width=$(sips -g pixelWidth "$shot" | awk '/pixelWidth/ { print $2 }')
       sips -s format jpeg -s formatOptions 82 --resampleWidth $((width / 2)) "$shot" \
         --out "${shot%.png}.jpg" >/dev/null
+      [[ -s "${shot%.png}.jpg" ]] || missed+=("$look/$name")
       rm -f "$shot"
     else
       missed+=("$look/$name")
@@ -69,5 +91,9 @@ bounded 20 xcrun simctl terminate "$simulator_id" "$bundle" >/dev/null 2>&1 || t
 
 echo "Captured $(find "$output" -name '*.jpg' | wc -l | tr -d ' ') pictures"
 if (( ${#missed[@]} )); then
-  printf 'Not captured: %s\n' "${missed[@]}"
+  printf 'Not captured: %s\n' "${missed[@]}" >&2
+  exit 1
 fi
+for look in "${looks[@]}"; do
+  printf '%s\n' "${lines[@]}" | awk '{print $1 ".jpg"}' > "$output/.captured-$look"
+done

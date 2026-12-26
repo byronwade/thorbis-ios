@@ -7,7 +7,7 @@ in `services/api/src/routes/manifest.ts`, OpenAPI in `services/api/openapi.json`
 rules live here.
 
 - Generate the project with `xcodegen` (the `.xcodeproj` is not committed).
-- Apple commerce rules from `apps/mobile/AGENTS.md`, `contracts/mobile/` and ADR-0018 in
+- Apple commerce rules from `contracts/mobile/mobile.md` and ADR-0018 in
   `Thorbis-TanStack` apply: no plan purchase, upgrade, pricing, StoreKit/IAP or external checkout
   surfaces, and no arbitrary URL opening.
 - Auth: the Better Auth session cookie (`/api/auth/sign-in/email`). A release build talks only to

@@ -1,4 +1,5 @@
 import CoreSpotlight
+import Combine
 import SwiftUI
 
 @main
@@ -120,7 +121,7 @@ struct ThorbisApp: App {
             ReviewRequestsCache.clear()
             Task { @MainActor in SpotlightIndex.shared.clear() }
         }
-        session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak clock] actorID, organizationID in
+        session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak clock, weak session] actorID, organizationID in
             // First: everything below, and every screen, counts days in the company's time.
             clock?.open(actorID == nil ? nil : organizationID)
             if let actorID, let organizationID {
@@ -128,7 +129,8 @@ struct ThorbisApp: App {
             } else {
                 inboxBoard?.clear()
             }
-            store?.bindCache(actorID: actorID, organizationID: organizationID)
+            outbox?.bind(actorID: actorID, organizationID: organizationID)
+            store?.bindCache(actorID: actorID, organizationID: organizationID, edits: outbox)
             if let actorID, let organizationID {
                 let scope = SavedCopies.scope(actorID: actorID, organizationID: organizationID)
                 if api?.savedCopyScope != scope { SavedCopyStore.shared.prune(scope: scope) }
@@ -139,8 +141,8 @@ struct ThorbisApp: App {
                 // Expired, signed out elsewhere, no workspace: the widgets stop showing customers.
                 TodaySnapshot.clear()
             }
-            PushNotifications.shared.identityChanged(signedIn: actorID != nil && organizationID != nil)
-            outbox?.bind(actorID: actorID, organizationID: organizationID)
+            PushNotifications.shared.identityChanged(signedIn: actorID != nil && organizationID != nil,
+                                                      startingSetup: session?.startBusinessSetup == true)
             if let actorID, let organizationID, let origin = api?.normalizedOrigin {
                 pendingMedia?.bind(PendingMediaScope(actorID: actorID, organizationID: organizationID, origin: origin))
             } else { pendingMedia?.bind(nil) }
@@ -166,10 +168,7 @@ struct ThorbisApp: App {
             }
         }
         // What waits on this phone shows in every list and opens like any other record.
-        outbox.onWaitingRecords = { [weak store, weak api] waiting in
-            api?.waiting = waiting
-            store?.show(waiting)
-        }
+        outbox.onWaitingRecords = { [weak api] waiting in api?.waiting = waiting }
         outbox.onRecordSent = { [weak store] id, sentAs in store?.recordSent(id, as: sentAs) }
         outbox.follow(pendingMedia) { [weak session, weak api, weak outbox, weak store] in
             guard let session, let api, let outbox, session.phase == .ready, !session.isOffline, !outbox.syncing else { return }
@@ -423,6 +422,25 @@ struct WorkspaceSelectionView: View {
 @MainActor
 final class Store: ObservableObject {
     @Published var jobs: [Job] = []
+    private var editLinks = Set<AnyCancellable>()
+
+    /// Detail applies waiting changes itself. Give it the accepted row, never the overlaid title.
+    func confirmedJob(_ id: String) -> Job? {
+        let current = waiting.current(id)
+        return listed.jobs.first { $0.id == current } ?? justSent.jobs.first { $0.id == current }
+    }
+
+    private func acceptEdit(_ entry: OutboxEntry) {
+        guard let identity = cacheIdentity, entry.actorId == identity.actorID, entry.organizationId == identity.organizationID,
+              case .edit(let edit) = entry.action, let title = edit.title else { return }
+        if let index = listed.jobs.firstIndex(where: { $0.id == edit.jobId }) {
+            listed.jobs[index] = listed.jobs[index].withTitle(title)
+        }
+        if let index = justSent.jobs.firstIndex(where: { $0.id == edit.jobId }) {
+            justSent.jobs[index] = justSent.jobs[index].withTitle(title)
+        }
+        showLists()
+    }
     /// A job a Live Activity or link asked to open; RootView pushes it and clears this.
     @Published var requestedJobID: String? {
         didSet { if requestedJobID != nil { openedForRecord = true } }
@@ -582,7 +600,7 @@ final class Store: ObservableObject {
     /// A record made here reached the server: its row stays, under the id the server keeps it by,
     /// until the next refresh brings the server's own.
     func recordSent(_ id: String, as sentAs: String) {
-        if let job = waiting.jobs.first(where: { $0.id == id }) {
+        if let job = waiting.createdJobs.first(where: { $0.id == id }) {
             let row = Job(job)
             justSent.jobs.append(Job(id: sentAs, customerId: row.customerId, title: row.title, status: row.status, createdAt: row.createdAt,
                                      updatedAt: row.updatedAt, allowedTransitions: row.allowedTransitions, scheduledFor: row.scheduledFor,
@@ -613,6 +631,8 @@ final class Store: ObservableObject {
         refreshID = UUID()
         listed = ([], [])
         justSent = ([], [])
+        editLinks.removeAll()
+        waiting = WaitingRecords()
         jobs = []
         customers = []
         error = nil
@@ -623,7 +643,11 @@ final class Store: ObservableObject {
 
     /// Binds the on-device copy to the verified actor and workspace and shows it until
     /// the server answers. A nil pair (sign-out) deletes every cached workspace.
-    func bindCache(actorID: String?, organizationID: String?) {
+    func bindCache(actorID: String?, organizationID: String?, edits: FieldOutbox? = nil) {
+        editLinks.removeAll()
+        if let previous = cacheIdentity, previous.actorID != actorID || previous.organizationID != organizationID {
+            invalidate()
+        }
         guard let actorID, let organizationID else {
             cacheIdentity = nil
             return
@@ -634,6 +658,14 @@ final class Store: ObservableObject {
             cachedAt = cached.savedAt
         }
         showLists()
+        if let edits {
+            edits.$waitingRecords.sink { [weak self, weak edits] records in
+                guard let self else { return }
+                let bound = edits?.captureContext(matchingActorID: actorID, organizationID: organizationID)
+                self.show(bound == nil ? WaitingRecords() : records)
+            }.store(in: &editLinks)
+            edits.deliveredEdits.sink { [weak self] entry in self?.acceptEdit(entry) }.store(in: &editLinks)
+        }
     }
 
     @discardableResult

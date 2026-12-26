@@ -258,6 +258,16 @@ extension XCUIApplication {
     /// control also reads "Done" on screen; tests must not match that one.
     var keyboardDoneButton: XCUIElement { buttons["keyboard-done"] }
 
+    /// The picker focuses its search after presentation. The text field can appear in an
+    /// earlier snapshot while the sheet is still moving.
+    func waitForPriceBookFocus(file: StaticString = #filePath, line: UInt = #line) {
+        let circle = buttons["price-book-keyboard"].firstMatch
+        XCTAssertTrue(circle.waitForExistence(timeout: 10), file: file, line: line)
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Hide keyboard"), object: circle)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed,
+                       "The search field takes focus when the picker opens", file: file, line: line)
+    }
+
     /// Waits until price-book search exists, trying both element types.
     func waitForPriceBookSearch(timeout: TimeInterval = 10) -> XCUIElement {
         let field = textFields["price-book-search"]

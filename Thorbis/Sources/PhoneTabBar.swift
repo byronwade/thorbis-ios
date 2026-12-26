@@ -278,8 +278,10 @@ enum ScrollToTop {
         var best: (UIScrollView, CGFloat)?
         func visit(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
+            // Schedule can fill less than the window and still scroll behind the safe areas
+            // and the bottom bar. Include that space just as UIKit does for its scroll range.
             if let scroll = view as? UIScrollView, scroll.scrollsToTop,
-               scroll.contentSize.height > scroll.bounds.height {
+               scroll.contentSize.height + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom > scroll.bounds.height {
                 let frame = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
                 let area = frame.width * frame.height
                 // Vertical lists only: a chip strip is wide and short.

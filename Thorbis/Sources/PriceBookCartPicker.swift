@@ -95,6 +95,7 @@ struct PriceBookCartPicker: View {
                 MaterialsKeyboardButton(label: focus == .search ? "Hide keyboard" : "Search the price book") {
                     focus = focus == .search ? nil : .search
                 }
+                .accessibilityIdentifier("price-book-keyboard")
             }
         }
         .onChange(of: modeTab) { _, value in

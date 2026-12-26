@@ -271,43 +271,110 @@ extension EstimateRevisionLineDraft {
 
 
 extension Array where Element == EstimateRevisionLineDraft {
-    /// A discount as a credit line at the end of the lines: one, at a negative fixed price.
+    /// With groups on, add the credit to Work, before Materials. Otherwise keep the old
+    /// flat order. The customer reads credits in this order on the approval link too.
     /// Only a revision with the discount capability can save it (the server checks too).
     @discardableResult
-    mutating func addCreditLine(_ description: String, cents: Int) -> UUID? {
-        guard count < Self.maximumLines, cents > 0 else { return nil }
+    mutating func addCreditLine(_ description: String, cents: Int, storesGroups: Bool = false) -> UUID? {
+        guard count < Self.maximumLines, (1...100_000_000).contains(cents) else { return nil }
         let line = EstimateRevisionLineDraft(description: description, quantity: "1",
                                              unitPrice: EstimateRevisionEditorState.priceText(-cents),
-                                             source: .manual, group: last?.group ?? .work)
-        append(line)
+                                             source: .manual, group: storesGroups ? .work : last?.group ?? .work)
+        insert(line, at: storesGroups ? insertionIndex(for: .work) : count)
         return line.id
     }
 
-    /// A line that tells the customer "10%" has to be 10%. The server stores one amount per credit
-    /// line, so the percent lives in the words the customer reads and its amount follows the work:
-    /// every charge, less the credits above it. The web office app does the same.
-    ///
-    /// `old` is the lines before the change: an amount the person typed themselves stays, and the
-    /// line stops calling it a percent. Lines that can't be added up yet are left as they are.
-    mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft]) {
-        func cents(_ line: EstimateRevisionLineDraft) -> Int? { [line].subtotal() }
-        guard contains(where: { $0.discountPercent != nil }),
-              var running = filter({ !($0.isCredit) }).subtotal() else { return }
-        for index in indices where self[index].isCredit {
-            if let percent = self[index].discountPercent, let off = EstimateDiscount.cents(percent: percent, of: running) {
-                let settled = EstimateRevisionEditorState.priceText(-off)
-                if EstimateRevisionEditorState.parsePrice(self[index].unitPrice) != -off {
-                    let before = old.first { $0.id == self[index].id }
-                    if let before, before.description == self[index].description, before.unitPrice != self[index].unitPrice {
-                        self[index].description = EstimateDiscount.withoutPercent(self[index].description)
-                    } else {
-                        self[index].unitPrice = settled
+    /// Run the proposed credit through the same calculation as Add. A Materials
+    /// percentage below the new Work credit can change the total a second time.
+    func discountPreview(_ text: String, percent: Bool, storesGroups: Bool,
+                         memberPricing: MemberPricing? = nil) -> EstimateDiscount.Preview? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let before = memberTotal(memberPricing) ?? subtotal(), before > 0 else { return nil }
+        let label = percent ? EstimateDiscount.words(percent: value) : "Discount"
+        let amount: Int
+        if percent {
+            let above = storesGroups ? filter { !$0.isCredit || $0.group == .work } : self
+            guard let rate = EstimateDiscount.rate(value),
+                  let base = above.memberTotal(memberPricing) ?? above.subtotal(),
+                  let off = EstimateDiscount.cents(percent: rate, of: base) else { return nil }
+            amount = off
+        } else {
+            guard let off = MoneyInput.cents(value) else { return nil }
+            amount = off
+        }
+        var draft = self
+        guard draft.addCreditLine(label, cents: amount, storesGroups: storesGroups) != nil,
+              draft.settlePercentDiscounts(after: self, storesGroups: storesGroups, memberPricing: memberPricing),
+              let total = draft.memberTotal(memberPricing) ?? draft.subtotal(), total >= 0 else { return nil }
+        return .init(previous: before, cents: amount, total: total)
+    }
+
+    /// As in the office editor, all charges count and credits apply in the order the customer
+    /// sees them. With stored groups, Work comes before Materials even for an older mixed draft.
+    private func creditIndices(storesGroups: Bool) -> [Int] {
+        let credits = indices.filter { self[$0].isCredit }
+        guard storesGroups else { return credits }
+        return credits.filter { self[$0].group == .work } + credits.filter { self[$0].group == .material }
+    }
+
+    /// The server stores a fixed amount, even when the words name a percent. Preserve that amount
+    /// on a revision unless its rate or the subtotal it applies to actually changed.
+    @discardableResult
+    mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft], storesGroups: Bool = false,
+                                         memberPricing: MemberPricing? = nil) -> Bool {
+        guard self != old else { return !contains(where: \.needsDiscountCorrection) }
+        guard contains(where: { EstimateDiscount.parse($0.description) != nil }) else { return true }
+        let previous = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
+        // Two of a 10% credit are no longer 10% off. Leave a temporarily empty box alone.
+        for index in indices {
+            let line = self[index]
+            guard let before = previous[line.id], before.isCredit, before.description == line.description else { continue }
+            let quantity = line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (line.quantity != before.quantity && !quantity.isEmpty && quantity != "1") ||
+                (line.unitPrice != before.unitPrice && !line.isCredit) {
+                self[index].description = EstimateDiscount.withoutPercent(line.description)
+            }
+        }
+        let charges = filter { !$0.isCredit }
+        let oldCharges = old.filter { !$0.isCredit }
+        guard var running = charges.memberTotal(memberPricing) ?? charges.subtotal() else { return false }
+        var previousBases: [UUID: Int] = [:]
+        if var subtotal = oldCharges.memberTotal(memberPricing) ?? oldCharges.subtotal() {
+            for index in old.creditIndices(storesGroups: storesGroups) {
+                let credit = old[index]
+                previousBases[credit.id] = subtotal
+                guard let amount = credit.lineTotal else { break }
+                subtotal += amount
+            }
+        }
+        for index in creditIndices(storesGroups: storesGroups) {
+            let credit = self[index]
+            if let percent = credit.discountPercent {
+                let before = previous[credit.id]
+                // The quantity box can be briefly empty while retyping 1. That did not change
+                // the rate or the saved dollar amount.
+                let priorRate = before.flatMap { EstimateDiscount.parse($0.description)?.percent }
+                let off = EstimateDiscount.cents(percent: percent, of: running).flatMap { $0 <= 100_000_000 ? $0 : nil }
+                let amount = EstimateRevisionEditorState.parsePrice(credit.unitPrice)
+                if let before, before.description == credit.description, before.unitPrice != credit.unitPrice,
+                   amount != off.map({ -$0 }) {
+                    // A typed price stays fixed. The automatic update below also triggers onChange
+                    // once more, with exactly the calculated amount.
+                    self[index].description = EstimateDiscount.withoutPercent(credit.description)
+                } else if previousBases[credit.id] != running || priorRate != percent {
+                    guard let off else {
+                        // Keep the credit sign so the next edit can reprice this line, but clear
+                        // the old amount. Neither the total nor a save can use a bare sign.
+                        self[index].unitPrice = "-"
+                        return false
                     }
+                    if amount != -off { self[index].unitPrice = EstimateRevisionEditorState.priceText(-off) }
                 }
             }
-            guard let amount = cents(self[index]) else { return }
+            guard let amount = self[index].lineTotal else { return false }
             running += amount
         }
+        return true
     }
 
     /// The same lines with fresh identities, for "Copy option": nothing points at the original
@@ -1205,7 +1272,9 @@ struct EstimateLineGroupsEditor: View {
         }
         items.append(ThorbisMenuItem("Remove line", icon: "trash", role: .destructive) { remove(line.id) })
         var note: String?
-        if line.isEditedPriceBookLine, let original = line.priceBookOriginal {
+        if line.needsDiscountCorrection {
+            note = "Check this discount"
+        } else if line.isEditedPriceBookLine, let original = line.priceBookOriginal {
             note = "Edited · price book \(EstimateRevisionEditorState.parsePrice(original.unitPrice).map { money($0, currency: "USD") } ?? original.unitPrice)"
         } else if (EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0) < 0 {
             note = "Credit"
@@ -1668,9 +1737,23 @@ struct EstimateBuilderTotal: View {
 
 /// The words and the arithmetic of a percent discount, shared by the sheet and the line it makes.
 enum EstimateDiscount {
+    struct Preview: Equatable {
+        let previous: Int
+        let cents: Int
+        let total: Int
+    }
+
     private static let label = "Discount"
+    static let correction = "Change the items or remove this discount. It must take off at least $0.01 and at most $1,000,000."
 
     static func words(percent: String) -> String { "\(label) \u{00B7} \(percent)%" }
+
+    /// The same spelling the office editor writes and recognizes. Decimal alone accepts a
+    /// numeric prefix even when more characters follow it.
+    static func rate(_ value: String) -> Decimal? {
+        guard value.range(of: #"^(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})$"#, options: .regularExpression) != nil else { return nil }
+        return Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
+    }
 
     /// Cents off for a percent of the subtotal, or nil when it comes to nothing.
     static func cents(percent: Decimal, of subtotal: Int) -> Int? {
@@ -1687,9 +1770,7 @@ enum EstimateDiscount {
         guard description.hasPrefix(start), let sign = description.firstIndex(of: "%") else { return nil }
         let number = String(description[description.index(description.startIndex, offsetBy: start.count)..<sign])
         let rest = String(description[description.index(after: sign)...])
-        guard rest.isEmpty || rest.hasPrefix(" \u{2014} "),
-              number.range(of: #"^(?:\d+(?:\.\d*)?|\.\d+)$"#, options: .regularExpression) != nil,
-              let percent = Decimal(string: number, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        guard rest.isEmpty || rest.hasPrefix(" \u{2014} "), let percent = rate(number) else { return nil }
         return (percent, rest)
     }
 
@@ -1702,6 +1783,8 @@ extension EstimateRevisionLineDraft {
     /// Money off: the server takes a credit as a negative price.
     var isCredit: Bool { unitPrice.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") }
 
+    var needsDiscountCorrection: Bool { unitPrice == "-" && discountPercent != nil }
+
     /// The percent a single credit line names, or nil when it is a plain amount.
     var discountPercent: Decimal? {
         guard isCredit, quantity.trimmingCharacters(in: .whitespacesAndNewlines) == "1" else { return nil }
@@ -1713,8 +1796,9 @@ extension EstimateRevisionLineDraft {
 /// stays that percent when the work changes; an amount stays that amount.
 struct EstimateDiscountSheet: View {
     let target: String
-    /// The items' total. Sales tax is never in it: the discount comes off first.
-    let subtotal: Int?
+    let lines: [EstimateRevisionLineDraft]
+    let storesGroups: Bool
+    let memberPricing: MemberPricing?
     /// The estimate has sales tax, so the new total is named for what it is.
     var beforeTax = false
     let apply: (_ description: String, _ cents: Int) -> Void
@@ -1724,17 +1808,6 @@ struct EstimateDiscountSheet: View {
     @State private var reason = ""
     @State private var problem: String?
     @FocusState private var focused: Bool
-
-    private var cents: Int? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if percent {
-            guard let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")), let subtotal else { return nil }
-            return EstimateDiscount.cents(percent: rate, of: subtotal)
-        }
-        guard let amount = MoneyInput.cents(value), amount > 0 else { return nil }
-        if let subtotal, amount > subtotal { return nil }
-        return amount
-    }
 
     private var label: String {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1749,6 +1822,7 @@ struct EstimateDiscountSheet: View {
 
     var body: some View {
         // Paper 40D: "Discount or credit", its Type, the amount off, then the new total.
+        let preview = lines.discountPreview(text, percent: percent, storesGroups: storesGroups, memberPricing: memberPricing)
         ThorbisSheetScaffold(title: "Discount or credit", onClose: { dismiss() }, detents: [.medium, .large]) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Type").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
@@ -1785,37 +1859,43 @@ struct EstimateDiscountSheet: View {
                         if value.count > 80 { reason = String(value.prefix(80)) }
                     }
             }
-            if let subtotal, let off = cents {
-                newTotalCard(subtotal: subtotal, off: off)
-            }
+            if let preview { newTotalCard(preview) }
             Button {
-                guard let cents else {
-                    problem = percent ? "Enter a percent from 1 to 100, like 10." : "Enter an amount up to the subtotal, like 25.00."
+                guard let preview else {
+                    if lines.count >= [EstimateRevisionLineDraft].maximumLines {
+                        problem = EstimateRevisionEditorError.tooManyLines.localizedDescription
+                    } else if lines.subtotal() == nil {
+                        problem = "Finish the item prices and quantities before adding a discount."
+                    } else if percent, !(EstimateDiscount.rate(text.trimmingCharacters(in: .whitespacesAndNewlines)).map { $0 > 0 && $0 <= 100 } ?? false) {
+                        problem = "Enter a percent above 0 and up to 100 with at most two decimal places, like 12.5."
+                    } else {
+                        problem = "Enter a discount that leaves enough for the other credits and a total of at least $0."
+                    }
                     return
                 }
-                apply(creditDescription, cents)
+                apply(creditDescription, preview.cents)
                 dismiss()
             } label: {
-                Text(cents.map { "Add \(label.lowercased()) · −\(money($0, currency: "USD"))" } ?? "Add")
+                Text(preview.map { "Add \(label.lowercased()) · −\(money($0.cents, currency: "USD"))" } ?? "Add")
                     .inkCommit()
             }
             .buttonStyle(PressStyle())
         }
-        .onChange(of: percent) { _, _ in text = "" }
+        .onChange(of: percent) { _, _ in text = ""; problem = nil }
         .task { focused = true }
     }
 
     /// Paper 40D: what the section comes to with this discount, and what it was.
-    private func newTotalCard(subtotal: Int, off: Int) -> some View {
+    private func newTotalCard(_ preview: EstimateDiscount.Preview) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(beforeTax ? "New total before sales tax" : "New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Was \(money(subtotal, currency: "USD"))").font(Theme.font(14)).monospacedDigit()
+                Text("Was \(money(preview.previous, currency: "USD"))").font(Theme.font(14)).monospacedDigit()
                     .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(money(subtotal - off, currency: "USD"))
+            Text(money(preview.total, currency: "USD"))
                 .font(Theme.font(24, weight: .bold)).monospacedDigit().tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)

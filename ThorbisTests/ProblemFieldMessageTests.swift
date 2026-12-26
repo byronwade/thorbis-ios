@@ -65,7 +65,8 @@ final class CompanyDetailsFieldWordsTests: XCTestCase {
         let api = APIClient(session: URLProtocolFixture.session([
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid"}}"#),
             .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid","emailVerified":false},"session":{"id":"fixture-session","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":null,"expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
-            .init(200, "[]"),
+            .init(200, "[]"), // Initial workspace list.
+            .init(200, "[]"), // Recheck membership before creating a company.
             .init(200, #"{"id":"019f0000-0000-7000-8000-000000000001","name":"Wade Plumbing","slug":"wade-plumbing-abc123","members":[]}"#),
             .init(200, "{}"),
             .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid","emailVerified":false},"session":{"id":"fixture-session","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
@@ -78,6 +79,7 @@ final class CompanyDetailsFieldWordsTests: XCTestCase {
         await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
         try await session.createCompany(name: "Wade Plumbing")
         XCTAssertEqual(session.activeOrganization?.id, company)
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.url?.path == "/api/auth/organization/list" }.count, 2)
 
         let model = CompanyDetailsModel()
         model.profile = try JSONDecoder().decode(OrganizationProfile.self, from: Data(profileBody.utf8))

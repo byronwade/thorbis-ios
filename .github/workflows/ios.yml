@@ -39,6 +39,8 @@ jobs:
         run: python3 -m unittest -v scripts.tests.test_ci_already_tested
       - name: Test the keyboard warm-up
         run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm
+      - name: Test screen capture and sharing
+        run: python3 -m unittest -v scripts.tests.test_capture_screens
       - name: Check the What's new notes
         run: |
           python3 scripts/release_notes.py --check

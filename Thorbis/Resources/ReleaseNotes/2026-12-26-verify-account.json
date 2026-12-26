@@ -1,0 +1,21 @@
+{
+  "id": "2026-12-26-verify-account",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "envelope",
+      "title": "Confirm your email on your phone",
+      "detail": "Request a new link, then sign in to set up your company or join your team."
+    },
+    {
+      "symbol": "keyboard",
+      "title": "More room to type",
+      "detail": "On small screens, the links below the form move out of the keyboard’s way."
+    },
+    {
+      "symbol": "building.2",
+      "title": "Keep your place during setup",
+      "detail": "If the connection drops, retry setup without creating a second company."
+    }
+  ]
+}

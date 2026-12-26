@@ -41,6 +41,7 @@ customize-menu
 # A job
 job
 job+bottom --paper-preview-scroll bottom
+job+edit --paper-preview-edit-job
 job-more
 job-estimates
 job-invoice

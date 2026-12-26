@@ -240,22 +240,51 @@ extension APIClient {
 
     func sendInvitationVerificationEmail(email: String, invitationID: String?) async throws {
         struct Body: Encodable { let email: String; let callbackURL: String }
-        let _: EmptyResponse = try await send("POST", "/api/auth/send-verification-email",
-                                              body: Body(email: email, callbackURL: InvitationLink.verificationCallback(for: invitationID)),
-                                              authed: false)
+        let _: IdentityEmailReceipt = try await send(
+            "POST", "/api/auth/send-verification-email",
+            body: Body(email: email, callbackURL: InvitationLink.verificationCallback(for: invitationID)),
+            authed: false
+        )
     }
 }
 
-/// Accept, then reopen the session so the new workspace (made active by the server) is loaded.
+/// Accept once. If a connection drops while the workspace opens, retry only
+/// that second step. The invitation has already been consumed on the server.
 @MainActor
 enum InvitationJoin {
-    static func join(invitationID: String, organizationID: String, api: APIClient, session: SessionController) async throws {
-        try await api.acceptInvitation(id: invitationID)
+    struct Accepted: LocalizedError {
+        let invitationID: String
+        let organizationID: String
+        let userID: String
+        var errorDescription: String? {
+            "Your invitation was accepted. Check your connection and try opening the company again."
+        }
+    }
+
+    static func join(invitationID: String, organizationID: String, api: APIClient, session: SessionController,
+                     retry: Accepted? = nil) async throws {
+        let accepted: Accepted
+        if let retry, retry.invitationID == invitationID, retry.organizationID == organizationID {
+            accepted = retry
+        } else {
+            guard let account = session.user?.id else {
+                throw Problem(title: nil, status: 401, detail: "Log in again to join this company.")
+            }
+            let identity = session.generation
+            try await api.acceptInvitation(id: invitationID)
+            guard identity == session.generation, session.user?.id == account else { throw CancellationError() }
+            accepted = Accepted(invitationID: invitationID, organizationID: organizationID, userID: account)
+        }
+
+        guard session.user == nil || session.user?.id == accepted.userID else { throw accepted }
         await session.restore()
+        guard session.user?.id == accepted.userID else { throw accepted }
         if session.activeOrganization?.id != organizationID,
            session.organizations.contains(where: { $0.id == organizationID }) {
             await session.selectOrganization(id: organizationID)
         }
+        guard session.phase == .ready, !session.isOffline, session.user?.id == accepted.userID,
+              session.activeOrganization?.id == organizationID else { throw accepted }
     }
 }
 
@@ -297,6 +326,7 @@ struct JoinTeamFlow: View {
     @State private var email = ""
     @State private var password = ""
     @State private var showPassword = false
+    @State private var acceptedInvitation: InvitationJoin.Accepted?
     @State private var verificationSent = false
     /// What the link itself says, for the welcome words. Nil when this server can't read links.
     @State private var link: InvitationLinkReading?
@@ -459,12 +489,16 @@ struct JoinTeamFlow: View {
     private var confirmEmail: some View {
         VStack(alignment: .leading, spacing: 0) {
             closeBar
+            let address = session.user?.email ?? session.confirmationEmail ?? "your email"
             JoinHeading(title: "Confirm your email",
-                        message: verificationSent ? "Before you join, confirm that \(session.user?.email ?? "your email") is yours."
-                                                  : "Before you join, confirm that \(session.user?.email ?? "your email") is yours. We will email you a link.")
+                        message: session.user == nil
+                            ? "Check \(address) for a confirmation link or request one below. Return here to log in and join your team. Already have an account? Log in below."
+                            : verificationSent
+                                ? "Before you join, confirm that \(address) is yours."
+                                : "Before you join, confirm that \(address) is yours. We will email you a link.")
                 .padding(.top, 40)
             if verificationSent {
-                Text("We sent a confirmation link. Open it, then come back here and join.")
+                Text("If this address needs confirmation, a new link is on its way.")
                     .font(Theme.font(15)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4).padding(.top, 16)
@@ -619,16 +653,26 @@ struct JoinTeamFlow: View {
             case .loading:
                 EmptyView()
             case .details(let invitation):
-                commit("Accept invite", id: "join-accept") { Task { await accept(invitation) } }
+                commit(acceptedInvitation == nil ? "Accept invite" : "Open company", id: "join-accept") {
+                    Task { await accept(invitation) }
+                }
                 if let inviter = invitation.inviterEmail {
                     note("Not you? Ask \(inviter) to resend the invite.")
                 }
             case .confirmEmail:
-                commit(verificationSent ? "I've confirmed it" : "Send confirmation email", id: "join-confirm-email") {
-                    Task { if verificationSent { await lookUp() } else { await sendVerification() } }
+                if session.user == nil {
+                    commit("Log in", id: "join-confirm-login") {
+                        problem = nil
+                        verificationSent = false
+                        step = .signIn
+                    }
+                } else {
+                    commit(verificationSent ? "I've confirmed it" : "Send confirmation email", id: "join-confirm-email") {
+                        Task { if verificationSent { await lookUp() } else { await sendVerification() } }
+                    }
                 }
-                if verificationSent {
-                    quiet("Send again", id: "join-send-again") { Task { await sendVerification() } }
+                if verificationSent || session.user == nil {
+                    quiet(verificationSent ? "Send another link" : "Send confirmation email", id: "join-send-again") { Task { await sendVerification() } }
                 }
             case .refused(let refusal):
                 switch refusal {
@@ -775,7 +819,8 @@ struct JoinTeamFlow: View {
             nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
         }
         guard address.contains("@") else { problem = "Add the email the invitation was sent to."; return }
-        guard !password.isEmpty else { problem = "Create a password."; return }
+        guard password.count >= 8 else { problem = "Use at least 8 characters for your password."; return }
+        guard password.count <= 128 else { problem = "Use 128 characters or fewer for your password."; return }
         busy = true
         defer { busy = false }
         problem = nil
@@ -785,7 +830,8 @@ struct JoinTeamFlow: View {
                 ?? "The invitation was sent to a different address. Use that one."
             return
         }
-        if let refused = await session.signUp(name: fullName, email: address, password: password) {
+        if let refused = await session.signUp(name: fullName, email: address, password: password,
+                                              invitationID: invitationID) {
             // The server refused the name: say it under the name, not again under the password.
             nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
         }
@@ -808,6 +854,14 @@ struct JoinTeamFlow: View {
     }
 
     private func afterAccount() async {
+        if let address = session.confirmationEmail {
+            email = address
+            password = ""
+            showPassword = false
+            verificationSent = false
+            step = .confirmEmail
+            return
+        }
         guard session.user != nil else {
             problem = LoginCopy.message(for: session.error)
             return
@@ -823,8 +877,12 @@ struct JoinTeamFlow: View {
         problem = nil
         do {
             try await InvitationJoin.join(invitationID: invitation.id, organizationID: invitation.organizationId,
-                                          api: api, session: session)
+                                          api: api, session: session, retry: acceptedInvitation)
+            acceptedInvitation = nil
             step = .joined(invitation.organizationName)
+        } catch let accepted as InvitationJoin.Accepted {
+            acceptedInvitation = accepted
+            problem = accepted.errorDescription
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)
@@ -835,7 +893,7 @@ struct JoinTeamFlow: View {
     }
 
     private func sendVerification() async {
-        guard !busy, let address = session.user?.email else { return }
+        guard !busy, let address = session.user?.email ?? session.confirmationEmail else { return }
         busy = true
         defer { busy = false }
         problem = nil
@@ -860,6 +918,7 @@ struct JoinTeamFlow: View {
     private func signOutAndRestart() async {
         busy = true
         await session.signOut()
+        acceptedInvitation = nil
         busy = false
         verificationSent = false
         await start()
@@ -882,6 +941,7 @@ struct JoinWorkspaceView: View {
     @State private var linkProblem: String?
     @State private var recent: [UserInvitation] = []
     @State private var recentProblem: InvitationRefusal?
+    @State private var acceptedInvitation: InvitationJoin.Accepted?
     @State private var joining: String?
     @State private var joinProblem: String?
     @State private var verificationSent = false
@@ -913,7 +973,7 @@ struct JoinWorkspaceView: View {
                     Button { Task { await join(id: found.id, organizationID: found.organizationId) } } label: {
                         HStack(spacing: 8) {
                             if joining == found.id { ProgressView() }
-                            Text("Join \(found.organizationName)")
+                            Text(acceptedInvitation?.invitationID == found.id ? "Open company" : "Join \(found.organizationName)")
                         }
                         .inkCommit()
                     }
@@ -1051,7 +1111,8 @@ struct JoinWorkspaceView: View {
                     if joining == invitation.id {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("Join").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        Text(acceptedInvitation?.invitationID == invitation.id ? "Open" : "Join")
+                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
                     }
                 }
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -1117,8 +1178,13 @@ struct JoinWorkspaceView: View {
         defer { joining = nil }
         joinProblem = nil
         do {
-            try await InvitationJoin.join(invitationID: id, organizationID: organizationID, api: api, session: session)
+            try await InvitationJoin.join(invitationID: id, organizationID: organizationID,
+                                          api: api, session: session, retry: acceptedInvitation)
+            acceptedInvitation = nil
             onJoined?()
+        } catch let accepted as InvitationJoin.Accepted {
+            acceptedInvitation = accepted
+            joinProblem = accepted.errorDescription
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)

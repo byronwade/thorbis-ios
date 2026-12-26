@@ -245,6 +245,34 @@ final class OutboxRecordsTests: XCTestCase {
 
     // MARK: Changes that go into one still waiting
 
+    func testAnOpenJobKeepsAnEditFoldedIntoItsCreationAndASubsequentEditUnderTheServersID() async throws {
+        let box = outbox()
+        let made = try XCTUnwrap(box.enqueue(newJob(for: serverCustomer), policyVersion: 1))
+        var detail = JobDetailRecord(confirmed: try XCTUnwrap(box.waitingRecords.jobs.first))
+        let delivery = box.deliveredEdits.sink { [actor, org] entry in
+            detail.accept(entry, actorID: actor, organizationID: org, waiting: box.waitingRecords)
+        }
+        defer { delivery.cancel() }
+        let combined = try XCTUnwrap(box.enqueue(.edit(.init(jobId: made.id, title: "Upstairs", notes: "")), policyVersion: 1))
+        XCTAssertEqual(combined.id, made.id)
+        XCTAssertEqual(box.entries.count, 1)
+        XCTAssertEqual(detail.shown(in: box)?.title, "Upstairs")
+        XCTAssertNil(detail.shown(in: box)?.notes)
+
+        await box.drain(api: api([answer(outcome(combined, id: serverJob))], for: box), useCommandEndpoint: true)
+        XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertEqual(detail.shown(in: box)?.title, "Upstairs")
+        XCTAssertNil(detail.shown(in: box)?.notes)
+        let edit = try XCTUnwrap(box.enqueue(.edit(.init(jobId: made.id, title: "Downstairs", notes: "Call first")), policyVersion: 1))
+        XCTAssertEqual(edit.jobID, serverJob)
+        XCTAssertEqual(detail.shown(in: box)?.title, "Downstairs")
+        await box.drain(api: api([answer(outcome(edit))], for: box), useCommandEndpoint: true)
+        XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertEqual(detail.confirmed?.title, "Downstairs")
+        XCTAssertEqual(detail.confirmed?.notes, "Call first")
+        XCTAssertEqual(detail.confirmed?.id, made.id)
+    }
+
     func testChangesToARecordThatStillWaitsGoWithIt() throws {
         let box = outbox()
         let made = try XCTUnwrap(box.enqueue(newCustomer(), policyVersion: 1))

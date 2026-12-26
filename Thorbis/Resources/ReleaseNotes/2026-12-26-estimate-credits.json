@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-26-estimate-credits",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "percent",
+      "title": "Keep saved estimate credits",
+      "detail": "Renaming an estimate or changing a different option keeps the credit amount you saved."
+    },
+    {
+      "symbol": "tag",
+      "title": "Check the total before adding a credit",
+      "detail": "The preview accounts for member prices and other credits in Work and Materials."
+    },
+    {
+      "symbol": "plusminus",
+      "title": "Change a discount quantity",
+      "detail": "Changing the quantity keeps the price per credit and replaces the percentage with a fixed amount."
+    },
+    {
+      "symbol": "arrow.up",
+      "title": "Return to the top of Schedule",
+      "detail": "Tap the selected Schedule tab to get back to the top, even when the list only scrolls a short way."
+    }
+  ]
+}
