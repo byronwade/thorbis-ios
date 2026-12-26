@@ -214,7 +214,7 @@ struct ThorbisApp: App {
             case .choosingWorkspace, .noWorkspace:
                 WorkspaceSelectionView().leftCompanyNotice()
             case .ready:
-                RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter().leftCompanyNotice()
+                RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter().leftCompanyNotice().reopenedCompanyNotice()
             }
         }
     }
@@ -304,6 +304,11 @@ struct ThorbisApp: App {
                     await resync()
                     delay = min(delay * 2, 120)
                 }
+            }
+            .onChange(of: session.reopenedCompany?.id) { _, reopened in
+                // The company on screen was opened again: send what waited and read its lists again.
+                guard reopened != nil else { return }
+                Task { await resync() }
             }
             .task(id: outbox.nextRetry) {
                 // Work the server failed on is tried again when its wait is over, while the app is

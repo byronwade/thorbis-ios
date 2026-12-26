@@ -141,6 +141,11 @@ final class SessionController: ObservableObject {
     var onLeftCompany: ((_ actorID: String, _ organizationID: String) -> Void)?
     /// Said once after leaving a company, over whichever screen opens next.
     @Published var leftCompany: LeftCompanyNotice?
+    /// Said once after the company on screen had to be opened again (`CompanyMismatch`).
+    @Published var reopenedCompany: ReopenedCompanyNotice?
+    /// One reopening at a time: every change refused meanwhile waits for the same answer.
+    private var reopening: Task<CompanyReopening, Never>?
+    private var lastReopened: Date?
     /// Awaited before sign-out or a workspace switch, while the session still authorizes requests.
     var onWillUnbindDevice: (() async -> Void)?
 
@@ -165,6 +170,7 @@ final class SessionController: ObservableObject {
         self.defaults = defaults
         self.snapshots = snapshots ?? (defaults == .standard ? KeychainSessionSnapshotStore.shared : MemorySessionSnapshotStore())
         api.onUnauthorized = { [weak self] in self?.invalidateUnauthorizedSession() }
+        api.onOrganizationChanged = { [weak self] in await self?.reopenCompany() ?? .moved }
     }
 
     func can(_ capability: String, feature: String? = nil) -> Bool {
@@ -295,6 +301,7 @@ final class SessionController: ObservableObject {
         authorityOrigin = authorityGeneration == nil ? nil : snapshot.authorityOrigin
         api.auth = .session
         api.displayName = snapshot.user.name ?? snapshot.user.email ?? ""
+        api.openOrganization = (snapshot.organization.id, snapshot.organization.name)
         error = nil
         isOffline = true
         phase = .ready
@@ -405,6 +412,49 @@ final class SessionController: ObservableObject {
         }
     }
 
+    /// The server said this sign-in has another company open than the one on screen. The person is
+    /// working in the one on screen, so it is opened again, access and lists are read again, and the
+    /// screens, drafts and queued work stay as they are.
+    private func reopenCompany() async -> CompanyReopening {
+        if let reopening { return await reopening.value }
+        let run = Task { await openShownCompanyAgain() }
+        reopening = run
+        defer { reopening = nil }
+        return await run.value
+    }
+
+    private func openShownCompanyAgain() async -> CompanyReopening {
+        guard !signingOut, phase == .ready, let company = activeOrganization else { return .moved }
+        if let lastReopened {
+            let since = Date().timeIntervalSince(lastReopened)
+            // Sent just before it was opened again: it only has to go once more.
+            if since < 5 { return .opened }
+            // Refused again after that: something else is wrong, so there is no second round.
+            if since < 60 { return .unanswered(company: company.name) }
+        }
+        let sessionGeneration = generation
+        do {
+            struct Selection: Encodable { let organizationId: String }
+            let _: APIClient.EmptyResponse = try await api.send(
+                "POST", "/api/auth/organization/set-active",
+                body: Selection(organizationId: company.id), authed: false
+            )
+        } catch {
+            guard generation == sessionGeneration else { return .moved }
+            if error.isConnectivityFailure { return .noSignal }
+            if error is CancellationError || error.isTransientServerFailure { return .unanswered(company: company.name) }
+            // No longer a member there: open what the server says this person has.
+            await restore()
+            return .moved
+        }
+        guard generation == sessionGeneration else { return .moved }
+        lastReopened = Date()
+        await revalidate()
+        guard generation == sessionGeneration, phase == .ready else { return .moved }
+        reopenedCompany = ReopenedCompanyNotice(company: company.name)
+        return .opened
+    }
+
     /// Ends this person's place in the open company, then opens their other company, the picker, or
     /// the screen for people with none. A refusal or a lost answer throws and changes nothing here.
     func leaveCompany(_ organizationID: String) async throws {
@@ -487,6 +537,9 @@ final class SessionController: ObservableObject {
         error = nil
         api.auth = .none
         api.displayName = ""
+        api.openOrganization = nil
+        lastReopened = nil
+        reopenedCompany = nil
         phase = next
         onInvalidate?()
         if next == .signedOut || next == .failed { onVerifiedIdentity?(nil, nil) }
@@ -632,6 +685,7 @@ final class SessionController: ObservableObject {
             self.authorityDeadline = authorityExpiry
             self.api.auth = .session
             self.api.displayName = actor.name ?? actor.email ?? ""
+            self.api.openOrganization = (organization.id, organization.name)
             self.policyVersion = binding.policyVersion
             self.authorityGeneration = binding.generation
             self.authorityOrigin = api.normalizedOrigin

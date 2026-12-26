@@ -247,6 +247,13 @@ struct OutboxOutcome: Decodable {
     let status: String
     let category: String?
     let detail: String?
+
+    /// The server's two answers for work made under another company or by another person than this
+    /// sign-in has open (packages/sync SESSION_MISMATCH_DETAILS). They say nothing about the work.
+    var isForAnotherSession: Bool {
+        status == "rejected" && category == "authorization"
+            && ["command was composed for a different organization", "command was composed by a different user than the session"].contains(detail)
+    }
 }
 
 @MainActor
@@ -850,6 +857,12 @@ final class FieldOutbox: ObservableObject {
             guard current() else { return .stop }
             let result: Result = try await api.send("POST", "/v1/commands", body: Batch(commands: envelopes))
             guard current() else { return .stop }
+            if result.outcomes.contains(where: \.isForAnotherSession) {
+                // This sign-in has another company open. Nothing was judged, so all of it stays, and
+                // the next sync sends it once this company is open again.
+                _ = await api.reopenOrganization()
+                return .stop
+            }
             let outcomes = Dictionary(result.outcomes.map { ($0.commandId, $0) }, uniquingKeysWith: { first, _ in first })
             var waiting: [OutboxEntry] = [], waitingJobs = Set<String>()
             func keep(_ entry: OutboxEntry) { waiting.append(entry); waitingJobs.insert(entry.jobID) }

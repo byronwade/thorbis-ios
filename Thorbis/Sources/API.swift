@@ -289,6 +289,10 @@ final class APIClient: ObservableObject {
     /// Reads this sign-in was refused, so a job screen does not ask again on every open.
     private var refusedReads = RefusedReads()
     var onUnauthorized: (() -> Void)?
+    /// The company on screen, named on every change (`CompanyMismatch`). Nil while none is open.
+    var openOrganization: (id: String, name: String)?
+    /// Opens the company on screen again after the server said this sign-in has another one open.
+    var onOrganizationChanged: (() async -> CompanyReopening)?
     /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
     var onMinimumBuild: ((String) -> Void)?
 
@@ -769,6 +773,10 @@ final class APIClient: ObservableObject {
         // URLSession does not supply the browser Origin required for cookie-backed mutations.
         if !["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) {
             req.setValue(requestOrigin, forHTTPHeaderField: "Origin")
+            // Queued work names its company in each command, and public pages belong to no company.
+            if authed, path.hasPrefix("/v1/"), path != "/v1/commands", !path.hasPrefix("/v1/public/"), let openOrganization {
+                req.setValue(openOrganization.id, forHTTPHeaderField: CompanyMismatch.header)
+            }
         }
         if let idempotencyKey { req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
         if let raw {
@@ -786,7 +794,7 @@ final class APIClient: ObservableObject {
         }
         #endif
         PerfProbe.request(method, path)
-        let (data, resp): (Data, URLResponse)
+        var (data, resp): (Data, URLResponse)
         do { (data, resp) = try await session.data(for: req) }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
@@ -808,6 +816,10 @@ final class APIClient: ObservableObject {
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
+        if req.value(forHTTPHeaderField: CompanyMismatch.header) != nil,
+           CompanyMismatch.isRefusal(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0) {
+            (data, resp) = try await sendOnceMore(req, generation: generation)
+        }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
             onMinimumBuild?(minimum)
@@ -817,6 +829,7 @@ final class APIClient: ObservableObject {
             noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
+                if decoded.code == CompanyMismatch.code { throw CompanyMismatch.problem(company: openOrganization?.name) }
                 throw Problem(title: decoded.title, status: code, detail: decoded.detail, code: decoded.code, category: decoded.category, errors: decoded.errors)
             }
             if let decoded = try? JSONDecoder().decode(AuthError.self, from: data),
@@ -843,6 +856,37 @@ final class APIClient: ObservableObject {
             SavedCopyStore.shared.write(data, scope: copyScope, key: keptKey)
         }
         return response
+    }
+
+    /// The server refused this change because this sign-in has another company open. It looks at
+    /// that before it reads or writes anything, so once the company on screen is open again the very
+    /// same change is sent once more.
+    private func sendOnceMore(_ request: URLRequest, generation: UUID) async throws -> (Data, URLResponse) {
+        let outcome = await reopenOrganization()
+        guard generation == requestGeneration else { throw CancellationError() }
+        switch outcome {
+        case .opened: break
+        case .moved: throw CancellationError()
+        case .unanswered(let company): throw CompanyMismatch.problem(company: company)
+        case .noSignal:
+            throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
+                          neverSent: true, transportFailure: true)
+        }
+        do {
+            let answer = try await session.data(for: request)
+            guard generation == requestGeneration else { throw CancellationError() }
+            return answer
+        } catch let error as URLError where error.code != .cancelled {
+            throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
+                          neverSent: error.code.neverLeavesThePhone, transportFailure: true)
+        } catch is URLError {
+            throw CancellationError()
+        }
+    }
+
+    /// Queued work asks for this too: the command route answers a wrong company one command at a time.
+    func reopenOrganization() async -> CompanyReopening {
+        await onOrganizationChanged?() ?? .unanswered(company: openOrganization?.name ?? "your company")
     }
 }
 
