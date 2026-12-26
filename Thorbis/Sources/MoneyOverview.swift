@@ -110,6 +110,7 @@ struct MoneyOverviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
         .task(id: session.generation) { await load() }
+        .onLiveChange([.any(.invoice), .any(.payment)]) { await load() }
         .thorbisDestination(item: $openInvoice) { InvoiceDetailView(id: $0.id).thorbisBackButton() }
     }
 
@@ -395,13 +396,18 @@ struct MoneyOverviewView: View {
             let book = try await invoiceBook
             guard session.generation == generation else { return }
             invoices = book
-            payments = tape?.payments ?? []
-            paymentsComplete = tape?.complete ?? false
+            if let tape {
+                payments = tape.payments
+                paymentsComplete = tape.complete
+            } else if !LiveRefresh.quiet {
+                payments = []
+                paymentsComplete = false
+            }
             loaded = true
             error = nil
         } catch is CancellationError {
         } catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
     }

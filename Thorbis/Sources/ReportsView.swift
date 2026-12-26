@@ -163,6 +163,8 @@ struct ReportsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .reportExports()
         .refreshable { refreshes += 1; await load() }
+        // Overview and Revenue read their own figures when one changes.
+        .onLiveChange(LiveInterest.records) { await load() }
         .task { await load() }
     }
 
@@ -392,7 +394,7 @@ struct ReportsView: View {
                 // Optional extra: the funnel still shows if this one fails.
                 let loaded = try? await api.customerActivityReport()
                 guard session.generation == generation else { return }
-                activity = loaded
+                activity = loaded ?? (LiveRefresh.quiet ? activity : nil)
             }
             if session.can("job.view", feature: "jobs") {
                 let loaded = try await api.scheduleReport()
@@ -406,7 +408,7 @@ struct ReportsView: View {
             }
             error = nil
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
     }

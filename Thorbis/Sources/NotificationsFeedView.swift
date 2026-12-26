@@ -14,6 +14,8 @@ struct NotificationsFeedView: View {
     @State private var unreadState: StaffUnreadState = .unknown
     @State private var loading = false
     @State private var loaded = false
+    /// Counts the reads and marks a person started, so a live read that began before one is dropped.
+    @State private var turn = 0
     @State private var error: String?
     @State private var filter = NotificationsFilter.all.rawValue
 
@@ -95,7 +97,7 @@ struct NotificationsFeedView: View {
                 }
             }
         }
-        .refreshable { await refresh() }
+        .liveRefreshable(LiveInterest.records) { await refresh() }
         .task { await refresh() }
     }
 
@@ -128,6 +130,8 @@ struct NotificationsFeedView: View {
 
     private func refresh() async {
         guard available, !loading else { return }
+        if LiveRefresh.quiet { await refreshQuietly(); return }
+        turn += 1
         loading = true
         defer { loading = false; loaded = true }
         do {
@@ -140,8 +144,26 @@ struct NotificationsFeedView: View {
         } catch { self.error = error.isConnectivityFailure ? "Notices need a connection." : error.localizedDescription }
     }
 
+    /// The same notices read again by themselves: all at once, as far as the list was opened.
+    private func refreshQuietly() async {
+        let started = turn
+        var state = StaffUnreadState.unknown
+        let read = try? await LiveRefresh.pages(covering: notices.count) { cursor in
+            let page = try await api.staffNotices(cursor: cursor)
+            state = page.unreadState
+            return (page.items, page.nextCursor)
+        }
+        guard let read, turn == started else { return }
+        notices = read.items
+        nextCursor = read.next
+        unreadState = state
+        error = nil
+        loaded = true
+    }
+
     private func loadMore() async {
         guard available, !loading, let cursor = nextCursor else { return }
+        turn += 1
         loading = true
         defer { loading = false }
         do {
@@ -161,6 +183,7 @@ struct NotificationsFeedView: View {
     private func markRead() async {
         guard available, !loading, let actorID = session.user?.id,
               let organizationID = session.activeOrganization?.id else { return }
+        turn += 1
         loading = true
         defer { loading = false }
         do {

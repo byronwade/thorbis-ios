@@ -514,6 +514,10 @@ final class PriceBookCatalog: ObservableObject {
         self.markDenialOverride = markDenialOverride
     }
 
+    /// An item changed somewhere, so the next picker that opens reads the catalog again instead of
+    /// waiting out the reuse window. A picker that is open keeps the list someone is choosing from.
+    func serverChanged() { lastRefresh = nil }
+
     /// Shows the cached catalog for `organizationID` right away, then reloads every page.
     func refresh(api: APIClient, organizationID: String?, sessionGeneration: UUID,
                  authority: PriceBookAuthority? = nil, force: Bool = false) async {

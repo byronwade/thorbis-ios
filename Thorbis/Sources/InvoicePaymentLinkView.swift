@@ -83,6 +83,8 @@ struct InvoicePaymentLinkView: View {
         }
         // The invoice is re-checked as soon as the page opens; the code is drawn beside it.
         .task(id: payLink?.url) { await model.load() }
+        // The customer pays on their own phone: "Invoice paid" shows here as soon as it lands.
+        .onLiveChange([.one(.invoice, model.invoice?.id)], paused: isCreating) { await model.refreshQuietly() }
         .task(id: payLink?.url) {
             renderedCode = nil
             guard let url = payLink?.shareURL else { return }

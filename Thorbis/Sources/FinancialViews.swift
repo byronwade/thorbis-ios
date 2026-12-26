@@ -122,7 +122,7 @@ struct EstimatesView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: showAll) { await load() }
-        .refreshable { await load() }
+        .liveRefreshable(liveInterests) { await load() }
         // One made without signal shows at once, and becomes the server's own when it is sent.
         .onChange(of: waiting.estimates.map(\.id)) { _, _ in Task { await load() } }
         .toolbar {
@@ -160,9 +160,16 @@ struct EstimatesView: View {
         }
     }
 
+    private var liveInterests: [LiveInterest] {
+        activeFilter?.ids.map { LiveInterest.one(.estimate, $0) } ?? [.any(.estimate)]
+    }
+
     private func load() async {
-        loading = true
-        defer { loading = false }
+        let quiet = LiveRefresh.quiet
+        if quiet { await LiveRefresh.settled { loading } }
+        guard !Task.isCancelled else { return }
+        if !quiet { loading = true }
+        defer { if !quiet { loading = false } }
         if let active = activeFilter {
             let result = await FilteredRecords.load(active.ids, fetch: { id in
                 let estimate = try await api.fieldEstimate(id)
@@ -170,17 +177,24 @@ struct EstimatesView: View {
                 return estimate
             }, cached: { JobDetailCache.estimate($0) })
             // "Show all" while this was loading: the unfiltered list owns the screen now.
-            guard !Task.isCancelled, activeFilter == active else { return }
+            guard !Task.isCancelled, activeFilter == active, !quiet || result.missing <= missing else { return }
             records = result.records
             missing = result.missing
             error = nil
             return
         }
-        do { records = try await api.fieldEstimates(); error = nil }
-        catch is CancellationError {} catch {
+        do {
+            let changed = await LiveRefresh.updated(records) { try await api.fieldEstimate($0) }
+            let loaded: [EstimateRecord]
+            if let changed { loaded = changed } else { loaded = try await api.fieldEstimates() }
+            guard !Task.isCancelled, activeFilter == nil else { return }
+            records = loaded
+            error = nil
+        } catch is CancellationError {} catch {
             // Without signal and without a saved list, the ones made on this phone still show.
+            guard !Task.isCancelled, activeFilter == nil else { return }
             if records.isEmpty, error.isConnectivityFailure { records = waiting.estimates.reversed() }
-            self.error = error.localizedDescription
+            if !quiet { self.error = error.localizedDescription }
         }
     }
 }
@@ -203,6 +217,8 @@ struct EstimateDetailView: View {
     /// A stale-draft refusal removes the old lines from all actions until a live read succeeds.
     @State private var staleDraft: EstimateRecord?
     @State private var error: String?
+    /// The error on screen is about reading the estimate, so a read that works takes it down.
+    @State private var readFailed = false
     @State private var busy = false
     /// "Show customer" in flight; leaving the estimate cancels its job lookup.
     @State private var presentTask: Task<Void, Never>?
@@ -741,7 +757,17 @@ struct EstimateDetailView: View {
         .onChange(of: isWaitingHere) { _, waits in if !waits { Task { await load() } } }
         .onChange(of: waiting.isGoing(id)) { _, goes in if !goes { Task { await load() } } }
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
+        .onLiveChange(liveInterests, paused: working) { await load() }
         .onDisappear { if busy { presentTask?.cancel() } }
+    }
+
+    private var liveInterests: [LiveInterest] {
+        [.one(.estimate, id)] + madeInvoices.map { LiveInterest.one(.invoice, $0.id) } + madeJobs.map { LiveInterest.one(.job, $0.id) }
+    }
+
+    /// Something is being done with this estimate: it stays the one on screen until that is over.
+    private var working: Bool {
+        busy || confirm || showRevisionEditor || customerView.active != nil || legacyHandoff.active != nil
     }
 
     private func customerMode(_ record: EstimateRecord, lease: LegacyCustomerHandoffLease) -> some View {
@@ -942,34 +968,42 @@ struct EstimateDetailView: View {
         return latest
     }
 
-    private func readEstimate() async throws {
+    private func readEstimate(quiet: Bool = false) async throws {
         let generation = session.generation
+        let authority = session.authorityRevision
         let loaded: EstimateRecord
         if let staleDraft { loaded = try await Self.reloadedDraft(staleDraft, api: api) }
         else { loaded = try await api.fieldEstimate(id) }
-        guard !Task.isCancelled, session.generation == generation, loaded.id == id,
+        guard !Task.isCancelled, !quiet || !working, session.generation == generation,
+              session.authorityRevision == authority, loaded.id == id,
               loaded.organizationId == session.activeOrganization?.id else { throw CancellationError() }
         record = loaded
         staleDraft = nil
         savedCopy = nil
-        error = nil
+        if !quiet || readFailed { error = nil }
+        readFailed = false
         guard !isWaitingHere else { return }
         JobDetailCache.save(estimate: loaded)
         await loadAround(loaded)
     }
 
     private func load() async {
-        do { try await readEstimate() }
+        let quiet = LiveRefresh.quiet && record != nil
+        do { try await readEstimate(quiet: quiet) }
         catch is CancellationError {} catch {
+            if quiet { return }
             // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
             if !error.isConnectivityFailure { savedCopy = nil }
             self.error = error.localizedDescription
+            readFailed = true
         }
     }
 
     /// What sits around the estimate: member pricing, who approved it, and the jobs and invoices it
     /// became. Each is optional; one that can't be read is simply left out.
     private func loadAround(_ estimate: EstimateRecord) async {
+        let generation = session.generation
+        let authority = session.authorityRevision
         async let pricingRead = try? await api.memberPricing(estimate.customerId)
         async let acceptedRead = api.jobEstimateAccepted(estimate)
         let mayViewJobs = session.can("job.view", feature: "jobs")
@@ -978,9 +1012,10 @@ struct EstimateDetailView: View {
         async let invoicesRead = mayViewInvoices
             ? (try? await api.relatedRecords("invoices", field: "invoices.source_estimate_id", id: estimate.id)) : nil
         let (pricing, receipt, jobs, invoices) = await (pricingRead, acceptedRead, jobsRead, invoicesRead)
-        guard !Task.isCancelled, record?.id == estimate.id else { return }
-        memberPricing = pricing
-        accepted = receipt
+        guard !Task.isCancelled, record == estimate, session.generation == generation,
+              session.authorityRevision == authority else { return }
+        if pricing != nil || !LiveRefresh.quiet { memberPricing = pricing }
+        if receipt != nil || !LiveRefresh.quiet { accepted = receipt }
         if let jobs { madeJobs = jobs }
         if let invoices { madeInvoices = invoices }
     }
@@ -1117,7 +1152,11 @@ struct InvoicesView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: showAll) { await load() }
-        .refreshable { await load() }
+        .liveRefreshable(liveInterests) { await load() }
+    }
+
+    private var liveInterests: [LiveInterest] {
+        activeFilter?.ids.map { LiveInterest.one(.invoice, $0) } ?? [.any(.invoice), .any(.payment)]
     }
 
     /// What's owed now on a sent invoice; the whole total otherwise.
@@ -1155,20 +1194,29 @@ struct InvoicesView: View {
     private var activeFilter: RecordFilter? { showAll ? nil : filter }
 
     private func load() async {
-        loading = true
-        defer { loading = false }
+        let quiet = LiveRefresh.quiet
+        if quiet { await LiveRefresh.settled { loading } }
+        guard !Task.isCancelled else { return }
+        if !quiet { loading = true }
+        defer { if !quiet { loading = false } }
         if let active = activeFilter {
             let result = await FilteredRecords.load(active.ids, fetch: { try await api.fieldInvoice($0) },
                                                     cached: { JobDetailCache.invoice($0) })
             // "Show all" while this was loading: the unfiltered list owns the screen now.
-            guard !Task.isCancelled, activeFilter == active else { return }
+            guard !Task.isCancelled, activeFilter == active, !quiet || result.missing <= missing else { return }
             records = result.records
             missing = result.missing
             error = nil
             return
         }
-        do { records = try await api.fieldInvoices(); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        do {
+            let changed = await LiveRefresh.updated(records) { try await api.fieldInvoice($0) }
+            let loaded: [InvoiceRecord]
+            if let changed { loaded = changed } else { loaded = try await api.fieldInvoices() }
+            guard !Task.isCancelled, activeFilter == nil else { return }
+            records = loaded
+            error = nil
+        } catch is CancellationError {} catch { if !quiet { self.error = error.localizedDescription } }
     }
 }
 
@@ -1537,6 +1585,25 @@ struct InvoiceDetailView: View {
         }
         .onChange(of: waiting.isGoing(id)) { _, goes in if !goes { Task { await load() } } }
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
+        .onLiveChange([.one(.invoice, id)], paused: working) { await loadQuietly() }
+    }
+
+    /// Something is being done with this invoice: the money on screen stays put until that is over.
+    private var working: Bool {
+        busy || emailing || confirmIssue || showEditDraft || showDiscount || showSignature || showCollectPayment
+            || confirmCancelFinancing || customerView.active != nil || legacyHandoff.active != nil
+    }
+
+    /// The invoice read again because it changed somewhere else.
+    private func loadQuietly() async {
+        await LiveRefresh.settled { paymentModel?.isLoading == true }
+        guard !Task.isCancelled else { return }
+        guard let paymentModel, record != nil else { await load(); return }
+        let generation = session.generation
+        guard await paymentModel.refreshQuietly(), !Task.isCancelled, session.generation == generation,
+              self.paymentModel === paymentModel, let updated = paymentModel.invoice else { return }
+        record = updated
+        savedCopy = nil
     }
     /// Paper 40C: "INV-002188" with the status pill, the customer at 28 Bold (opens them), then the
     /// job it bills. When it is due sits on the balance card, beside what is owed.
@@ -2511,7 +2578,7 @@ struct EstimateRevisionsView: View {
                                        })
         }
         .task { await load() }
-        .refreshable { await load() }
+        .liveRefreshable([.one(.estimate, estimate.id)]) { await load() }
     }
 
     private func sectionLabel(_ title: String) -> some View {
@@ -2640,6 +2707,7 @@ struct EstimateRevisionsView: View {
 
     /// Revisions are numbered 1 up to the last one sent; each is read on its own, newest first.
     private func load() async {
+        if LiveRefresh.quiet, !revisions.isEmpty { await loadNewest(); return }
         let last = estimate.currentRevisionNumber ?? 0
         guard last > 0 else { loading = false; return }
         loading = true
@@ -2661,6 +2729,22 @@ struct EstimateRevisionsView: View {
             }
         }
         error = failure
+    }
+
+    /// The estimate changed somewhere else: any version sent since goes on top, and the newest one's
+    /// status is read again. Older versions never change.
+    private func loadNewest() async {
+        await LiveRefresh.settled { loading }
+        guard let current = try? await api.fieldEstimate(estimate.id), let last = current.currentRevisionNumber,
+              let known = newest?.revisionNumber, last >= known else { return }
+        var fresh: [EstimateRevisionRecord] = []
+        for number in stride(from: last, through: known, by: -1) {
+            guard let revision = try? await api.fieldEstimateRevision(estimate.id, number: number), !Task.isCancelled else { return }
+            fresh.append(revision)
+        }
+        revisions = fresh + revisions.filter { $0.revisionNumber < known }
+        revised = current
+        onRevised(current)
     }
 }
 

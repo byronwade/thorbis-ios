@@ -8,6 +8,10 @@ import Foundation
 /// name arrives too. Finished jobs only need a name once, so theirs are read only while unknown.
 /// Nothing is left out; `APIClient.customerNames` keeps it to six reads at once.
 enum CustomerNameLookup {
+    /// Customers whose names a refresh does not have to read again: something else changed, and each
+    /// name read by id is a request of its own.
+    @TaskLocal static var kept = Set<String>()
+
     struct Order: Equatable {
         /// Customers of today's, upcoming and other open jobs.
         var open: [String] = []

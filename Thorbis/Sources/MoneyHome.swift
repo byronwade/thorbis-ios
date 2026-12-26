@@ -44,6 +44,8 @@ struct MoneyHomeView: View {
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { refreshes += 1; await load() }
+        // "Get paid" under it reads its own invoices when one changes.
+        .onLiveChange([.any(.invoice), .any(.payment)]) { await load() }
         .task(id: session.generation) {
             await load()
             #if DEBUG
@@ -277,7 +279,7 @@ struct MoneyHomeView: View {
         } catch is CancellationError {
             return
         } catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
         if !isOwner, let tape = try? await api.companyPayments() {
@@ -350,7 +352,7 @@ struct ReportsSummaryView: View {
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .reportExports()
-        .refreshable { await load() }
+        .liveRefreshable([.any(.invoice), .any(.payment)]) { await load() }
         .task(id: session.generation) { await load() }
         .thorbisDestination(isPresented: $showFull) { ReportsView(includesRevenue: true, initialTab: "Overview").thorbisBackButton() }
     }
@@ -478,7 +480,7 @@ struct ReportsSummaryView: View {
         } catch is CancellationError {
             return
         } catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
         if let report = try? await api.paymentActivityReport() {

@@ -27,10 +27,18 @@ enum PropertiesUnion {
     }
 
     static func rows(_ pairs: [(Customer, [ServiceLocationRecord])]) -> [PropertyRow] {
-        pairs.flatMap { customer, locations in locations.map { PropertyRow(location: $0, customer: customer) } }
-            .sorted { lhs, rhs in
-                lhs.location.address.localizedCaseInsensitiveCompare(rhs.location.address) == .orderedAscending
-            }
+        sorted(pairs.flatMap { customer, locations in locations.map { PropertyRow(location: $0, customer: customer) } })
+    }
+
+    /// The list with one customer's addresses as they are now.
+    static func replacing(_ customer: Customer, with locations: [ServiceLocationRecord], in rows: [PropertyRow]) -> [PropertyRow] {
+        sorted(rows.filter { $0.customer.id != customer.id } + locations.map { PropertyRow(location: $0, customer: customer) })
+    }
+
+    private static func sorted(_ rows: [PropertyRow]) -> [PropertyRow] {
+        rows.sorted { lhs, rhs in
+            lhs.location.address.localizedCaseInsensitiveCompare(rhs.location.address) == .orderedAscending
+        }
     }
 }
 
@@ -198,6 +206,7 @@ struct PropertiesView: View {
             if store.customers.isEmpty || store.error != nil { _ = await store.refresh(api) }
             await load()
         }
+        .onLiveChange([.any(.customer)]) { await loadChanged() }
         // Runs again when the customer list arrives or changes, so opening this before it loads is fine.
         .task(id: store.customers.map(\.id).joined(separator: ",") + (store.loading ? "+loading" : "")) { await load() }
     }
@@ -209,11 +218,27 @@ struct PropertiesView: View {
         return parts.joined(separator: " ")
     }
 
+    /// Only the customers that changed are asked for their addresses; the other rows stay as they are.
+    private func loadChanged() async {
+        guard loaded, let changed = LiveRefresh.changed else { await load(); return }
+        let generation = session.generation
+        let included = PropertiesUnion.customers(from: store.customers).included
+        let gone = changed.subtracting(included.map { $0.id.lowercased() })
+        if rows.contains(where: { gone.contains($0.customer.id.lowercased()) }) {
+            rows.removeAll { gone.contains($0.customer.id.lowercased()) }
+        }
+        for customer in included where changed.contains(customer.id.lowercased()) {
+            guard let places = try? await api.fieldLocations(customer.id) else { continue }
+            guard session.generation == generation, !Task.isCancelled else { return }
+            rows = PropertiesUnion.replacing(customer, with: places, in: rows)
+        }
+    }
+
     private func load() async {
         let generation = session.generation
         if store.customers.isEmpty {
             // Not loaded yet, or the customer list failed: never call that "no properties".
-            if store.loading { return }
+            if store.loading || LiveRefresh.quiet { return }
             if let storeError = store.error { error = storeError; return }
         }
         let (customers, isCapped) = PropertiesUnion.customers(from: store.customers)
@@ -233,6 +258,8 @@ struct PropertiesView: View {
             guard session.generation == generation, !Task.isCancelled else { return }
             if index % 8 == 7, !loaded { rows = PropertiesUnion.rows(pairs) }
         }
+        // By itself, a list with holes in it does not replace the one on screen.
+        if LiveRefresh.quiet, failures > 0 { return }
         rows = PropertiesUnion.rows(pairs)
         #if DEBUG
         // `--paper-preview-screen property-detail`: open the first property once the list has loaded.
@@ -449,6 +476,11 @@ struct PropertyDetailView: View {
         .task(id: row.customer.id) {
             guard session.can("customer.view", feature: "core_crm") else { return }
             if let loaded = try? await api.fieldContacts(row.customer.id) { contacts = loaded }
+        }
+        .onLiveChange([.one(.customer, row.customer.id)], paused: editing) {
+            guard session.can("customer.view", feature: "core_crm") else { return }
+            if let place = try? await api.fieldLocations(row.customer.id).first(where: { $0.id == row.location.id }), !Task.isCancelled { saved = place }
+            if let loaded = try? await api.fieldContacts(row.customer.id), !Task.isCancelled { contacts = loaded }
         }
         .sheet(isPresented: $editing) { SheetSurface {
             ServiceLocationSheet(customerID: row.customer.id, location: location) { record in saved = record }

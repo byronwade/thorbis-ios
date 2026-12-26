@@ -14,6 +14,7 @@ struct ThorbisApp: App {
     @StateObject private var connectivity = ConnectivityMonitor()
     @StateObject private var pendingMedia: PendingMediaStore
     @StateObject private var outbox: FieldOutbox
+    @StateObject private var live: LiveChanges
     @StateObject private var menuLayout = MenuLayout()
     @StateObject private var whatsNew: WhatsNew
     @StateObject private var appUpdate: AppUpdateGate
@@ -175,6 +176,23 @@ struct ThorbisApp: App {
             await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
             if outbox.lastSyncSent > 0 { await store?.refresh(api) }
         }
+        // One line to the server tells every open screen what changed (LiveChanges.swift).
+        let live = LiveChanges(connect: { [weak api] since in
+            guard let api else { throw CancellationError() }
+            return try await api.liveChanges(since: since)
+        })
+        live.onNews = { [weak api, weak session, weak store] news in
+            api?.serverChanged()
+            if news.concerns(.any(.customer)) { store?.customerChanges += 1 }
+            if news.concerns(.any(.priceBook)) { PriceBookCatalog.shared.serverChanged() }
+            // A role or a permission changed: read this person's own session and features again.
+            if news.concerns(.any(.access)) { Task { await session?.revalidate() } }
+        }
+        // The jobs and customers every list shares are read here once, not by each screen.
+        live.always([.any(.job), .any(.customer)]) { [weak store, weak api] in
+            guard let store, let api else { return }
+            await store.refresh(api)
+        }
         // Lock Screen and Dynamic Island step buttons run here, through the same session and outbox.
         JobStepIntentRunner.configure(api: api, session: session, outbox: outbox, store: store)
         PushNotifications.shared.start(api: api, store: store, pushOn: { [weak session] in session?.isOn(.staffPush) ?? false })
@@ -197,6 +215,7 @@ struct ThorbisApp: App {
         _session = StateObject(wrappedValue: session)
         _inboxBoard = StateObject(wrappedValue: inboxBoard)
         _outbox = StateObject(wrappedValue: outbox)
+        _live = StateObject(wrappedValue: live)
         _pendingMedia = StateObject(wrappedValue: pendingMedia)
         #if DEBUG
         _publicEstimateToken = State(initialValue: PaperPreview.enabled && PaperPreview.screen == "public-estimate" ? "preview-estimate" : nil)
@@ -291,6 +310,7 @@ struct ThorbisApp: App {
             // Date pickers follow the company's clock too, so the time picked is the time booked.
             .environment(\.timeZone, clock.zone ?? .autoupdatingCurrent)
             .environment(\.calendar, clock.zone == nil ? .autoupdatingCurrent : .company)
+            .environment(\.liveChanges, live)
             .font(Theme.font(15))
             .foregroundStyle(Theme.foreground)
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
@@ -321,8 +341,14 @@ struct ThorbisApp: App {
                     guard session.isOffline else { return }
                     Task { await resync() }
                 }
+                live.onReady = {
+                    // The line is up, so the server can be reached: end offline mode and send what waited.
+                    guard session.isOffline else { return }
+                    Task { await resync() }
+                }
                 await session.restore()
             }
+            .onChange(of: livePlace, initial: true) { _, place in live.follow(place) }
             .task(id: session.isOffline) {
                 // Kept reads answer from the phone at once while the session knows it is offline.
                 api.knownOffline = session.isOffline
@@ -399,6 +425,18 @@ struct ThorbisApp: App {
 }
 
 extension ThorbisApp {
+    /// Who the live line is open for: a person signed in to a company, with the app on screen and a
+    /// connection. Nil closes it; coming back opens it at once where it left off.
+    private var livePlace: LivePlace? {
+        #if DEBUG
+        // The samples have no server to listen to.
+        if PaperPreview.enabled { return nil }
+        #endif
+        guard session.phase == .ready, !session.signingOut, session.activeOrganization != nil,
+              scenePhase != .background, connectivity.isConnected else { return nil }
+        return LivePlace(signIn: session.generation, checked: session.verificationRevision)
+    }
+
     @MainActor private func resync() async {
         await session.revalidate()
         guard session.phase == .ready, !session.isOffline else { return }
@@ -547,7 +585,7 @@ final class Store: ObservableObject {
         // assigned job, so read the names today's, upcoming and open jobs need, in that order. The
         // first ones come with the jobs; every other one follows once they show (`fillNames`).
         if session.can("customer.view", feature: "core_crm") {
-            let known = Set(customers.map(\.id))
+            let known = Set(customers.map(\.id)).union(CustomerNameLookup.kept)
             let missing = Array(CustomerNameLookup.order(jobs).open.filter { !known.contains($0) }.prefix(nameBatch))
             let found = await api.customerNames(missing)
             customers += missing.compactMap { found[$0] }
@@ -565,13 +603,13 @@ final class Store: ObservableObject {
     /// Reads the names this refresh did not bring, soonest needed first: every open job's, so a
     /// corrected name arrives, and a finished job's while it is unknown. A newer refresh takes
     /// over; the names found so far are kept, so it carries on where this one stopped.
-    private func fillNames(_ api: APIClient, fresh: Set<String>) {
+    private func fillNames(_ api: APIClient, fresh: Set<String>, changes: Int) {
         nameFill?.cancel()
         nameFill = nil
         let known = Set(customers.map(\.id))
         let order = CustomerNameLookup.order(listed.jobs)
         let missing = order.open.filter { !fresh.contains($0) } + order.finished.filter { !known.contains($0) }
-        guard !missing.isEmpty, let lookUpNames else { return }
+        guard !missing.isEmpty, let lookUpNames else { customerChangesRead = changes; return }
         let currentGeneration = generation
         nameFill = Task { [weak self] in
             for start in stride(from: 0, to: missing.count, by: Self.nameBatch) {
@@ -584,6 +622,7 @@ final class Store: ObservableObject {
                     self.showLists()
                 }
             }
+            self?.customerChangesRead = changes
             guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
             self.cache.save(.init(savedAt: Date(), jobs: self.listed.jobs, customers: self.listed.customers),
                             actorID: identity.actorID, organizationID: identity.organizationID)
@@ -668,19 +707,31 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Counts the customer changes heard on the live line. Names read by id are read again only
+    /// when one came in since they were last read.
+    var customerChanges = 0
+    private var customerChangesRead = 0
+
     @discardableResult
     func refresh(_ api: APIClient) async -> StoreRefreshResult {
         let currentGeneration = generation
         let requestID = UUID()
+        // A live refresh shows nothing but new facts. One that takes over from a refresh a person
+        // is waiting for still ends that wait and still says what went wrong.
+        let quiet = LiveRefresh.quiet && !loading
+        let changes = customerChanges
+        let keptNames = LiveRefresh.quiet && changes == customerChangesRead ? Set(listed.customers.map(\.id)) : []
         refreshID = requestID
-        loading = true
-        defer { if refreshID == requestID { loading = false } }
+        if !quiet { loading = true }
+        defer { if refreshID == requestID, loading { loading = false } }
         do {
             let sentBefore = Set(justSent.jobs.map(\.id) + justSent.customers.map(\.id))
             // The schedule's own refresh always asks the server (never a read from moments ago).
             let (newJobs, newCustomers) = try await PerfProbe.measure("store-refresh") {
                 try await SavedCopies.$liveOnly.withValue(true) {
-                    try await WaitingRecords.$serverOnly.withValue(true) { try await fetch(api) }
+                    try await WaitingRecords.$serverOnly.withValue(true) {
+                        try await CustomerNameLookup.$kept.withValue(keptNames) { try await fetch(api) }
+                    }
                 }
             }
             guard generation == currentGeneration, refreshID == requestID else { return .superseded }
@@ -690,15 +741,15 @@ final class Store: ObservableObject {
             justSent.jobs.removeAll { sentBefore.contains($0.id) }
             justSent.customers.removeAll { sentBefore.contains($0.id) }
             showLists()
-            error = nil
-            cachedAt = nil
+            if error != nil { error = nil }
+            if cachedAt != nil { cachedAt = nil }
             onServerReached?()
             if let identity = cacheIdentity {
                 cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named),
                            actorID: identity.actorID, organizationID: identity.organizationID)
                 onRefreshed?(jobs, customers)
             }
-            fillNames(api, fresh: Set(newCustomers.map(\.id)))
+            fillNames(api, fresh: Set(newCustomers.map(\.id)).union(keptNames), changes: changes)
             return .applied
         } catch is CancellationError {
             return .superseded
@@ -709,10 +760,10 @@ final class Store: ObservableObject {
                 onUnauthorized?()
             } else if error.isConnectivityFailure, !jobs.isEmpty || !customers.isEmpty {
                 // No signal: keep showing what is on the phone; the offline banner says so.
-                self.error = nil
+                if self.error != nil { self.error = nil }
                 return .failed
             } else {
-                self.error = error.plainMessage(subject: "your jobs")
+                if !quiet { self.error = error.plainMessage(subject: "your jobs") }
                 return .failed
             }
             return .superseded

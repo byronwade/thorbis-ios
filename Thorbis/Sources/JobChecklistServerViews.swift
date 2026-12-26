@@ -124,7 +124,7 @@ struct JobServerChecklistSheet: View {
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await model.load(api: api) }
+            .liveRefreshable([.one(.job, jobID)]) { await model.load(api: api) }
             .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)

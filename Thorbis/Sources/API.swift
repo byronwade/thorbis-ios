@@ -597,6 +597,63 @@ final class APIClient: ObservableObject {
         catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
+    /// The live line (`LiveChanges`): opens it and gives the server's lines as they come. The server
+    /// keeps it open, so it has a long time limit of its own and nothing is kept or reused.
+    func liveChanges(since: String?) async throws -> AsyncThrowingStream<String, Error> {
+        guard var origin = Self.validatedOrigin(baseURL) else { throw Problem(title: "Bad API URL", status: nil, detail: nil) }
+        origin.path = "/v1/live/changes"
+        origin.queryItems = since.map { [URLQueryItem(name: "since", value: $0)] }
+        // As in `sendData`: the API reads a bare "+" as a space.
+        origin.percentEncodedQuery = origin.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: nil) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.httpMethod = "GET"
+        request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+        // A compressed answer could be held back until there is enough of it to unpack.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        #if DEBUG
+        if isLoopback, case let .devHeaders(user, org, roles) = auth {
+            request.setValue(user, forHTTPHeaderField: "x-thorbis-user")
+            request.setValue(org, forHTTPHeaderField: "x-thorbis-org")
+            request.setValue(roles, forHTTPHeaderField: "x-thorbis-roles")
+        }
+        #endif
+        let generation = requestGeneration
+        let (bytes, response) = try await session.bytes(for: request)
+        guard generation == requestGeneration, let http = response as? HTTPURLResponse else {
+            bytes.task.cancel()
+            throw CancellationError()
+        }
+        // A 401 only stops the line: the next ordinary request handles the sign-in.
+        guard http.statusCode == 200 else {
+            bytes.task.cancel()
+            throw LiveRefusal(status: http.statusCode,
+                              retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap { TimeInterval($0) })
+        }
+        return AsyncThrowingStream<String, Error> { continuation in
+            // Off the main actor: the bytes come one by one.
+            let reader = Task.detached {
+                do {
+                    for try await line in bytes.lines { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                reader.cancel()
+                bytes.task.cancel()
+            }
+        }
+    }
+
+    /// Something changed on the server without a request from this phone, so a read from moments ago
+    /// is not reused.
+    func serverChanged() {
+        mutationEpoch += 1
+        recentReads = [:]
+    }
+
     /// Read a single authorized historical photo without materializing an unbounded response.
     func legacyJobPhotoData(_ photo: JobPhotoRecord, organizationID: String, jobID: String) async throws -> Data {
         let maxBytes = 15 * 1024 * 1024

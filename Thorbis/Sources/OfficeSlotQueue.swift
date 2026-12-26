@@ -379,9 +379,13 @@ final class OfficeSlotQueue: ObservableObject {
             return true
         }
         #endif
+        let quiet = LiveRefresh.quiet && loaded
+        let shown = reviews.map(\.id)
         do {
             let listed = try await api.officeSlotReviews()
             guard identity == self.identity else { return false }
+            // One booked here while the list was read by itself is out of it already.
+            if quiet, Task.isCancelled || reviews.map(\.id) != shown { return false }
             // Oldest first: the follow-up that has waited longest leads.
             reviews = listed.filter { $0.status == "open" }.sorted { ($0.createdAt ?? "") < ($1.createdAt ?? "") }
             loaded = true
@@ -390,7 +394,7 @@ final class OfficeSlotQueue: ObservableObject {
         } catch is CancellationError {
             return false
         } catch {
-            guard identity == self.identity else { return false }
+            guard identity == self.identity, !quiet else { return false }
             let failed = OfficeSlotListProblem(error)
             // As on the web: no list once the server refuses access, so no Schedule it would refuse.
             if failed.kind == .noAccess { reviews = [] }

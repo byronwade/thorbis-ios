@@ -14,6 +14,7 @@ struct WorkspaceRevenueView: View {
     var body: some View {
         if embedded {
             sections.task { await load() }
+                .onLiveChange([.any(.invoice), .any(.payment)]) { await load() }
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -27,7 +28,7 @@ struct WorkspaceRevenueView: View {
             .foregroundStyle(Theme.foreground)
             .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await load() }
+            .liveRefreshable([.any(.invoice), .any(.payment)]) { await load() }
             .task { await load() }
         }
     }
@@ -169,7 +170,7 @@ struct WorkspaceRevenueView: View {
     private func load() async {
         guard available else { return }
         do { report = try await api.revenueReport(); error = nil }
-        catch { self.error = error.localizedDescription }
+        catch { if !LiveRefresh.quiet { self.error = error.localizedDescription } }
     }
 }
 
@@ -347,7 +348,7 @@ struct WorkspacePriceBookView: View {
                     }
                     .padding(.top, 0).padding(.bottom, 100)
                 }
-                .refreshable { await refresh() }
+                .liveRefreshable([.any(.priceBook)]) { await refresh() }
                 .task(id: localScope) {
                     guard let scope = localScope else { return }
                     await activate(scope: scope)
@@ -547,6 +548,20 @@ struct WorkspacePriceBookView: View {
 
     private func refresh() async {
         guard let scope = localScope, let oldScope = displayedScope, oldScope.sameOwner(as: scope), !loading else { return }
+        if LiveRefresh.quiet {
+            // Read by itself: every item on screen again, put in at once. A press meanwhile wins.
+            let epoch = requestEpoch
+            let read = try? await LiveRefresh.pages(covering: items.count) { cursor in
+                let page = try await api.priceBookItems(cursor: cursor, requireFresh: true)
+                return (page.items, page.nextCursor)
+            }
+            guard let read, localScope == scope, displayedScope == oldScope, requestEpoch == epoch, !loading else { return }
+            items = read.items
+            nextCursor = read.next
+            displayedScope = scope
+            error = nil
+            return
+        }
         let epoch = UUID()
         requestEpoch = epoch
         loading = true
@@ -721,11 +736,13 @@ private struct WorkspacePriceBookDetailView: View {
         .thorbisConfirm("Remove this item from the price book?", isPresented: $confirmArchive,
                         actions: [ThorbisConfirmAction("Remove", role: .destructive) { Task { await archive() } }])
         .task { await load() }
+        // Left alone while it is edited or removed: both send the revision this page shows.
+        .onLiveChange([.one(.priceBook, id)], paused: editing || confirmArchive) { await load() }
     }
 
     private func load() async {
         do { detail = try await api.priceBookItem(id); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        catch is CancellationError {} catch { if !LiveRefresh.quiet { self.error = error.localizedDescription } }
     }
 
     private func archive() async {

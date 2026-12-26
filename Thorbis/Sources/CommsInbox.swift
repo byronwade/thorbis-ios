@@ -23,6 +23,8 @@ final class CommsInboxModel: ObservableObject {
     @Published private(set) var noticesLoading = false
     @Published private(set) var noticesLoaded = false
     @Published private(set) var noticesError: String?
+    /// Counts the reads and marks a person started, so a live read that began before one is dropped.
+    private var noticesTurn = 0
 
     /// Calls re-read with their transcript, by id.
     @Published private(set) var details: [String: BookingCallRecord] = [:]
@@ -86,6 +88,8 @@ final class CommsInboxModel: ObservableObject {
 
     func refreshNotices(api: APIClient) async {
         guard !noticesLoading else { return }
+        if LiveRefresh.quiet { await refreshNoticesQuietly(api: api); return }
+        noticesTurn += 1
         noticesLoading = true
         defer { noticesLoading = false; noticesLoaded = true }
         do {
@@ -98,8 +102,26 @@ final class CommsInboxModel: ObservableObject {
         } catch { noticesError = error.localizedDescription }
     }
 
+    /// The same notices read again by themselves: all at once, as far as the list was opened.
+    private func refreshNoticesQuietly(api: APIClient) async {
+        let started = noticesTurn
+        var state = StaffUnreadState.unknown
+        let read = try? await LiveRefresh.pages(covering: notices.count) { cursor in
+            let page = try await api.staffNotices(cursor: cursor)
+            state = page.unreadState
+            return (page.items, page.nextCursor)
+        }
+        guard let read, noticesTurn == started else { return }
+        notices = read.items
+        noticesCursor = read.next
+        unreadState = state
+        noticesError = nil
+        noticesLoaded = true
+    }
+
     func loadOlderNotices(api: APIClient) async {
         guard !noticesLoading, let cursor = noticesCursor else { return }
+        noticesTurn += 1
         noticesLoading = true
         defer { noticesLoading = false }
         do {
@@ -119,6 +141,7 @@ final class CommsInboxModel: ObservableObject {
     /// With no person or workspace known, nothing is sent.
     func markNoticesRead(api: APIClient, actorID: String?, organizationID: String?) async {
         guard !noticesLoading, let actorID, let organizationID else { return }
+        noticesTurn += 1
         noticesLoading = true
         defer { noticesLoading = false }
         do {
@@ -238,6 +261,8 @@ struct CommsInboxView: View {
             }
         }
         .refreshable { await model.refresh(api: api, access: access) }
+        // The notices follow the work; calls are read when asked.
+        .onLiveChange(LiveInterest.records) { if access.notices { await model.refreshNotices(api: api) } }
         .onScrollPhaseChange { _, phase in if phase != .idle { swipes.close() } }
         .thorbisDestination(item: $openingJob) { JobDetailView(jobId: $0).tabletReadable() }
         .thorbisDestination(item: $open) { target in

@@ -244,9 +244,12 @@ final class CustomerServerNotes: ObservableObject {
 
     func load(_ customerID: String, api: APIClient) async {
         if self.customerID != customerID { notes = nil; error = nil; unconfirmed = nil; self.customerID = customerID }
+        let shown = notes
         do {
             let read = try await api.customerNotes(customerID)
             guard self.customerID == customerID else { return }
+            // A note added here while the list was read by itself stays; its own save reads the list again.
+            guard !LiveRefresh.quiet || notes == shown else { return }
             notes = read
             error = nil
         } catch {

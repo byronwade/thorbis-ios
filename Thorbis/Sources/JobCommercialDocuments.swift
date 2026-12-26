@@ -110,6 +110,8 @@ final class JobDocumentCollections: ObservableObject {
     private var estimatePageCommitted = false
     private var estimateRequest = UUID()
     private var invoiceRequest = UUID()
+    /// Goes up when an invoice is changed here, so a quiet read that began before it is dropped.
+    private var invoiceEdits = 0
     func isLoadingEstimates(for scope: JobDocumentScope?) -> Bool {
         loadingEstimatePage && estimatePagerScope == scope
     }
@@ -117,7 +119,7 @@ final class JobDocumentCollections: ObservableObject {
     func clearEstimates() { estimateRequest = UUID(); estimates = nil; estimatePager = nil; estimatePagerScope = nil; canLoadMoreEstimates = false; loadingEstimatePage = false; estimatePageError = nil; estimatePageNeedsRefresh = false }
     func clearInvoices() { invoiceRequest = UUID(); invoices = nil }
     func reset() { clearEstimates(); clearInvoices() }
-    func replaceInvoice(_ invoice: InvoiceRecord) { invoices = invoices?.replacing(invoice) }
+    func replaceInvoice(_ invoice: InvoiceRecord) { invoiceEdits += 1; invoices = invoices?.replacing(invoice) }
 
     /// Keep the job's known documents visible while requiring a fresh membership and record read.
     func markEstimatesStale(scope: JobDocumentScope, updated: EstimateRecord? = nil, requestedID: String? = nil) {
@@ -249,6 +251,50 @@ final class JobDocumentCollections: ObservableObject {
         } else {
             read.records.filter { read.freshIDs.contains($0.id) }.forEach { JobInvoiceMemory.remember($0.id, jobID: scope.jobID) }
         }
+        return true
+    }
+
+    // MARK: Read again by themselves
+
+    /// The invoices read off screen because one changed somewhere else. Only a whole, live answer is
+    /// put in, and only when nobody read or changed them here meanwhile; anything less leaves them be.
+    @discardableResult
+    func refreshInvoicesQuietly(scope: JobDocumentScope, api: APIClient,
+                                isCurrent: @escaping @MainActor () -> Bool) async -> Bool {
+        guard isCurrent(), let shown = invoices, shown.scope == scope else { return false }
+        let request = invoiceRequest
+        let edits = invoiceEdits
+        let current: @MainActor () -> Bool = { self.invoiceRequest == request && self.invoiceEdits == edits && isCurrent() }
+        guard let read = await JobDocumentsLoader.invoices(scope: scope, api: api, knownIDs: JobInvoiceMemory.ids(scope.jobID),
+                                                           retaining: shown, isCurrent: current),
+              current(), !Task.isCancelled, read.isComplete, read.records.allSatisfy({ read.freshIDs.contains($0.id) }) else { return false }
+        invoices = read
+        JobInvoiceMemory.replace(read.records.map(\.id), jobID: scope.jobID)
+        JobDetailCache.save(invoices: read.records, jobID: scope.jobID)
+        return true
+    }
+
+    /// The estimates read off screen, as many pages as are shown, and put in at once. What is on screen
+    /// stays usable (and a customer's choice stays open) until the new answer is whole.
+    @discardableResult
+    func refreshEstimatesQuietly(scope: JobDocumentScope, api: APIClient,
+                                 isCurrent: @escaping @MainActor () -> Bool) async -> Bool {
+        guard isCurrent(), !loadingEstimatePage, let shown = estimates, shown.scope == scope else { return false }
+        let request = estimateRequest
+        let current: @MainActor () -> Bool = { self.estimateRequest == request && !self.loadingEstimatePage && isCurrent() }
+        let fresh = JobDocumentCollections()
+        guard await fresh.loadFirstEstimatePage(scope: scope, api: api, isCurrent: current) else { return false }
+        while fresh.canLoadMoreEstimates, !fresh.estimatePageNeedsRefresh, (fresh.estimates?.records.count ?? 0) < shown.records.count {
+            guard await fresh.loadNextEstimatePage(scope: scope, api: api, isCurrent: current) else { return false }
+        }
+        guard current(), !Task.isCancelled, !fresh.estimatePageNeedsRefresh, let read = fresh.estimates else { return false }
+        estimates = read
+        estimatePager = fresh.estimatePager
+        estimatePagerScope = scope
+        canLoadMoreEstimates = fresh.canLoadMoreEstimates
+        estimatePageCommitted = true
+        estimatePageError = nil
+        estimatePageNeedsRefresh = false
         return true
     }
 }

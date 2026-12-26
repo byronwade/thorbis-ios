@@ -136,14 +136,14 @@ struct BillingSchedulesView: View {
         .foregroundStyle(Theme.foreground)
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .liveRefreshable([.any(.invoice), .any(.payment)]) { await load() }
         .task { await load() }
     }
 
     private func load() async {
         let generation = session.generation
-        loading = true
-        defer { loading = false }
+        if !LiveRefresh.quiet { loading = true }
+        defer { if !LiveRefresh.quiet { loading = false } }
         do {
             let loaded = try await api.billingSchedules()
             guard session.generation == generation else { return }
@@ -151,7 +151,7 @@ struct BillingSchedulesView: View {
             more = loaded.more
             error = nil
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
     }
@@ -251,7 +251,7 @@ struct BillingScheduleDetailView: View {
                         actions: [ThorbisConfirmAction(pendingConfirm == "release-retainage" ? "Release retainage" : "Bill the remainder") {
             if let command = pendingConfirm { Task { await run(command) } }
         }])
-        .refreshable { await load() }
+        .liveRefreshable([.any(.invoice), .any(.payment)], paused: busy || confirm != nil) { await load() }
         .task { await load() }
     }
 
@@ -341,10 +341,12 @@ struct BillingScheduleDetailView: View {
         do {
             let loaded = try await api.billingSchedule(scheduleID)
             guard session.generation == generation else { return }
+            let quiet = LiveRefresh.quiet && progress != nil
+            if quiet, Task.isCancelled || busy { return }
             progress = loaded
-            error = nil
+            if !quiet { error = nil }
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet || progress == nil else { return }
             self.error = error.localizedDescription
         }
     }

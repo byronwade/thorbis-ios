@@ -22,6 +22,10 @@ struct OfficeSlotQueueSection: View {
             guard allowed, !session.isOffline else { return }
             await queue.load(api: api, identity: OfficeSlotQueue.identity(session))
         }
+        .onLiveChange([.any(.job)]) {
+            guard allowed else { return }
+            await queue.load(api: api, identity: OfficeSlotQueue.identity(session))
+        }
     }
 }
 

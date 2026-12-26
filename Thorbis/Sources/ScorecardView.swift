@@ -50,7 +50,7 @@ struct ScorecardView: View {
         .foregroundStyle(Theme.foreground)
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .liveRefreshable([.any(.job), .any(.estimate), .any(.invoice), .any(.payment)]) { await load() }
         .task(id: period) { await load() }
     }
 
@@ -259,7 +259,7 @@ struct ScorecardView: View {
             error = nil
             cache.save(loaded, user: user, org: org, period: period)
         } catch is CancellationError {} catch {
-            guard session.generation == generation, period == selected else { return }
+            guard session.generation == generation, period == selected, !LiveRefresh.quiet || card == nil else { return }
             // An answer from the server (denied, gone) is final: drop the saved card rather
             // than show numbers this person may no longer see.
             if let problem = error as? Problem, let status = problem.status, (400..<500).contains(status) {
