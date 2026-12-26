@@ -578,8 +578,8 @@ struct PriceBookResultsList: View {
         .onChange(of: kind) { _, _ in resetPage() }
         .onChange(of: context) { previous, current in
             if !previous.hasSameVerifiedScope(as: current) ||
-                !(catalog.isCurrent(previous, api: api) || catalog.isCurrent(current, api: api)) || catalog.isPartial ||
-                (catalog.loading && !catalog.keptSnapshot) {
+                !(catalog.isCurrent(previous, api: api) || catalog.isCurrent(current, api: api)) ||
+                !catalog.canKeepSnapshot {
                 resetPage()
             }
         }
