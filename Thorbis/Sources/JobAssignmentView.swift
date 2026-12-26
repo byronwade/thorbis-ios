@@ -220,7 +220,7 @@ struct JobAssignmentView: View {
         if person.userId == job.assignedToUserId { parts.append("Has this job now") }
         if JobFiltering.date(job.scheduledFor) != nil {
             let count = load[person.userId] ?? 0
-            parts.append("\(count) other job\(count == 1 ? "" : "s") that day")
+            parts.append(count == 0 ? (parts.isEmpty ? "Free that day" : "Nothing else that day") : "\(count) other job\(count == 1 ? "" : "s") that day")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

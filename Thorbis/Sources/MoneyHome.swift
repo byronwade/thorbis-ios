@@ -247,7 +247,7 @@ struct MoneyHomeView: View {
                         .font(Theme.display()).tracking(Theme.displayTracking())
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.5)
-                    Text("\(taken.count) payment\(taken.count == 1 ? "" : "s")"
+                    Text((taken.isEmpty ? "No payments yet" : "\(taken.count) payment\(taken.count == 1 ? "" : "s")")
                          + (refunded > 0 ? " \u{00B7} \(money(refunded, currency: "USD")) refunded" : ""))
                         .font(Theme.font(14)).foregroundStyle(Theme.muted).monospacedDigit()
                         .lineLimit(2).minimumScaleFactor(0.8)

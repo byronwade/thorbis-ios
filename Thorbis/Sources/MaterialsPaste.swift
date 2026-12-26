@@ -334,7 +334,7 @@ struct MaterialReviewRow: View {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(Color.white, Theme.statusInProgress)
+                    .foregroundStyle(Color.white, Theme.statusPaused)
                     .font(.system(size: 20))
                     .frame(width: 24, height: 24)
                     .accessibilityHidden(true)

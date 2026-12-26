@@ -1169,13 +1169,14 @@ extension StatusWord {
     /// An estimate's or invoice's status ("Unpaid" for an issued invoice). The dot takes the
     /// `DocumentStatus` hue, so a document reads the same on the job, in search and on its own page.
     init(documentStatus status: String) {
-        self.init(text: status == "issued" ? "Unpaid" : status.statusLabel, tint: StatusWord.documentTone(status)?.hue)
+        self.init(text: status == "issued" ? "Unpaid" : status.statusLabel, tint: StatusWord.documentTone(status)?.dot)
     }
 
     /// An invoice's word from the record, so a part-paid invoice reads "Partly paid" (the shared
     /// money word table), with the same dot as `init(documentStatus:)`.
     init(invoice: InvoiceRecord) {
-        self.init(text: DocumentStatus(invoice: invoice).word, tint: StatusWord.documentTone(invoice.status)?.hue)
+        let status = DocumentStatus(invoice: invoice)
+        self.init(text: status.word, tint: status.tone.dot)
     }
 
     /// The `DocumentStatus` tone for a bare status word, estimate or invoice (staff screens). Nil
@@ -1191,21 +1192,12 @@ extension StatusWord {
         }
     }
 
-    static func jobTint(_ status: String) -> Color? {
-        switch status {
-        case "completed": Theme.success
-        case "in_progress", "arrived", "paused": Theme.warning
-        case "en_route", "dispatched": Theme.brandText
-        default: nil
-        }
-    }
+    static func jobTint(_ status: String) -> Color? { StatusTone(jobStatus: status).dot }
 
     /// Customer mode's document colours (its own presentation; staff screens use `documentTone`).
     static func documentTint(_ status: String) -> Color? {
         switch status {
         case "approved", "paid", "completed": Theme.success
-        case "sent", "issued", "open": Theme.warning
-        case "declined", "void", "canceled": Theme.destructive
         default: nil
         }
     }

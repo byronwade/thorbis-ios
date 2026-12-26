@@ -475,7 +475,7 @@ struct TrainingView: View {
         return Button { opened = credential } label: {
             if chip {
                 OnPhoneRow(title: credential.name, subtitle: line.isEmpty ? nil : line, leadingWidth: 20, minHeight: 64, trailingInset: 14) {
-                    Circle().fill(warm ? Theme.statusInProgress : Theme.destructive).frame(width: 8, height: 8)
+                    Circle().fill(warm ? Theme.statusPaused : Theme.destructive).frame(width: 8, height: 8)
                         .accessibilityHidden(true)
                 } trailing: {
                     Text(label).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground).lineLimit(1)

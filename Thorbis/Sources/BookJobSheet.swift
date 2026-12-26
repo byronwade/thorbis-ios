@@ -784,7 +784,7 @@ struct NewJobSheet: View {
                     ForEach(ordered) { person in
                         let count = load[person.userId] ?? 0
                         techRow(name: person.displayName,
-                                detail: day == nil ? nil : "\(count) job\(count == 1 ? "" : "s") that day",
+                                detail: day == nil ? nil : count == 0 ? "Free that day" : "\(count) job\(count == 1 ? "" : "s") that day",
                                 suggested: person == suggestion, chosen: tech == person) { tech = person; techSaved = false }
                     }
                 }

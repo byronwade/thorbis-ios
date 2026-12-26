@@ -270,14 +270,16 @@ struct EstimateRevisionEditorView: View {
         }
     }
 
-    /// Paper 35: "Revise estimate" at 34 Bold, "EST-001042 · Danielle Marlowe · Revision 2" under it,
-    /// the title field, then the status and customer pills.
+    /// Paper 35: "Revise estimate" at 34 Bold, "EST-001042 · Danielle Marlowe · Revision 2" under it
+    /// (a draft being edited says "Draft"), then the title field. Each fact is said once.
     private var estimateHeading: some View {
         let customer = store.customerName(estimate.customerId)
         let status = DocumentStatus(estimateStatus: editor.estimate.status)
         return VStack(alignment: .leading, spacing: 0) {
             PaperPageTitle(title: editingDraft ? "Edit estimate" : "Revise estimate",
-                           subtitle: "EST-\(RecordReference.tail(editor.estimate.id)) \u{00B7} \(customer) \u{00B7} Revision \(editor.estimate.currentRevisionNumber ?? 0) \u{00B7} \(editingDraft ? "Edit draft" : "New replacement draft")",
+                           subtitle: ["EST-\(RecordReference.tail(editor.estimate.id))", customer,
+                                      editingDraft ? status.word : editor.estimate.currentRevisionNumber.map { "Revision \($0)" }]
+                               .compactMap { $0 }.joined(separator: " \u{00B7} "),
                            columnInset: PaperCardMetrics.margin)
             VStack(alignment: .leading, spacing: 6) {
                 // "Name", not "Title": it is what the customer reads beside the price.
@@ -293,22 +295,6 @@ struct EstimateRevisionEditorView: View {
                     .fieldWell()
             }
             .padding(.top, 16)
-            // At accessibility sizes the customer drops under the status instead of wrapping beside it.
-            let statusLayout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-            statusLayout {
-                HStack(spacing: 6) {
-                    Circle().fill(status.tone.hue).frame(width: 7, height: 7).accessibilityHidden(true)
-                    Text(status.word).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                }
-                .factChip()
-                .accessibilityElement(children: .combine)
-                Text(customer)
-                    .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
-                    .factChip()
-                    .accessibilityLabel("Customer \(customer)")
-            }
-            .padding(.top, 12)
         }
     }
 

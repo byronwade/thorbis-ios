@@ -140,13 +140,18 @@ struct MemberAccessView: View {
                 PaperCardLabel(title: "This week")
                     .padding(.top, 22)
                 PaperRowsCard {
-                    if !week.isEmpty {
+                    if week.allSatisfy({ $0.count == 0 }) {
+                        // Five zeros say one thing: nothing booked.
+                        Text("No jobs booked").font(Theme.font(15)).foregroundStyle(Theme.muted)
+                            .padding(.horizontal, PaperCardMetrics.inset)
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    } else {
                         HStack(spacing: 0) {
                             ForEach(week, id: \.day) { item in MemberWeekDay(day: item.day, count: item.count) }
                         }
                         .padding(.vertical, 12).padding(.horizontal, 8)
-                        WellDivider(leading: 0)
                     }
+                    WellDivider(leading: 0)
                     Button { changingRole = true } label: {
                         HStack(spacing: 6) {
                             Text("Permissions").font(Theme.font(16)).foregroundStyle(Theme.foreground)

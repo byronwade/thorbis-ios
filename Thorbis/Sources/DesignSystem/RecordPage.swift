@@ -18,7 +18,7 @@ struct RecordStatusBadge: View {
     var body: some View {
         if opensMenu {
             HStack(spacing: 6) {
-                StatusDot(tone: tone)
+                if !tone.isPlain { StatusDot(tone: tone) }
                 Text(word).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 PaperIcon(.chevronDown, size: 10, color: Theme.muted).accessibilityHidden(true)

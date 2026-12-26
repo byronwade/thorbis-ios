@@ -45,7 +45,6 @@ struct NewEstimateView: View {
     /// Paper 35: "Present to customer" saves, then opens the saved estimate handing it to the customer.
     @State private var presentAfterSave = false
     @State private var presenting: PresentedEstimate?
-    @State private var opened = Date.now
     /// "Copy a past estimate": the picker, and the one-line note shown once something was copied.
     @State private var showCopy = false
     @State private var copiedNote: String?
@@ -382,9 +381,12 @@ struct NewEstimateView: View {
     }
 
     /// The line under the heading: the job it's for and who it's for ("JOB-002214 · Danielle Marlowe").
+    /// The job already says who the customer is.
+    private var customerIsFixed: Bool { jobID != nil && !customerID.isEmpty }
+
     private var subtitle: String? {
         let parts = [jobID.map { "JOB-\(RecordReference.tail($0))" },
-                     customerID.isEmpty ? nil : store.customerName(customerID)].compactMap { $0 }
+                     customerIsFixed ? store.customerName(customerID) : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 
@@ -403,8 +405,8 @@ struct NewEstimateView: View {
         return "Save estimate · \(money(total, currency: "USD"))"
     }
 
-    /// Paper 35: "New estimate" at 34 Bold with the job under it, the title field, the Draft and
-    /// customer pills, then (16 from the edges) Add item, the line items card, the tip and the totals.
+    /// Paper 35: "New estimate" at 34 Bold with the job under it, the title field, the customer while
+    /// it is still a choice, then (16 from the edges) Add item, the line items card, the tip and the totals.
     private var builder: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaperPageTitle(title: created == nil ? "New estimate" : "Estimate saved", subtitle: subtitle)
@@ -425,32 +427,19 @@ struct NewEstimateView: View {
                 if let titleProblem { FieldProblem(message: titleProblem) }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
-            VStack(alignment: .leading, spacing: 6) {
-                FlowRow(spacing: 8, lineSpacing: 8) {
-                    HStack(spacing: 6) {
-                        PaperIcon(.statusHalf, size: 14, color: Theme.muted)
-                        Text("Draft").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                    }
-                    .factChip()
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Status, Draft")
-                    HStack(spacing: 6) {
-                        PaperIcon(.clockPill, size: 14, color: Theme.muted)
-                        Text("Today \u{00B7} \(opened.tradeTime)").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                    }
-                    .factChip()
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Started today at \(opened.tradeTime)")
+            // Who it is for, while that is still a choice. On a job the line under the title has said it.
+            if !customerIsFixed {
+                VStack(alignment: .leading, spacing: 6) {
                     ThorbisMenu(items: store.customers.filter { $0.archived != true }.map { customer in
                         ThorbisMenuItem(customer.name, isSelected: customer.id == customerID) { customerID = customer.id }
                     }, title: "Customer") {
                         customerPill
                     }
-                    .disabled(!recovery.canEdit || (jobID != nil && !customerID.isEmpty))
+                    .disabled(!recovery.canEdit)
+                    if let customerProblem { FieldProblem(message: customerProblem) }
                 }
-                if let customerProblem { FieldProblem(message: customerProblem) }
+                .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12)
             }
-            .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12)
 
             VStack(alignment: .leading, spacing: 10) {
                 EstimateBuilderSection(

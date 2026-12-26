@@ -797,7 +797,8 @@ struct JobActivityGlyph: View {
     static func tone(forStatusEvent title: String) -> StatusTone {
         switch title {
         case "Dispatched", "En route": .dispatched
-        case "Arrived", "Work started", "Paused": .inProgress
+        case "Arrived", "Work started": .inProgress
+        case "Paused": .paused
         case "Completed": .done
         case "Canceled": .cancelled
         default: .unscheduled

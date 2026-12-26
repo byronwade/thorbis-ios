@@ -21,6 +21,16 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-26-quieter-lists",
+            date: "2026-12-26",
+            highlights: [
+                .init(symbol: "circle", title: "Color only where it matters",
+                      detail: "Done is green, on hold is amber, late is red. Work that is simply on its way is a plain word."),
+                .init(symbol: "text.alignleft", title: "Less to read on every screen",
+                      detail: "No rows of zeros, no empty boxes, and names and totals are not repeated on the same screen."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-25-calmer-look",
             date: "2026-12-25",
             highlights: [

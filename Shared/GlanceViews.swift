@@ -52,9 +52,11 @@ enum WidgetInk {
     /// The status word's dot colour, matching the job screen's status line.
     static func tint(_ status: String, island: Bool = false) -> Color {
         switch status {
-        case "completed", "arrived", "in_progress": island ? Island.success : success
-        case "en_route", "dispatched": island ? Island.accent : accent
-        case "scheduled", "canceled": island ? Island.body : body
+        // The app's own table (`StatusTone`): done is green, work happening now is ink, stopped is
+        // amber, and everything simply on its way is grey. The accent is never a status.
+        case "completed": island ? Island.success : success
+        case "arrived", "in_progress": island ? Island.text : ink
+        case "scheduled", "dispatched", "en_route", "canceled": island ? Island.body : body
         default: island ? Island.warning : warning
         }
     }

@@ -229,7 +229,7 @@ private struct IntroTodayCard: View {
             .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             stop("10:30", "Maintenance · Patel", Theme.statusDone)
             stop("12:15", "Furnace install · Chen", Theme.brand)
-            stop("2:00", "Estimate · Brooks", Theme.statusInProgress)
+            stop("2:00", "Estimate · Brooks", Theme.statusPaused)
         }
     }
 

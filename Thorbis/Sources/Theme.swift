@@ -179,7 +179,7 @@ enum Theme {
     static let brandSurface = chosen
     /// Success as a word; `statusDone` is the mark.
     static let success = adaptive(light: 0x007020, dark: 0x3FC167, highLight: 0x005E00, highDark: 0x94E4A3)
-    /// Warning as a word; `statusInProgress` is the mark.
+    /// Warning as a word; `statusPaused` is the mark.
     static let warning = adaptive(light: 0x8F5200, dark: 0xFFB800, highLight: 0x7E3E00, highDark: 0xFFD27A)
     static let warningSurface = fill
     /// Error as a word; `statusAttention` is the mark.
@@ -199,22 +199,30 @@ enum Theme {
     static let aiSurface = fill
     static let aiBorder = border
 
-    // Status hues: the site's four (success, error, info, warning) plus the marker grey and the
-    // accent. `status*` colours a mark (non-text, 3:1); `status*Text` is the word's twin (4.5:1 on
-    // canvas, panel and its own surface); `status*Surface` is the quiet chip under it. A status is a
-    // word first (`StatusLabel`); the mark sits beside it, never alone.
+    // Status hues. "Status is not a rainbow" and "accent is not info" (design.thorbis.com): work
+    // that is simply on its way is the marker grey, work happening now is ink, and a hue is kept for
+    // the three things worth a colour: finished well (green), stopped or part done (amber), late or
+    // failed (red). The web app's lists follow the same table (contracts/design/record-page.md).
+    // `status*` colours a mark (non-text, 3:1); `status*Text` is the word's twin (4.5:1 on canvas,
+    // panel and its own surface); `status*Surface` is the quiet chip under it. A status is a word
+    // first (`StatusLabel`); the mark sits beside it, never alone.
     static let statusUnscheduled = adaptive(light: 0x7C8186, dark: 0x82878C)
-    /// Scheduled reads as info, oklch(62.3% 0.188 259.8).
-    static let statusScheduled = adaptive(light: 0x3B82F6, dark: 0x3B82F6)
-    static let statusScheduledText = adaptive(light: 0x1C64D5, dark: 0x5C9BFF, highLight: 0x0047B7, highDark: 0xC1D9FF)
+    /// Scheduled, sent, unpaid: nothing is wrong and nobody is on it yet.
+    static let statusScheduled = statusUnscheduled
+    static let statusScheduledText = muted
     static let statusScheduledSurface = fill
-    /// Dispatched (en route) is the one live thing: the accent.
-    static let statusDispatched = brand
-    static let statusDispatchedText = brandText
+    /// Dispatched or on the way: the quarter ring says how far, the grey says all is well.
+    static let statusDispatched = statusUnscheduled
+    static let statusDispatchedText = muted
     static let statusDispatchedSurface = fill
-    static let statusInProgress = adaptive(light: 0xB57300, dark: 0xFFB800)
-    static let statusInProgressText = warning
-    static let statusInProgressSurface = warningSurface
+    /// Someone is on it right now: ink, the strongest thing on the page after the title.
+    static let statusLive = foreground
+    static let statusLiveText = foreground
+    static let statusLiveSurface = fill
+    /// Stopped, or waiting on a fix.
+    static let statusPaused = adaptive(light: 0xB57300, dark: 0xFFB800)
+    static let statusPausedText = warning
+    static let statusPausedSurface = warningSurface
     static let statusDone = adaptive(light: 0x0B9441, dark: 0x16A34A)
     static let statusDoneText = success
     static let statusDoneSurface = successSurface

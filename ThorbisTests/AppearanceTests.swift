@@ -105,7 +105,7 @@ final class AppearanceTests: XCTestCase {
     func testStatusTextIsReadableOnItsGrounds() {
         let pairs: [(Color, Color)] = [
             (Theme.statusScheduledText, Theme.statusScheduledSurface), (Theme.statusDispatchedText, Theme.statusDispatchedSurface),
-            (Theme.statusInProgressText, Theme.statusInProgressSurface), (Theme.statusDoneText, Theme.statusDoneSurface),
+            (Theme.statusLiveText, Theme.statusLiveSurface), (Theme.statusPausedText, Theme.statusPausedSurface), (Theme.statusDoneText, Theme.statusDoneSurface),
             (Theme.statusAttentionText, Theme.statusAttentionSurface), (Theme.statusInvoicedText, Theme.statusInvoicedSurface)
         ]
         for style: UIUserInterfaceStyle in [.light, .dark] {

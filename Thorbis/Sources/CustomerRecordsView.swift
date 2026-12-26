@@ -99,11 +99,14 @@ struct CustomerRecordsView: View {
             (showsPhotos && compilation.photos.contains { $0.jobID == id }) || (showsDocuments && compilation.documents.contains { $0.jobID == id })
         }
         return LazyVStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    mediaChip("All", count: photos + documents)
-                    mediaChip("Photos", count: photos)
-                    mediaChip("Documents", count: documents)
+            // Something to choose between: both kinds on file, or a kind already chosen.
+            if (photos > 0 && documents > 0) || mediaFilter != "All" {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        mediaChip("All", count: photos + documents)
+                        mediaChip("Photos", count: photos)
+                        mediaChip("Documents", count: documents)
+                    }
                 }
             }
             if incomplete {

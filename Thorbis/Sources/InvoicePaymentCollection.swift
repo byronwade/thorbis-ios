@@ -394,6 +394,10 @@ struct InvoicePaymentsSection: View {
     @State private var selectedPayment: FieldPaymentRecord?
     @State private var didOpenRefundPreview = false
 
+    private var offersRecording: Bool {
+        model.canOfferCollection && session.can("invoice.payment.create", feature: "payments")
+    }
+
     /// Nothing taken, nothing waiting to sync, and nothing loading or failed.
     private var emptyPayments: Bool {
         model.loadError == nil && !(model.isLoading && !model.historyComplete)
@@ -407,7 +411,10 @@ struct InvoicePaymentsSection: View {
             // Paper 40C: with nothing taken yet, Payments is one card row ("Payments", where it
             // stands under it) with Record payment at its trailing edge. Once there are payments,
             // or something to load or report, the labelled list shows.
-            if emptyPayments {
+            // Without that button the row would only repeat the amount due above it, so it goes.
+            if emptyPayments, !offersRecording {
+                EmptyView()
+            } else if emptyPayments {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Payments").font(Theme.font(15)).foregroundStyle(Theme.foreground)
@@ -417,7 +424,7 @@ struct InvoicePaymentsSection: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
-                    if model.canOfferCollection, session.can("invoice.payment.create", feature: "payments") {
+                    if offersRecording {
                         Button(action: onCollectPayment) {
                             Text("Record payment").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
                                 .frame(minHeight: 44).contentShape(Rectangle())

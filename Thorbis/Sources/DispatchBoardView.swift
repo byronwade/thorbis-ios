@@ -187,19 +187,17 @@ struct DispatchBoardView: View {
         }
         if !elsewhere.isEmpty {
             // Without the roster (a role that can't assign) every assigned job lands here.
-            techSection(id: "elsewhere", name: roster.isEmpty ? "Assigned" : "Other techs", jobs: elsewhere, names: names)
+            techSection(id: "elsewhere", name: roster.isEmpty ? "Assigned" : "Other techs", jobs: elsewhere, names: names, namesTech: true)
         }
         // Finished with no tech on it: not "needs assignment", but still part of the day.
         let doneLoose = today.filter { $0.assignedToUserId == nil && $0.status == "completed" }
         if !doneLoose.isEmpty {
             techSection(id: "done-loose", name: "Done", jobs: doneLoose, names: names)
         }
-        // The queue: everyone's jobs that still need a time, worked from the oldest.
-        PaperSection("Waiting for a slot", count: unscheduled.count) {
-            if unscheduled.isEmpty {
-                Text("Everything has a time.").font(Theme.font(15)).foregroundStyle(Theme.muted)
-                    .padding(.horizontal, PaperCardMetrics.inset).frame(minHeight: 56, alignment: .leading)
-            } else {
+        // The queue: everyone's jobs that still need a time, worked from the oldest. Nothing waiting
+        // is no section, not a card that says so.
+        if !unscheduled.isEmpty {
+            PaperSection("Waiting for a slot", count: unscheduled.count) {
                 // Paper 53 keeps the Schedule to the day. The queue shows its oldest few here and
                 // the rest on its own page, so hundreds of waiting jobs never bury the techs.
                 let all = unscheduled
@@ -213,9 +211,9 @@ struct DispatchBoardView: View {
                     PaperSeeAllRow(count: all.count, label: "See all \(all.count) waiting jobs", identifier: "board-waiting-all") { showsAllWaiting = true }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Unscheduled, \(unscheduled.count)")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Unscheduled, \(unscheduled.count)")
     }
 
     // MARK: iPad (Paper T12C)
@@ -338,11 +336,11 @@ struct DispatchBoardView: View {
     /// Paper 53: the fold chevron, the tech's initials and name, what they are doing now and
     /// "3 jobs" at the trailing edge, then their day on one card.
     @ViewBuilder
-    private func techSection(id: String, name: String, jobs: [Job], names: [String: String]) -> some View {
-        // A tech with nothing booked has nothing to unfold: the chevron points right, as Paper's does.
+    private func techSection(id: String, name: String, jobs: [Job], names: [String: String], namesTech: Bool = false) -> some View {
+        // A tech with nothing booked has nothing to unfold, so there is no chevron to press.
         let isFolded = jobs.isEmpty || folded.contains(id)
         let state = Self.boardState(jobs)
-        let count = "\(jobs.count) job\(jobs.count == 1 ? "" : "s")"
+        let count = jobs.isEmpty ? "No jobs" : "\(jobs.count) job\(jobs.count == 1 ? "" : "s")"
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withMotion { if folded.contains(id) { folded.remove(id) } else { folded.insert(id) } }
@@ -350,6 +348,7 @@ struct DispatchBoardView: View {
                 HStack(alignment: .center, spacing: 8) {
                     PaperIcon(.chevronDown, size: 12, color: Theme.muted)
                         .rotationEffect(.degrees(isFolded ? -90 : 0))
+                        .opacity(jobs.isEmpty ? 0 : 1)
                     InitialsAvatar(name: name, size: 24)
                     // At the largest text sizes the state drops under the name, so neither is cut to "Ra…".
                     let words = typeSize.isAccessibilitySize
@@ -383,7 +382,7 @@ struct DispatchBoardView: View {
                 PaperCard {
                     ForEach(jobs) { job in
                         if job.id != jobs.first?.id { WellDivider(leading: PaperCardMetrics.inset + 34) }
-                        boardRow(job, names: names, assignChip: false)
+                        boardRow(job, names: names, assignChip: false, namesTech: namesTech)
                     }
                 }
             }
@@ -407,10 +406,17 @@ struct DispatchBoardView: View {
     }
 
     /// "25 min behind" for a booked job whose start has passed without it beginning; nil otherwise.
+    /// The minutes stop mattering after three hours: "13 hr behind", never "12 hr 53 min behind".
     static func behindWord(_ job: Job, now: Date = .now) -> String? {
         guard ["scheduled", "dispatched"].contains(job.status), let start = JobFiltering.date(job.scheduledFor), start < now else { return nil }
-        let minutes = max(1, Int(now.timeIntervalSince(start) / 60))
-        return minutes < 60 ? "\(minutes) min behind" : "\(minutes / 60) hr \(minutes % 60) min behind"
+        return behindWord(minutes: max(1, Int(now.timeIntervalSince(start) / 60)))
+    }
+
+    static func behindWord(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min behind" }
+        let hours = minutes / 60, rest = minutes % 60
+        if hours >= 3 { return "\(rest >= 30 ? hours + 1 : hours) hr behind" }
+        return rest == 0 ? "\(hours) hr behind" : "\(hours) hr \(rest) min behind"
     }
 
     /// Paper 53's second line word: "Done", "On site now", "25 min behind", else the status.
@@ -425,8 +431,9 @@ struct DispatchBoardView: View {
     }
 
     /// Paper 53's row: the status mark, "AC tune-up · 88 Birch Ln" over "9:00 AM · Done", then the
-    /// tech's initials (or Assign). Tapping it offers Assign, Reschedule, Open or a move.
-    private func boardRow(_ job: Job, names: [String: String], assignChip: Bool) -> some View {
+    /// tech's initials where the section above does not already name them (or Assign). Tapping it
+    /// offers Assign, Reschedule, Open or a move.
+    private func boardRow(_ job: Job, names: [String: String], assignChip: Bool, namesTech: Bool = false) -> some View {
         let customer = store.customerName(job.customerId)
         let street = addresses.street(job)
         let tech = job.assignedToUserId.flatMap { names[$0] ?? (job.assignedToUserId == session.user?.id ? session.user?.name : nil) }
@@ -461,6 +468,8 @@ struct DispatchBoardView: View {
                     if !assignChip {
                         if movingJobID == job.id {
                             ProgressView().controlSize(.small).frame(width: 28)
+                        } else if !namesTech {
+                            EmptyView()
                         } else if let tech {
                             InitialsAvatar(name: tech, size: 28).accessibilityHidden(true)
                         } else if job.assignedToUserId != nil {
