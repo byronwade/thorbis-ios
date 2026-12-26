@@ -43,7 +43,8 @@ struct JobDetailView: View {
     @ObservedObject private var favorites = ScopedRecordFavorites.shared
     @EnvironmentObject private var pendingMedia: PendingMediaStore
     @Environment(\.dismiss) private var dismiss
-    @State private var job: JobRecord?
+    @State private var detailRecord = JobDetailRecord()
+    private var job: JobRecord? { detailRecord.shown(in: outbox) }
     /// False while `job` is only the phone's own copy, shown at once before the server answers.
     @State private var jobConfirmed = false
     @EnvironmentObject private var estimateHandoffPresenter: JobEstimateHandoffPresenter
@@ -789,6 +790,9 @@ struct JobDetailView: View {
                 session.can("job.view", feature: "jobs")
             }
         }
+        .onReceive(outbox.deliveredEdits) { entry in
+            detailRecord.accept(entry, actorID: session.user?.id, organizationID: session.activeOrganization?.id)
+        }
         // Coming back from Assign, Wrap up or Follow-ups: the job may have moved on.
         .onAppear {
             customerWindowAnchor.visible = true
@@ -850,7 +854,7 @@ struct JobDetailView: View {
         .sheet(isPresented: $showSchedule, onDismiss: { Task { await load() } }) { SheetSurface {
             if let job {
                 JobScheduleView(job: job, compact: true) { updatedJob in
-                    self.job = updatedJob
+                    detailRecord.confirmed = updatedJob
                 }
             }
         } }
@@ -2569,7 +2573,7 @@ struct JobDetailView: View {
         defer { busy = false }
         do {
             let updated = try await api.completeFieldJob(jobId, request: .init())
-            job = updated
+            detailRecord.confirmed = updated
             committed += 1
             closeout = nil
             await store.refresh(api)
@@ -2585,7 +2589,7 @@ struct JobDetailView: View {
             .sheet(isPresented: $showEditJob, onDismiss: { Task { await load() } }) { SheetSurface {
                 if let job {
                     EditJobSheet(job: job, addresses: Binding(get: { editAddresses(for: job) }, set: { _ in }),
-                                 retryReads: { await retryEditAddresses(for: job) }) { updated in self.job = updated }
+                                 retryReads: { await retryEditAddresses(for: job) }) { updated in detailRecord.confirmed = updated }
                 }
             } }
         Color.clear
@@ -2633,7 +2637,7 @@ struct JobDetailView: View {
         do {
             let updated = try await api.reopenFieldJob(jobId, request: request)
             guard updated.id == jobId else { await load(); return }
-            job = updated
+            detailRecord.confirmed = updated
             error = nil
             committed += 1
             closeout = nil
@@ -4484,7 +4488,7 @@ struct JobDetailView: View {
             busy = true
             defer { busy = false }
             do {
-                job = try await api.undoFieldReschedule(jobID, sourceAuditId: sourceAuditID)
+                detailRecord.confirmed = try await api.undoFieldReschedule(jobID, sourceAuditId: sourceAuditID)
                 committed += 1
                 await load()
                 await store.refresh(api)
@@ -5296,7 +5300,7 @@ struct JobDetailView: View {
             guard loadedJob.id == jobId, loadedJob.organizationId == session.activeOrganization?.id else {
                 throw Problem(title: "Job could not be verified", status: nil, detail: nil)
             }
-            job = outbox.applyingEdits(to: loadedJob)
+            detailRecord.confirmed = loadedJob
             jobConfirmed = true
             // Record before the follow-up requests below, while the identity is known to match.
             RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
@@ -5347,12 +5351,12 @@ struct JobDetailView: View {
             guard session.generation == generation else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
-                if job == nil { job = (JobDetailCache.job(jobId) ?? listRecord()).map { outbox.applyingEdits(to: $0) } }
+                if job == nil { showWhatThePhoneKnows() }
                 if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
                 if job != nil { self.error = nil; return }
             } else if !jobConfirmed {
                 // The server refused or no longer has it: the phone's own copy must not stay up.
-                job = nil
+                detailRecord.confirmed = nil
             }
             self.error = error.localizedDescription
         }
@@ -5556,7 +5560,7 @@ struct JobDetailView: View {
         let known: JobRecord?
         if let saved, let row { known = row.updatedAt > saved.updatedAt ? row : saved } else { known = saved ?? row }
         guard let known else { return }
-        job = outbox.applyingEdits(to: known)
+        detailRecord.confirmed = known
         if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
     }
 
@@ -5594,7 +5598,7 @@ struct JobDetailView: View {
 
     /// A minimal record from the cached job list, so an unopened job still shows offline.
     private func listRecord() -> JobRecord? {
-        guard let item = store.jobs.first(where: { $0.id == jobId }), let customerID = item.customerId,
+        guard let item = store.confirmedJob(jobId), let customerID = item.customerId,
               let organizationID = session.activeOrganization?.id else { return nil }
         return JobRecord(id: item.id, organizationId: organizationID, customerId: customerID, estimateId: nil, estimateRevisionNumber: nil,
                          locationId: item.locationId, teamId: nil, title: item.title, notes: nil, status: item.status,
@@ -5653,7 +5657,7 @@ struct JobDetailView: View {
         busy = true
         defer { busy = false }
         do {
-            job = try await api.progressFieldJob(jobId, request: request)
+            detailRecord.confirmed = try await api.progressFieldJob(jobId, request: request)
             committed += 1
             // The progress response carries no allowedTransitions; re-read the job so the
             // next step (Mark arrived, Start work, ...) appears without a manual refresh.

@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Thorbis
 
@@ -245,6 +246,62 @@ final class EditJobTests: XCTestCase {
         XCTAssertEqual(store.jobs.first?.title, "Repair")
         box.enqueue(.edit(.init(jobId: jobID, title: "Private")), policyVersion: 3)
         XCTAssertEqual(store.jobs.first?.title, "Repair")
+    }
+
+    func testDeliveredEditStaysWhenALaterTitleIsRejectedBeforeAnotherRefresh() async throws {
+        for commands in [false, true] {
+            let box = outbox()
+            var detail = JobDetailRecord(confirmed: try job())
+            let subscription = box.deliveredEdits.sink { [actor, org] entry in
+                detail.accept(entry, actorID: actor, organizationID: org)
+            }
+            defer { subscription.cancel() }
+            let listed = try JSONDecoder().decode(Job.self, from: Data(jobJSON().utf8))
+            let store = Store { _ in ([listed], []) }
+            store.cache = WorkspaceCache(directory: directory.appendingPathComponent("cache-\(commands)"))
+            store.bindCache(actorID: actor, organizationID: org, edits: box)
+            await store.refresh(api([]))
+            let saved = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Saved", notes: "")), policyVersion: 3))
+            let rejected = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Declined", notes: "New note")), policyVersion: 3))
+            XCTAssertEqual(store.jobs.first?.title, "Declined")
+            XCTAssertEqual(store.confirmedJob(jobID)?.title, "Repair")
+            XCTAssertEqual(detail.shown(in: box)?.title, "Declined")
+            XCTAssertEqual(detail.shown(in: box)?.notes, "New note")
+            XCTAssertEqual(detail.confirmed, try job())
+            let reply = #"{"outcomes":[{"commandId":"\#(saved.id)","status":"applied","result":{}},{"commandId":"\#(rejected.id)","status":"rejected","category":"conflict"}]}"#
+            let replies: [URLProtocolFixture.Reply] = commands ? [.init(200, reply)] : [
+                .init(200, jobJSON(title: "Saved")), .init(409, #"{"title":"Job changed","status":409}"#)
+            ]
+            await box.drain(api: api(replies), useCommandEndpoint: commands)
+            XCTAssertEqual(box.lastSyncSent, 1)
+            XCTAssertEqual(store.jobs.first?.title, "Saved")
+            XCTAssertEqual(detail.shown(in: box)?.title, "Saved")
+            XCTAssertNil(detail.shown(in: box)?.notes)
+            box.dismiss(rejected)
+            XCTAssertEqual(store.jobs.first?.title, "Saved")
+            XCTAssertEqual(detail.shown(in: box)?.title, "Saved")
+            XCTAssertNil(detail.shown(in: box)?.notes)
+        }
+    }
+
+    func testDetailDropsUnsentChangesOnRefusalOrDismissalAndKeepsSeparateWorkspacesSeparate() throws {
+        let box = outbox()
+        let server = try job()
+        var detail = JobDetailRecord(confirmed: server)
+        let edit = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Pending", notes: "New note")), policyVersion: 3))
+        XCTAssertEqual(detail.shown(in: box)?.title, "Pending")
+        detail.accept(edit, actorID: "another-person", organizationID: org)
+        detail.accept(edit, actorID: actor, organizationID: "another-company")
+        XCTAssertEqual(detail.confirmed, server)
+        box.markRejectedForTesting(edit.id, reason: "Review")
+        XCTAssertEqual(detail.shown(in: box), server)
+        let later = try XCTUnwrap(box.enqueue(.edit(.init(jobId: jobID, title: "Held", notes: "")), policyVersion: 3))
+        XCTAssertEqual(detail.shown(in: box)?.title, "Held")
+        XCTAssertNil(detail.shown(in: box)?.notes)
+        box.dismiss(later)
+        XCTAssertEqual(detail.shown(in: box), server)
+        box.dismiss(edit)
+        XCTAssertEqual(detail.shown(in: box), server)
     }
 
     func testEditJobSitsAfterAssignInTheJobsMenu() {

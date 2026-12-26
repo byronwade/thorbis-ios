@@ -252,6 +252,10 @@ struct OutboxOutcome: Decodable {
 @MainActor
 final class FieldOutbox: ObservableObject {
     @Published private(set) var entries: [OutboxEntry] = []
+    /// An accepted edit becomes part of the job before the pending overlay goes away.
+    /// Refusing or discarding an edit must never make it part of the confirmed record.
+    private let deliveredEdit = PassthroughSubject<OutboxEntry, Never>()
+    var deliveredEdits: AnyPublisher<OutboxEntry, Never> { deliveredEdit.eraseToAnyPublisher() }
     @Published private(set) var syncing = false
     /// True while the queue on disk is behind what is held in memory.
     @Published private(set) var storageFailed = false
@@ -612,7 +616,8 @@ final class FieldOutbox: ObservableObject {
     /// as lost. A refused edit is left out; it waits in Review.
     func applyingEdits(to job: JobRecord) -> JobRecord {
         entries.reduce(job) { current, entry in
-            guard case .edit(let payload) = entry.action, payload.jobId == job.id else { return current }
+            guard entry.organizationId == job.organizationId,
+                  case .edit(let payload) = entry.action, payload.jobId == job.id else { return current }
             if case .rejected = entry.state { return current }
             return current.applying(payload.update)
         }
@@ -845,7 +850,7 @@ final class FieldOutbox: ObservableObject {
                 guard current() else { return .stop }
                 guard let outcome = outcomes[entry.id] else { keep(entry); continue }
                 if outcome.status == "applied" || outcome.status == "duplicate" {
-                    finish(entry.id)
+                    finish(entry.id, delivered: true)
                     sent += 1
                 } else if outcome.category == "policy_superseded" {
                     if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].restOnly = true }
@@ -1089,13 +1094,14 @@ final class FieldOutbox: ObservableObject {
             recordedPayments.append(payment)
             persistRecorded()
         }
-        finish(entry.id)
+        finish(entry.id, delivered: true)
         persist()
     }
 
     /// Clears a change the server has, or one the person discarded, with the ink it no longer needs.
-    private func finish(_ id: String) {
+    private func finish(_ id: String, delivered: Bool = false) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        if delivered, case .edit = entries[index].action { deliveredEdit.send(entries[index]) }
         if case .invoiceSignature(let payload) = entries[index].action {
             try? FileManager.default.removeItem(at: signatureDirectory.appendingPathComponent("\(payload.clientAssetId).png"))
         }
