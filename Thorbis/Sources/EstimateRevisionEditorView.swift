@@ -152,6 +152,10 @@ struct EstimateRevisionEditorView: View {
             .task(id: estimate.customerId) { memberPricing = try? await api.memberPricing(estimate.customerId) }
             .task(id: storesLineGroups) { editor.storesLineGroups = storesLineGroups }
             .onChange(of: catalog.items.map(\.id)) { classifyLines() }
+            // A saved estimate opens as it was saved; its percents follow the work once it is edited.
+            .onChange(of: editor) { old, _ in
+                if editor.hasChanges { editor.settlePercentDiscounts(after: old) }
+            }
             .onChange(of: (editor.lines + editor.options.flatMap(\.lines)).map(\.description)) { _, _ in
                 if descriptionProblem != nil { refreshDescriptionProblem() }
             }

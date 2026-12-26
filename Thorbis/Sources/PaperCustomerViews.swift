@@ -548,6 +548,14 @@ struct CustomerDetailView: View {
     @State private var moneyRecordsError: String?
     @State private var moneyRecordsLoadGeneration = 0
     @State private var moneyRecordsPublishedScope: CustomerRecordsScope?
+    /// The payments on the customer's invoices, for the scope they were read in.
+    @State private var received: ReceivedPayments?
+    @State private var showsAllPayments = false
+    private struct ReceivedPayments {
+        let scope: CustomerRecordsScope
+        let payments: [CompanyPayment]
+        let complete: Bool
+    }
     @State private var moneyRecordsRequestedScope: CustomerRecordsScope?
     private var recordsScope: CustomerRecordsScope? { CustomerRecordsScope.capture(session: session, customerID: customer.id) }
     @State private var smsConsent: CustomerSmsConsent?
@@ -585,6 +593,8 @@ struct CustomerDetailView: View {
     @StateObject private var comms = CustomerCommsModel()
     /// Paper 48N "Notes": what this workspace wrote about the customer on this phone.
     @StateObject private var phoneNotes = CustomerNotesModel()
+    /// What the company wrote about the customer, where the server keeps it (`customer_notes`).
+    @StateObject private var sharedNotes = CustomerServerNotes()
     @Environment(\.openURL) private var openURL
     @Environment(\.inboxText) private var inboxText
     @Environment(\.inboxEmail) private var inboxEmail
@@ -671,7 +681,7 @@ struct CustomerDetailView: View {
         .deviceHandoffs($handoff)
         .task { await load() }
         .task { await loadSmsConsent() }
-        .task { await loadJobEmails() }
+        .task { await loadJobEmails(); await loadSharedNotes() }
         .task(id: customer.id) { pricing = try? await api.memberPricing(customer.id) }
         .task(id: customer.id) { equipment = try? await api.customerEquipment(customer.id) }
         // The hub's Texts and calls and Notes rows: this sign-in's call log and on-phone books.
@@ -725,6 +735,7 @@ struct CustomerDetailView: View {
                 await load()
                 await loadActivity(reset: true)
                 await loadSelectedRecords()
+                await loadSharedNotes()
                 if tab == "Jobs" { await loadJobRecords() }
             }
         }
@@ -856,7 +867,7 @@ struct CustomerDetailView: View {
         if session.user?.id != nil && session.activeOrganization?.id != nil {
             rows.append(CustomerHubRow(part: .comms, subtitle: commsSummary))
         }
-        if phoneNotes.isOpen { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
+        if phoneNotes.isOpen || CustomerNoteRules.isShared(session) { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
         return rows
     }
 
@@ -869,10 +880,11 @@ struct CustomerDetailView: View {
         return "No texts or calls yet"
     }
 
-    /// "Prefers texts · dog in back yard": the newest notes kept on this phone, else a place's note
-    /// from the server.
+    /// "Prefers texts · dog in back yard": the newest of the company's notes, else of those kept on
+    /// this phone, else a place's note.
     private var notesSummary: String? {
         _ = phoneNotes.revision
+        if CustomerNoteRules.isShared(session), let line = CustomerNoteRules.firstLines((sharedNotes.notes ?? []).map { $0.body }) { return line }
         if let line = CustomerNoteRules.summary(phoneNotes.notes(for: customer.id)) { return line }
         let place = locations.compactMap { $0.notes?.split(whereSeparator: \.isNewline).first.map { String($0) } }
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -1017,7 +1029,7 @@ struct CustomerDetailView: View {
                     recordSection
                 case .notes:
                     CustomerNotesSection(customerID: customer.id, customerName: record?.name ?? customer.name,
-                                         locations: locations, model: phoneNotes)
+                                         locations: locations, model: phoneNotes, shared: sharedNotes)
                 }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
@@ -1082,6 +1094,7 @@ struct CustomerDetailView: View {
                 if part == .activity { await loadActivity(reset: true) }
                 if part.isTabbed && tab == "Jobs" { await loadJobRecords() }
                 if part == .comms && callsAvailable { await comms.refresh(api: api) }
+                if part == .notes { await loadSharedNotes() }
             }
         }
         // The pushed page presents its own New job and location sheets; the covered customer
@@ -1173,7 +1186,8 @@ struct CustomerDetailView: View {
     /// Whether Details has a line to show, now that the text and email choices sit under
     /// Contact preferences: an empty card is never drawn.
     private func hasDetailLines(_ record: CustomerRecord) -> Bool {
-        if record.accountType != nil || record.industry != nil || record.preferredContact != nil || record.billingTerms != nil { return true }
+        let words = [record.accountType, record.industry, record.website, record.referralSource, record.preferredContact, record.billingTerms]
+        if words.contains(where: { $0?.isEmpty == false }) || record.creditLimit != nil || record.taxExempt == true { return true }
         if let address = record.address, !address.isEmpty, !CustomerFacts.address(address, isIn: locations.map(\.address)) { return true }
         if let phone = record.phone, !phone.isEmpty, !CustomerFacts.phone(phone, isIn: contacts.compactMap(\.phone)) { return true }
         if let email = record.email, !email.isEmpty, !CustomerFacts.email(email, isIn: contacts.compactMap(\.email)) { return true }
@@ -1196,14 +1210,29 @@ struct CustomerDetailView: View {
                     if let email = record.email, !email.isEmpty, !CustomerFacts.email(email, isIn: contacts.compactMap(\.email)) {
                         detailLine("Email") { ContactActions(phone: nil, email: email, emailContext: "customer:\(customer.id)") }
                     }
-                    if let industry = record.industry { detailLine("Industry") { Text(industry) } }
-                    if let preferred = record.preferredContact { detailLine("Contact preference") { Text(preferred.statusLabel) } }
-                    if let terms = record.billingTerms { detailLine("Billing terms") { Text(terms) } }
+                    accountLines(record)
                 }
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("customer-details")
+        }
+    }
+    /// The rest of the account, as the web's Account card: how to reach them, what was agreed on
+    /// billing and whether they pay tax. A website is read here, not opened.
+    @ViewBuilder private func accountLines(_ record: CustomerRecord) -> some View {
+        if let industry = record.industry, !industry.isEmpty { detailLine("Industry") { Text(industry) } }
+        if let website = record.website, !website.isEmpty { detailLine("Website") { Text(verbatim: website).textSelection(.enabled) } }
+        if let preferred = record.preferredContact, !preferred.isEmpty {
+            detailLine("Contact preference") { Text(EditCustomerDraft.contactLabel(preferred)) }
+        }
+        if let source = record.referralSource, !source.isEmpty { detailLine("How they found us") { Text(source) } }
+        if let terms = record.billingTerms, !terms.isEmpty { detailLine("Billing terms") { Text(terms.statusLabel) } }
+        if let limit = record.creditLimit { detailLine("Credit limit") { Text(summaryMoney(limit, currency: "USD")) } }
+        if record.taxExempt == true {
+            detailLine("Tax exempt") {
+                Text(verbatim: record.taxExemptId.flatMap { $0.isEmpty ? nil : $0 } ?? "Yes").textSelection(.enabled)
+            }
         }
     }
     /// A muted label left, its value right; a long value wraps under the label.
@@ -1416,6 +1445,12 @@ struct CustomerDetailView: View {
         .frame(minHeight: 44)
     }
 
+    /// The company's notes on this customer. While the server keeps none, nothing is asked.
+    private func loadSharedNotes() async {
+        guard CustomerNoteRules.isShared(session) else { return }
+        await sharedNotes.load(customer.id, api: api)
+    }
+
     private func loadJobEmails() async {
         guard session.can("customer.view", feature: "core_crm") else { return }
         // An older server or no access: leave the row out rather than show a guess.
@@ -1582,6 +1617,9 @@ struct CustomerDetailView: View {
                                     AddressLink(address: location.address, coordinates: location.coordinates)
                                         .labelStyle(.titleOnly).font(Theme.font(15)).tint(Theme.foreground)
                                     if let notes = location.notes { Text(notes).font(Theme.font(15)).foregroundStyle(Theme.muted) }
+                                    // What a tech needs at the door, named as on the property's own page.
+                                    if let gate = location.gateCode, !gate.isEmpty { detailRow("Gate code", value: gate) }
+                                    if let alarm = location.alarmCode, !alarm.isEmpty { detailRow("Alarm", value: alarm) }
                                     if let parking = location.parking { detailRow("Parking", value: parking) }
                                     // A hazard on site reads in the warning tint, with its own glyph.
                                     if let dogs = location.dogOnSite { hazardRow("Dogs on site", value: dogs) }
@@ -1830,7 +1868,7 @@ struct CustomerDetailView: View {
                 if let first = open.last { openedRoute = .invoice(first.id) }
             }
             .padding(.top, 20)
-            CustomerTabLabel(title: "Invoices and payments") {
+            CustomerTabLabel(title: "Invoices") {
                 if invoices.count > 5 {
                     Button { withMotion { showsAllInvoices.toggle() } } label: {
                         Text(showsAllInvoices ? "Show fewer" : "See all").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
@@ -1884,6 +1922,7 @@ struct CustomerDetailView: View {
                 }
             }
         }
+        if compiled.invoicesAccessible { paymentsReceived }
         if let pricing, pricing.isMember {
             // Paper 48E "How she pays": the app keeps no card on file and no autopay, so the
             // membership is the one row, and it opens the Membership page.
@@ -1910,6 +1949,48 @@ struct CustomerDetailView: View {
                 .accessibilityHint("Opens the membership")
             }
         }
+    }
+
+    /// Every payment on the customer's invoices, newest first, as on the web's customer page: how it
+    /// was paid, the invoice it went to and the day, with what was kept.
+    @ViewBuilder private var paymentsReceived: some View {
+        if let received, received.scope == moneyRecordsPublishedScope, !received.payments.isEmpty {
+            let all = received.payments
+            let rows = showsAllPayments ? all : Array(all.prefix(5))
+            CustomerTabLabel(title: "Payments") {
+                Text(received.complete ? money(CompanyPayment.collected(all), currency: "USD") : "Latest \(all.count)")
+                    .font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
+            }
+            CustomerRowsCard {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, payment in
+                    if index > 0 { WellDivider(leading: 16) }
+                    Button { openedRoute = .invoice(payment.invoiceID) } label: {
+                        CustomerFigureRow(title: payment.methodLabel, line: paymentLine(payment),
+                                          figure: payment.fullyRefunded ? "\u{2212}\(summaryMoney(payment.amount, currency: "USD"))"
+                                                                        : summaryMoney(payment.kept, currency: "USD"),
+                                          figureColor: payment.fullyRefunded ? Theme.destructive : Theme.foreground)
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .disabled(payment.invoiceID.isEmpty)
+                    .accessibilityHint("Opens the invoice")
+                    .accessibilityIdentifier("customer-payment-\(payment.id)")
+                }
+                if all.count > rows.count {
+                    WellDivider(leading: 16)
+                    PaperSeeAllRow(count: all.count, label: "See all \(all.count) payments", identifier: "customer-payments-all") {
+                        withMotion { showsAllPayments = true }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "INV-002209 · Jul 21", "INV-002209 · Jul 21 · Partly refunded".
+    private func paymentLine(_ payment: CompanyPayment) -> String {
+        let reference = payment.invoiceID.isEmpty ? nil : RecordReference.invoice(payment.invoiceID)
+        let day = JobFiltering.date(payment.recordedAt).map { CustomerTabDates.short($0) }
+        let refund = payment.fullyRefunded ? "Refunded" : payment.refunded ? "Partly refunded" : nil
+        return [reference, day, refund].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     /// "15% off · renews Aug 1".
@@ -1994,6 +2075,11 @@ struct CustomerDetailView: View {
             moneyRecords = compiled
             moneyRecordsPublishedScope = scope
             moneyRecordsError = nil
+            // The invoices already say what is owed, so a payments read that fails is simply left out.
+            guard compiled.invoicesAccessible,
+                  let page = try? await api.payments(onInvoices: billingInvoices(compiled).map(\.id)),
+                  !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            received = ReceivedPayments(scope: scope, payments: page.payments, complete: page.complete)
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }

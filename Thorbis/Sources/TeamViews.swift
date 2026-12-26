@@ -276,7 +276,7 @@ struct TeamView: View {
         }
         .sheet(isPresented: $inviting) {
             InviteMemberSheet { sent in
-                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email). Email isn't set up yet, so share the link from the web."
+                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email), but the email didn't go out. Open it below to share the link."
                 await load()
             }
             // Paper 62C draws the invite as a full page on the app's ground.
@@ -614,6 +614,14 @@ private struct TeamInviteDetailView: View {
                         detailRow("Sent to", invitation.email)
                     }
                     if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
+                    if let link = InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin) {
+                        ShareLink(item: link) {
+                            Text("Share the link").paperButton(.commit, tone: .quiet, fills: true)
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityHint("Sends the same link as the email")
+                        .accessibilityIdentifier("share-team-invite")
+                    }
                     Button { confirmRevoke = true } label: {
                         HStack(spacing: 8) {
                             if busy { ProgressView() }
@@ -670,17 +678,24 @@ private struct TeamInviteDetailView: View {
     }
 }
 
-/// Pick a custom role for one person. Online only; the server rejects a stale change.
+/// Pick a role for one person: one the company made, or a ready-made one, which becomes the
+/// company's own role the first time it is picked. Online only; the server rejects a stale change.
 struct MemberRoleSheet: View {
     let member: RoleMember
     let onChanged: () async -> Void
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
     @State private var roles: [OrganizationRole] = []
+    @State private var presets: [RoleBuilderCatalog.Preset] = []
     @State private var loaded = false
     @State private var busy = false
     @State private var error: String?
     @State private var key = RetryKey<String>()
+    @State private var presetKey = RetryKey<String>()
+
+    private var offered: [RoleBuilderCatalog.Preset] {
+        RoleBuilderCatalog.offered(presets, besides: roles.map(\.revision.name))
+    }
 
     var body: some View {
         NavigationStack {
@@ -706,7 +721,16 @@ struct MemberRoleSheet: View {
                 } header: {
                     Text(member.member.displayName)
                 } footer: {
-                    Text(loaded && roles.isEmpty ? "No custom roles yet. Create roles from Thorbis on the web." : "Their access changes as soon as you pick a role.")
+                    Text("Their access changes as soon as you pick a role.")
+                }
+                if !offered.isEmpty {
+                    Section {
+                        ForEach(offered) { preset in presetRow(preset) }
+                    } header: {
+                        Text("Ready-made roles")
+                    } footer: {
+                        Text("You can change what a role can do later, from Team.")
+                    }
                 }
                 if let error { Section { ListErrorRow(message: error) } }
             }
@@ -720,10 +744,41 @@ struct MemberRoleSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 do { roles = try await api.organizationRoles() } catch { self.error = error.localizedDescription }
+                presets = (try? await api.roleBuilderCatalog())?.presets ?? []
                 loaded = true
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func presetRow(_ preset: RoleBuilderCatalog.Preset) -> some View {
+        Button { Task { await choose(preset) } } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preset.label).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(preset.description).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            }
+        }
+        .disabled(busy)
+        .accessibilityIdentifier("member-role-preset-\(preset.id)")
+    }
+
+    /// Makes the company's own copy of a ready-made role, then moves the person onto it. If the
+    /// second step fails, the role is in the list above, ready to pick again.
+    private func choose(_ preset: RoleBuilderCatalog.Preset) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let created = try await api.createOrganizationRole(from: preset, idempotencyKey: presetKey.key(for: preset.id))
+            // The key is kept until the new role is in the list, so a retry never makes a second one.
+            roles = try await api.organizationRoles()
+            presetKey.settle(after: nil)
+            guard let role = roles.first(where: { $0.id == created.id }) else { return }
+            await choose(role)
+        } catch is CancellationError {
+        } catch {
+            presetKey.settle(after: error)
+            self.error = error.isConnectivityFailure ? "Changing a role needs a connection." : error.localizedDescription
+        }
     }
 
     private func choose(_ role: OrganizationRole) async {

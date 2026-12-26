@@ -519,6 +519,7 @@ struct InvoicePaymentsSection: View {
                 api: api,
                 actorID: session.user?.id,
                 canRefund: session.can("invoice.refund", feature: "payments"),
+                canEmailReceipt: session.can("invoice.payment.create", feature: "payment_receipt_email"),
                 intentStore: paymentRefundIntentStore(for: payment),
                 onRefundCompleted: { await model.load() }
             )
@@ -574,8 +575,8 @@ struct InvoicePaymentsSection: View {
                     .font(Theme.rowAmountFont(16))
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(Theme.foreground)
-                StatusLabel(tone: payment.status == .refunded ? .cancelled : .done,
-                            word: payment.status == .refunded ? "Refunded" : "Received", emphasis: .quiet)
+                StatusLabel(tone: payment.status == .refunded || payment.isPartlyRefunded ? .cancelled : .done,
+                            word: payment.statusWord(kept: "Received"), emphasis: .quiet)
             }
         }
         .padding(.vertical, 8)
@@ -635,6 +636,8 @@ struct InvoiceDetailFooter: View {
 private struct InvoicePaymentDetailSheet: View {
     let invoiceReference: String?
     let canRefund: Bool
+    let canEmailReceipt: Bool
+    let api: APIClient
     let onRefundCompleted: () async -> Void
     @StateObject private var refundModel: InvoicePaymentRefundModel
     @Environment(\.dismiss) private var dismiss
@@ -649,11 +652,14 @@ private struct InvoicePaymentDetailSheet: View {
         api: APIClient,
         actorID: String?,
         canRefund: Bool,
+        canEmailReceipt: Bool,
         intentStore: PaymentRefundIntentStoring,
         onRefundCompleted: @escaping () async -> Void
     ) {
         self.invoiceReference = invoiceReference
         self.canRefund = canRefund
+        self.canEmailReceipt = canEmailReceipt
+        self.api = api
         self.onRefundCompleted = onRefundCompleted
         _refundModel = StateObject(wrappedValue: InvoicePaymentRefundModel(
             api: api,
@@ -709,6 +715,13 @@ private struct InvoicePaymentDetailSheet: View {
                         }
                         .padding(.horizontal, PaperCardMetrics.inset)
                     }
+
+                    PaymentReceiptCard(
+                        paymentID: refundModel.payment.id,
+                        // The server won't send a receipt for money that went back in full.
+                        canEmail: canEmailReceipt && refundModel.payment.status != .refunded,
+                        api: api
+                    )
 
                     // Paper 39M: what a refund does, in 13 under the cards, while one can be started.
                     if refundEntryTitle != nil {
@@ -797,8 +810,8 @@ private struct InvoicePaymentDetailSheet: View {
 
     /// Paper 39M's status word on its tinted pill: 12 Semibold in the success text colour.
     private var statusPill: some View {
-        let refunded = refundModel.payment.status == .refunded
-        let word = refunded ? "Refunded" : (refundModel.payment.method == "card" ? "Succeeded" : "Recorded")
+        let refunded = refundModel.payment.status == .refunded || refundModel.payment.isPartlyRefunded
+        let word = refundModel.payment.statusWord(kept: refundModel.payment.method == "card" ? "Succeeded" : "Recorded")
         return Text(word)
             .font(Theme.font(12, weight: .semibold))
             .foregroundStyle(refunded ? Theme.muted : Theme.success)
@@ -2177,9 +2190,9 @@ struct InvoicePaymentCollectionSheet: View {
             return
         }
         do {
+            // The server emails the receipt to the customer record's address, never a contact's.
             let customer = try await api.fieldCustomer(invoice.customerId)
-            let contacts = try await api.fieldContacts(invoice.customerId)
-            receiptDestination = contacts.first(where: \.primary)?.email ?? customer.email
+            receiptDestination = customer.email.flatMap { $0.isEmpty ? nil : $0 }
             receiptDestinationLoaded = true
         } catch is CancellationError {
         } catch {

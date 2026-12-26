@@ -46,6 +46,11 @@ struct NewCustomerRequest: Encodable, Equatable {
     var address: String? = nil
     var accountType: String? = nil
     var preferredContact: String? = nil
+    /// What the office agrees with a business as it is added, as on the web intake.
+    var industry: String? = nil
+    var billingTerms: String? = nil
+    var taxExempt: Bool? = nil
+    var taxExemptId: String? = nil
 }
 
 struct Job: Codable, Identifiable, Hashable {
@@ -281,6 +286,7 @@ final class APIClient: ObservableObject {
             if savedCopyScope != oldValue {
                 ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
                 savedCopyScopeRevision = UUID()
+                recentFailures = []
             }
         }
     }
@@ -293,6 +299,15 @@ final class APIClient: ObservableObject {
     /// Called when a saved copy answered for lack of signal, so the session can re-check.
     var onSavedCopyServed: (() -> Void)?
     func savedCopyDate(_ path: String) -> Date? { savedCopyPaths[path] }
+
+    /// The last few requests that failed for the person signed in, newest first: what a support
+    /// report carries. Kept in memory only, and dropped when the person or the company changes.
+    private(set) var recentFailures: [RequestFailure] = []
+
+    private func noteFailure(_ method: String, _ path: String, status: Int?, title: String?) {
+        let failure = RequestFailure(at: .now, status: status, method: method.uppercased(), path: path, title: title)
+        recentFailures = Array(([failure] + recentFailures).prefix(5))
+    }
 
     /// The same GET answered moments ago is reused instead of sent again (switching tabs or
     /// returning to a screen re-runs its loads). Any change sent to the server clears it.
@@ -757,6 +772,7 @@ final class APIClient: ObservableObject {
             let detail = (error as? URLError).map { offline.contains($0.code) } == true
                 ? (isGET ? "No connection. Check your signal and try again." : "This needs a connection. Try again when you have signal.")
                 : error.localizedDescription
+            noteFailure(method, path, status: nil, title: nil)
             throw Problem(title: "Network error", status: nil, detail: detail,
                           neverSent: (error as? URLError)?.code.neverLeavesThePhone == true, transportFailure: true)
         }
@@ -765,6 +781,7 @@ final class APIClient: ObservableObject {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401, authed { onUnauthorized?() }
         guard (200..<300).contains(code) else {
+            noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
                 throw Problem(title: decoded.title, status: code, detail: decoded.detail, code: decoded.code, category: decoded.category, errors: decoded.errors)

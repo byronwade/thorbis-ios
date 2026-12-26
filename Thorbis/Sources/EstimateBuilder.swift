@@ -250,6 +250,33 @@ extension Array where Element == EstimateRevisionLineDraft {
         return line.id
     }
 
+    /// A line that tells the customer "10%" has to be 10%. The server stores one amount per credit
+    /// line, so the percent lives in the words the customer reads and its amount follows the work:
+    /// every charge, less the credits above it. The web office app does the same.
+    ///
+    /// `old` is the lines before the change: an amount the person typed themselves stays, and the
+    /// line stops calling it a percent. Lines that can't be added up yet are left as they are.
+    mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft]) {
+        func cents(_ line: EstimateRevisionLineDraft) -> Int? { [line].subtotal() }
+        guard contains(where: { $0.discountPercent != nil }),
+              var running = filter({ !($0.isCredit) }).subtotal() else { return }
+        for index in indices where self[index].isCredit {
+            if let percent = self[index].discountPercent, let off = EstimateDiscount.cents(percent: percent, of: running) {
+                let settled = EstimateRevisionEditorState.priceText(-off)
+                if EstimateRevisionEditorState.parsePrice(self[index].unitPrice) != -off {
+                    let before = old.first { $0.id == self[index].id }
+                    if let before, before.description == self[index].description, before.unitPrice != self[index].unitPrice {
+                        self[index].description = EstimateDiscount.withoutPercent(self[index].description)
+                    } else {
+                        self[index].unitPrice = settled
+                    }
+                }
+            }
+            guard let amount = cents(self[index]) else { return }
+            running += amount
+        }
+    }
+
     /// The same lines with fresh identities, for "Copy option": nothing points at the original
     /// server lines, while the price book source and wording stay.
     func copiedForNewOption() -> [EstimateRevisionLineDraft] {
@@ -1370,7 +1397,7 @@ struct EstimateBuilderSection<Header: View>: View {
             }
             .buttonStyle(.plain)
             .disabled(disabled)
-            .accessibilityHint("Adds a credit line with a fixed amount")
+            .accessibilityHint("Adds a credit line for a percent or an amount")
         }
     }
 
@@ -1550,7 +1577,51 @@ struct EstimateBuilderTotal: View {
 
 // MARK: - Discount (credit line)
 
-/// "Add discount": an amount or a percent of the section, written as one fixed credit line.
+/// The words and the arithmetic of a percent discount, shared by the sheet and the line it makes.
+enum EstimateDiscount {
+    private static let label = "Discount"
+
+    static func words(percent: String) -> String { "\(label) \u{00B7} \(percent)%" }
+
+    /// Cents off for a percent of the subtotal, or nil when it comes to nothing.
+    static func cents(percent: Decimal, of subtotal: Int) -> Int? {
+        guard percent > 0, percent <= 100, subtotal > 0 else { return nil }
+        let amount = NSDecimalNumber(decimal: Decimal(subtotal) * percent / 100)
+            .rounding(accordingToBehavior: NSDecimalNumberHandler(roundingMode: .plain, scale: 0, raiseOnExactness: false,
+                                                                  raiseOnOverflow: false, raiseOnUnderflow: false, raiseOnDivideByZero: false))
+        return amount.intValue > 0 ? amount.intValue : nil
+    }
+
+    /// "Discount · 10%", alone or before " — a reason": its percent and what follows it.
+    static func parse(_ description: String) -> (percent: Decimal, rest: String)? {
+        let start = "\(label) \u{00B7} "
+        guard description.hasPrefix(start), let sign = description.firstIndex(of: "%") else { return nil }
+        let number = String(description[description.index(description.startIndex, offsetBy: start.count)..<sign])
+        let rest = String(description[description.index(after: sign)...])
+        guard rest.isEmpty || rest.hasPrefix(" \u{2014} "),
+              number.range(of: #"^(?:\d+(?:\.\d*)?|\.\d+)$"#, options: .regularExpression) != nil,
+              let percent = Decimal(string: number, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        return (percent, rest)
+    }
+
+    static func withoutPercent(_ description: String) -> String {
+        parse(description).map { label + $0.rest } ?? description
+    }
+}
+
+extension EstimateRevisionLineDraft {
+    /// Money off: the server takes a credit as a negative price.
+    var isCredit: Bool { unitPrice.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") }
+
+    /// The percent a single credit line names, or nil when it is a plain amount.
+    var discountPercent: Decimal? {
+        guard isCredit, quantity.trimmingCharacters(in: .whitespacesAndNewlines) == "1" else { return nil }
+        return EstimateDiscount.parse(description)?.percent
+    }
+}
+
+/// "Add discount": an amount or a percent of the section, written as one credit line. A percent
+/// stays that percent when the work changes; an amount stays that amount.
 struct EstimateDiscountSheet: View {
     let target: String
     let subtotal: Int?
@@ -1565,12 +1636,8 @@ struct EstimateDiscountSheet: View {
     private var cents: Int? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if percent {
-            guard let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
-                  rate > 0, rate <= 100, let subtotal, subtotal > 0 else { return nil }
-            let amount = NSDecimalNumber(decimal: Decimal(subtotal) * rate / 100)
-                .rounding(accordingToBehavior: NSDecimalNumberHandler(roundingMode: .plain, scale: 0, raiseOnExactness: false,
-                                                                      raiseOnOverflow: false, raiseOnUnderflow: false, raiseOnDivideByZero: false))
-            return amount.intValue > 0 ? amount.intValue : nil
+            guard let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")), let subtotal else { return nil }
+            return EstimateDiscount.cents(percent: rate, of: subtotal)
         }
         guard let amount = MoneyInput.cents(value), amount > 0 else { return nil }
         if let subtotal, amount > subtotal { return nil }
@@ -1579,7 +1646,7 @@ struct EstimateDiscountSheet: View {
 
     private var label: String {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return percent ? "Discount · \(value)%" : "Discount"
+        return percent ? EstimateDiscount.words(percent: value) : "Discount"
     }
 
     /// The credit line's wording: the label, then the reason when one was typed ("Discount — Loyalty").
@@ -1600,7 +1667,7 @@ struct EstimateDiscountSheet: View {
             // Paper 40D: "Amount off" over the field; the affix sits inside the sunk well and the
             // problem shows under it after Add is pressed.
             FormField(label: percent ? "Percent off" : "Amount off",
-                      help: "Goes on \(target) as a credit line the customer sees. It's a fixed amount: it won't change if you change the items later.",
+                      help: "Goes on \(target) as a credit line the customer sees. It stays that \(percent ? "percent" : "amount") if you change the items later.",
                       error: problem) {
                 HStack(spacing: 6) {
                     if !percent { Text("$").font(Theme.monoFont(22)).foregroundStyle(Theme.muted) }

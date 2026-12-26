@@ -148,10 +148,14 @@ struct FieldInvoiceLinesRequest: Encodable {
     let expectedLinesRevision: Int
     let lines: [FieldInvoiceLineInput]
     let priceBookOverrideReason: String?
+    /// The status the person was shown. The server refuses a change that was made to a draft and
+    /// arrives after the invoice was issued, instead of changing paper the customer holds.
+    let expectedStatus: String?
 
     init(expectedLinesRevision: Int, lines: [FieldInvoiceLineInput],
-         priceBookOverrideReason: String? = nil) {
+         priceBookOverrideReason: String? = nil, expectedStatus: String? = nil) {
         self.expectedLinesRevision = expectedLinesRevision
+        self.expectedStatus = InvoiceRevisionWords.revisableStatus(expectedStatus)
         self.lines = lines
         self.priceBookOverrideReason = priceBookOverrideReason
     }
@@ -320,6 +324,14 @@ struct FieldPaymentRecord: Codable, Identifiable {
     let refundedAmount: Int?
     let netAmount: FieldMoney?
     let refundedAt: String?
+
+    /// Some of it went back to the customer, and some was kept.
+    var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
+
+    /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
+    func statusWord(kept: String) -> String {
+        status == .refunded ? "Refunded" : isPartlyRefunded ? "Partly refunded" : kept
+    }
 }
 
 struct FieldRecordPaymentRequest: Codable {
@@ -371,10 +383,12 @@ extension APIClient {
         return "\(base)/\(id)\(suffix)"
     }
 
-    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int) async throws -> EstimateRecord {
-        struct Body: Encodable { let expectedRevisionNumber: Int }
+    /// `expectedUpdatedAt` is the draft as this phone shows it: a draft someone changed since then is
+    /// refused (409 `stale_draft`) instead of issued unseen.
+    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int, expectedUpdatedAt: String? = nil) async throws -> EstimateRecord {
+        struct Body: Encodable { let expectedRevisionNumber: Int; let expectedUpdatedAt: String? }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/send"),
-                              body: Body(expectedRevisionNumber: expectedRevisionNumber))
+                              body: Body(expectedRevisionNumber: expectedRevisionNumber, expectedUpdatedAt: expectedUpdatedAt))
     }
 
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }

@@ -153,8 +153,9 @@ struct MoneyHomeView: View {
         }
     }
 
-    /// "Outstanding" over the open balance, "$2,140.50 overdue" in red under it (Paper 59). Half
-    /// the row: Paper's other tile, Upcoming bills, has no source. Opens the unpaid invoices.
+    /// "Outstanding" over the open balance, "$2,140.50 overdue 30+ days" in red under it (Paper 59;
+    /// the server counts from 30 days after an invoice was issued). Half the row: Paper's other
+    /// tile, Upcoming bills, has no source. Opens the unpaid invoices.
     private func receivableTile(_ receivable: RevenueReport.Receivable) -> some View {
         let stacked = typeSize.isAccessibilitySize
         let pair = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
@@ -165,7 +166,7 @@ struct MoneyHomeView: View {
                     Text(money(receivable.balance, currency: "USD")).font(Theme.font(26, weight: .bold)).tracking(-0.52)
                         .foregroundStyle(Theme.foreground).lineLimit(1).minimumScaleFactor(0.6)
                     if receivable.overdueBalance > 0 {
-                        Text("\(money(receivable.overdueBalance, currency: "USD")) overdue").font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                        Text("\(money(receivable.overdueBalance, currency: "USD")) overdue 30+ days").font(Theme.font(14)).foregroundStyle(Theme.destructive)
                     } else {
                         Text(receivable.openInvoices == 0 ? "Nothing owed" : "\(receivable.openInvoices) open invoice\(receivable.openInvoices == 1 ? "" : "s")")
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -211,7 +212,7 @@ struct MoneyHomeView: View {
         guard let receivable = revenue?.receivable else { return loaded ? "What's owed and what came in" : "Reading\u{2026}" }
         if receivable.balance == 0 { return "Nothing open" }
         var parts = ["\(money(receivable.balance, currency: "USD")) open"]
-        if receivable.overdueBalance > 0 { parts.append("\(money(receivable.overdueBalance, currency: "USD")) overdue") }
+        if receivable.overdueBalance > 0 { parts.append("\(money(receivable.overdueBalance, currency: "USD")) overdue 30+ days") }
         return parts.joined(separator: " \u{00B7} ")
     }
 

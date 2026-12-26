@@ -80,6 +80,38 @@ final class NewCustomerSaveTests: XCTestCase {
         XCTAssertNil(NewCustomerSave.property(address: "   ", accountType: "residential"))
     }
 
+    func testTheGateCodeAndAccessNotesGoWithTheProperty() async throws {
+        let api = client([.init(201, created), .init(201, property)])
+
+        _ = try await NewCustomerSave.run(request, gateCode: "4482#", accessNotes: "Side gate", api: api, access: allowed,
+                                          currentAuthority: { true })
+
+        XCTAssertEqual(try body(1), ["label": "Home", "kind": "service", "address": "412 Birchwood Ln",
+                                     "gateCode": "4482#", "notes": "Side gate"])
+        XCTAssertNil(try body(0)["gateCode"], "The account has no gate of its own")
+    }
+
+    func testThePersonOnSiteIsAddedOnceAndAFailureIsSaid() async throws {
+        let customer = try await run(NewCustomerRequest(name: "Danielle Marlowe"), api: client([.init(201, created)])).customer
+        let person = FieldContactCreate(name: "Mike Reyes", role: "On site", phone: "(916) 555-0177")
+        let contact = #"{"id":"c1","organizationId":"\#(organization)","customerId":"\#(customerID)","name":"Mike Reyes","role":"On site","phone":"(916) 555-0177","primary":false,"createdAt":"2026-11-22T12:00:00Z","updatedAt":"2026-11-22T12:00:00Z"}"#
+
+        let added = await NewCustomerSave.addPerson(person, to: customer, api: client([.init(201, contact)]), access: allowed)
+        XCTAssertNil(added)
+        XCTAssertEqual(calls(), ["POST /v1/customers/\(customerID)/contacts"])
+        XCTAssertEqual(try body(0), ["name": "Mike Reyes", "role": "On site", "phone": "(916) 555-0177"])
+
+        let failed = await NewCustomerSave.addPerson(person, to: customer, api: client([.init(503, #"{"title":"Unavailable","status":503}"#)]),
+                                                     access: allowed)
+        XCTAssertEqual(calls().count, 1, "Not tried again: a lost answer could leave two")
+        XCTAssertEqual(failed?.hasPrefix("Danielle Marlowe is saved, but Mike Reyes wasn\u{2019}t added as a contact."), true)
+
+        let refused = await NewCustomerSave.addPerson(person, to: customer, api: client([]),
+                                                      access: NewCustomerSave.Access(canAdd: false, canCheck: true))
+        XCTAssertTrue(calls().isEmpty)
+        XCTAssertNotNil(refused)
+    }
+
     func testWithoutAnAddressOnlyTheCustomerIsMade() async throws {
         let api = client([.init(201, created)])
 

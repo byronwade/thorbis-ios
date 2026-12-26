@@ -93,10 +93,11 @@ enum FieldExpectedAssignee {
 }
 
 struct FieldAssignRequest: Encodable {
-    let userId: String
+    /// Who does the work. Nil is sent as null: it takes the tech off a job that has not started.
+    let userId: String?
     let expected: FieldExpectedAssignee
 
-    init(userId: String, expected: FieldExpectedAssignee = .omitted) {
+    init(userId: String?, expected: FieldExpectedAssignee = .omitted) {
         self.userId = userId
         self.expected = expected
     }
@@ -127,12 +128,13 @@ enum FieldArrivalWindow {
 }
 
 struct FieldScheduleRequest: Encodable {
-    let scheduledFor: String
+    /// Nil is sent as null: it takes the time off a job that has not started.
+    let scheduledFor: String?
     let timeZone: String?
     let arrivalWindow: FieldArrivalWindow
     let expectedPrior: FieldExpectedSchedule
 
-    init(scheduledFor: String, timeZone: String? = nil,
+    init(scheduledFor: String?, timeZone: String? = nil,
          arrivalWindow: FieldArrivalWindow = .preserve,
          expectedPrior: FieldExpectedSchedule = .omitted) {
         self.scheduledFor = scheduledFor
@@ -160,6 +162,16 @@ struct FieldScheduleRequest: Encodable {
         case .at(let time): try fields.encode(time, forKey: .expectedPriorScheduledFor)
         }
     }
+}
+
+/// `POST /v1/jobs/{id}` (`jobs.update`). A field left nil is not sent and stays as it is.
+struct FieldJobUpdate: Encodable, Equatable {
+    var title: String? = nil
+    /// An empty string clears the notes.
+    var notes: String? = nil
+    var locationId: String? = nil
+
+    var isEmpty: Bool { title == nil && notes == nil && locationId == nil }
 }
 
 struct FieldFollowUpAppointment: Codable, Hashable {
@@ -291,6 +303,11 @@ extension APIClient {
 
     func assignFieldJob(_ jobID: String, request: FieldAssignRequest) async throws -> JobRecord {
         try await send("POST", jobActionPath(jobID, "/assign"), body: request)
+    }
+
+    /// Changes what the job is called, its notes or its address; only what is set is sent.
+    func updateFieldJob(_ jobID: String, request: FieldJobUpdate) async throws -> JobRecord {
+        try await send("POST", jobActionPath(jobID, ""), body: request)
     }
 
     func scheduleFieldJob(_ jobID: String, request: FieldScheduleRequest) async throws -> JobRecord {

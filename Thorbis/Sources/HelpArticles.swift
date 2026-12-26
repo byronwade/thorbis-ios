@@ -2,7 +2,8 @@ import Foundation
 
 // Help (Paper 98 "Help", 98A "Help article"). The articles ship inside the app and describe this
 // app as it is: each one was written from the screen it explains, and names buttons by the words
-// on them. There is no help desk behind this page, so there is no chat and no phone number.
+// on them. Help itself ends with the way to email support (HelpView, SupportReport); there is no
+// chat and no phone number, so no article promises one.
 // When a screen's words change, change the article that names them.
 
 struct HelpStep: Equatable {
@@ -77,7 +78,7 @@ enum HelpCatalog {
                 HelpStep(symbol: "checklist", text: "Tap Wrap up and tick off what is left: photos, note, approval, signature and payment."),
                 HelpStep(symbol: "checkmark.circle", text: "Tap Complete job."),
             ],
-            note: "Pause job, Reschedule, Running late and Can't start are in the job's ••• menu.",
+            note: "Pause job, Reschedule, Edit job, Running late and Can't start are in the job's ••• menu.",
             keywords: ["status", "arrived", "en route", "closeout", "close out", "finish", "complete", "pause"],
             related: ["payment-collect", "offline"]),
         HelpArticle(

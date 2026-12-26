@@ -172,7 +172,7 @@ struct InvoiceLineEditorView: View {
                 ErrorBanner(message: "This invoice is now \(editor.invoice.status.statusLabel.lowercased()); its line items are final.")
             }
             if editor.hasUnsupportedLineSources {
-                ErrorBanner(message: "This invoice has line provenance this app cannot safely retain. Review it in Thorbis web before editing.")
+                ErrorBanner(message: "This version of Thorbis can't change some of these lines. Update the app to edit this invoice.")
             }
 
             invoiceEditorHeading
@@ -402,7 +402,7 @@ struct InvoiceLineEditorView: View {
     private var commitBlockedReason: String? {
         guard !busy else { return nil }
         if !canEdit { return "Your role can't change this invoice." }
-        if editor.hasUnsupportedLineSources { return "Some lines came from somewhere this phone can't edit. Change them on the web." }
+        if editor.hasUnsupportedLineSources { return "Update the app to change this invoice." }
         if !canIssue && !editor.hasChanges { return "No changes to save yet." }
         return nil
     }

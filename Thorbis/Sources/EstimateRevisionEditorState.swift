@@ -47,7 +47,7 @@ enum EstimateRevisionEditorError: Error, LocalizedError, Equatable {
         case .optionTitleRequired: "Enter a title for each option package."
         case .optionTitleTooLong: "Option package titles can contain up to 200 characters."
         case .optionDescriptionTooLong: "Option descriptions can contain up to 500 characters."
-        case .unsupportedLineSource: "This estimate contains line provenance this app cannot safely preserve. Review it in Thorbis web before revising."
+        case .unsupportedLineSource: "This version of Thorbis can't change some of these lines. Update the app to revise this estimate."
         case .optionFeatureRequired: "This estimate includes option packages. Your account needs estimate option signing access to create a replacement draft without dropping them."
         case .discountCapabilityRequired: "Your account cannot add credit lines to estimate revisions."
         }
@@ -146,6 +146,16 @@ struct EstimateRevisionEditorState: Equatable {
         (lines + options.flatMap(\.lines)).contains { draft in
             if case .some(.unsupported) = draft.source { return true }
             return false
+        }
+    }
+
+    /// Percent discounts follow the work, in the shared lines and in each option on its own.
+    mutating func settlePercentDiscounts(after old: EstimateRevisionEditorState) {
+        lines.settlePercentDiscounts(after: old.lines)
+        for index in options.indices {
+            let id = options[index].id
+            let before = old.options.first { $0.id == id }?.lines ?? []
+            options[index].lines.settlePercentDiscounts(after: before)
         }
     }
 

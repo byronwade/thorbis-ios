@@ -1,14 +1,20 @@
 import SwiftUI
 
-// Help (Paper 98): the title, search, "Take a tour" and "Common questions". Every other answer is
-// found by searching, as Paper draws no topic lists. Paper's "Talk to us" (support chat, 98B, and
-// a phone number) is not drawn: the app defines no support address or number, and there is no
-// help desk to chat with.
+// Help (Paper 98): the title, search, "Take a tour", "Common questions" and "Still need help?".
+// Every other answer is found by searching, as Paper draws no topic lists. Paper's "Talk to us" is
+// drawn as email: there is no support chat (98B) and no phone number, only the address thorbis.com
+// lists (SupportReport.address).
 
 struct HelpView: View {
+    @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
+    @EnvironmentObject private var pendingMedia: PendingMediaStore
     @State private var query = ""
     @State private var opened: HelpArticle?
     @State private var tour: GuidedTour?
+    @State private var handoff: DeviceHandoff?
+    @State private var copiedReport = false
 
     init() {}
 
@@ -26,6 +32,7 @@ struct HelpView: View {
                         tours
                         questions
                     }
+                    support
                 }
                 .paperCardMargin().padding(.top, 22).padding(.bottom, 32)
             }
@@ -37,6 +44,43 @@ struct HelpView: View {
         .accessibilityIdentifier("help-root")
         .thorbisDestination(item: $opened) { HelpArticleView(article: $0) }
         .guidedTour(tour) { tour = nil }
+        .deviceHandoffs($handoff)
+    }
+
+    private var report: SupportReport {
+        SupportReport.current(api: api, session: session, outbox: outbox, media: pendingMedia)
+    }
+
+    /// The way to a person: an email with the details support asks for already in it, one for ideas,
+    /// and the same details to paste into any other app.
+    private var support: some View {
+        PaperSection("Still need help?") {
+            Button { handoff = report.supportDraft.map(DeviceHandoff.mail) } label: {
+                AccountRow(symbol: "envelope", title: "Email support", subtitle: SupportReport.address, end: .none)
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityHint("Starts an email with details about this phone")
+            .accessibilityIdentifier("help-email-support")
+            WellDivider(leading: AccountRow<EmptyView>.dividerInset)
+            Button { handoff = report.feedbackDraft.map(DeviceHandoff.mail) } label: {
+                AccountRow(symbol: "lightbulb", title: "Send feedback", subtitle: "Tell us what would make this better", end: .none)
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityHint("Starts an email")
+            .accessibilityIdentifier("help-send-feedback")
+            WellDivider(leading: AccountRow<EmptyView>.dividerInset)
+            Button {
+                UIPasteboard.general.string = report.details
+                copiedReport = true
+                AccessibilityNotification.Announcement("Support report copied").post()
+            } label: {
+                AccountRow(symbol: copiedReport ? "checkmark" : "doc.on.doc",
+                           title: copiedReport ? "Support report copied" : "Copy support report",
+                           subtitle: "App version, unsent work and recent problems", end: .none)
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityIdentifier("help-copy-report")
+        }
     }
 
     @ViewBuilder private func searchResults(_ results: [HelpArticle], needle: String) -> some View {
