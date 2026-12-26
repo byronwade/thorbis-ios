@@ -660,7 +660,8 @@ private struct CustomerJobReadOnlyPaper: View {
 
     @ViewBuilder private func lines(_ lines: [FieldLine], currency: String, type: CustomerType) -> some View {
         CustomerIncludedLabel(type: type)
-                    CustomerIncludedLines(lines: lines, type: type, rows: paperLinesTotal(lines).map { [CustomerAmountRow(label: "Total", amount: money($0, currency: currency), emphasis: true)] } ?? [])
+        CustomerIncludedLines(lines: lines, type: type, rows: CustomerDocumentAmounts(lines: lines, currency: currency)
+            .map { customerAmountRows($0, currency: currency, invoice: false) } ?? [])
     }
 
     @ViewBuilder private func estimateLines(_ lines: [FieldLine], currency: String, type: CustomerType, expectedTotal: Int? = nil) -> some View {

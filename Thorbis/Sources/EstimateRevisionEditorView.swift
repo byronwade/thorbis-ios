@@ -142,7 +142,8 @@ struct EstimateRevisionEditorView: View {
                 .environmentObject(session).environmentObject(api)
             } }
             .sheet(item: $discountTarget) { target in SheetSurface {
-                EstimateDiscountSheet(target: optionName(target.optionID), subtotal: lines(for: target.optionID).subtotal()) { label, cents in
+                EstimateDiscountSheet(target: optionName(target.optionID), subtotal: lines(for: target.optionID).subtotal(),
+                                      beforeTax: !editor.salesTax(optionID: target.optionID).isEmpty) { label, cents in
                     mutateLines(target.optionID) { _ = $0.addCreditLine(label, cents: cents) }
                 }
             } }
@@ -250,12 +251,12 @@ struct EstimateRevisionEditorView: View {
     /// The pinned total: the estimate's total, or each option's range once there are options.
     @ViewBuilder private var footerTotal: some View {
         if editor.options.isEmpty {
-            let member = editor.lines.memberTotal(memberPricing).map { sum in
+            let member = editor.lines.memberTotal(memberPricing, salesTax: editor.salesTax()).map { sum in
                 "Member price \(money(sum, currency: "USD")) · \(memberPricing?.discountPercent ?? 0)% off"
             }
-            EstimateBuilderTotal(total: editor.lines.subtotal(), detail: member)
+            EstimateBuilderTotal(total: editor.total(), detail: member)
         } else {
-            let totals = editor.options.map { $0.lines.subtotal() }
+            let totals = editor.options.map { editor.total(optionID: $0.id) }
             let known = totals.compactMap { $0 }
             let value = known.count == totals.count && !known.isEmpty
                 ? (known.min() == known.max() ? money(known[0], currency: "USD")
@@ -314,6 +315,7 @@ struct EstimateRevisionEditorView: View {
 
     private var mainSection: some View {
         let hasOptions = !editor.options.isEmpty
+        let salesTax = editor.salesTax()
         var menu: [ThorbisMenuItem] = []
         if optionsFeatureEnabled, editor.options.count < 8, !editor.lines.isEmpty {
             menu.append(ThorbisMenuItem("Copy to a new option", icon: "plus.square.on.square",
@@ -325,12 +327,13 @@ struct EstimateRevisionEditorView: View {
             label: hasOptions ? "Main estimate" : "Line items",
             caption: hasOptions ? "Saved with every revision. With options, the customer chooses one option." : nil,
             lines: editableLines, disabled: sectionsDisabled, focus: $focus, expandedLine: $expandedLine,
-            totalLabel: "Subtotal", showTotal: hasOptions, memberPricing: memberPricing, materialsSwitch: storesLineGroups,
+            totalLabel: salesTax.isEmpty ? "Subtotal" : "Total", showTotal: hasOptions, memberPricing: memberPricing, materialsSwitch: storesLineGroups,
             lineActionsLeading: keyboardUp, menuItems: menu,
             addItem: { picker = EstimateBuilderTarget() },
             addDiscount: canDiscount && !hasOptions ? { discountTarget = EstimateBuilderTarget() } : nil,
             removed: { line, index in withAnimation { removed = RemovedLine(line: line, index: index, optionID: nil) } },
-            addItemAbove: !hasOptions, addItemNote: canUsePriceBook ? "Price book or custom" : "Custom item"
+            addItemAbove: !hasOptions, addItemNote: canUsePriceBook ? "Price book or custom" : "Custom item",
+            salesTax: salesTax
         )
     }
 
@@ -382,7 +385,8 @@ struct EstimateRevisionEditorView: View {
             lineActionsLeading: keyboardUp, menuItems: menu,
             addItem: { picker = EstimateBuilderTarget(optionID: option.id) },
             addDiscount: canDiscount ? { discountTarget = EstimateBuilderTarget(optionID: option.id) } : nil,
-            removed: { line, lineIndex in withAnimation { removed = RemovedLine(line: line, index: lineIndex, optionID: option.id) } }
+            removed: { line, lineIndex in withAnimation { removed = RemovedLine(line: line, index: lineIndex, optionID: option.id) } },
+            salesTax: editor.salesTax(optionID: option.id)
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 TextField("Option name, like Repair", text: binding.title, prompt: .placeholder("Option name, like Repair"))
@@ -436,7 +440,7 @@ struct EstimateRevisionEditorView: View {
 
     private var saveTitle: String {
         let verb = editingDraft ? "Save draft" : "Save revised draft"
-        guard editor.options.isEmpty, let total = editor.lines.subtotal() else { return verb }
+        guard editor.options.isEmpty, let total = editor.total() else { return verb }
         return "\(verb) · \(money(total, currency: "USD"))"
     }
 

@@ -170,6 +170,13 @@ struct CustomerEstimatePresentation: View {
     private var reviewReady: Bool {
         !openingReview && flow.issuedRevision != nil && reviewGeneration == api.requestGeneration
     }
+    /// The total that will be signed, with the sales tax in it shown above it when there is any.
+    private var reviewAmountRows: [CustomerAmountRow] {
+        if let amounts = CustomerDocumentAmounts(lines: flow.lines, currency: flow.currency), !amounts.taxes.isEmpty {
+            return customerAmountRows(amounts, currency: flow.currency, invoice: false)
+        }
+        return flow.total.map { [CustomerAmountRow(label: "Total", amount: money($0, currency: flow.currency), emphasis: true)] } ?? []
+    }
     private var verifiedCustomerLines: [FieldLine]? {
         guard let amounts = CustomerDocumentAmounts(lines: flow.lines, currency: flow.currency),
               amounts.total == flow.total else { return nil }
@@ -393,10 +400,9 @@ struct CustomerEstimatePresentation: View {
                 presentHero
             }
             if let projected = verifiedCustomerLines {
-                CustomerSummaryLabel(count: projected.count, type: type)
+                CustomerSummaryLabel(count: projected.charges.count, type: type)
                 CustomerIncludedLines(lines: projected, type: type,
-                                      rows: customerSavingsRows(flow.lines, currency: flow.currency)
-                                          + (flow.total.map { [CustomerAmountRow(label: "Total", amount: money($0, currency: flow.currency), emphasis: true)] } ?? []))
+                                      rows: customerSavingsRows(flow.lines, currency: flow.currency) + reviewAmountRows)
             } else {
                 Text("These amounts couldn't be verified. Hand the device back to your technician.")
                     .font(Theme.customerFont(type.body))
@@ -1404,7 +1410,8 @@ struct CustomerAmountRow: Hashable {
     let emphasis: Bool
 }
 
-/// Lines, quantity and amount; consent screens keep the full description inline.
+/// Lines, quantity and amount; consent screens keep the full description inline. Sales tax is one
+/// of `rows` (`customerAmountRows`), never an item.
 struct CustomerLinesCard: View {
     let lines: [FieldLine]
     let currency: String
@@ -1413,11 +1420,13 @@ struct CustomerLinesCard: View {
     var readingAccess: DocumentDescriptionAccess? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var items: [FieldLine] { lines.charges }
+
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(lines) { line in
+            ForEach(items) { line in
                 // Paper 38D / 39E: a hairline between lines.
-                if line.id != lines.first?.id { WellDivider(leading: 0) }
+                if line.id != items.first?.id { WellDivider(leading: 0) }
                 Group {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1436,7 +1445,7 @@ struct CustomerLinesCard: View {
                 .padding(.vertical, 14)
                 .accessibilityElement(children: readingAccess == nil ? .combine : .contain)
             }
-            if lines.isEmpty {
+            if items.isEmpty {
                 Text("Nothing listed yet.").font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted).padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1498,10 +1507,14 @@ struct CustomerLinesCard: View {
 
 func customerAmountRows(_ amounts: CustomerDocumentAmounts, currency: String, invoice: Bool = true, totalLabel: String = "Total") -> [CustomerAmountRow] {
     var rows: [CustomerAmountRow] = []
-    if amounts.credits < 0 {
+    if amounts.credits < 0 || !amounts.taxes.isEmpty {
         rows.append(.init(label: "Subtotal", amount: money(amounts.subtotal, currency: currency), emphasis: false))
+    }
+    if amounts.credits < 0 {
         rows.append(.init(label: "Discounts and credits", amount: money(amounts.credits, currency: currency), emphasis: false))
     }
+    // The sales tax line is here, above the total it is part of, and not among the items.
+    rows += amounts.taxes.map { CustomerAmountRow(label: $0.label, amount: money($0.amount, currency: currency), emphasis: false) }
     rows.append(.init(label: totalLabel, amount: money(amounts.total, currency: currency), emphasis: !invoice))
     if invoice {
         if amounts.paid > 0 { rows.append(.init(label: "Paid", amount: money(amounts.paid, currency: currency), emphasis: false)) }
@@ -1682,7 +1695,7 @@ struct CustomerTextButton: View {
 
 /// Every line of what the customer is approving on one sheet: the line's whole description,
 /// its amount, "2 × $120.00" when there's more than one, then the total. Paper 37: a hairline
-/// between lines and above the totals.
+/// between lines and above the totals. Sales tax is one of `rows` (`customerAmountRows`), never an item.
 struct CustomerIncludedLines: View {
     let lines: [FieldLine]
     let type: CustomerType
@@ -1694,7 +1707,7 @@ struct CustomerIncludedLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+            ForEach(Array(lines.charges.enumerated()), id: \.element.id) { index, line in
                 if index > 0 { WellDivider() }
                 VStack(alignment: .leading, spacing: 6) {
                     if dynamicTypeSize.isAccessibilitySize {
@@ -1722,7 +1735,7 @@ struct CustomerIncludedLines: View {
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .accessibilityElement(children: readingAccess == nil ? .combine : .contain)
             }
-            if lines.isEmpty {
+            if lines.charges.isEmpty {
                 Text("Nothing listed yet.").font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(18)
             }
