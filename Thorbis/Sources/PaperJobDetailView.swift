@@ -368,6 +368,9 @@ struct JobDetailView: View {
                     // long, then short again every frame, never settling (the app hung). A scrollTo
                     // from there did not help: the offset never moved.
                     // The field steps coming or going changes the height the same way, so that resets it too.
+                    // A crossfade keeps the old scroll view alive. Tapping back before it finishes
+                    // can reuse that view at the bottom of Overview instead of opening at the tabs.
+                    .transition(.identity)
                     .id("\(selectedTab)-\(inField(job))")
                     // A section opened while the tabs are pinned (the pinned tabs, or Open and See all
                     // far down the page) starts at its top, with the tabs still pinned.

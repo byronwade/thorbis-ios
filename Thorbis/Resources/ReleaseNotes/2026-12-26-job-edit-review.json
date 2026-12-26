@@ -16,6 +16,11 @@
       "symbol": "doc.text",
       "title": "Check an estimate before sending",
       "detail": "If someone changed the draft and you lose signal, you can reload it before you send it."
+    },
+    {
+      "symbol": "arrow.up.to.line",
+      "title": "Return to the top of a job section",
+      "detail": "Switch quickly from Money back to Overview and the job opens at the top of the section."
     }
   ]
 }

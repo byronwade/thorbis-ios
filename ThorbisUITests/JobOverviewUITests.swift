@@ -192,7 +192,11 @@ final class JobOverviewUITests: XCTestCase {
         money.tap()
         let invoices = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Invoices")).firstMatch
         XCTAssertTrue(invoices.waitForExistence(timeout: 10), "Money shows after switching while scrolled")
-        app.buttons["job-section-overview"].firstMatch.tap()
+        // Switch back immediately, even if the first section change is still animating.
+        let overview = app.buttons["job-section-overview"].firstMatch
+        overview.tap()
+        XCTAssertTrue(overview.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(invoices.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["job-title"].waitForExistence(timeout: 10), "The app still answers")
     }
 
