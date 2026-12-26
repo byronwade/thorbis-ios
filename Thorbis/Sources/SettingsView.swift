@@ -203,7 +203,7 @@ struct SettingsView: View {
             return "24 changes on this phone haven't synced yet. Signing out deletes them. 12 saved photos or documents have not uploaded yet. Signing out deletes all of them, including media in other workspaces and older saved photos."
         }
         #endif
-        return pendingMedia.signOutWarning(outboxWarning: outbox.signOutWarning)
+        return SignOutLoss.words(media: pendingMedia, outbox: outbox)
     }
 
     private var notificationLabel: String? {
