@@ -328,6 +328,7 @@ struct ThorbisApp: App {
                 Task { await resync() }
             }
             .task(id: session.verificationRevision) { await clock.refresh(api: api, session: session) }
+            .task(id: session.verificationRevision) { await AccountDeletionWatch.check(api: api, userID: session.user?.id) }
             .task(id: outbox.nextRetry) {
                 // Work the server failed on is tried again when its wait is over, while the app is
                 // open. The sync runs on its own: it changes the time this waits on. A sync that

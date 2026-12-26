@@ -135,21 +135,86 @@ final class AccountDeletionStandingTests: XCTestCase {
         XCTAssertFalse(AccountDeletionWatch.isOn(now: start.addingTimeInterval(120), defaults: store))
     }
 
-    /// The account is gone when the app opens again: it says so once, and nothing stays on the phone.
-    func testTheEndOfTheAccountIsSaidOnce() async {
+    func testTheServersWordEndsTheWatch() throws {
+        let store = defaults()
+        AccountDeletionWatch.heard(try overview("processing"), userID: "ana", defaults: store)
+        XCTAssertTrue(AccountDeletionWatch.isOn(defaults: store))
+        for status in ["failed", "canceled", "on_hold", nil] {
+            AccountDeletionWatch.start(userID: "ana", defaults: store)
+            AccountDeletionWatch.heard(try overview(status), userID: "ana", defaults: store)
+            XCTAssertFalse(AccountDeletionWatch.isOn(defaults: store), status ?? "no request")
+        }
+    }
+
+    func testADeletionThatStoppedIsNoticedOnAnyScreen() async {
+        let store = defaults()
+        let api = APIClient(session: URLProtocolFixture.session([
+            URLProtocolFixture.offline,
+            .init(200, #"{"available":true,"kept":[],"blockers":[],"waitingVisits":0,"request":{"status":"failed","requestedAt":"2026-12-26T12:00:00.000Z"}}"#),
+        ]), baseURL: "https://app.thorbis.com")
+        await AccountDeletionWatch.check(api: api, userID: "ana", defaults: store)
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty, "Nobody asked for a deletion here")
+        AccountDeletionWatch.start(userID: "ana", defaults: store)
+        await AccountDeletionWatch.check(api: api, userID: "ana", defaults: store)
+        XCTAssertTrue(AccountDeletionWatch.isOn(defaults: store), "No answer changes nothing")
+        await AccountDeletionWatch.check(api: api, userID: "ana", defaults: store)
+        XCTAssertFalse(AccountDeletionWatch.isOn(defaults: store))
+    }
+
+    private func signedOutSession(_ store: UserDefaults, _ replies: [URLProtocolFixture.Reply]) -> SessionController {
+        SessionController(api: APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com"), defaults: store)
+    }
+
+    /// A sign-in also ends when an owner takes someone off the team or a password is changed, so its
+    /// end proves no deletion: nothing is claimed, and nothing on the phone is removed.
+    func testASignInThatEndsClaimsNothingAndKeepsTheWork() async {
         let store = defaults()
         AccountDeletionWatch.start(userID: "ana", defaults: store)
-        let api = APIClient(session: URLProtocolFixture.session([.init(200, "null"), .init(200, "null")]), baseURL: "https://app.thorbis.com")
-        let session = SessionController(api: api, defaults: store)
+        let session = signedOutSession(store, [.init(200, "null"), .init(200, "null")])
         var cleared = 0
         session.onSignedOut = { cleared += 1 }
         await session.restore()
         XCTAssertEqual(session.phase, .signedOut)
-        XCTAssertEqual(session.error, AccountDeletionWords.done)
-        XCTAssertEqual(cleared, 1)
-        await session.restore()
         XCTAssertNil(session.error)
+        XCTAssertTrue(session.deletionMayBeDone)
+        XCTAssertEqual(cleared, 0)
+        // The app is closed and opened again, long after.
+        let next = signedOutSession(store, [.init(200, "null")])
+        await next.restore()
+        XCTAssertTrue(next.deletionMayBeDone)
+
+        next.onSignedOut = { cleared += 1 }
+        next.clearAfterDeletion()
         XCTAssertEqual(cleared, 1)
+        XCTAssertFalse(next.deletionMayBeDone)
+        next.clearAfterDeletion()
+        XCTAssertEqual(cleared, 1)
+        await next.restore()
+        XCTAssertFalse(next.deletionMayBeDone, "Said until the phone is cleared, then no more")
+    }
+
+    func testWithoutARequestAnEndedSignInIsOnlyThat() async {
+        let session = signedOutSession(defaults(), [.init(200, "null")])
+        var cleared = 0
+        session.onSignedOut = { cleared += 1 }
+        await session.restore()
+        XCTAssertFalse(session.deletionMayBeDone)
+        session.clearAfterDeletion()
+        XCTAssertEqual(cleared, 0)
+    }
+
+    func testSigningInAgainProvesTheAccountIsThere() {
+        let store = defaults()
+        AccountDeletionWatch.start(userID: "ana", defaults: store)
+        XCTAssertTrue(AccountDeletionWatch.signInEnded(defaults: store))
+        AccountDeletionWatch.signedIn(userID: "ana", defaults: store)
+        XCTAssertFalse(AccountDeletionWatch.mayBeDone(defaults: store))
+        XCTAssertTrue(AccountDeletionWatch.isOn(defaults: store), "It may still be on its way")
+    }
+
+    func testTheWordsClaimNoDeletion() {
+        XCTAssertTrue(AccountDeletionWords.mayBeDone.contains("If you can still log in, it was not deleted."))
+        XCTAssertFalse(AccountDeletionWords.mayBeDone.contains("is deleted"))
     }
 }
 

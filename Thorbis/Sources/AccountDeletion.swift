@@ -96,7 +96,10 @@ enum AccountDeletionWords {
     static let underWayDetail = "This usually takes a minute or two. You are signed out here when it is done. You can close this page."
     static let nothingYet = "Nothing has been deleted. Write to Thorbis support to go on."
     static let failedBefore = "Your account was not deleted. Something changed after you asked, so Thorbis stopped. Nothing was deleted. Try again below."
-    static let done = "Your account is deleted. You are signed out."
+    static let mayBeDone = "You asked to delete your account, and you are signed out now. If you can still log in, it was not deleted. What you saved on this phone is still here."
+    static let clearPhone = "Clear this phone"
+    static let clearPhoneTitle = "Clear Thorbis on this phone?"
+    static let clearPhoneDetail = "This removes what Thorbis saved on this phone, and every change that was not sent yet. If you still need those changes, log in first."
     static let noAnswer = "Thorbis didn\u{2019}t answer, so your account may already be on its way out. Check your connection, then try again."
     static let needsConnection = "Deleting your account needs a connection."
 
@@ -121,12 +124,15 @@ enum AccountDeletionWords {
     }
 }
 
-/// Remembers that a deletion was taken, so the sign-in ending a minute later is told as what it is
-/// and this phone's copies go with the account. A day is far longer than it takes; after that a
-/// sign-in that ended has some other reason.
+/// Remembers that a deletion was taken, so a sign-in that ends soon after is told together with it.
+/// No answer of the server ever says "deleted": the sign-in just ends, as it does when a password is
+/// changed or an owner takes someone off the team. So the app claims nothing and removes nothing by
+/// itself; the login screen says what is known and offers to clear this phone (`mayBeDone`).
 enum AccountDeletionWatch {
     private static let userKey = "thorbis.account-deletion.user"
     private static let sinceKey = "thorbis.account-deletion.since"
+    private static let endedKey = "thorbis.account-deletion.sign-in-ended"
+    /// Far longer than a deletion takes; after that a sign-in that ended has some other reason.
     static let lasts: TimeInterval = 86_400
 
     static func start(userID: String, at now: Date = Date(), defaults: UserDefaults = .standard) {
@@ -135,8 +141,7 @@ enum AccountDeletionWatch {
     }
 
     static func stop(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: userKey)
-        defaults.removeObject(forKey: sinceKey)
+        for key in [userKey, sinceKey, endedKey] { defaults.removeObject(forKey: key) }
     }
 
     static func isOn(now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
@@ -145,9 +150,33 @@ enum AccountDeletionWatch {
         return age >= 0 && age < lasts
     }
 
-    /// Somebody else signed in here: the deleted account is not theirs.
+    /// The server ended the sign-in. True when that may be the deletion; it stays true until
+    /// somebody signs in or this phone is cleared, also after the app was closed.
+    static func signInEnded(now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
+        if isOn(now: now, defaults: defaults) { defaults.set(true, forKey: endedKey) }
+        return mayBeDone(defaults: defaults)
+    }
+
+    static func mayBeDone(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: endedKey) }
+
+    /// Somebody signed in here: the account is there after all, or it is another one, whose sign-in
+    /// has nothing to do with the deletion.
     static func signedIn(userID: String, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: endedKey)
         if let watched = defaults.string(forKey: userKey), watched != userID { stop(defaults: defaults) }
+    }
+
+    /// The server said how the deletion stands: one that stopped is not waited for any more.
+    static func heard(_ overview: AccountDeletionOverview, userID: String?, defaults: UserDefaults = .standard) {
+        if let userID, AccountDeletionStanding(overview) == .underWay { start(userID: userID, defaults: defaults) }
+        else { stop(defaults: defaults) }
+    }
+
+    /// Asked at each check of the session while a deletion is waited for, on whichever screen.
+    @MainActor
+    static func check(api: APIClient, userID: String?, defaults: UserDefaults = .standard) async {
+        guard let userID, isOn(defaults: defaults), let overview = try? await api.accountDeletionOverview() else { return }
+        heard(overview, userID: userID, defaults: defaults)
     }
 }
 
@@ -350,14 +379,14 @@ struct AccountDeletionSection: View {
 
     private func show(_ overview: AccountDeletionOverview) {
         reading = .known(overview)
-        let underWay = AccountDeletionStanding(overview) == .underWay
-        if underWay, let id = session.user?.id { AccountDeletionWatch.start(userID: id) } else { AccountDeletionWatch.stop() }
+        AccountDeletionWatch.heard(overview, userID: session.user?.id)
     }
 
     /// The server took the request. A newer server is read again for how it stands.
     private func taken(_ request: AccountDeletionStatus.Request) {
-        if let id = session.user?.id { AccountDeletionWatch.start(userID: id) }
+        // An older server only takes the request, and nobody ends the sign-in for it minutes later.
         guard let known = overview else { reading = .older(request); return }
+        if let id = session.user?.id { AccountDeletionWatch.start(userID: id) }
         reading = .known(AccountDeletionOverview(available: known.available, kept: known.kept, blockers: known.blockers,
                                                  waitingVisits: known.waitingVisits, request: .init(status: "requested")))
     }
