@@ -386,10 +386,12 @@ final class PriceBookPickerUITests: XCTestCase {
     /// as it rises; a tap on a row read before then lands on its neighbour. Wait for the focus,
     /// then put the keyboard away with the picker's own keyboard circle, as a person would.
     private func settleSearchFocus(in app: XCUIApplication) {
-        let hide = app.buttons["Hide keyboard"].firstMatch
-        XCTAssertTrue(hide.waitForExistence(timeout: 5), "The search field takes focus when the picker opens")
-        hide.tap()
-        XCTAssertTrue(app.buttons["Search the price book"].firstMatch.waitForExistence(timeout: 5))
+        let circle = app.buttons["price-book-keyboard"].firstMatch
+        app.waitForPriceBookFocus()
+        // The label changes as focus arrives, before the pinned bar finishes moving up.
+        thorbisTapStableButton(app, "price-book-keyboard")
+        let unfocused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Search the price book"), object: circle)
+        XCTAssertEqual(XCTWaiter.wait(for: [unfocused], timeout: 15), .completed)
         XCTAssertTrue(app.waitForKeyboardToHide(timeout: 5))
     }
 

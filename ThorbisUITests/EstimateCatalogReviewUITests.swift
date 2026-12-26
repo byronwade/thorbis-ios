@@ -5,6 +5,48 @@ import XCTest
 /// it was opened from, nothing saves from the sheet, and "Done" returns to the builder for review.
 @MainActor
 final class EstimateCatalogReviewUITests: XCTestCase {
+    func testSavedCreditKeepsItsPriceWhenSteppedUpAndBackDown() {
+        checkSavedCreditQuantity(typed: false)
+    }
+
+    func testSavedCreditKeepsItsPriceWhenQuantityIsTyped() {
+        checkSavedCreditQuantity(typed: true)
+    }
+
+    private func checkSavedCreditQuantity(typed: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "estimate-revision", "--paper-preview-saved-credit"]
+        app.launch()
+        let line = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Discount · 10% — Loyalty")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 30))
+        for _ in 0..<4 where !line.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(line.isHittable)
+        XCTAssertTrue(line.label.contains("75.00"))
+        line.tap()
+        let quantity = app.textFields["Quantity"]
+        XCTAssertTrue(quantity.waitForExistence(timeout: 10))
+        if typed {
+            // Select the existing digit. A single tap can put the caret on either side.
+            quantity.doubleTap()
+            quantity.typeText("2")
+        } else {
+            app.buttons["One more"].tap()
+        }
+        let description = app.waitForLineDescription()
+        XCTAssertEqual(description.value as? String, "Discount — Loyalty")
+        XCTAssertEqual(quantity.value as? String, "2")
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save revised draft")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.label.contains("850.00"), "Two credits at the saved $75 price")
+        if !typed {
+            app.buttons["Decrease quantity"].tap()
+            XCTAssertEqual(quantity.value as? String, "1")
+            XCTAssertEqual(description.value as? String, "Discount — Loyalty")
+            XCTAssertTrue(save.label.contains("925.00"), "Going back to one keeps the fixed price")
+        }
+    }
+
     func testLongEstimateOptionCanAddFromItsHeading() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -190,9 +232,9 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         }
         app.launch()
         app.openPriceBook(from: app.buttons.matching(identifier: "estimate-add-item").firstMatch)
+        app.waitForPriceBookFocus()
         let search = app.waitForPriceBookSearch()
         XCTAssertTrue(search.exists)
-        search.tap()
         let fullDescription = String(repeating: "scope ", count: 40) + "last words"
         search.typeText(fullDescription)
         let add = app.buttons["price-book-add-custom"]

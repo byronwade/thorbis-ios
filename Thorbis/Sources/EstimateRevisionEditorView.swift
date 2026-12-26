@@ -146,8 +146,9 @@ struct EstimateRevisionEditorView: View {
                 .environmentObject(session).environmentObject(api)
             } }
             .sheet(item: $discountTarget) { target in SheetSurface {
-                EstimateDiscountSheet(target: optionName(target.optionID), subtotal: lines(for: target.optionID).subtotal()) { label, cents in
-                    mutateLines(target.optionID) { _ = $0.addCreditLine(label, cents: cents) }
+                EstimateDiscountSheet(target: optionName(target.optionID), lines: lines(for: target.optionID),
+                                      storesGroups: storesLineGroups, memberPricing: memberPricing) { label, cents in
+                    mutateLines(target.optionID) { _ = $0.addCreditLine(label, cents: cents, storesGroups: storesLineGroups) }
                 }
             } }
             .animation(EstimateLineGroupsEditor.spring, value: keyboardUp)
@@ -156,9 +157,9 @@ struct EstimateRevisionEditorView: View {
             .task(id: estimate.customerId) { memberPricing = try? await api.memberPricing(estimate.customerId) }
             .task(id: storesLineGroups) { editor.storesLineGroups = storesLineGroups }
             .onChange(of: catalog.items.map(\.id)) { classifyLines() }
-            // A saved estimate opens as it was saved; its percents follow the work once it is edited.
+            // A saved credit follows changes to its own subtotal. Other edits keep its saved amount.
             .onChange(of: editor) { old, _ in
-                if editor.hasChanges { editor.settlePercentDiscounts(after: old) }
+                if editor.hasChanges { editor.settlePercentDiscounts(after: old, memberPricing: memberPricing) }
             }
             .onChange(of: (editor.lines + editor.options.flatMap(\.lines)).map(\.description)) { _, _ in
                 if descriptionProblem != nil { refreshDescriptionProblem() }

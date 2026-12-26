@@ -150,12 +150,13 @@ struct EstimateRevisionEditorState: Equatable {
     }
 
     /// Percent discounts follow the work, in the shared lines and in each option on its own.
-    mutating func settlePercentDiscounts(after old: EstimateRevisionEditorState) {
-        lines.settlePercentDiscounts(after: old.lines)
+    mutating func settlePercentDiscounts(after old: EstimateRevisionEditorState, memberPricing: MemberPricing? = nil) {
+        lines.settlePercentDiscounts(after: old.lines, storesGroups: storesLineGroups, memberPricing: memberPricing)
         for index in options.indices {
             let id = options[index].id
-            let before = old.options.first { $0.id == id }?.lines ?? []
-            options[index].lines.settlePercentDiscounts(after: before)
+            // A copied option starts with the exact amounts that were copied.
+            guard let before = old.options.first(where: { $0.id == id }) else { continue }
+            options[index].lines.settlePercentDiscounts(after: before.lines, storesGroups: storesLineGroups, memberPricing: memberPricing)
         }
     }
 

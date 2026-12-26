@@ -270,6 +270,13 @@ final class JobOverviewUITests: XCTestCase {
         }
     }
 
+    /// At a fractional origin XCTest can report a 44pt target as 43.99999999999997pt.
+    /// Allow one unit of rounding in the screen coordinates, far below one device pixel.
+    private func checkCustomerTarget(_ frame: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThanOrEqual(frame.width + frame.maxX.ulp, 44, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.height + frame.maxY.ulp, 44, file: file, line: line)
+    }
+
     func testCustomerLinkIsComfortableAndOpensCustomerProfile() {
         let app = preview("job", working: true)
         // Owner 2026-11-21: the customer is the first pill of the related row under the header.
@@ -287,8 +294,7 @@ final class JobOverviewUITests: XCTestCase {
             if frame.minY <= barBottom { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
         }
         XCTAssertTrue(customer.isHittable)
-        XCTAssertGreaterThanOrEqual(customer.frame.height, 44)
-        XCTAssertGreaterThanOrEqual(customer.frame.width, 44)
+        checkCustomerTarget(customer.frame)
         XCTAssertTrue(customer.label.contains("Danielle Marlowe"))
         customer.tap()
         XCTAssertTrue(app.buttons["Customer actions"].waitForExistence(timeout: 10))
@@ -306,8 +312,7 @@ final class JobOverviewUITests: XCTestCase {
         // Danielle Marlowe. Measure once this launch's customer list has put the short name in.
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "I"), object: customer)], timeout: 15), .completed,
                        customer.label)
-        XCTAssertGreaterThanOrEqual(customer.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(customer.frame.height, 44)
+        checkCustomerTarget(customer.frame)
     }
 
     func testJobOverviewKeepsVisitActionsBeforeCustomerDetails() {

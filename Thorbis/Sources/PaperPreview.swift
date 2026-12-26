@@ -329,6 +329,16 @@ enum PaperPreview {
     static var estimate: EstimateRecord {
         let json = #"{"id":"00000000-0000-4000-8000-000000002218","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000412","createdByUserId":"00000000-0000-4000-8000-000000000001","status":"sent","currentRevisionNumber":2,"title":"AC repair and compressor replacement","lines":[{"id":"00000000-0000-4000-8000-000000009211","description":"Compressor diagnostic","quantity":1,"unitPrice":{"amount":12000,"currency":"USD"},"source":{"kind":"manual","addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z"}},{"id":"00000000-0000-4000-8000-000000009212","description":"Replace compressor","quantity":1,"unitPrice":{"amount":85000,"currency":"USD"},"source":{"kind":"price_book","priceBookItemId":"00000000-0000-4000-8000-000000009201","priceBookRevision":4,"originalDescription":"Replace compressor","originalUnitPrice":{"amount":85000,"currency":"USD"},"addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z","overriddenFields":[]}}],"options":[{"id":"00000000-0000-4000-8000-000000009213","title":"Full system replacement","description":"Includes new compressor and efficiency inspection","lines":[{"id":"00000000-0000-4000-8000-000000009214","description":"System replacement","quantity":1,"unitPrice":{"amount":225000,"currency":"USD"},"source":{"kind":"manual","addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z"}}],"totalAmount":225000,"currency":"USD"}],"createdAt":"2026-07-18T12:00:00Z","updatedAt":"2026-07-20T12:00:00Z","sentAt":"2026-07-20T12:00:00Z"}"#
         let record = try! JSONDecoder().decode(EstimateRecord.self, from: Data(json.utf8))
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-saved-credit") {
+            // A historical fixed credit that differs from today's calculated percentage.
+            let lines: [[String: Any]] = [
+                ["id": "00000000-0000-4000-8000-000000009301", "description": "Repair", "quantity": 1,
+                 "unitPrice": ["amount": 100000, "currency": "USD"]],
+                ["id": "00000000-0000-4000-8000-000000009302", "description": "Discount · 10% — Loyalty", "quantity": 1,
+                 "unitPrice": ["amount": -7500, "currency": "USD"]]
+            ]
+            return changed(record, ["lines": lines, "options": NSNull()])
+        }
         guard (ProcessInfo.processInfo.arguments.contains("--paper-preview-long-catalog-sections") ||
                ProcessInfo.processInfo.arguments.contains("--paper-preview-max-catalog-sections")),
               let option = record.options?.first else { return record }

@@ -252,7 +252,11 @@ struct NewEstimateView: View {
                                            verification: session.verificationRevision)) { await refreshCatalog() }
             .onChange(of: customerID) { _, _ in customerProblem = nil }
             // Never on a save still waiting for its answer: that is sent again word for word.
-            .onChange(of: lines) { old, _ in if recovery.canEdit { lines.settlePercentDiscounts(after: old) } }
+            .onChange(of: lines) { old, _ in
+                if recovery.canEdit {
+                    lines.settlePercentDiscounts(after: old, storesGroups: storesLineGroups, memberPricing: memberPricing)
+                }
+            }
             .onChange(of: lines.count) { _, _ in
                 linesProblem = nil
                 if descriptionProblem != nil { refreshDescriptionProblem() }
@@ -524,9 +528,12 @@ struct NewEstimateView: View {
         }
         .padding(.bottom, 28)
         .sheet(item: $discountTarget) { _ in SheetSurface {
-            EstimateDiscountSheet(target: "this estimate", subtotal: total) { label, cents in
+            EstimateDiscountSheet(target: "this estimate", lines: lines, storesGroups: storesLineGroups,
+                                  memberPricing: memberPricing) { label, cents in
                 guard recovery.canEdit else { return }
-                withAnimation(EstimateLineGroupsEditor.spring) { _ = lines.addCreditLine(label, cents: cents) }
+                withAnimation(EstimateLineGroupsEditor.spring) {
+                    _ = lines.addCreditLine(label, cents: cents, storesGroups: storesLineGroups)
+                }
             }
         } }
         // The saved draft in the estimate editor; closing it closes the builder, since the estimate
