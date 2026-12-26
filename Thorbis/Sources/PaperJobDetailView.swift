@@ -1673,7 +1673,7 @@ struct JobDetailView: View {
     /// when the place on file has one of its own).
     private func eyebrowParts(_ job: JobRecord) -> [String] {
         var parts = [jobNumber(job)]
-        if let locationID = job.locationId, let place = customerLocations.first(where: { $0.id == locationID }) {
+        if let locationID = job.locationId, let place = customerLocations.first(where: { $0.id == locationID && $0.kind != "billing" }) {
             let label = place.label.trimmingCharacters(in: .whitespacesAndNewlines)
             if !label.isEmpty, label != street(job), label != place.address { parts.append(label) }
         }
@@ -1739,7 +1739,7 @@ struct JobDetailView: View {
     /// The job's own place, when its service location is on file with a position.
     private func jobCoordinates(_ job: JobRecord) -> FieldCoordinates? {
         guard let locationID = job.locationId else { return nil }
-        return customerLocations.first { $0.id == locationID }?.coordinates
+        return customerLocations.first { $0.id == locationID && $0.kind != "billing" }?.coordinates
     }
 
     /// At accessibility sizes each " · " part gets its own line, so a "·" never ends a wrapped line.
@@ -1823,9 +1823,7 @@ struct JobDetailView: View {
     }
 
     /// Paper 21's bar: Call, Text and Directions as card circles, 8 apart, after the commit.
-    /// Directions go where the header says: for a job with no site, the customer's own address when
-    /// it is their only one on file (JobFallbackAddress); else the one location on file, or a choice
-    /// of several. No job site is inferred.
+    /// An assigned site must match. If it is missing, ask before opening another address.
     private func reachCircles(_ job: JobRecord) -> some View {
         let phone = customerContext(job) == contactsContext ? customerPhone : nil
         let reach = JobReach(phone: phone, email: nil)
@@ -1850,38 +1848,47 @@ struct JobDetailView: View {
 
     @ViewBuilder
     private var directionsCircle: some View {
-        if let url = job.flatMap({ fallbackAddress($0) })?.directions {
-            // No site on the job: the customer's own address, the one the header shows.
-            Button { openURL(url) } label: { barCircle("location") }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Directions")
-                .accessibilityValue(JobFallbackAddress.caveat)
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-directions")
-        } else if customerLocations.count == 1, let only = customerLocations.first,
-           let url = JobLocationPolicy.directions(for: only.id, in: customerLocations) {
-            Button { openURL(url) } label: { barCircle("location") }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Directions")
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-directions")
-        } else if !customerLocations.isEmpty {
-            ThorbisMenu(items: customerLocations.map { place in
-                ThorbisMenuItem(place.label, icon: place.kind == "billing" ? "creditcard" : "mappin.and.ellipse",
-                                subtitle: "\(place.kind == "billing" ? "Billing" : "Service") · \(place.address)") {
-                    if let url = JobLocationPolicy.directions(for: place.id, in: customerLocations) { openURL(url) }
-                }
-            }, title: "Directions to") {
-                barCircle("location")
-            }
-            .accessibilityLabel("Directions")
-            .accessibilityHint("Choose a customer location")
-            .accessibilityIdentifier("job-directions")
-        } else {
+        if directionsDestination == .unavailable {
             barCircle("location", enabled: false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Directions, no address on file")
+                .accessibilityLabel("Directions, no service address available")
                 .accessibilityIdentifier("job-directions")
+        } else {
+            jobDirections("Directions", id: "job-directions") { barCircle("location") }
+        }
+    }
+
+    private var directionsDestination: JobLocationPolicy.Destination {
+        guard let job else { return .unavailable }
+        return JobLocationPolicy.destination(for: job.locationId, in: customerLocations, fallback: fallbackAddress(job))
+    }
+
+    /// Both the bottom circle and field mode use the job's site. Recheck a menu choice
+    /// against the current list in case the address or the open job changed while it was up.
+    @ViewBuilder
+    private func jobDirections<Label: View>(_ title: String, id: String, @ViewBuilder label: @escaping () -> Label) -> some View {
+        switch directionsDestination {
+        case .direct(let url, let fromAccount):
+            Button {
+                guard directionsDestination == .direct(url, fromAccount: fromAccount) else { return }
+                openURL(url)
+            } label: { label() }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(title)
+            .accessibilityValue(fromAccount ? JobFallbackAddress.caveat : "")
+            .accessibilityHint("Opens driving directions in Maps")
+            .accessibilityIdentifier(id)
+        case .choose(let places, let missingSite):
+            ThorbisMenu(items: places.map { place in
+                ThorbisMenuItem(place.label, icon: "mappin.and.ellipse", subtitle: "Service · \(place.address)") {
+                    if let url = directionsDestination.chosen(place) { openURL(url) }
+                }
+            }, title: missingSite ? "Job site unavailable. Choose an address." : "Directions to",
+                         accessibilityLabel: title, label: label)
+            .accessibilityHint(missingSite ? "Job site unavailable. Choose an address." : "Choose a customer location")
+            .accessibilityIdentifier(id)
+        case .unavailable:
+            EmptyView()
         }
     }
 
@@ -2434,34 +2441,8 @@ struct JobDetailView: View {
         .accessibilityIdentifier("job-commit")
     }
 
-    /// Directions as the bar's circle gives them: the header's fallback address first, else straight
-    /// to Maps with one address on file or a choice with several (no job site is inferred).
     @ViewBuilder private var openInMaps: some View {
-        if let url = job.flatMap({ fallbackAddress($0) })?.directions {
-            // No site on the job: the customer's own address, the one the header shows.
-            Button { openURL(url) } label: { secondaryPill("Open in Maps") }
-                .buttonStyle(PressStyle())
-                .accessibilityValue(JobFallbackAddress.caveat)
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-open-in-maps")
-        } else if customerLocations.count == 1, let only = customerLocations.first,
-           let url = JobLocationPolicy.directions(for: only.id, in: customerLocations) {
-            Button { openURL(url) } label: { secondaryPill("Open in Maps") }
-                .buttonStyle(PressStyle())
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-open-in-maps")
-        } else if customerLocations.count > 1 {
-            ThorbisMenu(items: customerLocations.map { place in
-                ThorbisMenuItem(place.label, icon: place.kind == "billing" ? "creditcard" : "mappin.and.ellipse",
-                                subtitle: "\(place.kind == "billing" ? "Billing" : "Service") · \(place.address)") {
-                    if let url = JobLocationPolicy.directions(for: place.id, in: customerLocations) { openURL(url) }
-                }
-            }, title: "Directions to", accessibilityLabel: "Open in Maps") {
-                secondaryPill("Open in Maps")
-            }
-            .accessibilityHint("Choose a customer location")
-            .accessibilityIdentifier("job-open-in-maps")
-        }
+        jobDirections("Open in Maps", id: "job-open-in-maps") { secondaryPill("Open in Maps") }
     }
 
     /// Paper's field-mode second action: a 52pt pill on the field fill, 17 Semibold.
@@ -5842,8 +5823,43 @@ enum JobLocationPolicy {
         locations.filter { $0.customerId == customerID && $0.organizationId == organizationID }
     }
 
+    /// Map pins and address labels have no place for a chooser. A named site must match
+    /// exactly. With no site assigned, only one service address can be shown unambiguously.
+    static func serviceSite(for locationID: String?, in locations: [ServiceLocationRecord]) -> ServiceLocationRecord? {
+        let service = locations.filter { $0.kind != "billing" }
+        if let locationID { return service.first { $0.id == locationID } }
+        return service.count == 1 ? service.first : nil
+    }
+
+    enum Destination: Equatable {
+        case direct(URL, fromAccount: Bool)
+        case choose([ServiceLocationRecord], missingSite: Bool)
+        case unavailable
+
+        func chosen(_ place: ServiceLocationRecord) -> URL? {
+            guard case .choose(let places, _) = self, places.contains(place) else { return nil }
+            return JobLocationPolicy.directions(for: place.id, in: places)
+        }
+    }
+
+    /// The caller supplies this customer and workspace's locations, whether live or saved.
+    /// A missing assigned site is different from a job with no site. Never replace it silently.
+    static func destination(for locationID: String?, in locations: [ServiceLocationRecord],
+                            fallback: JobFallbackAddress? = nil) -> Destination {
+        let service = locations.filter { $0.kind != "billing" && !$0.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if let locationID {
+            if let url = directions(for: locationID, in: service) { return .direct(url, fromAccount: false) }
+            return service.isEmpty ? .unavailable : .choose(service, missingSite: true)
+        }
+        if let url = fallback?.directions { return .direct(url, fromAccount: true) }
+        if service.count == 1, let only = service.first, let url = directions(for: only.id, in: service) {
+            return .direct(url, fromAccount: false)
+        }
+        return service.isEmpty ? .unavailable : .choose(service, missingSite: false)
+    }
+
     static func directions(for locationID: String?, in locations: [ServiceLocationRecord]) -> URL? {
-        guard let locationID, let place = locations.first(where: { $0.id == locationID }),
+        guard let locationID, let place = locations.first(where: { $0.id == locationID && $0.kind != "billing" }),
               !place.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return Directions.url(address: place.address, coordinates: place.coordinates)
     }

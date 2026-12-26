@@ -2377,7 +2377,13 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         }
         if PaperPreview.isJobScreenPreview || PaperPreview.screen == "customer-jobs",
            let index = listed.firstIndex(where: { ($0["id"] as? String) == PaperPreview.jobID }) {
-            listed[index]["locationId"] = PaperPreview.homeLocationID
+            if ProcessInfo.processInfo.arguments.contains("--paper-preview-job-without-site") {
+                listed[index]["locationId"] = NSNull()
+            } else if ProcessInfo.processInfo.arguments.contains("--paper-preview-job-missing-site") {
+                listed[index]["locationId"] = "00000000-0000-4000-8000-000000007099"
+            } else {
+                listed[index]["locationId"] = PaperPreview.homeLocationID
+            }
             // A dispatched job's moves as the live server lists them (build 125's status sheet), so
             // the job screen's status popover and ••• show every allowed move.
             if PaperPreview.isJobScreenPreview, listed[index]["status"] as? String == "dispatched" {
