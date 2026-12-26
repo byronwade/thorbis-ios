@@ -131,7 +131,8 @@ final class DrawerGearMenuUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office"]
         app.launch(); app.openDrawer()
-        let new = app.buttons["drawer-new-menu"]
+        // The drawer scales in. Measure its final target, not a frame partway through the animation.
+        let new = thorbisStableButton(app, "drawer-new-menu")
         XCTAssertGreaterThanOrEqual(new.frame.height, 44)
         new.tap()
         let customer = app.buttons.matching(NSPredicate(format: "label == %@", "New customer")).firstMatch
