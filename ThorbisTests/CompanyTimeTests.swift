@@ -77,6 +77,19 @@ final class CompanyTimeTests: XCTestCase {
         XCTAssertNil(CompanyTime.day("soon"))
     }
 
+    func testAMembershipRenewsOnTheDayTheServerNames() throws {
+        let pricing = MemberPricing(isMember: true, discountPercent: 15, membership: .init(id: "m", name: "Comfort Club", renewsOn: "2027-08-01"))
+        let now = try date("2027-01-10T20:00:00Z")
+        for name in ["Pacific/Honolulu", "America/Los_Angeles", "Asia/Tokyo"] {
+            CompanyTime.use(try zone(name))
+            let day = try XCTUnwrap(CompanyTime.day("2027-08-01"))
+            XCTAssertEqual(Calendar.company.component(.day, from: day), 1)
+            XCTAssertEqual(pricing.line(now: now), "15% off \u{00B7} renews \(CustomerTabDates.short(day, now: now))", name)
+            XCTAssertFalse(try XCTUnwrap(pricing.line(now: now)).contains("31"), name)
+        }
+        XCTAssertNil(MemberPricing(isMember: true, discountPercent: 0, membership: nil).line(now: now))
+    }
+
     // MARK: Saying so
 
     func testTheNoteNamesBothClocksOnlyWhileTheyDiffer() throws {

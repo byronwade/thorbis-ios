@@ -265,6 +265,17 @@ struct MemberPricing: Codable, Hashable {
     let discountPercent: Int
     let membership: Membership?
 
+    /// "15% off · renews Aug 1". The server sends a day without a time, which is that day in the
+    /// company's time; read as midnight in UTC it showed as the day before.
+    func line(now: Date = .now) -> String? {
+        var parts: [String] = []
+        if discountPercent > 0 { parts.append("\(discountPercent)% off") }
+        if let renews = membership?.renewsOn.flatMap(EquipmentRecord.day) {
+            parts.append("\(parts.isEmpty ? "Renews" : "renews") \(CustomerTabDates.short(renews, now: now))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    }
+
     /// The server's rule: round(unitPrice * (100 - discount) / 100).
     func memberPrice(_ cents: Int) -> Int {
         Int((Double(cents) * Double(100 - discountPercent) / 100).rounded())

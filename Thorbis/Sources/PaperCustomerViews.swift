@@ -1934,7 +1934,7 @@ struct CustomerDetailView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(pricing.membership?.name ?? "Member").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if let line = membershipLine(pricing) {
+                            if let line = pricing.line() {
                                 Text(line).font(Theme.font(14)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -1991,16 +1991,6 @@ struct CustomerDetailView: View {
         let day = JobFiltering.date(payment.recordedAt).map { CustomerTabDates.short($0) }
         let refund = payment.fullyRefunded ? "Refunded" : payment.refunded ? "Partly refunded" : nil
         return [reference, day, refund].compactMap { $0 }.joined(separator: " \u{00B7} ")
-    }
-
-    /// "15% off · renews Aug 1".
-    private func membershipLine(_ pricing: MemberPricing) -> String? {
-        var parts: [String] = []
-        if pricing.discountPercent > 0 { parts.append("\(pricing.discountPercent)% off") }
-        if let renews = JobFiltering.date(pricing.membership?.renewsOn) ?? pricing.membership?.renewsOn.flatMap({ try? Date($0, strategy: .iso8601.year().month().day()) }) {
-            parts.append("\(parts.isEmpty ? "Renews" : "renews") \(CustomerTabDates.short(renews))")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// The customer's invoices, newest first, each with the job it bills.
