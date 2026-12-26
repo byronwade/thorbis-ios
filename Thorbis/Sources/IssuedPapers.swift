@@ -13,9 +13,10 @@ struct IssuedPaperSource: Hashable, Sendable {
     /// The invoice's own due day, which its screen already shows.
     let saysWhenDue: Bool
 
-    /// Nil for a draft: it isn't a paper yet, and asking for it would issue one.
-    init?(estimate: EstimateRecord) {
-        guard ["sent", "approved", "declined"].contains(estimate.status),
+    /// Nil on a server that prints no terms (`SessionController.serverPrintsTerms`): there is nothing to read, so
+    /// nothing is asked and nobody waits. Nil too for a draft, which the customer doesn't have yet.
+    init?(estimate: EstimateRecord, serverPrintsTerms: Bool) {
+        guard serverPrintsTerms, ["sent", "approved", "declined"].contains(estimate.status),
               let revision = estimate.currentRevisionNumber, revision > 0 else { return nil }
         kind = .estimate
         id = estimate.id
@@ -24,7 +25,9 @@ struct IssuedPaperSource: Hashable, Sendable {
         saysWhenDue = false
     }
 
-    init(invoice: InvoiceRecord) {
+    /// Nil on a server that prints no terms, as above.
+    init?(invoice: InvoiceRecord, serverPrintsTerms: Bool) {
+        guard serverPrintsTerms else { return nil }
         kind = .invoice
         id = invoice.id
         revision = invoice.linesRevision
@@ -51,11 +54,10 @@ enum IssuedPapers {
         return memory[key(source, organizationID)]
     }
 
-    /// The paper's words, or nil when there are none to show: a draft, a server that doesn't send them, or a role
+    /// The paper's words, or nil when there are none to show: a draft, a server that doesn't print them, or a role
     /// that may not read them.
-    /// - Parameter required: the connected server prints terms, so a customer about to sign must be able to read
-    ///   them. A dropped connection is then thrown for the screen to offer another try. On an older server it
-    ///   never stands in the way.
+    /// - Parameter required: a customer is about to sign, so they must be able to read the terms first. A dropped
+    ///   connection is then thrown for the screen to offer another try. A screen that is only read leaves them out.
     static func paper(_ source: IssuedPaperSource?, api: APIClient, organizationID: String?, required: Bool) async throws -> CustomerPaper? {
         guard let source, let organizationID else { return nil }
         let key = key(source, organizationID)
@@ -86,9 +88,9 @@ final class IssuedPaperReader: ObservableObject {
 
     func load(_ source: IssuedPaperSource?, api: APIClient, organizationID: String?, required: Bool) async {
         paper = IssuedPapers.known(source, organizationID: organizationID)
-        settled = paper != nil || !required
+        settled = paper != nil || source == nil || !required
         failed = false
-        guard paper == nil else { return }
+        guard paper == nil, source != nil else { return }
         do {
             let read = try await IssuedPapers.paper(source, api: api, organizationID: organizationID, required: required)
             guard !Task.isCancelled else { return }
@@ -104,14 +106,15 @@ final class IssuedPaperReader: ObservableObject {
 
 @MainActor
 extension APIClient {
-    /// The words a paper was issued with. For an estimate the server answers with the paper it already issued
-    /// (write-once); for an invoice it describes the paper without issuing one.
+    /// The words a paper was issued with. The server describes the paper as of the day it went out and issues
+    /// nothing, so reading one needs only the permission to see the record and leaves no "Final copy saved" in its
+    /// activity. The paper itself is issued when the customer signs (`openInPersonEstimateApproval`).
     func issuedPaper(_ source: IssuedPaperSource) async throws -> CustomerPaper {
         struct Empty: Encodable {}
         let answer: IssuedPaperAnswer
         switch source.kind {
         case .estimate:
-            answer = try await send("POST", financialPath("/v1/estimates", id: source.id, suffix: "/commercial-documents"), body: Empty())
+            answer = try await send("POST", financialPath("/v1/estimates", id: source.id, suffix: "/commercial-documents/preview"), body: Empty())
         case .invoice:
             answer = try await send("POST", financialPath("/v1/invoices", id: source.id, suffix: "/commercial-documents/preview"), body: Empty())
         }

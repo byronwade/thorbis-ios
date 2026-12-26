@@ -246,7 +246,7 @@ private struct CustomerEstimateBookPage: View {
     @State private var error: String?
     private var type: CustomerType { CustomerType(sizeClass) }
     /// Only for the live estimate on the page being read, once its own words are on it.
-    private var paperSource: IssuedPaperSource? { fresh && active && issued != nil ? IssuedPaperSource(estimate: estimate) : nil }
+    private var paperSource: IssuedPaperSource? { fresh && active && issued != nil ? IssuedPaperSource(estimate: estimate, serverPrintsTerms: session.serverPrintsTerms) : nil }
     private var readingAccess: DocumentDescriptionAccess {
         .init(identity: .estimate(scope: scope, record: estimate, issued: issued), organizationID: scope.organizationID,
               capability: "estimate.view", feature: "estimates", sourceGeneration: sourceGeneration, fresh: fresh, active: active, scopeValid: scope.contains(estimate, requestedID: estimate.id))
@@ -456,7 +456,7 @@ private struct CustomerInvoiceBookPage: View {
     }
     private var amounts: CustomerDocumentAmounts? { CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid) }
     private var signed: Bool { invoice.customerAuthorization?.linesRevision == invoice.linesRevision }
-    private var paperSource: IssuedPaperSource? { fresh && active ? IssuedPaperSource(invoice: invoice) : nil }
+    private var paperSource: IssuedPaperSource? { fresh && active ? IssuedPaperSource(invoice: invoice, serverPrintsTerms: session.serverPrintsTerms) : nil }
 
     var body: some View {
         VStack(spacing: 0) {

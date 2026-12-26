@@ -748,7 +748,8 @@ struct CustomerEstimatePresentation: View {
                 try? flow.useIssuedRevision(handoff.reviewed.revision)
                 flow.selectedOptionID = handoff.reviewed.optionID
                 flow.step = handoff.outcome?.isApproved == true ? .done : .sign
-                paper = IssuedPapers.known(IssuedPaperSource(estimate: flow.estimate), organizationID: session.activeOrganization?.id)
+                paper = IssuedPapers.known(IssuedPaperSource(estimate: flow.estimate, serverPrintsTerms: session.serverPrintsTerms),
+                                           organizationID: session.activeOrganization?.id)
                 reviewGeneration = api.requestGeneration
                 reviewSessionGeneration = session.generation
                 return
@@ -775,8 +776,8 @@ struct CustomerEstimatePresentation: View {
                 }
             }
             // Read before the review opens: nobody signs terms that were still on their way.
-            let words = try await IssuedPapers.paper(IssuedPaperSource(estimate: flow.estimate), api: api,
-                                                     organizationID: session.activeOrganization?.id, required: session.serverPrintsTerms)
+            let words = try await IssuedPapers.paper(IssuedPaperSource(estimate: flow.estimate, serverPrintsTerms: session.serverPrintsTerms),
+                                                     api: api, organizationID: session.activeOrganization?.id, required: true)
             try Task.checkCancellation()
             guard handoff?.current() != false else { return }
             guard currentAuthority(), reviewRequestID == requestID, generation == api.requestGeneration else { return }
@@ -1040,12 +1041,13 @@ struct CustomerInvoicePresentation: View {
         .animation(.easeOut(duration: 0.2), value: payChoice)
         .sheet(isPresented: $showTerms) { FinancingTermsSheet(offer: offer, type: type) }
         .task { await loadFinancing() }
-        .task(id: IssuedPaperSource(invoice: invoice)) { await loadIssuedPaper() }
+        .task(id: paperSource) { await loadIssuedPaper() }
     }
 
+    private var paperSource: IssuedPaperSource? { IssuedPaperSource(invoice: invoice, serverPrintsTerms: session.serverPrintsTerms) }
+
     private func loadIssuedPaper() async {
-        await issuedPaper.load(IssuedPaperSource(invoice: invoice), api: api,
-                               organizationID: session.activeOrganization?.id, required: session.serverPrintsTerms)
+        await issuedPaper.load(paperSource, api: api, organizationID: session.activeOrganization?.id, required: true)
     }
 
     /// The lender's example for the amount due, when the company finances it (CP-13, range rule).

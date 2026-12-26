@@ -155,13 +155,16 @@ struct SignatureCaptureSheet: View {
             }
             .onAppear { if name.isEmpty { name = suggestedName } }
         }
-        // Read again when signal comes back.
-        .task(id: session.isOffline) { await loadPaper() }
+        // Read again when signal comes back, which is also when a session opened without it learns that the
+        // server prints terms.
+        .task(id: PaperRead(paper: paper, offline: session.isOffline)) { await loadPaper() }
         .interactiveDismissDisabled(busy)
     }
 
+    private struct PaperRead: Equatable { let paper: IssuedPaperSource?; let offline: Bool }
+
     private func loadPaper() async {
-        await issuedPaper.load(paper, api: api, organizationID: session.activeOrganization?.id, required: session.serverPrintsTerms)
+        await issuedPaper.load(paper, api: api, organizationID: session.activeOrganization?.id, required: true)
     }
 
     /// Everything above the consent sentence: heading, summary, name, and the pad.

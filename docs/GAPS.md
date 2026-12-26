@@ -49,6 +49,6 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 | `POST /v1/invoices/{id}/approved-estimates`, `GET /v1/invoices/{id}/revisions` | #1614 (BYR-1611) | Changing an issued invoice is hidden: the `invoice_revisions` feature is off. |
 | `POST /v1/invoices/{id}/void` | None yet | Void is not in the invoice's menu, a refund is for the whole payment, and papers show no license line or terms. The app offers all three once the server lists the invoice's due date among its fields, which arrived with voiding (`SessionController.serverVoidsInvoices`). |
 
-The web's list lacks the void route above and `POST /v1/invoices/{id}/commercial-documents/preview`, which is on main and which the app now reads an invoice's license line and terms from. `ios_routes.py --check` names both until the web's list has them and the copy here is refreshed.
+The web's list lacks the void route above, and `POST /v1/estimates/{id}/commercial-documents/preview` and `POST /v1/invoices/{id}/commercial-documents/preview`. Both are on main, and the app reads the license line and terms of an estimate or an invoice from them, only on a server that prints terms (`SessionController.serverPrintsTerms`). They issue nothing. `ios_routes.py --check` names all three until the web's list has them and the copy here is refreshed.
 
 Draft line edits (#1615) use a route that exists on main with an older contract, as described above. Offer options on a new estimate saves the draft first and then edits it, so it needs #1615 too.
