@@ -64,6 +64,17 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         XCTAssertTrue(save.label.contains("0.04"))
     }
 
+    private func enterTwo(in app: XCUIApplication) {
+        // A hardware keyboard can leave the number pad below the window even with focus.
+        // Choose a single input path before sending the digit. Never retry a quantity edit.
+        let two = app.keyboards.keys["2"].firstMatch
+        if app.thorbisWaitToReach(two, timeout: 5) {
+            two.tap()
+        } else {
+            app.typeKey("2", modifierFlags: [])
+        }
+    }
+
     private func checkSavedCreditQuantity(typed: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -79,8 +90,9 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         XCTAssertTrue(quantity.waitForExistence(timeout: 10))
         if typed {
             // Select the existing digit. A single tap can put the caret on either side.
+            XCTAssertEqual(quantity.value as? String, "1")
             quantity.doubleTap()
-            quantity.typeText("2")
+            enterTwo(in: app)
         } else {
             app.buttons["One more"].tap()
         }
@@ -90,7 +102,11 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save revised draft")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         XCTAssertTrue(save.label.contains("850.00"), "Two credits at the saved $75 price")
-        if !typed {
+        if typed {
+            // A deliberate second press must still enter a repeated digit.
+            enterTwo(in: app)
+            XCTAssertEqual(quantity.value as? String, "22")
+        } else {
             app.buttons["Decrease quantity"].tap()
             XCTAssertEqual(quantity.value as? String, "1")
             XCTAssertEqual(description.value as? String, "Discount — Loyalty")
