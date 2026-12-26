@@ -715,14 +715,7 @@ struct NewEstimateView: View {
         FieldEstimateCreate(
             customerId: customerID,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            lines: lines.map { line in
-                let presentation = lines.storedPresentation(of: line, storesGroups: storesLineGroups)
-                return .init(description: line.description.trimmingCharacters(in: .whitespacesAndNewlines),
-                             quantity: Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1,
-                             unitPrice: .init(amount: EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0, currency: "USD"),
-                             source: line.source ?? .manual,
-                             group: presentation.group, showToCustomer: presentation.showToCustomer)
-            },
+            lines: lines.creationLines(storesGroups: storesLineGroups),
             locationId: jobLocationID,
             // Options go on the saved draft ("Offer options"), never in this create, so a job's
             // estimate always names its job.
