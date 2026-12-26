@@ -1854,6 +1854,8 @@ struct InvoiceDiscountSheet: View {
     let applied: (InvoiceRecord) -> Void
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
+    /// The new line's id for as long as this sheet is open, so pressing Add again never takes it off twice.
+    @State private var lineID = UUID()
     @State private var amount = ""
     @State private var reason = ""
     @State private var amountProblem: String?
@@ -1964,11 +1966,12 @@ struct InvoiceDiscountSheet: View {
         busy = true
         defer { busy = false }
         do {
-            let updated = try await api.discountFieldInvoice(invoice.id, amountCents: cents, reason: trimmed)
+            let updated = try await api.discountFieldInvoice(invoice.id, lineID: lineID, amountCents: cents, reason: trimmed)
             applied(updated)
             dismiss()
         } catch {
-            self.error = error.isConnectivityFailure ? "No signal. The discount wasn\u{2019}t applied; try again when you\u{2019}re back online."
+            // The answer can be lost after the server saved the discount, so this never says it wasn't.
+            self.error = error.isConnectivityFailure ? "No signal. Press Add again when you\u{2019}re back online. The discount is only taken off once."
                                                      : error.localizedDescription
         }
     }
