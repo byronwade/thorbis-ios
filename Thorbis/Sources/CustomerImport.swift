@@ -545,9 +545,9 @@ struct CustomerImportPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { choosing = true } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: "doc").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.brand)
+                    Image(systemName: "doc").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.subtle)
                         .frame(width: 48, height: 48)
-                        .background(Theme.brandSurface, in: Circle())
+                        .background(Theme.fill, in: Circle())
                         .accessibilityHidden(true)
                     Text("Choose a CSV file").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                         .padding(.top, 12)
@@ -559,9 +559,9 @@ struct CustomerImportPanel: View {
                 }
                 .padding(.vertical, 28).padding(.horizontal, 24)
                 .frame(maxWidth: .infinity)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .overlay(dashedRim)
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Choose a CSV file")
@@ -589,7 +589,7 @@ struct CustomerImportPanel: View {
 
     /// Paper 11/11A: the 1.5pt dashed rim in the strong border tone.
     private var dashedRim: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
+        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
             .strokeBorder(Theme.foreground.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
     }
 
@@ -611,9 +611,9 @@ struct CustomerImportPanel: View {
         let noun = count == 1 ? "1 customer" : "\(count) customers"
         let importing = model.phase == .importing
         return VStack(spacing: 4) {
-            Image(systemName: "doc").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.brand)
+            Image(systemName: "doc").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.subtle)
                 .frame(width: 48, height: 48)
-                .background(Theme.brandSurface, in: Circle())
+                .background(Theme.fill, in: Circle())
                 .accessibilityHidden(true)
             Text(model.fileName).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                 .lineLimit(1).truncationMode(.middle)
@@ -627,7 +627,7 @@ struct CustomerImportPanel: View {
         }
         .padding(.top, 28).padding(.bottom, 16).padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(dashedRim)
     }
 
@@ -679,7 +679,7 @@ struct CustomerImportPanel: View {
                     if noPhone > 0 {
                         WellDivider()
                         Text(noPhone == 1 ? "1 row has no phone number" : "\(noPhone) rows have no phone number")
-                            .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.warning)
+                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, PaperCardMetrics.inset)
                             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -735,7 +735,7 @@ struct CustomerImportPanel: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                    if let note { Text(note).font(Theme.font(14)).foregroundStyle(warning ? Theme.warning : Theme.muted) }
+                    if let note { Text(note).font(Theme.font(13)).foregroundStyle(warning ? Theme.foreground : Theme.muted) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(count)").font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -848,7 +848,7 @@ struct CustomerImportView: View {
                     .paperActionBarGround()
             }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationBarTitleDisplayMode(.inline)
         #if DEBUG

@@ -114,7 +114,7 @@ struct WhatsNewSheet: View {
                 Text(content.buildLine)
                     .font(Theme.font(13, weight: .medium)).monospacedDigit().foregroundStyle(Theme.muted)
                 Text("What's new")
-                    .font(Theme.font(34, weight: .bold)).tracking(-0.85).foregroundStyle(Theme.foreground)
+                    .font(Theme.font(34, weight: .bold)).tracking(-0.6).foregroundStyle(Theme.foreground)
                     .padding(.top, 4)
                     .accessibilityAddTraits(.isHeader)
                 PaperCard {
@@ -191,7 +191,7 @@ struct WhatsNewHistoryView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 // Paper 65F: the title in 28 Bold, one muted line under it.
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("What's new").font(Theme.heading()).tracking(-0.56)
+                    Text("What's new").font(Theme.heading()).tracking(-0.36)
                         .accessibilityAddTraits(.isHeader)
                     Text("What you can do now, newest first").font(Theme.font(15)).foregroundStyle(Theme.muted)
                 }
@@ -200,8 +200,8 @@ struct WhatsNewHistoryView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         PaperSectionLabel(title: note.dayLabel, gap: 0)
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
-                            ForEach(Array(note.highlights.enumerated()), id: \.offset) { index, item in
-                                WhatsNewHistoryCard(item: item, index: index)
+                            ForEach(Array(note.highlights.enumerated()), id: \.offset) { _, item in
+                                WhatsNewHistoryCard(item: item)
                             }
                         }
                         if note.fixes > 0 {
@@ -225,15 +225,14 @@ struct WhatsNewHistoryView: View {
 /// sentence under it. The tile's hue rotates so a row of cards scans; the words carry the meaning.
 private struct WhatsNewHistoryCard: View {
     let item: ReleaseNote.Highlight
-    let index: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Image(systemName: item.symbol)
                 .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(ink)
+                .foregroundStyle(Theme.foreground)
                 .frame(maxWidth: .infinity, minHeight: 88)
-                .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
@@ -248,21 +247,4 @@ private struct WhatsNewHistoryCard: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var ink: Color {
-        switch index % 4 {
-        case 0: return Theme.brandText
-        case 1: return Theme.success
-        case 2: return Theme.ai
-        default: return Theme.warning
-        }
-    }
-
-    private var surface: Color {
-        switch index % 4 {
-        case 0: return Theme.brandSurface
-        case 1: return Theme.successSurface
-        case 2: return Theme.aiSurface
-        default: return Theme.warningSurface
-        }
-    }
 }

@@ -198,8 +198,8 @@ struct ThorbisMenu<Label: View>: View {
     var presentation: ThorbisMenuPresentation = .automatic
     /// Sheet only: a muted second line under the title (Paper 21K "AC not cooling · JOB-002214").
     var subtitle: String? = nil
-    /// Sheet only: one featured choice drawn as a brand card above the groups (Paper F8 "Full job
-    /// details"): its `icon` in the brand tone, `title` at 17 Semibold, `subtitle` under it, a
+    /// Sheet only: one featured choice drawn as its own card above the groups (Paper F8 "Full job
+    /// details"): its `icon`, `title` at 17/500, `subtitle` under it, a
     /// chevron. It is chosen like any row: the sheet closes, then its action runs.
     var lead: ThorbisMenuItem? = nil
     /// Sheet only: any view placed between the title and the choices (a summary card). It is not a
@@ -428,10 +428,10 @@ struct ThorbisMenuPanel: View {
         ThorbisMenuRows(items: items, title: title, customerFacing: customerFacing, onSelect: onSelect)
     }
 
-    /// A touch over the real height on purpose (Paper's 56pt rows, 58 customer-facing, plus the
-    /// panel's own padding): a short estimate would make a menu that fits scroll.
+    /// A touch over the real height on purpose (48pt rows, 58 customer-facing, plus the panel's own
+    /// padding): a short estimate would make a menu that fits scroll.
     private var estimatedHeight: CGFloat {
-        let row: CGFloat = customerFacing ? 59 : 57
+        let row: CGFloat = customerFacing ? 59 : 49
         let rows = items.reduce(CGFloat(0)) { $0 + ($1.subtitle == nil ? row : row + 20) }
         return (rows + (title == nil ? 10 : 46)) * typeSize.sheetHeightScale
     }
@@ -459,12 +459,11 @@ struct ThorbisMenuPanel: View {
 
 /// The rows themselves, shared by the popover and by `ThorbisMenuCard` (a menu shown in a sheet).
 ///
-/// Paper v2: 56pt rows, a line icon in a fixed 24pt slot, the word at 16 Medium, a hairline between
-/// rows that starts at the word, destructive rows last in the danger tone. `carded` (Paper 21K, a
-/// menu in a sheet) draws each group as its own 20-radius card on the field fill; left false
-/// (Paper P-04, the anchored popover) the rows sit straight on the panel. `fieldMode` (Paper F8)
-/// is the field job menu's larger row: 60pt, 17 Medium, a 28pt icon slot, the hairline under the
-/// icon too.
+/// 48pt rows, a line icon in a fixed 24pt slot and the word at 15/500; destructive rows come last in
+/// the danger tone, a step of space above them. Space tells rows apart, never a line. `carded` (a menu
+/// in a sheet) draws each group as its own card on the field fill; left false (the anchored popover)
+/// the rows sit straight on the panel. `fieldMode` is the field job menu's larger row: 60pt, 17/500, a
+/// 28pt icon slot.
 struct ThorbisMenuRows: View {
     let items: [ThorbisMenuItem]
     var title: String? = nil
@@ -480,10 +479,7 @@ struct ThorbisMenuRows: View {
     private var regular: [ThorbisMenuItem] { items.filter { $0.role != .destructive } }
     private var destructive: [ThorbisMenuItem] { items.filter { $0.role == .destructive } }
     private var cardGroups: [[ThorbisMenuItem]] { ThorbisMenuGrouping.groups(items) }
-    private var rowHeight: CGFloat { fieldMode ? 60 : (customerFacing ? 58 : 56) }
-    private var rule: some View {
-        Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true)
-    }
+    private var rowHeight: CGFloat { fieldMode ? 60 : (customerFacing ? 58 : 48) }
     /// One row with a mark gives every row the slot, so the words share a lane.
     private var hasMarks: Bool { items.contains { $0.icon != nil || $0.glyph != nil || $0.status != nil } }
 
@@ -491,7 +487,7 @@ struct ThorbisMenuRows: View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
                 Text(title)
-                    .font(customerFacing ? Theme.customerFont(17, weight: .medium) : Theme.font(13, weight: .semibold))
+                    .font(customerFacing ? Theme.customerFont(17, weight: .medium) : Theme.font(13, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -499,16 +495,16 @@ struct ThorbisMenuRows: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if carded {
-                // Paper 21K: each group is its own card, 16 apart. Destructive choices get their
-                // own card unless the caller marks where the groups start (`startsGroup`).
-                VStack(spacing: 16) {
+                // Each group is its own card, 12 apart. Destructive choices get their own card
+                // unless the caller marks where the groups start (`startsGroup`).
+                VStack(spacing: 12) {
                     ForEach(cardGroups.indices, id: \.self) { index in
                         card(cardGroups[index])
                     }
                 }
             } else {
-                // Paper P-04: one list, the destructive rows last behind the same hairline.
-                group(regular + destructive)
+                // One list, the destructive rows last with a step of space above them.
+                group(regular + destructive, gapBefore: destructive.isEmpty || regular.isEmpty ? nil : regular.count)
             }
         }
         .padding(.vertical, carded ? 0 : 4)
@@ -520,7 +516,7 @@ struct ThorbisMenuRows: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
-    private func group(_ rows: [ThorbisMenuItem]) -> some View {
+    private func group(_ rows: [ThorbisMenuItem], gapBefore: Int? = nil) -> some View {
         // Rows are keyed by their slot and what fills it. A page builds its items again every time
         // it renders; a re-render of the same list keeps every row, so a tap that lands while the
         // page updates (a reload, a background session check) is not dropped. A slot that a
@@ -528,16 +524,17 @@ struct ThorbisMenuRows: View {
         // already on it is dropped, never retargeted to another action.
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, item in
-                Button { onSelect(item) } label: { row(item, divided: index > 0) }
+                Button { onSelect(item) } label: { row(item) }
                     .buttonStyle(MenuRowPressStyle(pressChanged: pressChanged))
                     .disabled(item.isDisabled)
                     .opacity(item.isDisabled ? 0.4 : 1)
+                    .padding(.top, index == gapBefore ? 6 : 0)
                     .id(ThorbisMenuRowKey(item))
             }
         }
     }
 
-    private func row(_ item: ThorbisMenuItem, divided: Bool) -> some View {
+    private func row(_ item: ThorbisMenuItem) -> some View {
         let isDestructive = item.role == .destructive
         let tinted: Color = item.tintsTitle ? (item.tint ?? Theme.foreground) : Theme.foreground
         let titleColor: Color = isDestructive ? Theme.destructive : tinted
@@ -562,21 +559,13 @@ struct ThorbisMenuRows: View {
                         .lineLimit(1)
                 }
                 if item.isSelected {
-                    Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                    Image(systemName: "checkmark").font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Theme.brandText)
                         .accessibilityHidden(true)
                 }
             }
             .padding(.trailing, 16).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
-            // Paper: the hairline belongs to the words, so it starts after the icon slot.
-            .overlay(alignment: .top) {
-                if divided && !fieldMode { rule }
-            }
-        }
-        // Paper F8: in field mode the hairline runs under the icon too, from the card's inset.
-        .overlay(alignment: .top) {
-            if divided && fieldMode { rule }
         }
         .padding(.leading, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -592,11 +581,11 @@ struct ThorbisMenuRows: View {
             StatusGlyph(tone: status, label: item.title, size: 18)
                 .accessibilityHidden(true)
         } else if let glyph = item.glyph {
-            // Paper 21K: its own 22pt line glyphs in a 24pt slot, in the row's tone.
-            PaperIcon(glyph, size: 22, color: isDestructive ? Theme.destructive : (item.tint ?? Theme.foreground), scales: true)
+            // The app's own line glyphs in the 24pt slot, in the row's tone.
+            PaperIcon(glyph, size: fieldMode ? 22 : 20, color: isDestructive ? Theme.destructive : (item.tint ?? Theme.foreground), scales: true)
                 .accessibilityHidden(true)
         } else if let icon = item.icon {
-            Image(systemName: icon).font(.system(size: fieldMode ? 20 : 18, weight: .regular))
+            Image(systemName: icon).font(.system(size: fieldMode ? 20 : 17, weight: .regular))
                 .foregroundStyle(isDestructive ? Theme.destructive : (item.tint ?? Theme.foreground))
                 .accessibilityHidden(true)
         } else {
@@ -608,15 +597,15 @@ struct ThorbisMenuRows: View {
 /// A menu as a bottom sheet: what `ThorbisMenu` presents for `presentation: .sheet`, and what
 /// callers that own their presentation show (Create, the dispatch board's job menu).
 ///
-/// Paper v2 (21K "More"): the card-tone sheet under the system grabber, the title at 22 Bold with
-/// an optional muted second line, the choices in 20-radius cards on the field fill (56pt rows), and
-/// a Close pill under them. Paper F8 (the field job menu) swaps the pill for a 48pt close circle
-/// beside the title (`closeCircle`), leads with a brand card (`lead`), and uses the larger field
-/// rows (`fieldMode`). `sheetHeader` is any view between the title and the choices.
+/// The panel sheet under the system grabber: the title at 20/500 with an optional muted second line, the
+/// choices in cards on the field fill (48pt rows), and a quiet Close under them. The field job menu
+/// swaps that button for a 48pt close circle beside the title (`closeCircle`), leads with one featured
+/// card (`lead`) and uses the larger field rows (`fieldMode`). `sheetHeader` is any view between the
+/// title and the choices.
 ///
-/// It fits its rows, scrolls when they outgrow the screen, and opens full height in a landscape
-/// phone and at accessibility sizes. `regularWidth` (set by `ThorbisMenu` on iPad) draws Paper's
-/// tablet version: the same panel as a centred card sized to its rows, with no grabber.
+/// It fits its rows, scrolls when they outgrow the screen, and opens full height in a landscape phone
+/// and at accessibility sizes. `regularWidth` (set by `ThorbisMenu` on iPad) draws the same panel as a
+/// centred card sized to its rows, with no grabber.
 struct ThorbisMenuCard: View {
     let items: [ThorbisMenuItem]
     var title: String? = nil
@@ -643,17 +632,17 @@ struct ThorbisMenuCard: View {
 
     /// A touch over the real height on purpose: a short estimate would make a menu that fits scroll.
     private var estimatedHeight: CGFloat {
-        let row: CGFloat = (fieldMode ? 61 : 57) + (customerFacing ? 2 : 0)
+        let row: CGFloat = fieldMode ? 61 : (customerFacing ? 59 : 49)
         let rows = items.reduce(CGFloat(0)) { $0 + ($1.subtitle == nil ? row : row + 20) }
         let groups = ThorbisMenuGrouping.groups(items).count
-        let gaps = CGFloat(max(groups - 1, 0)) * 16
+        let gaps = CGFloat(max(groups - 1, 0)) * 12
         var header: CGFloat = 0
         if hasHeaderRow {
             let words: CGFloat = (title == nil ? 0 : 28) + (subtitle == nil ? 0 : 22)
             header = max(words, closeCircle ? 48 : 0) + 16
         }
         let leadHeight: CGFloat = lead == nil ? 0 : 88
-        // The Close pill (28 above it, 50 tall).
+        // The Close button (28 above it, 50 tall).
         let close: CGFloat = closeCircle ? 0 : 78
         // 24 above the title, then the sheet's foot (12 and the home indicator).
         let total: CGFloat = 24 + header + leadHeight + rows + gaps + close + 46
@@ -683,7 +672,7 @@ struct ThorbisMenuCard: View {
                 .background(Theme.surface)
                 .presentationSizing(.fitted)
                 .presentationBackground(Theme.surface)
-                .presentationCornerRadius(Theme.cardRadius + 8)
+                .presentationCornerRadius(Theme.cardRadius)
                 .presentationDragIndicator(.hidden)
         } else {
             ScrollView { content }
@@ -691,7 +680,7 @@ struct ThorbisMenuCard: View {
                 .background(Theme.surface)
                 .presentationDetents(detents)
                 .presentationBackground(Theme.surface)
-                .presentationCornerRadius(Theme.cardRadius + 8)
+                .presentationCornerRadius(Theme.cardRadius)
                 .presentationDragIndicator(.visible)
         }
     }
@@ -705,16 +694,13 @@ struct ThorbisMenuCard: View {
                             pressChanged: { travel.pressChanged($0) }, onSelect: choose)
             if !closeCircle {
                 Button { dismiss() } label: {
-                    Text("Close").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Theme.fill, in: Capsule())
-                        .contentShape(Capsule())
+                    Text("Close").paperButton(.commit, tone: .quiet, fills: true)
                 }
                 .buttonStyle(PressStyle())
                 .padding(.top, 12)
             }
         }
-        // Paper: 20 from the edges under a title and a Close pill (21K), 16 with the close circle (F8).
+        // 20 from the edges under a title and a Close button, 16 with the close circle.
         .padding(.horizontal, closeCircle ? PaperCardMetrics.margin : Theme.gutter)
         .padding(.top, regularWidth ? 20 : 24).padding(.bottom, 12)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { travel.position = $0 }
@@ -723,7 +709,7 @@ struct ThorbisMenuCard: View {
         .accessibilityAction(.escape) { dismiss() }
     }
 
-    /// Paper 21K / F8: the title at 22 Bold, a muted line under it, and (F8) the close circle.
+    /// The title, a muted line under it, and in field mode the close circle.
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 12) {
             PaperSheetTitle(title: title, subtitle: subtitle)
@@ -734,16 +720,16 @@ struct ThorbisMenuCard: View {
         .padding(.leading, closeCircle ? 4 : 0)
     }
 
-    /// Paper F8 "Full job details": the one featured choice, a brand card with a chevron.
+    /// "Full job details": the one featured choice, on a card of its own with a chevron.
     private func leadCard(_ item: ThorbisMenuItem) -> some View {
         Button { onSelect(item) } label: {
             HStack(spacing: 14) {
                 Image(systemName: item.icon ?? "doc.text").font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(Theme.brandText)
+                    .foregroundStyle(Theme.foreground)
                     .frame(width: 28)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(item.title).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
+                    Text(item.title).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     if let subtitle = item.subtitle {
                         Text(subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -756,7 +742,7 @@ struct ThorbisMenuCard: View {
             }
             .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
         }

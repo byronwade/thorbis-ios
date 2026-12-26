@@ -332,8 +332,8 @@ struct NextStopLocationNotice: View {
         }
         .padding(.leading, 12)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        // Paper v2: an inner tile on a radius-20 card is radius 14.
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        // An inner tile steps down one radius from its card.
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("next-stop-location-off")
     }

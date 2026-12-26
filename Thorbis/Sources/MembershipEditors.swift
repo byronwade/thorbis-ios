@@ -246,7 +246,7 @@ struct PaperFormCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
@@ -439,7 +439,7 @@ struct MembershipPlanEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(busy)
         .thorbisConfirm("Stop selling this plan?",
@@ -592,7 +592,7 @@ struct MembershipEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(busy)
         .thorbisConfirm("Remove this membership?",

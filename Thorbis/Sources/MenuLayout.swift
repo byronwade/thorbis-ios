@@ -506,7 +506,7 @@ struct CustomizeMenuView: View {
                 phoneList
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .thorbisDestination(isPresented: $showingWhatsNew) { WhatsNewHistoryView() }
         .thorbisDestination(isPresented: $showingNavigation) { NavigationChoiceView() }
@@ -536,7 +536,6 @@ struct CustomizeMenuView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
@@ -558,14 +557,12 @@ struct CustomizeMenuView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
                 .scrollContentBackground(.hidden)
                 List {
                     menuSection
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
                 .environment(\.editMode, .constant(editable ? .active : .inactive))
                 .scrollContentBackground(.hidden)
             }
@@ -603,6 +600,7 @@ struct CustomizeMenuView: View {
                 .moveDisabled(true)
                 .deleteDisabled(true)
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(Self.rowInsets)
             } header: {
                 sectionLabel("Open the app to")
@@ -656,6 +654,7 @@ struct CustomizeMenuView: View {
             .moveDisabled(!editable)
             .deleteDisabled(true)
             .listRowBackground(Theme.card)
+            .listRowSeparator(.hidden)
             .listRowInsets(Self.rowInsets)
         } header: {
             sectionLabel("Your menu")
@@ -692,6 +691,7 @@ struct CustomizeMenuView: View {
                 .moveDisabled(true)
                 .deleteDisabled(true)
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(Self.rowInsets)
             }
             // A button, not a link: the phone's list is in edit mode, where row links don't open.
@@ -708,6 +708,7 @@ struct CustomizeMenuView: View {
             .moveDisabled(true)
             .deleteDisabled(true)
             .listRowBackground(Theme.card)
+            .listRowSeparator(.hidden)
             .listRowInsets(Self.rowInsets)
         } header: {
             sectionLabel("More")
@@ -759,6 +760,7 @@ struct NavigationChoiceView: View {
                     row(style)
                 }
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             } footer: {
                 Text("The bottom bar keeps your main places one tap away; More opens the full menu. The sidebar opens from the menu button at the top of each place.")
@@ -767,12 +769,11 @@ struct NavigationChoiceView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
         .scrollContentBackground(.hidden)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("navigation-choice")
     }

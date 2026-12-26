@@ -58,7 +58,7 @@ struct ThorbisSelect<Value: Hashable>: View {
                     Spacer(minLength: 8)
                     chevron
                 }
-                // A select is a well with the text field's own measures (Paper "Picker": 50 tall, radius 14).
+                // A select is a well with the text field's own measures.
                 .fieldWell().contentShape(Rectangle())
             }
         }
@@ -72,10 +72,10 @@ struct ThorbisSelect<Value: Hashable>: View {
 
 // MARK: - ThorbisSegmented (replaces a `.pickerStyle(.segmented)` `Picker`)
 
-/// A segmented control with Paper's one track (DS board, 20A "Sort by"; the same as `PaperTabs` and
-/// `PaperSheetSegments`): radius 11, 2 inside it the chosen segment raised on a 36-tall, 9-radius
-/// tile; 14 Semibold when chosen, 14 Medium otherwise. 44 to the finger. For a small, fixed set of
-/// choices (two to four) shown side by side.
+/// A segmented control on the app's one track (the same as `PaperTabs` and `PaperSheetSegments`): radius
+/// 12, 3 inside it the chosen segment raised on a 36-tall, 9-radius tile; 13/500 whether or not it is
+/// chosen, so nothing shifts. 44 to the finger. For a small, fixed set of choices (two to four) shown
+/// side by side.
 struct ThorbisSegmented<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
@@ -109,7 +109,7 @@ struct ThorbisSegmented<Value: Hashable>: View {
             let isOn = option.value == selection
             Button { selection = option.value } label: {
                 Text(option.label)
-                    .font(Theme.font(14, weight: isOn ? .semibold : .medium))
+                    .font(Theme.font(13, weight: .medium))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: horizontal, vertical: !horizontal)
                     .foregroundStyle(isOn ? Theme.foreground : Theme.subtle)
@@ -135,8 +135,8 @@ struct ThorbisSegmented<Value: Hashable>: View {
 
 // MARK: - ThorbisConfirm (replaces `.confirmationDialog` and `.alert`)
 
-/// One choice in a `thorbisConfirm`. `.destructive` draws the red pill; otherwise it is the brand
-/// pill. A Cancel pill is added automatically.
+/// One choice in a `thorbisConfirm`. `.destructive` draws the red commit; otherwise it is the ink one. A
+/// Cancel is added automatically.
 struct ThorbisConfirmAction: Identifiable {
     let id = UUID()
     var title: String
@@ -150,43 +150,29 @@ struct ThorbisConfirmAction: Identifiable {
     }
 }
 
-/// The one confirm grammar (Paper P4 "Confirm (destructive)"), shared by every confirm and alert:
-/// a 342pt card centred over a 45% black scrim; radius 28, a 1px rim, 24 above, 20 at the sides and
-/// below, 10 between parts. A destructive choice leads with its mark (24pt, red text colour) in a
-/// 52pt red-surface circle. The title is 20 Bold and names the thing; one 15/21 muted line says
-/// what happens. Buttons are 50pt pills, 16 Semibold, 10 apart: Cancel on the card colour at the
-/// left, the action at the right (red for destructive, brand otherwise) repeating the verb.
+/// The one confirm grammar, shared by every confirm and alert: a 342pt card centred over a 45% black
+/// scrim; radius 14, a 1px rim, 24 above, 20 at the sides and below, 10 between parts. The title is
+/// 17/500 and names the thing; one 15/21 muted line says what happens. A destructive choice leads with
+/// its mark, 24pt in the error hue, with no tile behind it. Buttons are 50 tall and 10 apart: Cancel
+/// quiet at the left, the action at the right (red for destructive, ink otherwise) repeating the verb.
 /// Several choices, or enlarged type, stack with Cancel last.
 enum ThorbisConfirmMetrics {
     static let width: CGFloat = 342
-    static let radius: CGFloat = 28
+    static let radius: CGFloat = Theme.cardRadius
     static let scrim = Color.black.opacity(0.45)
-    /// Paper `background` (#FAF9F6 / #1F1F1F): the confirm card's own ground, a step under `card`.
-    static let panel = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0x1F / 255, green: 0x1F / 255, blue: 0x1F / 255, alpha: 1)
-                                           : UIColor(red: 0xFA / 255, green: 0xF9 / 255, blue: 0xF6 / 255, alpha: 1)
-    })
+    /// The confirm card's ground: a sheet's panel.
+    static let panel = Theme.surface
 }
 
-/// A confirm's pill: 50pt, 16 Semibold. Cancel sits on the card colour, a destructive choice on
-/// red with white words, any other choice on the brand with white words.
+/// A confirm's button: 50 tall. Cancel is quiet, a destructive choice red with white words, any other
+/// choice the ink commit.
 struct ThorbisConfirmPill: View {
     enum Kind { case cancel, primary, destructive }
     let title: String
     let kind: Kind
-    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Text(title)
-            .font(Theme.font(16, weight: .semibold))
-            .foregroundStyle(kind == .cancel ? Theme.foreground : Color.white)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: Theme.commitHeight)
-            .background(kind == .cancel ? Theme.card : (kind == .destructive ? Theme.destructiveFill : Theme.brand), in: Capsule())
-            .contentShape(Capsule())
-            .opacity(isEnabled ? 1 : 0.5)
+        Text(title).paperButton(.commit, tone: kind == .cancel ? .quiet : (kind == .destructive ? .danger : .ink), fills: true)
     }
 }
 
@@ -206,13 +192,11 @@ private struct ThorbisConfirmWords: View {
         VStack(spacing: 10) {
             if destructiveVerb != nil {
                 Image(systemName: markSymbol)
-                    .font(.system(size: 21, weight: .medium))
+                    .font(.system(size: 24, weight: .regular))
                     .foregroundStyle(Theme.destructive)
-                    .frame(width: 52, height: 52)
-                    .background(Theme.destructiveSurface, in: Circle())
                     .accessibilityHidden(true)
             }
-            Text(title).font(Theme.font(20, weight: .bold)).tracking(-0.2).foregroundStyle(Theme.foreground)
+            Text(title).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, destructiveVerb == nil ? 0 : 4)
@@ -227,7 +211,7 @@ private struct ThorbisConfirmWords: View {
     }
 }
 
-/// The card's shell: Paper P4's panel, with the words scrolling only when they cannot fit (a long
+/// The card's shell: the panel, with the words scrolling only when they cannot fit (a long
 /// message at an accessibility size) so the pills always stay on screen.
 private struct ThorbisConfirmShell<Words: View, Buttons: View>: View {
     @ViewBuilder var words: Words
@@ -251,7 +235,7 @@ private struct ThorbisConfirmShell<Words: View, Buttons: View>: View {
     }
 }
 
-/// The confirm card (Paper P4 Confirm). See `ThorbisConfirmMetrics` for the grammar.
+/// The confirm card. See `ThorbisConfirmMetrics` for the grammar.
 struct ThorbisConfirmCard: View {
     let title: String
     var message: String? = nil
@@ -319,7 +303,7 @@ struct ThorbisConfirmReason {
     var initialText: String = ""
 }
 
-/// The confirm card with a field (Paper P4 Confirm plus a 50pt field well under a 13 Semibold
+/// The confirm card with a field (a well under a 13/500
 /// label): used for a reason and for naming something. The action gets the trimmed text.
 struct ThorbisReasonConfirmCard: View {
     let title: String
@@ -401,7 +385,7 @@ struct ThorbisConfirmField: Identifiable {
     var text: Binding<String>
 }
 
-/// The confirm card with bound fields (Paper P4 Confirm plus 50pt field wells under 13 Semibold
+/// The confirm card with bound fields (wells under 13/500
 /// labels) and one "Done" pill: the fields write straight to their bindings.
 struct ThorbisFieldsConfirmCard: View {
     let title: String
@@ -437,7 +421,7 @@ struct ThorbisFieldsConfirmCard: View {
     }
 }
 
-/// Where a confirm card stands: centred over Paper P4's scrim, above everything (a sheet
+/// Where a confirm card stands: centred over the scrim, above everything (a sheet
 /// included). The scrim fades and the card settles in; both are still under Reduce Motion. A tap
 /// on the scrim, or VoiceOver's escape, is Cancel.
 private struct ThorbisConfirmStage<Card: View>: View {
@@ -455,13 +439,13 @@ private struct ThorbisConfirmStage<Card: View>: View {
                 .opacity(shown ? 1 : 0)
             card
                 .padding(.horizontal, 24).padding(.vertical, 12)
-                .scaleEffect(shown || reduceMotion ? 1 : 0.94)
+                .scaleEffect(shown || reduceMotion ? 1 : 0.97)
                 .opacity(shown ? 1 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .presentationBackground(.clear)
         .accessibilityAction(.escape, onCancel)
-        .onAppear { withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.86)) { shown = true } }
+        .onAppear { withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.16)) { shown = true } }
     }
 }
 
@@ -544,7 +528,7 @@ extension View {
     }
 
     /// Present the confirm card in place of `.confirmationDialog` or `.alert`. Destructive actions
-    /// draw the red pill; a Cancel is added for you (`cancelTitle` renames it where the action is
+    /// draw the red commit; a Cancel is added for you (`cancelTitle` renames it where the action is
     /// itself a cancel). With no actions it is a notice with one "OK".
     func thorbisConfirm(_ title: String, message: String? = nil, isPresented: Binding<Bool>,
                         cancelTitle: String = String(localized: "Cancel"),

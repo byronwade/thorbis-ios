@@ -74,7 +74,7 @@ struct JobTimeView: View {
                         section("By technician") {
                             HStack(spacing: 12) {
                                 PaperInitials(name: technician).accessibilityHidden(true)
-                                Text(technician).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                Text(technician).font(Theme.font(16, weight: .medium))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Text(JobTimeSpans.words(total)).font(Theme.font(16)).foregroundStyle(Theme.muted)
@@ -128,27 +128,26 @@ struct JobTimeView: View {
             .frame(height: 8)
             .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 6)
             .accessibilityHidden(true)
-            if let drive = spans.drive { timeRow("Drive", value: JobTimeSpans.words(drive), dot: Theme.warning, first: true) }
-            if let onSite = spans.onSite { timeRow("On site", value: JobTimeSpans.words(onSite), dot: Theme.brand, first: spans.drive == nil) }
+            if let drive = spans.drive { timeRow("Drive", value: JobTimeSpans.words(drive), dot: Theme.warning) }
+            if let onSite = spans.onSite { timeRow("On site", value: JobTimeSpans.words(onSite), dot: Theme.brand) }
             if let all = spans.total {
-                timeRow(spans.running ? "Total so far" : "Total", value: JobTimeSpans.words(all), dot: nil, first: false, strong: true)
+                timeRow(spans.running ? "Total so far" : "Total", value: JobTimeSpans.words(all), dot: nil, strong: true)
             }
         }
     }
 
     /// Paper: a 48pt row, a 10pt dot, the name 16 Medium and its time 16 in the muted tone (the
-    /// total 16 Semibold in the foreground), a hairline above every row but the first.
-    private func timeRow(_ label: String, value: String, dot: Color?, first: Bool, strong: Bool = false) -> some View {
+    /// total 16 Semibold in the foreground). Space, never a line, tells the rows apart.
+    private func timeRow(_ label: String, value: String, dot: Color?, strong: Bool = false) -> some View {
         HStack(spacing: 10) {
             if let dot { Circle().fill(dot).frame(width: 10, height: 10).accessibilityHidden(true) }
-            Text(label).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+            Text(label).font(Theme.font(16, weight: .medium))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(value).font(Theme.font(16, weight: strong ? .semibold : .regular))
                 .foregroundStyle(strong ? Theme.foreground : Theme.muted)
         }
         .padding(.trailing, 16).padding(.vertical, 6)
         .frame(minHeight: 48)
-        .overlay(alignment: .top) { if !first { Rectangle().fill(Theme.border).frame(height: 1) } }
         .padding(.leading, 16)
         .accessibilityElement(children: .combine)
     }

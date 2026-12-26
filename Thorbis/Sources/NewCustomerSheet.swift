@@ -173,13 +173,13 @@ struct NewCustomerSheet: View {
                     .accessibilityIdentifier("keyboard-done")
                 }
                 .padding(.horizontal, Theme.gutter).padding(.vertical, 8)
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
             .foregroundStyle(Theme.foreground)
             .sheet(isPresented: $editingReferral) { ReferralSourceSheet(value: $referral) }
@@ -351,7 +351,7 @@ struct NewCustomerSheet: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 

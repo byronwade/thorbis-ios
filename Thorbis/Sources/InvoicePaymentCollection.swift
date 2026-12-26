@@ -428,7 +428,7 @@ struct InvoicePaymentsSection: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             } else {
                 SectionHeader(title: "Payments", count: model.payments.isEmpty ? nil : model.payments.count) {
                     if model.canOfferCollection, session.can("invoice.payment.create", feature: "payments") {
@@ -495,8 +495,8 @@ struct InvoicePaymentsSection: View {
             if !model.isLoading, model.loadError == nil, model.historyComplete,
                model.paymentTotalCents != invoice.amountPaid {
                 Label("Payment history is still syncing with the invoice.", systemImage: "arrow.triangle.2.circlepath")
-                    .font(Theme.font(12))
-                    .foregroundStyle(Theme.warning)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 2)
                     .padding(.top, 10)
             }
@@ -525,6 +525,7 @@ struct InvoicePaymentsSection: View {
             )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .thorbisSheetSurface()
         } }
 #if DEBUG
         .task(id: model.historyComplete) {
@@ -765,14 +766,14 @@ private struct InvoicePaymentDetailSheet: View {
             .safeAreaInset(edge: .bottom) {
                 if let refundEntryTitle { refundBar(title: refundEntryTitle) }
             }
-            .background(Theme.background)
+            .background(Theme.canvas)
             .foregroundStyle(Theme.foreground)
             .navigationTitle("Payment details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // Paper sheet grammar: the 44 close circle on the card tone, as on Collect payment.
                 ThorbisToolbarItem(placement: .topBarTrailing) {
-                    PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.card) { dismiss() }
+                    PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.fill) { dismiss() }
                         .disabled(refundModel.isSubmitting)
                 }
             }
@@ -808,15 +809,11 @@ private struct InvoicePaymentDetailSheet: View {
         return "\(invoiceReference) \u{00B7} \(when)"
     }
 
-    /// Paper 39M's status word on its tinted pill: 12 Semibold in the success text colour.
+    /// The payment's status: a dot in the hue and the word beside it.
     private var statusPill: some View {
         let refunded = refundModel.payment.status == .refunded || refundModel.payment.isPartlyRefunded
         let word = refundModel.payment.statusWord(kept: refundModel.payment.method == "card" ? "Succeeded" : "Recorded")
-        return Text(word)
-            .font(Theme.font(12, weight: .semibold))
-            .foregroundStyle(refunded ? Theme.muted : Theme.success)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(refunded ? Theme.fill : Theme.successSurface, in: Capsule())
+        return StatusWord(text: word, tint: refunded ? nil : Theme.success)
     }
 
     /// A Paper 39M card row: the label in 16 on the left, its value in 16 muted on the right, 52 tall.
@@ -839,7 +836,7 @@ private struct InvoicePaymentDetailSheet: View {
             Spacer(minLength: 8)
             Text(money(net.amount, currency: net.currency))
                 .font(Theme.font(16, weight: .bold)).monospacedDigit()
-                .foregroundStyle(net.amount > 0 ? Theme.success : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
         }
         .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
@@ -933,7 +930,7 @@ private struct InvoicePaymentRefundForm: View {
             .padding(.horizontal, PaperCardMetrics.margin)
             .padding(.top, 8).padding(.bottom, 20)
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
@@ -1072,7 +1069,7 @@ private struct InvoicePaymentRefundForm: View {
                 .accessibilityIdentifier("payment-refund-reason")
             }
 
-            // Paper 39I summary, under the reason: what this payment was and the refund in red, 15 on
+            // Paper 39I summary, under the reason: what this payment was and the refund, 15 on
             // a card padded 16. The invoice's paid amount after the refund is the server's to say, so
             // it isn't worked out here.
             VStack(spacing: 8) {
@@ -1084,13 +1081,13 @@ private struct InvoicePaymentRefundForm: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("Refund").foregroundStyle(Theme.muted)
                     Spacer(minLength: 8)
-                    Text(amountText).monospacedDigit().foregroundStyle(Theme.destructive)
+                    Text("\u{2212}\(amountText)").monospacedDigit().foregroundStyle(Theme.foreground)
                 }
             }
             .font(Theme.font(15))
             .padding(16)
             .frame(maxWidth: .infinity)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
 
             if let error = model.errorMessage {
@@ -1118,7 +1115,7 @@ private struct InvoicePaymentRefundForm: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 14)
                 Text("Refund issued")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                     .accessibilityAddTraits(.isHeader)
                 Text(model.payment.method == "card" ? "Back to the card in 5 to 10 days" : "Thorbis confirmed the full refund.")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -1146,7 +1143,7 @@ private struct InvoicePaymentRefundForm: View {
             .font(Theme.font(15))
             .padding(.horizontal, 16).padding(.vertical, 14)
             .frame(maxWidth: .infinity)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
 
             // "Refund confirmed. Saved recovery data could not be cleared…" still has to be said.
@@ -1316,7 +1313,7 @@ struct InvoicePaymentCollectionSheet: View {
                 } else {
                 ScrollViewReader { proxy in
                 ScrollView {
-                    // Paper 39 / 39F: the invoice and the amount centred, the Tap to Pay card when this
+                    // Paper 39 / 39F: the invoice and the amount under the title, the Tap to Pay card when this
                     // iPhone can take cards, the other ways as one card of rows, the receipt row, then
                     // the one brand commit. A record method (39H) shows its amount well inline.
                     VStack(alignment: .leading, spacing: 20) {
@@ -1362,7 +1359,7 @@ struct InvoicePaymentCollectionSheet: View {
             // The number pad's Done, with the footer lifted clear of it: the bare Done bar floated
             // over the commit's trailing end.
             .keyboardDoneButton()
-            .background(Theme.background.ignoresSafeArea())
+            .background(Theme.canvas)
             .foregroundStyle(Theme.foreground)
             .navigationTitle(paid == nil ? "Collect payment" : "")
             // Paper 39: "Collect payment" as the large title under the circle row. Paid (F6) has no
@@ -1414,12 +1411,12 @@ struct InvoicePaymentCollectionSheet: View {
         }
     }
 
-    /// Paper 39: "INV-002209 · customer" in 15 muted over the amount in the largest Bold, centred.
+    /// Paper 39: "INV-002209 · customer" in 15 muted over the amount in the largest size, on
+    /// the title's own left edge.
     private var amountHero: some View {
-        VStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("\(invoiceReference) \u{00B7} \(customerName)")
                 .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.center)
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .accessibilityIdentifier("collect-payment-invoice")
             // MF-01: the amount being collected is the screen.
@@ -1432,16 +1429,15 @@ struct InvoicePaymentCollectionSheet: View {
             if amountCents != model.outstandingCents {
                 Text("of \(money(model.outstandingCents ?? 0, currency: invoice.currency)) due")
                     .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.subtle)
-                    .multilineTextAlignment(.center)
-                    .accessibilityLabel("Balance due \(money(model.outstandingCents ?? 0, currency: invoice.currency))")
+                        .accessibilityLabel("Balance due \(money(model.outstandingCents ?? 0, currency: invoice.currency))")
             }
             if model.waitingCents > 0 {
                 // OF-08: what's waiting to record isn't paid yet, but it can't be collected twice.
                 WaitingToSyncLabel(text: "\(money(model.waitingCents, currency: invoice.currency)) waiting to record")
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
     }
 
     /// The custom amount (Paper 39T): a sunk well with the $ inside, help under it and the error in
@@ -1478,12 +1474,12 @@ struct InvoicePaymentCollectionSheet: View {
                         .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
                     Text(money(full - amountCents, currency: invoice.currency))
-                        .font(Theme.font(17, weight: .bold)).monospacedDigit().foregroundStyle(Theme.warning)
+                        .font(Theme.font(17, weight: .bold)).monospacedDigit().foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .padding(.horizontal, PaperCardMetrics.inset)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityElement(children: .combine)
             }
         }
@@ -1498,13 +1494,8 @@ struct InvoicePaymentCollectionSheet: View {
             amountError = nil
         } label: {
             Text("\(word) \(money(cents, currency: invoice.currency))")
-                .font(Theme.font(15, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(selected ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                .contentShape(Capsule())
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .choiceChip(isOn: selected)
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1581,11 +1572,11 @@ struct InvoicePaymentCollectionSheet: View {
                     else { PaperIcon(.contactless, size: 26, color: Theme.brand) }
                 }
                     .frame(width: 64, height: 64)
-                    .background(Theme.card, in: Circle())
+                    .background(Theme.panel, in: Circle())
                     .overlay(Circle().strokeBorder(paid ? Theme.statusDone : Theme.brand, lineWidth: 1.5))
                     .accessibilityHidden(true)
                 Text(selected ? tapToPayCardTitle : "Tap to Pay on iPhone")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                     .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1597,9 +1588,9 @@ struct InvoicePaymentCollectionSheet: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28).padding(.horizontal, 24)
-            .background(selected ? Theme.brandSurface : Theme.card,
-                        in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(selected ? Theme.chosen : Theme.card,
+                        in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(locked)
@@ -1715,7 +1706,7 @@ struct InvoicePaymentCollectionSheet: View {
                 .frame(width: 24, height: 24)
             HStack(spacing: 12) {
                 Text(title)
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    .font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1755,7 +1746,7 @@ struct InvoicePaymentCollectionSheet: View {
         }
         .padding(.horizontal, PaperCardMetrics.inset)
         .frame(maxWidth: .infinity, minHeight: 56)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -1763,8 +1754,8 @@ struct InvoicePaymentCollectionSheet: View {
         VStack(spacing: 6) {
             if option == .tapToPay, case .failed(let message) = tapToPay?.phase {
                 Text(message)
-                    .font(Theme.font(12))
-                    .foregroundStyle(Theme.warning)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.center)
             }
             // Paper 39H: a record method says it charges nothing, over the commit.
@@ -1792,7 +1783,7 @@ struct InvoicePaymentCollectionSheet: View {
         .padding(.horizontal, PaperCardMetrics.margin)
         .padding(.top, 12)
         .padding(.bottom, 10)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     private var primaryTitle: String {
@@ -1974,7 +1965,7 @@ struct InvoicePaymentCollectionSheet: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("payment-paid")
                     Text("Payment received")
-                        .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                        .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                         .foregroundStyle(Theme.foreground)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1997,7 +1988,7 @@ struct InvoicePaymentCollectionSheet: View {
                         if let balanceWord {
                             Text(balanceWord)
                                 .font(Theme.font(17, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(settled ? Theme.success : Theme.foreground)
+                                .foregroundStyle(Theme.foreground)
                                 .lineLimit(1)
                         }
                     }
@@ -2031,7 +2022,7 @@ struct InvoicePaymentCollectionSheet: View {
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("payment-receipt")
     }
@@ -2057,7 +2048,7 @@ struct InvoicePaymentCollectionSheet: View {
                 }
                 .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 13)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
@@ -2093,7 +2084,7 @@ struct InvoicePaymentCollectionSheet: View {
                 .font(Theme.font(14, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(Theme.brandText)
             Text(street ?? job.title)
-                .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
             Text(street == nil ? customer : "\(job.title) \u{00B7} \(customer)")
@@ -2102,7 +2093,7 @@ struct InvoicePaymentCollectionSheet: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("payment-next-stop")
     }
@@ -2118,15 +2109,15 @@ struct InvoicePaymentCollectionSheet: View {
                 Button { Task { await startNextStop(job) } } label: {
                     HStack(spacing: 10) {
                         if startingNextStop {
-                            ProgressView().tint(.white)
+                            ProgressView()
                         } else {
-                            Image(systemName: "location.fill").font(.system(size: 18, weight: .semibold))
+                            Image(systemName: "location.fill").font(.system(size: 18, weight: .medium))
                                 .accessibilityHidden(true)
                         }
                         Text(onMyWayTitle(job))
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .paperButton(.field, tone: .brand, fills: true)
+                    .paperButton(.field, tone: .ink, fills: true)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(startingNextStop)
@@ -2139,7 +2130,7 @@ struct InvoicePaymentCollectionSheet: View {
         .padding(.horizontal, PaperCardMetrics.margin)
         .padding(.top, 12)
         .padding(.bottom, 10)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     /// Reads the next stop's street and its allowed moves once Paid shows.

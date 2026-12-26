@@ -86,6 +86,7 @@ struct SavedWorkReviewView: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
         .onChange(of: current) { _, valid in if !valid { discardID = nil; close() } }
         .onChange(of: editable) { _, allowed in
@@ -214,7 +215,7 @@ struct SavedWorkReviewView: View {
             Button { startSync() } label: {
                 ZStack {
                     Text("Send now")
-                    if busy { HStack { ProgressView().tint(.white); Spacer() } }
+                    if busy { HStack { ProgressView(); Spacer() } }
                 }
                 .inkCommit()
             }
@@ -262,7 +263,7 @@ struct SavedWorkReviewView: View {
         NavigationLink(value: PaperRoute.job(group.jobID)) {
             HStack(spacing: 6) {
                 Text("Open job")
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
             }
             .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
             .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
@@ -285,7 +286,7 @@ struct SavedWorkReviewView: View {
                         statusWord(row)
                     }
                     if let reason = row.state.reason {
-                        Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.destructive : Theme.muted)
+                        Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.foreground : Theme.muted)
                     }
                     Text(row.date.stampLabel()).font(Theme.monoFont(13)).foregroundStyle(Theme.muted)
                 }
@@ -323,13 +324,13 @@ struct SavedWorkReviewView: View {
         let noSignal = session.isOffline && waits
         let word = sending ? "Sending" : (noSignal ? "Waiting for signal" : row.state.title)
         return Text(word).font(Theme.font(14, weight: .medium))
-            .foregroundStyle(sending ? Theme.brandText : (noSignal ? Theme.warning : Theme.muted))
+            .foregroundStyle(sending || noSignal ? Theme.foreground : Theme.muted)
     }
 
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.
     @ViewBuilder private func recoveryButtons(_ row: SavedWorkRow) -> some View {
         Button { retryCommand(row.originalID) } label: {
-            Text("Retry").paperButton(.secondary, tone: .tinted)
+            Text("Retry").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Retry \(row.title)")

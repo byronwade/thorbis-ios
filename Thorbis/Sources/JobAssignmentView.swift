@@ -132,7 +132,7 @@ struct JobAssignmentView: View {
             if !session.can("job.assign", feature: "jobs") {
                 PaperEmptyState(symbol: "person.crop.circle.badge.xmark", title: "Assignment unavailable", message: "Your role can't assign jobs in this workspace.")
             } else {
-                if let error { ErrorBanner(message: error).padding(.horizontal, -Theme.gutter) }
+                if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
                 if loading { SkeletonRows(count: 4, inset: 0) }
                 if isCurrent, let job {
                     // Who has it now is said on that tech's row. Only a tech outside this roster, who
@@ -165,7 +165,7 @@ struct JobAssignmentView: View {
                                         HStack(spacing: 12) {
                                             AssigneeRadio(selected: chosen)
                                             VStack(alignment: .leading, spacing: 0) {
-                                                Text(person.displayName).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                                Text(person.displayName).font(Theme.font(16, weight: .medium))
                                                     .foregroundStyle(Theme.foreground)
                                                 if let detail {
                                                     Text(detail).font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -173,15 +173,13 @@ struct JobAssignmentView: View {
                                             }
                                             Spacer(minLength: 8)
                                             if person == suggestion {
-                                                Text("Suggested").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
-                                                    .padding(.horizontal, 10).frame(height: 26)
-                                                    .background(Theme.brandSurface, in: Capsule())
+                                                Text("Suggested").font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
                                             }
                                         }
                                         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 11)
                                         .frame(minHeight: 56)
                                         // Paper 53A: the chosen row sits on brand at 12%.
-                                        .background(chosen ? Theme.brand.opacity(0.12) : Color.clear)
+                                        .background(chosen ? Theme.chosen : Color.clear)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(RowPressStyle())
@@ -191,7 +189,7 @@ struct JobAssignmentView: View {
                                     .accessibilityAddTraits(chosen ? .isSelected : [])
                                 }
                             }
-                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         }
                         if let missing { FieldProblem(message: missing) }

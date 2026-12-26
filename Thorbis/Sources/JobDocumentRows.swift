@@ -47,10 +47,11 @@ struct JobDocumentRow: View {
     /// `StatusWord(invoice:)` and `StatusWord(documentStatus:)` say it.
     private var statusWordText: String { invoiceWord ?? (statusKey == "issued" ? "Unpaid" : status.statusLabel) }
 
-    /// "Sent · Waiting on customer": the status word in its tone at 14 Medium, the rest muted.
+    /// "Sent · Waiting on customer": the status word in ink at 14 Medium, the rest muted. The mark that
+    /// leads the row carries the hue.
     private func statusLine(_ notes: [String]) -> Text {
         var line: Text = Text(statusWordText).font(Theme.font(14, weight: .medium))
-            .foregroundColor(StatusWord.documentTint(statusKey) ?? Theme.muted)
+            .foregroundColor(Theme.foreground)
         for note in notes {
             line = line + Text(" · \(note)")
         }
@@ -67,7 +68,7 @@ struct JobDocumentRow: View {
                 .frame(width: 20)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 if fresh {
                     statusLine(estimateNotes).font(Theme.font(14)).foregroundStyle(Theme.muted)
@@ -143,7 +144,7 @@ struct JobDocumentRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title == "Invoice" ? reference : "\(reference) · \(title)")
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16).monospacedDigit()
+                    .font(Theme.font(16, weight: .medium)).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                 if fresh {
                     statusLine([detail ?? amount].compactMap { $0 })

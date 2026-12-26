@@ -27,7 +27,7 @@ private struct WeightedRow: Layout {
 /// Owner 2026-11-21: decluttered. The shared `RecordHeader` ("CUS-0412", the name, "Customer since
 /// Mar 2022") in place of Paper 48D's own 30 Bold header, then three segments (Jobs, Money, Photos)
 /// in place of five: "Overview" was a second Back and Activity is a page of its own. The track is
-/// Paper's (card track radius 11, 2 in; 36-tall segments radius 9, the chosen one ink at 16%).
+/// the app's one track (`ThorbisSegmented`), so a customer's tabs look like every other choice.
 struct CustomerTabsHeader: View {
     let reference: String
     let name: String
@@ -50,26 +50,31 @@ struct CustomerTabsHeader: View {
         if typeSize.isAccessibilitySize {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) { ForEach(tabs, id: \.key) { segment($0.key, title: $0.title).padding(.horizontal, 12) } }
-                    .padding(2)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .padding(3)
+                    .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         } else {
             WeightedRow(weights: tabs.map { _ in 1 }) {
                 ForEach(tabs, id: \.key) { segment($0.key, title: $0.title) }
             }
-            .padding(2)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .padding(3)
+            .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
     private func segment(_ tab: String, title: String) -> some View {
         let on = tab == selection
         return Button { select(tab) } label: {
-            Text(title).font(Theme.font(14, weight: on ? .semibold : .medium))
+            Text(title).font(Theme.font(13, weight: .medium))
                 .foregroundStyle(on ? Theme.foreground : Theme.subtle)
                 .lineLimit(1).minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.85)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(on ? Theme.foreground.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.selectedSegment)
+                            .shadow(color: Theme.segmentShadow, radius: 2.5, y: 1)
+                    }
+                }
                 // A 36-tall segment with a 44-point target.
                 .padding(.vertical, 4).contentShape(Rectangle()).padding(.vertical, -4)
         }
@@ -102,8 +107,8 @@ extension CustomerTabLabel where Trailing == EmptyView {
 }
 
 /// One open job on the Jobs tab (Paper 48D "Today"): the problem (17 Semibold) over
-/// "JOB-002214 · 10:30 AM · Ramon M." with the status pill, then a hairline and the job's unpaid
-/// invoice beside "Open job".
+/// "JOB-002214 · 10:30 AM · Ramon M.", then the job's unpaid invoice when there is one, with the
+/// status at the trailing edge. The whole card opens the job, so no link repeats it.
 struct CustomerOpenJobCard: View {
     let job: Job
     let line: String
@@ -116,38 +121,34 @@ struct CustomerOpenJobCard: View {
         let pill = HStack(spacing: 6) {
             StatusGlyph(tone: tone, label: job.status.statusLabel, size: 12)
             Text(tone == .inProgress && job.status != "paused" ? "Working" : job.status.statusLabel)
-                .font(Theme.font(13, weight: .semibold)).foregroundStyle(tone.text)
+                .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
         }
-        .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-        .background(tone.surface, in: Capsule())
+        .frame(minHeight: 24)
         let words = VStack(alignment: .leading, spacing: 0) {
             // Two lines beside the pill at most; the job opens with its whole title.
-            Text(job.title).font(Theme.font(17, weight: .semibold)).tracking(-0.17).foregroundStyle(Theme.foreground)
+            Text(job.title).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
             Text(line).font(Theme.font(14)).foregroundStyle(Theme.muted)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
+            if let invoiceLine {
+                Text(invoiceLine).font(Theme.font(14)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         return Button(action: open) {
-            VStack(alignment: .leading, spacing: 12) {
+            Group {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 8) { words; pill }
                 } else {
                     HStack(alignment: .center, spacing: 12) { words; pill.fixedSize() }
                 }
-                Rectangle().fill(Theme.border).frame(height: 1)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(invoiceLine ?? "").font(Theme.font(14)).foregroundStyle(Theme.subtle)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Open job").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
-                }
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(RowPressStyle())
@@ -198,7 +199,7 @@ struct CustomerRowsCard<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .clipShape(shape)
     }
 }
@@ -264,7 +265,7 @@ struct CustomerBalanceCard: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Balance").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                Text(balance).font(Theme.font(34, weight: .bold)).tracking(-0.68).foregroundStyle(Theme.foreground)
+                Text(balance).font(Theme.font(34, weight: .bold)).tracking(-0.36).foregroundStyle(Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text(line).font(Theme.font(14)).foregroundStyle(Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +273,7 @@ struct CustomerBalanceCard: View {
             .accessibilityElement(children: .combine)
             if let collectTitle {
                 Button(action: collect) {
-                    Text(collectTitle).paperButton(.card, tone: .brand, fills: true)
+                    Text(collectTitle).paperButton(.card, tone: .ink, fills: true)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Opens the invoice to take payment")
@@ -281,6 +282,6 @@ struct CustomerBalanceCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }

@@ -7,11 +7,81 @@ They describe the required direction; they do not certify existing implementatio
 > Quiet chrome. Dominant work. One obvious next action. Place before database ID.
 > System UI stays native. State is never hidden. Offline work is real work.
 
-## Paper v2 tokens (16 November 2026) — supersedes the token, type and separator points below
+## Site values (25 December 2026) — the current look
+
+The owner asked for the app to be "beautifully designed around design.thorbis.com" and for every
+page to be more minimal without losing a feature. So the app takes the site's values
+(design.thorbis.com/mobile-app, MA-04 to MA-15, and /money-and-flow) and keeps Paper's layouts and
+Apple's native behaviour. Where this section and anything below disagree, this section wins.
+
+- **Tokens** (`Theme.swift`). Dark: canvas `#0A0A0A`, panel `#171717`, cream type `#F7F4EE`.
+  Light: canvas `#F7F4EE`, panel `#FDFCFA`, type `#201B14`. One accent, the site's blue retuned per
+  theme (`#3561C9` light, `#4E7DE8` dark; `Theme.brandFill` `#3A6AE0` under white type). It marks a
+  link, focus, a switch, a check, a count and the one live thing.
+- **One commit, in ink.** `.inkCommit()` / `paperButton(tone: .ink)`: type-colour fill, inverse
+  type, 50 tall, radius 12, 17/500. Never blue. Everything beside it is quiet: `quietFill` and a
+  1px rim.
+- **Chosen is neutral.** A chosen row, chip, day or place sits on `Theme.chosen`; never a blue
+  wash. Chips use `.choiceChip(isOn:)`; a plain fact under a title uses `.factChip()`.
+- **Type:** Inter 400 and 500 only, on 12, 13, 15, 17, 20, 24, 30 (`Theme.onRamp`). A place's title
+  is 30/500, a record's 24/500, a section's 17/500, a label's 13/500. Nothing under 12.
+- **Corners:** controls and fields 12, cards and sheets 14, chips capsules 28 tall (32 when they
+  are pressed), circles for avatars and icon buttons.
+- **Status is a dot and a word** (`StatusWord`, `StatusLabel`). The hue colours the mark only; the
+  word stays body colour and the ground stays neutral, in rows, headers, banners and notices.
+- **No lines between rows.** Space and the panel separate them. A 1px rim belongs to a field, a
+  commit, a chip or a photo; a line may still mean something (a signature line, a timeline).
+- **Fewer tiles.** A glyph stands on its own; it gets a tile only when it is a person, a company
+  mark or something to press.
+
+## Design direction (v2, 31 October 2026)
+
+**Linear grammar on design.thorbis.com tokens.** The owner asked for "linear.app
+mobile app and design.thorbis.com". Linear's mobile app sets the layout grammar
+(quiet titles, circles, text tabs, grouped sections by space, property chips, a
+composer, anchored popovers).
+design.thorbis.com (`docs` copy: the site's text) is the law for tokens, depth,
+controls, forms, words, places and states. "Linear grammar. Not Linear dress":
+no Linear purple, no issue row, no status rings as decoration. The site says
+"iOS is a tab bar and a stack". From 31 October to 18 November 2026 the owner
+overrode that one rule with a side drawer; since 18 November the iPhone defaults
+to Paper 18A's bottom bar again, with the drawer behind Menu and as a Settings
+choice (rule 6). Everything below that predates v2 yields to these points where
+they disagree:
+
+- **Status is a word** (`StatusLabel`: a small mark in the hue, then the word).
+  A row never shows colour without its word. Rows lead with the street (time in
+  a tabular column); the status word sits in the subtitle or at the trailing edge.
+- **Places:** a route for durable records; a modal (`ThorbisModalSheet`, a clean
+  system sheet on the panel with detents, one of Paper's three headers, one ink
+  commit in the pad) for one task; an anchored popover (`ThorbisMenu`) for one
+  local choice — status, tech, payment method; a page's own ••• menu is a bottom
+  sheet. Never pre-disable a commit: let them press it and say what is missing
+  under the field; if it truly must be off, a sentence says why.
+- **Depth:** Rest (the sheet is planar), Sink (fields and selects: `Theme.field`,
+  a step off the card, inset, 1px rim — `fieldWell()`), the commit (ink, above), Overlay (menus and popovers only). There is no fifth.
+- **Motion:** 120ms ease-out for menus, chips and segments; no bounce or stagger
+  on routine work; the drawer and sheets may use the system spring; respect
+  Reduce Motion. Haptics stay.
+- **Words:** Job, stop, tech, truck, Dispatch, Arrive. Placeholders are examples
+  ("Mike Reyes"); empty states name the one action.
+
+Keep the [complete supplied guidelines](references/ios-field-management-guidelines-source.md)
+as context, including their role tables, component specifications, entity model,
+wireframes, flows, conflict policies, privacy guidance and quality targets.
+Use the [implementation process](ios-implementation-process.md) on every change.
+The source is preserved verbatim. Its imported citation markers are not resolved
+source evidence; verify platform/API/version claims before relying on them.
+
+### History
+
+The site values at the top (25 December 2026) replaced both passes below. They stay as the
+record; do not build to them.
+
+#### Paper v2 (16 November to 25 December 2026)
 
 The owner chose the "Thorbis Mobile" Paper files over the v2 design.thorbis.com values
-("Swap to papers"). Where this section and anything below disagree, this section wins.
-The port plan is [paper-v2-port-plan.md](paper-v2-port-plan.md).
+("Swap to papers"). The port plan is [paper-v2-port-plan.md](paper-v2-port-plan.md).
 
 - **Tokens** (`Theme.swift`) are Paper's. Light: canvas `#FAF9F6`, card `#FFFFFF`,
   sidebar `#F3F2EE`, type `#1A1A1A`. Dark: canvas `#1F1F1F`, card `#232323`,
@@ -47,50 +117,7 @@ The port plan is [paper-v2-port-plan.md](paper-v2-port-plan.md).
   inside one grouped card (`WellDivider`), inset to the row text. Never between
   cards, under a heading, or as a coloured side rail.
 
-## Design direction (v2, 31 October 2026)
-
-**Linear grammar on design.thorbis.com tokens.** The owner asked for "linear.app
-mobile app and design.thorbis.com". Linear's mobile app sets the layout grammar
-(quiet titles, circles, text tabs, grouped sections by space, property chips, a
-composer, anchored popovers).
-design.thorbis.com (`docs` copy: the site's text) is the law for tokens, depth,
-controls, forms, words, places and states. "Linear grammar. Not Linear dress":
-no Linear purple, no issue row, no status rings as decoration. The site says
-"iOS is a tab bar and a stack". From 31 October to 18 November 2026 the owner
-overrode that one rule with a side drawer; since 18 November the iPhone defaults
-to Paper 18A's bottom bar again, with the drawer behind Menu and as a Settings
-choice (rule 6). Everything below that predates v2 yields to these points where
-they disagree:
-
-- **Status is a word** (`StatusLabel`: a small mark in the hue, then the word).
-  A row never shows colour without its word. Rows lead with the street (time in
-  a tabular column); the status word sits in the subtitle or at the trailing edge.
-- **Places:** a route for durable records; a modal (`ThorbisModalSheet`, a clean
-  system sheet on the panel with detents, one of Paper's three headers, one blue
-  commit in the pad) for one task; an anchored popover (`ThorbisMenu`) for one
-  local choice — status, tech, payment method; a page's own ••• menu is a bottom
-  sheet. Never pre-disable a commit: let them press it and say what is missing
-  under the field; if it truly must be off, a sentence says why.
-- **Depth:** Rest (the sheet is planar), Sink (fields and selects: `Theme.field`,
-  a step off the card, inset, 1px rim — `fieldWell()`), the commit (the brand-blue
-  pill in Controls above), Overlay (menus and popovers only). There is no fifth.
-- **Motion:** 120ms ease-out for menus, chips and segments; no bounce or stagger
-  on routine work; the drawer and sheets may use the system spring; respect
-  Reduce Motion. Haptics stay.
-- **Words:** Job, stop, tech, truck, Dispatch, Arrive. Placeholders are examples
-  ("Mike Reyes"); empty states name the one action.
-
-Keep the [complete supplied guidelines](references/ios-field-management-guidelines-source.md)
-as context, including their role tables, component specifications, entity model,
-wireframes, flows, conflict policies, privacy guidance and quality targets.
-Use the [implementation process](ios-implementation-process.md) on every change.
-The source is preserved verbatim. Its imported citation markers are not resolved
-source evidence; verify platform/API/version claims before relying on them.
-
-### History (superseded 16 November 2026)
-
-The Paper v2 section at the top replaced these 31 October points. They stay as the
-record of that pass; do not build to them.
+#### v2, 31 October 2026
 
 - **Tokens** (`Theme.swift`): dark is the first drawing — canvas oklch 14.5%,
   panel 20.5%, cream type, a cool grey body, a dimmer marker. Light is the warm
@@ -229,7 +256,7 @@ record of that pass; do not build to them.
    creating an equal-button dashboard. Reserve cards for bounded objects such as
    media or a financial summary. Status is always a word, with color/symbols as
    reinforcement. Keep list scope, filters, position and saved views on return.
-   *Paper v2 (16 November 2026, current):* grouped sections are the norm — a 13pt
+   *Superseded by the site values (25 December 2026):* grouped sections are the norm — a 13pt
    Semibold section label with its count at the trailing edge (`SectionHeader`)
    above rows on one card (`Well`, `Theme.well`, radius 20), with a hairline
    (`WellDivider`) between rows inside the card, inset to the row text, never
@@ -248,12 +275,12 @@ record of that pass; do not build to them.
     Respect native margins and Paper geometry; document a needed adaptation.
     *v2, 31 October 2026 — supersedes the earlier neutral palette:* the
     design.thorbis.com tokens above (Linear dark greys, the warm cream light
-    sheet, one electric-blue accent, olive/forest/pumpkin/burnt place marks),
+    sheet, one blue accent, olive/forest/pumpkin/burnt place marks),
     weights 400 and 500 only, and the compact staff ramp with no 34pt step. Status
     hues (`Theme.status*`) each have a mark colour, a text-safe colour and a
     tinted surface. `scripts/tests/contrast.py` and `AppearanceTests` hold every
     text token at 4.5:1 and every mark at 3:1 in light, dark and Increase Contrast.
-    *Paper v2, 16 November 2026:* Paper's palette, weights up to 700, the 34pt
+    *Paper v2, 16 November to 25 December 2026:* Paper's palette, weights up to 700, the 34pt
     root title and in-card hairlines replace the v2 values (see the top section).
 11. **Let system chrome be system chrome.** Use native typography and geometry in
     tabs/toolbars/navigation. Use accessible Inter and the existing money/mono

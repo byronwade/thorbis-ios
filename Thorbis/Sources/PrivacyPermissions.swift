@@ -156,7 +156,7 @@ struct PrivacyPermissionsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 AccountPageTitle(title: "Privacy and permissions",
-                                 subtitle: "Every permission is optional. Thorbis keeps working without them — you only lose the feature described.")
+                                 subtitle: "Every permission is optional. Thorbis keeps working without them; you only lose the feature described.")
 
                 AccountGroup(title: "Device access", count: rows.isEmpty ? nil : "\(rows.count)") {
                     ForEach(rows) { row in
@@ -178,7 +178,7 @@ struct PrivacyPermissionsView: View {
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 44)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await read() }
@@ -362,7 +362,7 @@ struct PermissionPrimerView: View {
                         .frame(height: 28)
                         .accessibilityHidden(true)
                     Text(primer.title)
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 20)
@@ -378,7 +378,7 @@ struct PermissionPrimerView: View {
                     ForEach(Array(primer.points.enumerated()), id: \.offset) { index, point in
                         if index > 0 { WellDivider(leading: 46) }
                         HStack(spacing: 0) {
-                            Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
+                            Image(systemName: "checkmark").font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.muted)
                                 .frame(width: 30, alignment: .leading)
                                 .accessibilityHidden(true)
@@ -390,7 +390,7 @@ struct PermissionPrimerView: View {
                         .frame(minHeight: 56)
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -414,7 +414,7 @@ struct PermissionPrimerView: View {
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 }
 

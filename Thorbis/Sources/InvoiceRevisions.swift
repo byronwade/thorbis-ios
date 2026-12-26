@@ -522,9 +522,9 @@ struct EstimateAddToInvoiceRow: View {
         let busy = adder.addingEstimateID == estimate.id
         Button(action: action) {
             HStack(spacing: 12) {
-                PaperIcon(.jobPlus, size: 18, color: Theme.brandText).frame(width: 20)
+                PaperIcon(.jobPlus, size: 18, color: Theme.muted).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(busy ? "Adding\u{2026}" : "Add to invoice").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                    Text(busy ? "Adding\u{2026}" : "Add to invoice").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     Text("Put it on the job\u{2019}s invoice").font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -573,7 +573,7 @@ struct EstimateAddToInvoiceCard: View {
                                                           flagOn: true, canEditInvoice: true, serverSaysOff: adder.serverSaysOff) {
                     Button { offer = EstimateInvoiceOffer(estimate: estimate, invoice: invoice) } label: {
                         Text(adder.addingEstimateID == nil ? "Add to invoice" : "Adding\u{2026}")
-                            .paperButton(.secondary, tone: .tinted, fills: true)
+                            .paperButton(.secondary, tone: .quiet, fills: true)
                     }
                     .buttonStyle(PressStyle())
                     .disabled(adder.addingEstimateID != nil)
@@ -628,7 +628,7 @@ struct InvoiceChangesSection: View {
                             .accessibilityIdentifier("invoice-change-\(item.linesRevision)")
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
         }
         .accessibilityElement(children: .contain)
@@ -656,7 +656,7 @@ struct InvoiceChangesSection: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
@@ -698,7 +698,7 @@ struct InvoiceRevisionLinesView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(reference).font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.muted)
-                    Text(InvoiceRevisionWords.kindWord(item.kind)).font(Theme.heading()).tracking(-0.56)
+                    Text(InvoiceRevisionWords.kindWord(item.kind)).font(Theme.heading()).tracking(-0.36)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -713,7 +713,7 @@ struct InvoiceRevisionLinesView: View {
                         .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.success)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 EstimateDetailView.LinesCard(label: "Line items", lines: item.lines, totalLabel: "Total",
                                              total: item.total.amount, currency: item.total.currency)

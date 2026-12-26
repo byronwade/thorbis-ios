@@ -341,7 +341,7 @@ struct JobCloseoutView: View {
                 // Paper 83: the 34 Bold title, then "JOB-002214 · Marlowe residence" in 15 muted.
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isCompleted ? "Job complete" : "Wrap up this job")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Text(closeoutSubtitle).font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -458,7 +458,7 @@ struct JobCloseoutView: View {
                         if let balance = unpaidBalance {
                             VStack(spacing: 4) {
                                 Text("Balance still due").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                                Text(balance.amount).font(Theme.font(34, weight: .bold)).tracking(-0.85).monospacedDigit()
+                                Text(balance.amount).font(Theme.font(34, weight: .bold)).tracking(-0.6).monospacedDigit()
                                     .lineLimit(1).minimumScaleFactor(0.6)
                                 Text(balance.reference).font(Theme.font(15)).foregroundStyle(Theme.muted)
                                     .multilineTextAlignment(.center)
@@ -542,7 +542,7 @@ struct JobCloseoutView: View {
                         }
                     }
                 }
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
         }
         .toolbar { fieldToolbar }
@@ -608,14 +608,9 @@ struct JobCloseoutView: View {
          UnpaidReasonOption(code: "other", title: "Other")]
     }
 
-    /// A checklist item's own action: Paper's brand chip ("Now") with a 44pt target. Paper F5
-    /// draws it as a 48pt pill at 16 Semibold ("Add photo").
+    /// A checklist item's own action ("Now", "Add photo"): a quiet button, taller in field mode.
     private func actionPill(_ title: String) -> some View {
-        Text(title).font(Theme.font(fieldMode ? 16 : 13, weight: .semibold)).foregroundStyle(Theme.brandText)
-            .fixedSize()
-            .padding(.horizontal, fieldMode ? 16 : 10).frame(minHeight: fieldMode ? 48 : 26)
-            .background(Theme.brandSurface, in: Capsule())
-            .frame(minHeight: 44).contentShape(Rectangle())
+        Text(title).fixedSize().paperButton(fieldMode ? .card : .compact, tone: .quiet)
     }
 
     /// Paper F5: the job in the bar, centred: its title at 17 Semibold over
@@ -720,7 +715,7 @@ struct JobCloseoutView: View {
             } else {
                 Button { pressComplete() } label: {
                     HStack(spacing: 10) {
-                        if busy { ProgressView().tint(.white) }
+                        if busy { ProgressView() }
                         Text("Complete job")
                             .font(Theme.font(18, weight: .semibold))
                             .lineLimit(1).minimumScaleFactor(0.8)
@@ -980,8 +975,8 @@ private struct CloseoutSummaryLine: Identifiable {
     let value: String
 }
 
-/// Paper 83's checklist mark: a filled green circle with a white tick, or an open brand ring.
-/// Paper F5 (field mode) draws it at 32pt, the open ring in the quiet grey.
+/// Paper 83's checklist mark: a filled green circle with a white tick, or an open quiet ring.
+/// Paper F5 (field mode) draws it at 32pt, lighter.
 private struct CloseoutMark: View {
     let done: Bool
     var field = false
@@ -994,7 +989,7 @@ private struct CloseoutMark: View {
                     .foregroundStyle(Color.white, Theme.statusDone)
             } else {
                 Image(systemName: "circle")
-                    .foregroundStyle(field ? Theme.muted : Theme.brand)
+                    .foregroundStyle(Theme.muted)
             }
         }
         .font(.system(size: field ? 30 : 20, weight: field ? .light : .regular))
@@ -1014,19 +1009,20 @@ private struct ScheduleDayTile: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Text(weekday).font(Theme.font(12, weight: .medium))
-                    .foregroundStyle(selected ? Color.white : Theme.muted)
+                    .foregroundStyle(selected ? Theme.subtle : Theme.muted)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if let number {
-                    Text(number).font(Theme.font(17, weight: selected ? .bold : .semibold)).monospacedDigit()
-                        .foregroundStyle(selected ? Color.white : Theme.foreground)
+                    Text(number).font(Theme.font(17, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Theme.foreground)
                 } else {
                     Image(systemName: "calendar").font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(selected ? Color.white : Theme.foreground)
+                        .foregroundStyle(Theme.foreground)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 62)
-            .background(selected ? Theme.brand : Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(selected ? Theme.chosen : Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(selected ? Theme.borderStrong : Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1054,7 +1050,7 @@ private struct UnpaidReasonRow: View {
                 }
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1078,7 +1074,7 @@ struct ScheduleRowButton: View {
         Button(action: action) {
             // The compact 36pt pill every list row uses (the board's waiting rows too), so a row
             // with a long title keeps its width for the words.
-            PaperButtonLabel(title: "Schedule", symbol: "calendar.badge.plus", size: .compact, tone: .quiet)
+            PaperButtonLabel(title: "Schedule", size: .compact, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Schedule \(job.title)")
@@ -1113,8 +1109,8 @@ struct QuickScheduleSheet: View {
             }
             .padding(20)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Theme.surface)
-            .thorbisSheetPresentation([.height(560), .large])
+            .background(Theme.canvas)
+            .thorbisSheetPresentation([.height(560), .large], partway: true)
             .task { await load() }
         }
     }
@@ -1328,16 +1324,10 @@ struct JobScheduleView: View {
                                 let on = showsCalendar || otherDay
                                 HStack(spacing: 6) {
                                     Text(otherDay ? date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) : "Pick date")
-                                        .font(Theme.font(14, weight: on ? .semibold : .medium))
-                                        .foregroundStyle(on ? Theme.brandText : Theme.foreground)
                                         .lineLimit(1)
-                                    PaperIcon(.chevronDown, size: 12, color: on ? Theme.brandText : Theme.muted)
+                                    PaperIcon(.chevronDown, size: 12, color: Theme.muted)
                                 }
-                                .padding(.leading, 14).padding(.trailing, 12)
-                                .frame(minHeight: 40)
-                                .background(on ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                                .choiceChip(isOn: on)
                             }
                             .buttonStyle(PressStyle())
                             .accessibilityLabel(otherDay ? "Pick date, \(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))" : "Pick date")
@@ -1352,17 +1342,17 @@ struct JobScheduleView: View {
                             .datePickerStyle(.graphical)
                             .tint(Theme.brand)
                             .padding(.horizontal, 8)
-                            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12)
                             .accessibilityLabel("Choose schedule date")
                     }
                     VStack(spacing: 0) {
-                        ForEach(Array(timeOptions.enumerated()), id: \.element.hour) { index, option in
-                            compactTimeRow(hour: option.hour, minute: option.minute, first: index == 0)
+                        ForEach(Array(timeOptions.enumerated()), id: \.element.hour) { _, option in
+                            compactTimeRow(hour: option.hour, minute: option.minute)
                         }
                         if showsCustomTime {
                             // A time the office set outside the four windows stays chosen until another is picked.
-                            compactRow(label: date.tradeTime, note: choseOtherTime ? "2 hr window" : "Current time", selected: true, first: false) {}
+                            compactRow(label: date.tradeTime, note: choseOtherTime ? "2 hr window" : "Current time", selected: true) {}
                         }
                         Button { pickOtherTime() } label: {
                             Text("Other time\u{2026}").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
@@ -1374,8 +1364,8 @@ struct JobScheduleView: View {
                         .buttonStyle(RowPressStyle())
                         .accessibilityIdentifier("schedule-other-time")
                     }
-                    .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 14)
                     if !canSave {
                         Text("Your role can't schedule jobs. Ask your office to set the time.")
@@ -1393,10 +1383,10 @@ struct JobScheduleView: View {
             .disabled(busy)
             Button { Task { await save() } } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text(saved ? "Saved" : "Save")
                 }
-                .paperButton(.commit, tone: .brand, fills: true)
+                .paperButton(.commit, tone: .ink, fills: true)
                 .opacity(busy || saved || !canSave ? 0.5 : 1)
             }
             .buttonStyle(PressStyle())
@@ -1406,7 +1396,7 @@ struct JobScheduleView: View {
             .padding(.horizontal, Theme.gutter).padding(.top, 12).padding(.bottom, 8)
         }
         .foregroundStyle(Theme.foreground)
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height((showsCustomTime ? 556 : 500) + (canClearTime ? 52 : 0)), .large])
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height((showsCustomTime ? 556 : 500) + (canClearTime ? 52 : 0)), .large], partway: true)
         .interactiveDismissDisabled(busy)
         .placeDatePicker($pickingTime)
     }
@@ -1422,9 +1412,9 @@ struct JobScheduleView: View {
         }
     }
 
-    private func compactTimeRow(hour: Int, minute: Int, first: Bool) -> some View {
+    private func compactTimeRow(hour: Int, minute: Int) -> some View {
         let selected = JobScheduleSelection.matchesPreset(date, hour: hour, minute: minute)
-        return compactRow(label: presetLabel(hour: hour, minute: minute), note: "2 hr window", selected: selected, first: first) {
+        return compactRow(label: presetLabel(hour: hour, minute: minute), note: "2 hr window", selected: selected) {
             if let selectedDate = JobScheduleSelection.date(on: date, hour: hour, minute: minute) {
                 date = selectedDate
                 showsCustomTime = false
@@ -1438,7 +1428,7 @@ struct JobScheduleView: View {
     /// Paper 25's window row: a 22pt ring (brand with a white centre when chosen), the start at 16
     /// Medium (Semibold brand text when chosen), "2 hr window" in 14 muted at the edge; 56 tall,
     /// the rule from the words' edge.
-    private func compactRow(label: String, note: String, selected: Bool, first: Bool, action: @escaping () -> Void) -> some View {
+    private func compactRow(label: String, note: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 ZStack {
@@ -1453,13 +1443,12 @@ struct JobScheduleView: View {
                 .accessibilityHidden(true)
                 HStack(spacing: 12) {
                     Text(label).font(Theme.font(16, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
+                        .foregroundStyle(Theme.foreground)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(note).font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
                 .padding(.trailing, 16)
                 .frame(maxWidth: .infinity, minHeight: 56)
-                .overlay(alignment: .top) { if !first { Rectangle().fill(Theme.border).frame(height: 1) } }
             }
             .padding(.leading, 16)
             .contentShape(Rectangle())
@@ -1490,7 +1479,7 @@ struct JobScheduleView: View {
                             .datePickerStyle(.graphical)
                             .tint(Theme.brand)
                             .padding(.horizontal, 8)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .accessibilityLabel("Choose schedule date")
                     }
                     PaperSection("Arrival window · \(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))") {
@@ -1530,7 +1519,7 @@ struct JobScheduleView: View {
                                 customerTextRow.overlay(alignment: .top) { WellDivider(leading: 0) }
                             }
                         }
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     } else {
                         // A disabled commit says why (design.thorbis.com "Disabled needs a reason").
@@ -1562,9 +1551,9 @@ struct JobScheduleView: View {
             .disabled(busy)
         }
         // The canvas tone under the sheet, so the day tiles and the window card read as cards.
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize ? [.large] : [.height(640), .large])
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize ? [.large] : [.height(640), .large], partway: true)
         .interactiveDismissDisabled(busy)
         .task { await loadPeople() }
         // Paper 53A over 53B: the roster as its own sheet; the row reads the new tech when it closes.
@@ -1581,17 +1570,16 @@ struct JobScheduleView: View {
                         actions: [ThorbisConfirmAction("Cancel job", role: .destructive) { Task { await cancelVisit() } }])
     }
 
-    /// Paper 53B: 32pt initials on the brand surface, "Assigned tech" in 16, the name and a chevron
-    /// in muted; 56 tall. Opens Assign a technician (53A).
+    /// 32pt initials, "Assigned tech", the name and a chevron in muted; 56 tall. Opens Assign a technician (53A).
     private var assignedTechRow: some View {
         Button { showAssign = true } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    Circle().fill(Theme.brandSurface)
+                    Circle().fill(Theme.fill)
                     if let assigneeName {
-                        Text(initials(assigneeName)).font(Theme.font(12, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        Text(initials(assigneeName)).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
                     } else {
-                        Image(systemName: "person").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        Image(systemName: "person").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
                     }
                 }
                 .frame(width: 32, height: 32)
@@ -1628,7 +1616,7 @@ struct JobScheduleView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             }
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.top, 12).padding(.bottom, 14)
@@ -1769,7 +1757,7 @@ struct JobScheduleView: View {
             }
             .padding(.horizontal, PaperCardMetrics.inset)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(selected ? Theme.brandSurface : Color.clear)
+            .background(selected ? Theme.chosen : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -2142,7 +2130,7 @@ struct FollowUpBookingSheet: View {
                     }
                     .padding(.top, 8)
                     if let result { Label(result, systemImage: "checkmark.circle").font(Theme.font(15)).foregroundStyle(Theme.success) }
-                    if let error { Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive) }
+                    if let error { ProblemLine(message: error) }
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
             }
@@ -2150,11 +2138,13 @@ struct FollowUpBookingSheet: View {
             .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ThorbisToolbarItem(placement: .topBarLeading) { Button(result == nil ? "Cancel" : "Done") {
-                    // After a try that failed the request may be in all the same, so the rows are read again.
-                    if result != nil || error != nil { onDone() }
-                    dismiss()
-                } }
+                ThorbisToolbarItem(placement: .topBarLeading) {
+                    PaperCircleButton(symbol: "xmark", label: result == nil ? "Cancel" : "Done", size: 44, fill: Theme.card) {
+                        // After a try that failed the request may be in all the same, so the rows are read again.
+                        if result != nil || error != nil { onDone() }
+                        dismiss()
+                    }
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 if result == nil {
