@@ -92,7 +92,7 @@ struct InvoiceRevisionAuthorization: Decodable, Hashable, Sendable {
 struct InvoiceRevisionRecord: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let linesRevision: Int
-    /// "created", "estimate_added" or "lines_edited".
+    /// "created", "issued", "estimate_added" or "lines_edited".
     let kind: String
     let billedEstimates: [InvoiceRevisionBilledEstimate]
     let lines: [FieldLine]
@@ -145,11 +145,22 @@ struct InvoiceRevisionHistory: Equatable {
     let currentLinesRevision: Int
     let currentRevisionSigned: Bool
     let items: [InvoiceRevisionRecord]
+
+    /// An invoice is made, and issued, once. Only something after that is a change worth a list.
+    var hasChanges: Bool { items.contains { $0.kind != "created" && $0.kind != "issued" } }
 }
 
 struct InvoiceApprovedEstimateRequest: Encodable, Equatable {
     let estimateId: String
     let expectedLinesRevision: Int
+    /// The status the person was shown when they chose to add it.
+    let expectedStatus: String?
+
+    init(estimateId: String, expectedLinesRevision: Int, expectedStatus: String? = nil) {
+        self.estimateId = estimateId
+        self.expectedLinesRevision = expectedLinesRevision
+        self.expectedStatus = InvoiceRevisionWords.revisableStatus(expectedStatus)
+    }
 }
 
 @MainActor
@@ -200,6 +211,11 @@ enum InvoiceRevisionWords {
     static let flag = "invoice_revisions"
     static let staleMessage = "This invoice changed. Check it and try again."
 
+    /// The statuses a change can name. Anything else is left out, and the server decides.
+    static func revisableStatus(_ status: String?) -> String? {
+        status.flatMap { ["draft", "issued", "paid"].contains($0) ? $0 : nil }
+    }
+
     /// The confirm before an invoice is issued. With invoice revisions on its lines can still be
     /// changed afterwards, so it must not say they become final.
     static func issueConfirm(flagOn: Bool) -> String {
@@ -211,6 +227,7 @@ enum InvoiceRevisionWords {
     static func message(code: String?) -> String? {
         switch code {
         case "invoice_lines_revision_stale": staleMessage
+        case "invoice_issued_since_read": "This invoice was sent while you had it open. Check it, then try again."
         case "estimate_already_billed": "This estimate is already on the invoice."
         case "estimate_not_approved_for_job": "Only an approved estimate for this job can be added."
         case "invoice_total_below_paid": "That would make the invoice less than what\u{2019}s been paid."
@@ -263,6 +280,7 @@ enum InvoiceRevisionWords {
     static func kindWord(_ kind: String) -> String {
         switch kind {
         case "created": "Created"
+        case "issued": "Issued"
         case "estimate_added": "Estimate added"
         case "lines_edited": "Lines changed"
         default: "Changed"
@@ -443,7 +461,9 @@ final class EstimateInvoiceAdder: ObservableObject {
             do {
                 let updated = try await api.addApprovedEstimate(
                     toInvoice: invoice.id,
-                    request: .init(estimateId: offer.estimate.id, expectedLinesRevision: invoice.linesRevision))
+                    // The second try keeps the first status: the person has only agreed to that one.
+                    request: .init(estimateId: offer.estimate.id, expectedLinesRevision: invoice.linesRevision,
+                                   expectedStatus: offer.invoice.status))
                 billedByInvoice[invoice.id, default: []].insert(offer.estimate.id)
                 added += 1
                 return updated
@@ -583,7 +603,7 @@ struct EstimateAddToInvoiceCard: View {
 // MARK: - Changes on the invoice
 
 /// "Changes": every version of the invoice, newest first, one plain row each; a row opens that
-/// version's lines. Hidden when the read is refused or the server has no such route.
+/// version's lines. Hidden until something changed, and when the read is refused.
 struct InvoiceChangesSection: View {
     let invoice: InvoiceRecord
     let reference: String
@@ -596,7 +616,7 @@ struct InvoiceChangesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Color.clear.frame(width: 0, height: 0)
-            if let history, !history.items.isEmpty {
+            if let history, history.hasChanges {
                 SectionHeader(title: "Changes", count: history.items.count > 1 ? history.items.count : nil)
                 VStack(alignment: .leading, spacing: 0) {
                     let newestFirst = Array(history.items.reversed())
