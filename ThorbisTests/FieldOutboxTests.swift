@@ -149,9 +149,13 @@ final class FieldOutboxTests: XCTestCase {
         ], "A 409 re-reads the job before calling the step refused")
     }
 
-    func testOfflineStepsOnlyOfferWhatTheServerAllowedFromThatStatus() throws {
+    func testOfflineStepsAreWhatTheServerAllowedOrItsRuleOnANewPhone() throws {
         let box = outbox()
-        XCTAssertEqual(box.offlineSteps(from: "en_route"), [])
+        // Never read such a job: the server's own rule for a job on site, so a visit made and worked
+        // without signal can still be walked through.
+        XCTAssertEqual(box.offlineSteps(from: "en_route"), ["dispatched", "arrived", "in_progress", "completed", "canceled"])
+        XCTAssertEqual(box.offlineSteps(from: "paused").first, "in_progress")
+        XCTAssertEqual(box.offlineSteps(from: "completed"), [])
         let json = #"{"id":"\#(jobA)","organizationId":"\#(org)","customerId":"\#(jobB)","title":"T","status":"en_route","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","allowedTransitions":["arrived","canceled"]}"#
         box.learn(try JSONDecoder().decode(JobRecord.self, from: Data(json.utf8)))
         XCTAssertEqual(box.offlineSteps(from: "en_route"), ["arrived", "canceled"])
@@ -311,6 +315,34 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertEqual((try replayBody(geofence, age: 0)["arrival"] as? [String: Any])?["method"] as? String, "geofence")
         let manual = OutboxEntry.ProgressPayload(jobId: jobA, to: "arrived", arrival: .init(method: "manual"))
         XCTAssertEqual((try replayBody(manual, age: 0)["arrival"] as? [String: Any])?["method"] as? String, "manual")
+    }
+
+    func testAPauseAndGoingBackToWorkWaitInOrderAndSaySo() async throws {
+        let box = outbox()
+        let pause = try XCTUnwrap(OutboxEntry.ProgressPayload(jobID: jobA, request: .pause(reason: "Waiting on parts", nextAction: "Tomorrow morning")))
+        let back = try XCTUnwrap(OutboxEntry.ProgressPayload(jobID: jobA, request: .start))
+        box.enqueue(.progress(pause), policyVersion: 1)
+        XCTAssertEqual(box.pendingStatus(for: jobA), "paused")
+        box.enqueue(.progress(back), policyVersion: 1)
+        XCTAssertEqual(box.pendingStatus(for: jobA), "in_progress")
+        XCTAssertEqual(box.entries.map(\.summary), ["Paused the job", "Started work"])
+        XCTAssertEqual(outbox().entries, box.entries, "Both are on disk")
+
+        let job = #"{"id":"\#(jobA)","organizationId":"\#(org)","customerId":"\#(jobB)","title":"T","status":"paused","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}"#
+        await box.drain(api: api([.init(200, job), .init(200, job)]), useCommandEndpoint: false)
+        let bodies = try URLProtocolFixture.recorded.map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.body)) as? [String: Any]) }
+        XCTAssertEqual(bodies.map { $0["to"] as? String }, ["paused", "in_progress"])
+        XCTAssertEqual(bodies.first?["pause"] as? [String: String], ["reason": "Waiting on parts", "nextAction": "Tomorrow morning"])
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testGoingBackToWorkNamesThePauseItEnds() throws {
+        let pauseID = "019f0000-0000-7000-8000-0000000000e1"
+        let payload = try XCTUnwrap(OutboxEntry.ProgressPayload(jobID: jobA, request: .resume(expectedPauseAuditId: pauseID)))
+        XCTAssertEqual(try replayBody(payload, age: 0) as? [String: String], ["to": "in_progress", "expectedPauseAuditId": pauseID])
+        // Sending a job back to the board stays with the office, with signal.
+        XCTAssertNil(OutboxEntry.ProgressPayload(jobID: jobA, request: .scheduled))
+        XCTAssertNil(OutboxEntry.ProgressPayload(jobID: jobA, request: .dispatched))
     }
 
     func testANoteQueuedAfterAFailedSendIsLookedForBeforeItIsSentAgain() async throws {

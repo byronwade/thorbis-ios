@@ -114,6 +114,9 @@ final class JobRowSwipeTests: XCTestCase {
         // Queued: only forward steps the server allowed from the queued status before.
         XCTAssertEqual(JobMoves.available(served: served, queued: "en_route", learned: steps, canEdit: true, canAssign: true),
                        ["arrived"])
+        // Work started without signal can be paused without signal too.
+        XCTAssertEqual(JobMoves.available(served: served, queued: "in_progress", learned: { _ in ["paused", "completed", "canceled"] }, canEdit: true, canAssign: true),
+                       ["paused"])
     }
 
     func testStepWordsMatchTheJobScreen() {

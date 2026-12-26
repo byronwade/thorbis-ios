@@ -899,6 +899,7 @@ struct JobDetailView: View {
     /// the reason and the next step as words, so "Come back" stays a field rather than a picker.
     private var pauseForm: some View {
         VStack(alignment: .leading, spacing: 16) {
+            KeptWithoutSignalNote()
             VStack(alignment: .leading, spacing: 8) {
                 PaperSectionLabel(title: "Reason", inset: 0, gap: 0)
                 FlowRow(spacing: 8, lineSpacing: 4) {
@@ -1573,6 +1574,8 @@ struct JobDetailView: View {
 
     /// The status the screen shows: a queued offline step counts.
     private func shownStatus(_ job: JobRecord) -> String { outbox.pendingStatus(for: job.id) ?? job.status }
+    /// Paused on the server, or by this phone with the pause still to send.
+    private var isPaused: Bool { job.map(shownStatus) == "paused" }
 
     /// OnSite.dc.html: once arrived (or working), the job screen is the technician's toolkit.
     private var isOnSite: Bool {
@@ -2466,7 +2469,7 @@ struct JobDetailView: View {
                     if busy || creatingInvoice { ProgressView().tint(.white) }
                     else if step == .wrapUp { PaperIcon(.jobShieldCheck, size: 18, color: .white) }
                     else { Image(systemName: step.symbol).font(.system(size: 15, weight: .semibold)).accessibilityHidden(true) }
-                    Text(step.title(resuming: job?.status == "paused")).font(Theme.font(16, weight: .semibold))
+                    Text(step.title(resuming: isPaused)).font(Theme.font(16, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .inkCommit(height: PaperControl.Size.card.height)
@@ -2483,7 +2486,7 @@ struct JobDetailView: View {
         Button { run(step) } label: {
             HStack(spacing: 10) {
                 if busy || creatingInvoice { ProgressView().tint(.white) }
-                Text(step.title(resuming: job?.status == "paused"))
+                Text(step.title(resuming: isPaused))
                     .font(Theme.font(18, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -5088,7 +5091,7 @@ struct JobDetailView: View {
         case "canceled", "cancelled": "Cancel job"
         case "en_route": "On my way"
         case "arrived": "I've arrived"
-        case "in_progress": job?.status == "paused" ? "Resume work" : "Start work"
+        case "in_progress": isPaused ? "Resume work" : "Start work"
         case "dispatched": "Dispatch"
         case "scheduled": "Move back to scheduled"
         default: "Mark \(target.statusLabel.lowercased())"
@@ -5646,7 +5649,7 @@ struct JobDetailView: View {
     /// No signal: the step is saved on the phone and sent in order later; the header says so.
     private func queue(_ request: FieldProgressRequest) -> Bool {
         guard let payload = OutboxEntry.ProgressPayload(jobID: jobId, request: request) else {
-            error = "Pausing a job needs a connection."
+            error = "Moving the job back needs a connection."
             return false
         }
         outbox.enqueue(.progress(payload), policyVersion: session.policyVersion ?? 0)

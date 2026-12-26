@@ -22,10 +22,11 @@ enum JobMoves {
     static let forwardSteps = ["en_route", "arrived", "in_progress"]
 
     /// The moves the status popover lists: the server's allowed moves, or, while a step is queued on
-    /// this phone, the steps the server has allowed from that status before. Filtered by role.
+    /// this phone, the steps the server allows from that status (`FieldOutbox.offlineSteps`).
+    /// Filtered by role.
     static func available(served: [String]?, queued: String?, learned: (String) -> [String],
                           canEdit: Bool, canAssign: Bool) -> [String] {
-        let allowed = queued.map { learned($0).filter { forwardSteps.contains($0) } } ?? (served ?? [])
+        let allowed = queued.map { learned($0).filter { forwardSteps.contains($0) || $0 == "paused" } } ?? (served ?? [])
         return allowed.filter {
             fieldMoves.contains($0) && (["scheduled", "dispatched"].contains($0) ? canAssign : canEdit)
         }

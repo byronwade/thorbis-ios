@@ -36,10 +36,19 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     /// `jobs.progress` input (domains/jobs progressJobInputSchema, a strict object).
     struct ProgressPayload: Codable, Equatable {
         struct Arrival: Codable, Equatable { let method: String }
+        struct Pause: Codable, Equatable {
+            let reason: String
+            let nextAction: String
+            var ownerUserId: String? = nil
+        }
         let jobId: String
         let to: String
         var arrival: Arrival? = nil
         var etaMinutes: Int? = nil
+        var pause: Pause? = nil
+        /// Set when work starts again after a pause the server has: it refuses the step when the job
+        /// was started and paused again meanwhile. A pause that still waits here has none.
+        var expectedPauseAuditId: String? = nil
     }
 
     /// `jobs.addNote` input (addJobNoteInputSchema).
@@ -219,7 +228,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
             switch payload.to {
             case "en_route": "On my way"
             case "arrived": "Arrived"
-            case "in_progress": "Started work"
+            case "in_progress": payload.expectedPauseAuditId == nil ? "Started work" : "Back to work"
+            case "paused": "Paused the job"
             default: "Status → \(payload.to.statusLabel)"
             }
         case .note: "Note"
@@ -244,13 +254,17 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
 }
 
 extension OutboxEntry.ProgressPayload {
-    /// Only forward field steps are queued offline; pause and resume need the server's audit state.
+    /// The steps a tech takes on site, a pause and its end included. Sending a job back to the
+    /// office's board is not one of them.
     init?(jobID: String, request: FieldProgressRequest) {
         switch request {
         case .enRoute(let eta): self.init(jobId: jobID, to: "en_route", etaMinutes: eta)
         case .arrived(let method): self.init(jobId: jobID, to: "arrived", arrival: .init(method: method.rawValue))
         case .start: self.init(jobId: jobID, to: "in_progress")
-        default: return nil
+        case .pause(let reason, let nextAction, let ownerUserId):
+            self.init(jobId: jobID, to: "paused", pause: .init(reason: reason, nextAction: nextAction, ownerUserId: ownerUserId))
+        case .resume(let auditID): self.init(jobId: jobID, to: "in_progress", expectedPauseAuditId: auditID)
+        case .scheduled, .dispatched: return nil
         }
     }
 }
@@ -658,8 +672,17 @@ final class FieldOutbox: ObservableObject {
         defaults.set(learnedTransitions, forKey: "thorbis.learned-transitions")
     }
 
-    /// Steps this phone may queue for a job whose last known status is `status`.
-    func offlineSteps(from status: String) -> [String] { learnedTransitions[status] ?? [] }
+    /// Steps this phone may queue for a job whose last known status is `status`: what the server
+    /// last allowed from there, or its rule when this phone has never read such a job.
+    func offlineSteps(from status: String) -> [String] { learnedTransitions[status] ?? Self.steps[status] ?? [] }
+
+    /// The server's rule for a job on site (domains/jobs workflow.ts JOB_TRANSITIONS).
+    private static let steps = [
+        "en_route": ["dispatched", "arrived", "in_progress", "completed", "canceled"],
+        "arrived": ["en_route", "in_progress", "completed", "canceled"],
+        "in_progress": ["paused", "completed", "canceled"],
+        "paused": ["in_progress", "completed", "canceled"],
+    ]
 
     /// Drops a refused change, with what only makes sense together with it; the job's held changes go
     /// back in the queue.
@@ -1183,7 +1206,8 @@ final class FieldOutbox: ObservableObject {
             .enRoute(etaMinutes: abs(now.timeIntervalSince(capturedAt)) <= offlineETAFreshness ? payload.etaMinutes : nil)
         case "arrived":
             .arrived(method: payload.arrival.flatMap { FieldProgressRequest.ArrivalMethod(rawValue: $0.method) } ?? .manual)
-        case "in_progress": .start
+        case "in_progress": payload.expectedPauseAuditId.map { .resume(expectedPauseAuditId: $0) } ?? .start
+        case "paused": .pause(reason: payload.pause?.reason ?? "", nextAction: payload.pause?.nextAction ?? "", ownerUserId: payload.pause?.ownerUserId)
         case "dispatched": .dispatched
         default: .scheduled
         }
