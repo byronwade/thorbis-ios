@@ -5,6 +5,10 @@ struct PublicEstimateAction: Decodable, Equatable {
     let kind: String
     let title: String
     let status: Status
+    /// Both a request from the customer and an office edit use changes_requested. Only the
+    /// office edit carries this flag. Older servers omit it.
+    let companyUpdating: Bool?
+    var isBeingUpdated: Bool { status == .changesRequested && companyUpdating == true }
     let revisionNumber: Int
     let contentHash: String
     let allowedActions: [String]
@@ -122,6 +126,7 @@ struct PublicEstimateAction: Decodable, Equatable {
             kind: patch.kind ?? kind,
             title: patch.title ?? title,
             status: nextStatus,
+            companyUpdating: patch.companyUpdating,
             revisionNumber: patch.revisionNumber ?? revisionNumber,
             contentHash: patch.contentHash ?? contentHash,
             allowedActions: patch.allowedActions ?? (nextStatus == .sent ? allowedActions : []),
@@ -141,12 +146,17 @@ struct PublicEstimateAction: Decodable, Equatable {
 
     var canDecline: Bool { status == .sent && nonce != nil && allowedActions.contains("decline") }
     var canRequestChanges: Bool { status == .sent && nonce != nil && allowedActions.contains("request_changes") }
+
+    func isSamePaper(as other: Self) -> Bool {
+        kind == other.kind && revisionNumber == other.revisionNumber && contentHash == other.contentHash
+    }
 }
 
 struct PublicEstimateActionPatch: Decodable {
     let kind: String?
     let title: String?
     let status: PublicEstimateAction.Status?
+    let companyUpdating: Bool?
     let revisionNumber: Int?
     let contentHash: String?
     let allowedActions: [String]?
@@ -161,6 +171,15 @@ struct PublicEstimateActionPatch: Decodable {
     let consentText: String?
     let acceptance: PublicEstimateAction.Acceptance?
     let paper: CustomerPaper?
+
+    /// Older servers return only the status. If a receipt does name a paper it must be
+    /// the one the customer just read. An office withdrawal isn't a customer's request.
+    func confirms(_ decision: PublicEstimateActionDecision, on current: PublicEstimateAction) -> Bool {
+        status == decision.resultingStatus && companyUpdating != true &&
+        (kind == nil || kind == current.kind) &&
+        (revisionNumber == nil || revisionNumber == current.revisionNumber) &&
+        (contentHash == nil || contentHash == current.contentHash)
+    }
 }
 
 extension Error {
@@ -184,6 +203,10 @@ final class PublicEstimateActionModel: ObservableObject {
     /// What the server said when somebody else had already answered. While it is set the estimate takes no
     /// decision here: the customer reads the sentence and the answer that was given.
     @Published private(set) var alreadyDecided: String?
+    /// A stale nonce or uncertain answer cannot be used again. Keep the issued paper visible
+    /// while a new read is unavailable, but no choice can be submitted against it.
+    @Published private(set) var needsRefresh = false
+    var canAnswer: Bool { action?.status == .sent && !needsRefresh && alreadyDecided == nil }
     /// The failure behind `loadError` / `actionError` when it came from the server or the network,
     /// so the screen can say it in the customer's words instead of the raw text.
     private(set) var loadFailure: Error?
@@ -197,19 +220,17 @@ final class PublicEstimateActionModel: ObservableObject {
     private var flowGeneration = 0
 
     func load(api: APIClient, token: String) async {
-        guard !(isLoading && currentToken == token) else { return }
+        guard !((isLoading || isSubmitting) && currentToken == token) else { return }
         if currentToken != token {
             currentToken = token
             flowGeneration += 1
             action = nil
-            selectedOptionID = nil
-            signerName = ""
-            consent = false
-            changeMessage = ""
+            clearDraft()
             actionError = nil
             loadError = nil
             unavailableMessage = nil
             alreadyDecided = nil
+            needsRefresh = false
             isSubmitting = false
         }
         loadGeneration += 1
@@ -217,7 +238,7 @@ final class PublicEstimateActionModel: ObservableObject {
         isLoading = true
         loadError = nil
         loadFailure = nil
-        actionError = nil
+        if !needsRefresh { actionError = nil }
         actionFailure = nil
         unavailableMessage = nil
         defer {
@@ -228,7 +249,17 @@ final class PublicEstimateActionModel: ObservableObject {
         do {
             let loaded = try await api.publicDocumentAction(token: token)
             guard requestGeneration == loadGeneration, currentToken == token else { return }
+            if let prior = action {
+                if !prior.isSamePaper(as: loaded) {
+                    clearDraft()
+                    alreadyDecided = nil
+                } else if prior.nonce != loaded.nonce {
+                    consent = false
+                }
+            }
             action = loaded
+            actionError = nil
+            needsRefresh = false
             // The sentence stays above the answer it speaks of. An estimate that is open again has none.
             if loaded.status == .sent { alreadyDecided = nil }
         } catch is CancellationError {
@@ -236,17 +267,29 @@ final class PublicEstimateActionModel: ObservableObject {
         } catch {
             guard requestGeneration == loadGeneration, currentToken == token else { return }
             if Self.isUnavailable(error) {
+                clearDraft()
+                alreadyDecided = nil
+                needsRefresh = false
+                actionError = nil
+                action = nil
                 unavailableMessage = "This estimate link is expired, replaced, or no longer current. Ask the company for a new link."
+            } else if action != nil {
+                // Keep the issued copy for reading and for identifying its draft on the next
+                // retry. A second failed read must not bring the old approval controls back.
+                consent = false
+                if alreadyDecided == nil {
+                    needsRefresh = true
+                    actionError = actionError ?? "Check this estimate again when you have signal."
+                }
             } else {
                 loadFailure = error
                 loadError = error.localizedDescription
             }
-            action = nil
         }
     }
 
     func submit(_ decision: PublicEstimateActionDecision, api: APIClient, token: String) async {
-        guard !isSubmitting, currentToken == token, alreadyDecided == nil, let current = action else { return }
+        guard !isSubmitting, !isLoading, currentToken == token, canAnswer, let current = action else { return }
         switch decision {
         case .approve, .approvePlainly:
             guard current.amountsAvailableForApproval else {
@@ -274,34 +317,90 @@ final class PublicEstimateActionModel: ObservableObject {
         do {
             let patch = try await api.decidePublicDocumentAction(token: token, decision: decision)
             guard requestGeneration == flowGeneration, currentToken == token else { return }
+            guard patch.confirms(decision, on: current) else { throw Problem(title: "Invalid API response", status: 200, detail: nil) }
             action = current.applying(patch, after: decision)
-            selectedOptionID = nil
-            signerName = ""
-            consent = false
-            changeMessage = ""
+            clearDraft()
         } catch is CancellationError {
-            return
+            guard requestGeneration == flowGeneration, currentToken == token else { return }
+            consent = false
+            needsRefresh = true
+            actionError = "We couldn\u{2019}t confirm your answer. Check this estimate again when you have signal."
         } catch {
             guard requestGeneration == flowGeneration, currentToken == token else { return }
             if let sentence = error.alreadyDecidedSentence {
-                selectedOptionID = nil
-                signerName = ""
-                consent = false
-                changeMessage = ""
+                clearDraft()
                 alreadyDecided = sentence
                 // Without signal the sentence stands alone, with its own way to see the answer.
                 guard let answered = try? await api.publicDocumentAction(token: token),
                       requestGeneration == flowGeneration, currentToken == token else { return }
                 action = answered
+            } else if let problem = error as? Problem, Self.shouldReadAgain(problem) {
+                await readAfterDecision(decision, current: current, api: api, token: token,
+                                        generation: requestGeneration, uncertain: problem.status != 409)
             } else if Self.isUnavailable(error) {
                 action = nil
-                selectedOptionID = nil
-                signerName = ""
-                consent = false
+                clearDraft()
                 unavailableMessage = "This estimate changed or this link can no longer be used. Ask the company for a current estimate link."
             } else {
                 actionFailure = error
                 actionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func clearDraft() {
+        selectedOptionID = nil
+        signerName = ""
+        consent = false
+        changeMessage = ""
+    }
+
+    private static func shouldReadAgain(_ problem: Problem) -> Bool {
+        if problem.status == 409 {
+            return ["nonce", "withdrawn", "decision_conflict", "signing_required"].contains(problem.code ?? "")
+        }
+        return (problem.transportFailure && !problem.neverSent) || (problem.status ?? 0) >= 500 ||
+            problem.title == "Invalid API response"
+    }
+
+    /// A second phone can spend the nonce, the office can withdraw the paper, or the response can
+    /// be lost. Only read this same public link. An unanswered estimate requires a fresh press.
+    private func readAfterDecision(_ decision: PublicEstimateActionDecision, current: PublicEstimateAction,
+                                   api: APIClient, token: String, generation: Int, uncertain: Bool) async {
+        consent = false
+        needsRefresh = true
+        do {
+            let fresh = try await api.publicDocumentAction(token: token)
+            guard flowGeneration == generation, currentToken == token else { return }
+            guard current.isSamePaper(as: fresh) else {
+                clearDraft()
+                action = nil
+                unavailableMessage = "This estimate changed. Ask the company for the latest link."
+                return
+            }
+            action = fresh
+            needsRefresh = false
+            if fresh.status != .sent { selectedOptionID = nil }
+            // A confirmed approval or decline settles the same choice on either phone.
+            // A request from another phone may contain different words.
+            if fresh.status == decision.resultingStatus, !fresh.isBeingUpdated,
+               uncertain || fresh.status != .changesRequested {
+                clearDraft()
+            } else {
+                actionError = fresh.status == .sent
+                    ? "Your answer was not saved. Check the estimate, then choose again."
+                    : "Your answer was not saved."
+            }
+        } catch {
+            guard flowGeneration == generation, currentToken == token else { return }
+            if Self.isUnavailable(error) {
+                clearDraft()
+                action = nil
+                unavailableMessage = "This estimate link is no longer current. Ask the company for a new link."
+            } else {
+                actionError = uncertain
+                    ? "We couldn\u{2019}t confirm your answer. Check this estimate again when you have signal."
+                    : "Your answer was not saved. Check this estimate again when you have signal."
             }
         }
     }

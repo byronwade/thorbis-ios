@@ -278,13 +278,16 @@ final class PublicEstimateActionTests: XCTestCase {
 
         let retryableAPI = APIClient(session: URLProtocolFixture.session([
             .init(200, actionJSON),
-            .init(503, #"{"title":"Service unavailable","status":503,"detail":"Try again."}"#)
+            .init(503, #"{"title":"Service unavailable","status":503,"detail":"Try again."}"#),
+            URLProtocolFixture.offline
         ]), baseURL: "https://app.thorbis.com")
         let retryableModel = PublicEstimateActionModel()
         await retryableModel.load(api: retryableAPI, token: "issued_token-1")
         await retryableModel.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: retryableAPI, token: "issued_token-1")
         XCTAssertEqual(retryableModel.action?.status, .sent)
-        XCTAssertEqual(retryableModel.actionError, "Thorbis couldn\u{2019}t answer just now. Try again in a minute.")
+        XCTAssertEqual(retryableModel.actionError, "We couldn\u{2019}t confirm your answer. Check this estimate again when you have signal.")
+        XCTAssertFalse(retryableModel.canAnswer)
+        XCTAssertTrue(retryableModel.needsRefresh)
         XCTAssertNil(retryableModel.unavailableMessage)
     }
 
@@ -303,6 +306,246 @@ final class PublicEstimateActionTests: XCTestCase {
         await model.submit(.approve(revisionNumber: 7, nonce: "nonce-value-123", contentHash: "issued-content-hash-12345", signerName: "A Customer", consentVersion: "estimate-approval-v1", consent: true, optionID: nil), api: api, token: "issued_token-1")
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
         XCTAssertTrue(model.actionError?.contains("verify the estimate amount") == true)
+    }
+
+    private var officeEditJSON: String {
+        actionJSON
+            .replacingOccurrences(of: #""status":"sent""#, with: #""status":"changes_requested","companyUpdating":true"#)
+            .replacingOccurrences(of: #""allowedActions":["approve","decline","request_changes"],"nonce":"nonce-value-123""#, with: #""allowedActions":["view"]"#)
+    }
+
+    func testOnlyAnOfficeEditHasTheUpdatingLabelIncludingAfterAPartialReply() throws {
+        let customerJSON = officeEditJSON.replacingOccurrences(of: #","companyUpdating":true"#, with: "")
+        let customer = try JSONDecoder().decode(PublicEstimateAction.self, from: Data(customerJSON.utf8))
+        let office = try JSONDecoder().decode(PublicEstimateAction.self, from: Data(officeEditJSON.utf8))
+        XCTAssertEqual(customer.status, office.status)
+        XCTAssertFalse(customer.isBeingUpdated)
+        XCTAssertTrue(office.isBeingUpdated)
+        XCTAssertFalse(office.signingOffered)
+        XCTAssertFalse(office.canRequestChanges)
+        XCTAssertFalse(office.canDecline)
+        let current = try JSONDecoder().decode(PublicEstimateAction.self, from: Data(actionJSON.utf8))
+        let patch = try JSONDecoder().decode(PublicEstimateActionPatch.self, from: Data(#"{"status":"changes_requested","companyUpdating":true}"#.utf8))
+        let updated = current.applying(patch, after: .requestChanges(revisionNumber: 7, nonce: "nonce-value-123", message: nil))
+        XCTAssertTrue(updated.isBeingUpdated)
+        XCTAssertNil(updated.nonce)
+    }
+
+    func testWithdrawingThePaperReadsTheOfficeEditWithoutRepeatingTheDecision() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON),
+            .init(409, #"{"status":409,"code":"withdrawn","title":"Conflict"}"#),
+            .init(200, officeEditJSON)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "issued_token-1")
+        model.changeMessage = "Change the size"
+        await model.submit(.requestChanges(revisionNumber: 7, nonce: "nonce-value-123", message: model.changeMessage),
+                           api: api, token: "issued_token-1")
+
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+        XCTAssertEqual(URLProtocolFixture.recorded.last?.url?.path, "/v1/public/document-actions/issued_token-1")
+        XCTAssertTrue(URLProtocolFixture.recorded.allSatisfy { !$0.handlesCookies })
+        XCTAssertEqual(model.action?.status, .changesRequested)
+        XCTAssertNil(model.action?.nonce)
+        XCTAssertNil(model.unavailableMessage)
+        XCTAssertNotNil(model.actionError, "A withdrawn paper did not save the customer's request")
+        XCTAssertEqual(model.changeMessage, "Change the size")
+    }
+
+    func testASecondPhoneRotatesTheNonceWithoutRepeatingOrConsentingToAnAnswer() async throws {
+        let refreshed = actionJSON.replacingOccurrences(of: "nonce-value-123", with: "nonce-current-456")
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON),
+            .init(409, #"{"status":409,"code":"nonce","title":"Conflict"}"#),
+            .init(200, refreshed)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "issued_token-1")
+        model.signerName = "A Customer"
+        model.consent = true
+        await model.submit(.approve(revisionNumber: 7, nonce: "nonce-value-123", contentHash: "issued-content-hash-12345",
+                                    signerName: model.signerName, consentVersion: "estimate-approval-v1", consent: true, optionID: nil),
+                           api: api, token: "issued_token-1")
+
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+        XCTAssertEqual(model.action?.status, .sent)
+        XCTAssertEqual(model.action?.nonce, "nonce-current-456")
+        XCTAssertFalse(model.consent)
+        XCTAssertEqual(model.signerName, "A Customer")
+        XCTAssertNotNil(model.actionError)
+        XCTAssertNil(model.unavailableMessage)
+    }
+
+    func testALostDecisionReadsTheAnswerWithoutAnotherPost() async throws {
+        for reply in [URLProtocolFixture.Reply(503, #"{"title":"Service unavailable","status":503}"#),
+                      .init(200, "{}"), .init(200, "incomplete")] {
+            let answered = actionJSON.replacingOccurrences(of: #""status":"sent""#, with: #""status":"approved""#)
+            let api = APIClient(session: URLProtocolFixture.session([
+                .init(200, actionJSON), reply, .init(200, answered)
+            ]), baseURL: "https://app.thorbis.com")
+            let model = PublicEstimateActionModel()
+            await model.load(api: api, token: "issued_token-1")
+            await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: "issued_token-1")
+            XCTAssertEqual(model.action?.status, .approved, "Only the server can say what answer was saved")
+            XCTAssertNotNil(model.actionError, "The decline on this phone did not go through")
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+        }
+    }
+
+    func testARefusedDecisionStaysBlockedUntilThePaperCanBeReadAgain() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON),
+            .init(409, #"{"status":409,"code":"signing_required","title":"Conflict"}"#),
+            URLProtocolFixture.offline,
+            .init(200, officeEditJSON)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "issued_token-1")
+        await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: "issued_token-1")
+        XCTAssertNotNil(model.action, "The issued paper should still be readable while disconnected")
+        XCTAssertNotNil(model.actionError)
+        XCTAssertNil(model.unavailableMessage)
+        await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: "issued_token-1")
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+        await model.load(api: api, token: "issued_token-1")
+        XCTAssertEqual(model.action?.status, .changesRequested)
+        XCTAssertFalse(model.canAnswer)
+        XCTAssertNil(model.actionError)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET", "GET"])
+    }
+
+    func testRepeatedOfflineReadsNeverLoseThePaperOrCarryADraftOntoANewRevision() async throws {
+        let newer = actionJSON.replacingOccurrences(of: #""revisionNumber":7"#, with: #""revisionNumber":8"#)
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON),
+            .init(409, #"{"status":409,"code":"nonce","title":"Conflict"}"#),
+            URLProtocolFixture.offline, URLProtocolFixture.offline, .init(200, newer)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        let token = "issued_token-1"
+        XCTAssertFalse(model.canAnswer)
+        await model.load(api: api, token: token)
+        model.signerName = "A Customer"
+        model.changeMessage = "Replace the smaller item"
+        model.consent = true
+        await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: token)
+        await model.load(api: api, token: token)
+        XCTAssertEqual(model.action?.revisionNumber, 7)
+        XCTAssertFalse(model.canAnswer)
+        XCTAssertNotNil(model.actionError)
+        XCTAssertNil(model.loadError)
+        XCTAssertEqual(model.changeMessage, "Replace the smaller item")
+        XCTAssertFalse(model.consent)
+        await model.load(api: api, token: token)
+        XCTAssertEqual(model.action?.revisionNumber, 8)
+        XCTAssertTrue(model.canAnswer)
+        XCTAssertEqual(model.signerName, "")
+        XCTAssertEqual(model.changeMessage, "")
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET", "GET", "GET"])
+    }
+
+    func testAMismatchedDecisionReceiptCannotBeAppliedToTheIssuedPaper() async throws {
+        for receipt in [
+            #"{"status":"declined","revisionNumber":8}"#,
+            #"{"status":"declined","contentHash":"other-content-hash"}"#,
+            #"{"status":"declined","kind":"invoice"}"#,
+            #"{"status":"sent"}"#,
+            #"{"status":"approved"}"#
+        ] {
+            let api = APIClient(session: URLProtocolFixture.session([
+                .init(200, actionJSON), .init(200, receipt), .init(200, officeEditJSON)
+            ]), baseURL: "https://app.thorbis.com")
+            let model = PublicEstimateActionModel()
+            await model.load(api: api, token: "issued_token-1")
+            await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: "issued_token-1")
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+            XCTAssertEqual(model.action?.isBeingUpdated, true)
+            XCTAssertEqual(model.action?.revisionNumber, 7)
+            XCTAssertEqual(model.action?.contentHash, "issued-content-hash-12345")
+            XCTAssertFalse(model.canAnswer)
+        }
+    }
+
+    func testADeclineConfirmedOnAnotherPhoneIsNotShownAsAnUnansweredEstimate() async throws {
+        let declined = actionJSON.replacingOccurrences(of: #""status":"sent""#, with: #""status":"declined""#)
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON), .init(409, #"{"status":409,"code":"nonce","title":"Conflict"}"#),
+            .init(200, declined)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "issued_token-1")
+        await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: "issued_token-1")
+        XCTAssertEqual(model.action?.status, .declined)
+        XCTAssertFalse(model.canAnswer)
+        XCTAssertNil(model.actionError)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+    }
+
+    func testAnOfficeEditCannotBeUsedAsAReceiptForThisCustomersMessage() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON),
+            .init(200, #"{"status":"changes_requested","companyUpdating":true}"#),
+            .init(200, officeEditJSON)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "issued_token-1")
+        model.changeMessage = "Please make it smaller"
+        await model.submit(.requestChanges(revisionNumber: 7, nonce: "nonce-value-123", message: model.changeMessage),
+                           api: api, token: "issued_token-1")
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST", "GET"])
+        XCTAssertEqual(model.action?.isBeingUpdated, true)
+        XCTAssertEqual(model.changeMessage, "Please make it smaller")
+        XCTAssertNotNil(model.actionError)
+    }
+
+    func testAnExpiredLinkClearsTheDraftAndDoesNotLetAnotherAnswerThrough() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON), .init(410, #"{"status":410,"title":"Gone"}"#)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "issued_token-1")
+        model.signerName = "A Customer"
+        model.consent = true
+        model.changeMessage = "Smaller"
+        await model.load(api: api, token: "issued_token-1")
+        XCTAssertNil(model.action)
+        XCTAssertNotNil(model.unavailableMessage)
+        XCTAssertFalse(model.canAnswer)
+        XCTAssertEqual(model.signerName, "")
+        XCTAssertFalse(model.consent)
+        XCTAssertEqual(model.changeMessage, "")
+    }
+
+    func testALateDecisionReadCannotReplaceAnotherCustomersPaper() async throws {
+        let gate = URLProtocolFixture.Gate()
+        let other = actionJSON.replacingOccurrences(of: "Condenser replacement", with: "Second estimate")
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, actionJSON),
+            .init(409, #"{"status":409,"code":"decision_conflict","title":"Conflict"}"#),
+            .init(200, officeEditJSON, gate: gate),
+            .init(200, other)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = PublicEstimateActionModel()
+        await model.load(api: api, token: "first-token")
+        let submit = Task {
+            await model.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: api, token: "first-token")
+        }
+        for _ in 0..<100 where URLProtocolFixture.recorded.count < 3 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard URLProtocolFixture.recorded.count == 3 else {
+            gate.release()
+            return XCTFail("The phone must read the answer before presenting an outcome")
+        }
+        await model.load(api: api, token: "second-token")
+        gate.release()
+        await submit.value
+        XCTAssertEqual(model.action?.title, "Second estimate")
+        XCTAssertEqual(model.action?.status, .sent)
+        XCTAssertNil(model.actionError)
+        XCTAssertNil(model.unavailableMessage)
+        XCTAssertFalse(model.isSubmitting)
     }
 
     // MARK: What a newer server sends: lines in every option, the paper, and who already answered

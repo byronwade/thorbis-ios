@@ -1411,6 +1411,12 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             ]
             if discount { sample.removeValue(forKey: "html") }
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-public-estimate-unsupported-currency") { sample["currency"] = "EUR" }
+            if ProcessInfo.processInfo.arguments.contains("--paper-preview-public-estimate-office-edit") {
+                sample["status"] = "changes_requested"
+                sample["companyUpdating"] = true
+                sample["allowedActions"] = ["view"]
+                sample.removeValue(forKey: "nonce")
+            }
             return sample
         }
         if path == "/v1/invoices/\(PaperPreview.refundInvoice.id)" {

@@ -1,0 +1,16 @@
+{
+  "id": "2026-12-26-estimate-link-updates",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "doc.text",
+      "title": "See when an estimate is being updated",
+      "detail": "Customers can see when the office is updating their estimate and know to wait for a new one."
+    },
+    {
+      "symbol": "arrow.clockwise",
+      "title": "Check an answer on another phone",
+      "detail": "If the link was opened elsewhere, the phone checks for an answer before asking you to choose again."
+    }
+  ]
+}

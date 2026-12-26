@@ -18,7 +18,7 @@ struct PublicEstimateActionView: View {
     }
 
     private var approvalEnabled: Bool {
-        guard model.alreadyDecided == nil, let action = model.action, action.amountsAvailableForApproval else { return false }
+        guard model.canAnswer, let action = model.action, action.amountsAvailableForApproval else { return false }
         if action.signingOffered {
             return action.canApprove(signerName: model.signerName, consent: model.consent, selectedOptionID: model.selectedOptionID)
         }
@@ -79,7 +79,7 @@ struct PublicEstimateActionView: View {
             let message: String = switch status {
             case .approved: "Estimate approved."
             case .declined: "Estimate declined."
-            case .changesRequested: "Changes requested."
+            case .changesRequested: model.action?.isBeingUpdated == true ? "The company is updating this estimate." : "Changes requested."
             case .sent: "Estimate sent."
             }
             UIAccessibility.post(notification: .announcement, argument: message)
@@ -146,11 +146,12 @@ struct PublicEstimateActionView: View {
         // Paper 39E: a centred hero. The quiet label, the price in the largest Bold, what it is for.
         VStack(alignment: .center, spacing: 2) {
             // Paper 39E shows no status over an estimate still waiting on the customer.
-            if action.status != .sent { statusLabel(action.status) }
+            if action.status != .sent { statusLabel(action) }
             // MF-01/CP-02: the price is the biggest thing on the estimate, labelled.
             // Paper 39E: the price is the hero (52 Bold), what it is for under it (15). Paper also
             // says "valid 30 days"; the link's payload has no such date.
-            Text(money(selectedOption?.totalAmount ?? action.totalAmount, currency: selectedOption?.currency ?? action.currency))
+            Text(money(action.acceptance?.totalAmount ?? selectedOption?.totalAmount ?? action.totalAmount,
+                       currency: selectedOption?.currency ?? action.currency))
                 .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .foregroundStyle(Theme.foreground)
@@ -182,8 +183,14 @@ struct PublicEstimateActionView: View {
             .accessibilityIdentifier("public-estimate-already-decided")
         }
         if let message = model.actionError {
-            // The server's own words are for staff; a homeowner reads what happened and what to do.
-            CustomerProblemBanner(message: model.actionFailure?.customerSentence(.approve, handBack: false) ?? message)
+            if model.needsRefresh {
+                CustomerProblemBanner(message: message, actionTitle: "Check estimate") {
+                    await model.load(api: api, token: token)
+                }
+            } else {
+                // The server's own words are for staff; a homeowner reads what happened and what to do.
+                CustomerProblemBanner(message: model.actionFailure?.customerSentence(.approve, handBack: false) ?? message)
+            }
         }
 
         if action.isDrawn {
@@ -205,7 +212,7 @@ struct PublicEstimateActionView: View {
         if action.status == .approved {
             statusCard(title: model.alreadyDecided ?? "Approved", symbol: "checkmark.circle.fill", color: Theme.success) {
                 if model.alreadyDecided == nil, let acceptance = action.acceptance {
-                    Text("Your approval was saved for \(money(acceptance.totalAmount, currency: action.currency)). Signed by \(acceptance.signerName).")
+                    Text("This estimate was approved for \(money(acceptance.totalAmount, currency: action.currency)). Signed by \(acceptance.signerName).")
                 } else if let decided = decidedWords(action, verb: "Approved") {
                     Text(decided)
                 } else {
@@ -216,11 +223,15 @@ struct PublicEstimateActionView: View {
             statusCard(title: model.alreadyDecided ?? "Declined", symbol: "xmark.circle.fill", color: Theme.muted) {
                 Text([decidedWords(action, verb: "Declined"), "No further action is needed on this link."].compactMap { $0 }.joined(separator: " "))
             }
+        } else if action.isBeingUpdated {
+            statusCard(title: "The company is updating this estimate", symbol: "pencil", color: Theme.brand) {
+                Text("They will send you a new one. You do not need to do anything.")
+            }
         } else if action.status == .changesRequested {
             statusCard(title: model.alreadyDecided ?? "Changes requested", symbol: "bubble.left.and.bubble.right.fill", color: Theme.brand) {
                 Text("The company will send a new estimate. This issued paper remains unchanged.")
             }
-        } else if model.alreadyDecided == nil {
+        } else if model.canAnswer {
             approvalForm(action)
             if action.approvalIsHeld {
                 Text("You can’t approve this estimate here right now. Try again later, or ask the company to send it again.")
@@ -253,7 +264,7 @@ struct PublicEstimateActionView: View {
     }
 
     private func choosesInForm(_ action: PublicEstimateAction) -> Bool {
-        action.signingOffered && model.alreadyDecided == nil && action.options?.isEmpty == false
+        action.signingOffered && model.canAnswer && action.options?.isEmpty == false
     }
 
     /// Paper 39E: the lines on one card with hairlines between, then the total row.
@@ -477,12 +488,12 @@ struct PublicEstimateActionView: View {
         }
     }
 
-    private func statusLabel(_ status: PublicEstimateAction.Status) -> some View {
-        let (title, color): (String, Color) = switch status {
+    private func statusLabel(_ action: PublicEstimateAction) -> some View {
+        let (title, color): (String, Color) = switch action.status {
         case .sent: ("Sent", Theme.brand)
         case .approved: ("Approved", Theme.success)
         case .declined: ("Declined", Theme.muted)
-        case .changesRequested: ("Changes requested", Theme.warning)
+        case .changesRequested: action.isBeingUpdated ? ("Being updated", Theme.brand) : ("Changes requested", Theme.warning)
         }
         return StatusWord(text: title, tint: color)
             .accessibilityElement(children: .ignore)

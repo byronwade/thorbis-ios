@@ -19,6 +19,17 @@ final class PublicEstimateMoneyUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "$4,850.00")).firstMatch.waitForExistence(timeout: 5))
     }
 
+    func testAnOfficeEditDoesNotSayTheCustomerAskedForChanges() {
+        let app = open(["--paper-preview-public-estimate-discount", "--paper-preview-public-estimate-office-edit"])
+        let status = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Estimate status: Being updated")).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The company is updating this estimate")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["public-estimate-total"].exists)
+        XCTAssertFalse(app.buttons["public-estimate-approve"].exists)
+        XCTAssertFalse(app.buttons["public-estimate-request-changes"].exists)
+        XCTAssertFalse(app.buttons["public-estimate-decline"].exists)
+    }
+
     func testDiscountIsShownInMinorUnits() {
         let app = open(["--paper-preview-public-estimate-discount"])
         let total = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@", "public-estimate-total", "$95.00")).firstMatch
