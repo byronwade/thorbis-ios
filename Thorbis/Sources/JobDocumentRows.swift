@@ -106,15 +106,10 @@ struct JobDocumentRow: View {
         .frame(minHeight: 48)
     }
 
-    /// Paper 23: a green check when approved, an amber ring while it waits on the customer, a dashed
-    /// ring for a draft. Decorative; the word beside it is what is read.
-    @ViewBuilder private var estimateMark: some View {
-        switch statusKey {
-        case "sent", "viewed":
-            Circle().strokeBorder(Theme.statusInProgress, lineWidth: 2).frame(width: 18, height: 18)
-        default:
-            StatusGlyph(tone: StatusWord.documentTone(statusKey) ?? .unscheduled, label: "", size: 20)
-        }
+    /// A green check when approved, a plain ring while it waits on the customer, a dashed ring for a
+    /// draft. Decorative; the word beside it is what is read.
+    private var estimateMark: some View {
+        StatusGlyph(tone: StatusWord.documentTone(statusKey) ?? .unscheduled, label: "", size: 20)
     }
 
     private var estimateStatusMessage: String? {

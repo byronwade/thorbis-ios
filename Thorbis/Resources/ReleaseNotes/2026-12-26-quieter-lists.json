@@ -1,0 +1,17 @@
+{
+  "id": "2026-12-26-quieter-lists",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "circle",
+      "title": "Spot work that needs attention",
+      "detail": "Status colors highlight completed work, delays and overdue items."
+    },
+    {
+      "symbol": "text.alignleft",
+      "title": "Scan job and invoice lists",
+      "detail": "Shorter headings and fewer empty counts leave more room for the work."
+    }
+  ],
+  "fixes": 2
+}

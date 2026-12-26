@@ -507,43 +507,14 @@ struct InvoiceLineEditorView: View {
                               sessionGeneration: expected.sessionGeneration, authority: expected.authority, force: force)
     }
 
-    /// Paper 40: "INV-002209 · From EST-001042" (and the revision), then pills for the status, the
-    /// customer and the total. The bar keeps "Edit invoice" as the screen's title.
+    /// Paper 40: "INV-002209 · Draft · From EST-001042". The customer is in Details under it and the
+    /// total at the foot, so neither is said here too.
     private var invoiceEditorHeading: some View {
-        let status = DocumentStatus(invoice: editor.invoice)
-        let customer = store.customerName(invoice.customerId)
         let source: String? = invoice.sourceEstimateId.map { "From EST-\(RecordReference.tail($0))" }
-        let pieces: [String?] = ["INV-\(RecordReference.tail(invoice.id))", source,
-                                 "Revision \(editor.invoice.linesRevision)"]
-        let parts = pieces.compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 16) {
-            PaperPageTitle(title: "Edit invoice", subtitle: parts.joined(separator: " \u{00B7} "), columnInset: PaperCardMetrics.margin)
-            FlowRow(spacing: 8, lineSpacing: 8) {
-                headingPill(symbol: status.word == "Draft" ? "circle.dashed" : "circle", text: status.word)
-                    .accessibilityLabel("Status, \(status.word)")
-                HStack(spacing: 6) {
-                    Text(String(initials(customer).prefix(1))).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
-                        .frame(width: 20, height: 20)
-                        .background(Theme.fill, in: Circle())
-                        .dynamicTypeSize(...DynamicTypeSize.large)
-                        .accessibilityHidden(true)
-                    Text(shortCustomer(customer)).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
-                }
-                .factChip(leading: 4)
-                .accessibilityElement(children: .combine)
-                if let total = editor.total {
-                    headingPill(symbol: nil, text: money(total, currency: invoice.currency))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Paper 40's pill names the customer "Danielle M.": the first name and the last initial.
-    private func shortCustomer(_ name: String) -> String {
-        let words = name.split(separator: " ")
-        guard words.count > 1, let last = words.last?.first else { return name }
-        return "\(words[0]) \(last)."
+        let parts = ["INV-\(RecordReference.tail(invoice.id))", DocumentStatus(invoice: editor.invoice).word,
+                     source, "Revision \(editor.invoice.linesRevision)"].compactMap { $0 }
+        return PaperPageTitle(title: "Edit invoice", subtitle: parts.joined(separator: " \u{00B7} "), columnInset: PaperCardMetrics.margin)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Paper 40's top row: the 44 back circle on the card tone, and "…" for what Paper keeps off the
@@ -576,18 +547,6 @@ struct InvoiceLineEditorView: View {
             items.append(ThorbisMenuItem("Discard changes", icon: "trash", role: .destructive) { confirmDiscard = true })
         }
         return items
-    }
-
-    private func headingPill(symbol: String?, text: String) -> some View {
-        HStack(spacing: 6) {
-            if let symbol {
-                Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
-                    .accessibilityHidden(true)
-            }
-            Text(text).font(Theme.font(14, weight: .medium)).monospacedDigit().foregroundStyle(Theme.subtle)
-        }
-        .factChip()
-        .accessibilityElement(children: .combine)
     }
 
     private func save() async {

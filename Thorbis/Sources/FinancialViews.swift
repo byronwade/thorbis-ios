@@ -2191,7 +2191,7 @@ struct DocumentCardRow: View {
             if chip != nil || note != nil {
                 HStack(spacing: 6) {
                     if let chip {
-                        StatusWord(text: chip.word, tint: chip.tone.hue)
+                        StatusWord(text: chip.word, tint: chip.tone.dot)
                     }
                     if let note {
                         Text(note).font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
@@ -2848,7 +2848,7 @@ struct EstimateRevisionDetailView: View {
             note = nowCents < change.amount ? "Price lowered to \(now) in \(rev)" : "Price raised to \(now) in \(rev)"
             tone = Theme.warning
             surface = Theme.warningSurface
-            bar = Theme.statusInProgress
+            bar = Theme.statusPaused
         case .removed:
             note = "Removed in \(rev)"
             tone = Theme.destructive

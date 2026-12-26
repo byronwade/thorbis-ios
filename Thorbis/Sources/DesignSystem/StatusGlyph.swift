@@ -3,17 +3,18 @@ import SwiftUI
 /// Where a job stands, as one of the redesign's status hues (spec "Colour roles"). The app's job
 /// statuses are strings from the API; `init(job:scheduled:)` maps every one of them here.
 enum StatusTone: Equatable, CaseIterable {
-    case unscheduled, scheduled, dispatched, inProgress, done, cancelled, attention, invoiced
+    case unscheduled, scheduled, dispatched, inProgress, paused, done, cancelled, attention, invoiced
 
     /// draft and booked-without-a-time read as Unscheduled; dispatched and en_route as Dispatched;
-    /// arrived, in_progress and paused as In progress; completed as Done; canceled as Cancelled;
+    /// arrived and in_progress as In progress; paused on its own; completed as Done; canceled as Cancelled;
     /// invoiced and paid as Invoiced. Anything unknown reads as Scheduled (an empty ring).
     init(jobStatus status: String, hasTime: Bool = true) {
         switch status {
         case "draft", "unscheduled": self = .unscheduled
         case "scheduled": self = hasTime ? .scheduled : .unscheduled
         case "dispatched", "en_route": self = .dispatched
-        case "arrived", "in_progress", "paused": self = .inProgress
+        case "arrived", "in_progress": self = .inProgress
+        case "paused": self = .paused
         case "completed": self = .done
         case "canceled", "cancelled": self = .cancelled
         case "invoiced", "paid": self = .invoiced
@@ -28,7 +29,8 @@ enum StatusTone: Equatable, CaseIterable {
         case .unscheduled, .cancelled: Theme.statusUnscheduled
         case .scheduled: Theme.statusScheduled
         case .dispatched: Theme.statusDispatched
-        case .inProgress: Theme.statusInProgress
+        case .inProgress: Theme.statusLive
+        case .paused: Theme.statusPaused
         case .done: Theme.statusDone
         case .attention: Theme.statusAttention
         case .invoiced: Theme.statusInvoiced
@@ -41,7 +43,8 @@ enum StatusTone: Equatable, CaseIterable {
         case .unscheduled, .cancelled: Theme.muted
         case .scheduled: Theme.statusScheduledText
         case .dispatched: Theme.statusDispatchedText
-        case .inProgress: Theme.statusInProgressText
+        case .inProgress: Theme.statusLiveText
+        case .paused: Theme.statusPausedText
         case .done: Theme.statusDoneText
         case .attention: Theme.statusAttentionText
         case .invoiced: Theme.statusInvoicedText
@@ -54,19 +57,32 @@ enum StatusTone: Equatable, CaseIterable {
         case .unscheduled, .cancelled: Theme.fill
         case .scheduled: Theme.statusScheduledSurface
         case .dispatched: Theme.statusDispatchedSurface
-        case .inProgress: Theme.statusInProgressSurface
+        case .inProgress: Theme.statusLiveSurface
+        case .paused: Theme.statusPausedSurface
         case .done: Theme.statusDoneSurface
         case .attention: Theme.statusAttentionSurface
         case .invoiced: Theme.statusInvoicedSurface
         }
     }
 
+    /// Nothing to point at: the word stands alone, without a dot (web: a neutral `Badge`). A dot is
+    /// kept for what is happening now, done, stopped or late.
+    var isPlain: Bool {
+        switch self {
+        case .unscheduled, .scheduled, .dispatched, .cancelled: true
+        case .inProgress, .paused, .done, .attention, .invoiced: false
+        }
+    }
+
+    /// The dot beside a status word, or none when the word stands alone.
+    var dot: Color? { isPlain ? nil : hue }
+
     /// How much of the ring is filled, Linear style: empty, a quarter, a half, or full.
     var fill: Double {
         switch self {
         case .unscheduled, .scheduled: 0
         case .dispatched: 0.25
-        case .inProgress: 0.5
+        case .inProgress, .paused: 0.5
         case .done, .cancelled, .attention, .invoiced: 1
         }
     }
@@ -84,8 +100,8 @@ enum StatusTone: Equatable, CaseIterable {
 }
 
 /// Linear's progress ring for a job's status (redesign 2026-10-31): dashed ring for unscheduled, empty
-/// ring for scheduled, a quarter for dispatched, half for in progress, full with a check for done,
-/// grey with an × for cancelled, red with ! for attention. 16pt at the default size and scales with
+/// ring for scheduled, a quarter for dispatched, half for in progress (ink) or paused (amber), full
+/// with a check for done, grey with an × for cancelled, red with ! for attention. 16pt at the default size and scales with
 /// Dynamic Type. VoiceOver reads the status word, never the shape. `pending` adds a small clock badge
 /// for a step saved on this phone and still waiting to sync.
 struct StatusGlyph: View {
@@ -154,9 +170,9 @@ struct StatusGlyph: View {
     }
 }
 
-/// v2 (design.thorbis.com "Status is a word"): the status word with its small mark beside it, in
-/// the status hue. Color sits with the word and never stands alone: use this wherever a status leads
-/// or ends a row. `StatusGlyph` stays the mark. VoiceOver reads the word once.
+/// v2 (design.thorbis.com "Status is a word"): the status word, with a small mark beside it when the
+/// state is worth one (`StatusTone.isPlain`). Color sits with the word and never stands alone: use
+/// this wherever a status leads or ends a row. `StatusGlyph` stays the mark. VoiceOver reads the word once.
 struct StatusLabel: View {
     let tone: StatusTone
     let word: String
@@ -187,14 +203,16 @@ struct StatusLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Group {
-                if dot {
-                    StatusDot(tone: tone, pending: pending)
-                } else {
-                    StatusMark(tone: tone, pending: pending)
+            if !dot || pending || !tone.isPlain {
+                Group {
+                    if dot {
+                        StatusDot(tone: tone, pending: pending)
+                    } else {
+                        StatusMark(tone: tone, pending: pending)
+                    }
                 }
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + size * 0.32 }
             }
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + size * 0.32 }
             Text(word)
                 .font(Theme.font(size, weight: .medium))
                 .foregroundStyle(emphasis == .strong ? Theme.foreground : Theme.muted)

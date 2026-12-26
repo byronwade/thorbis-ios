@@ -290,7 +290,7 @@ struct TruckStockView: View {
                         // Paper 84: a 6pt warning dot, "Running low", and "Restock all" in the
                         // brand ink; here that opens the list to share.
                         HStack(alignment: .center, spacing: 6) {
-                            Circle().fill(Theme.statusInProgress).frame(width: 6, height: 6).accessibilityHidden(true)
+                            Circle().fill(Theme.statusPaused).frame(width: 6, height: 6).accessibilityHidden(true)
                             Text("Running low").font(Theme.font(13, weight: .semibold))
                                 .foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)

@@ -3,10 +3,6 @@ import SwiftUI
 /// Paper's own marks for the estimate-to-paid flow (35 Create estimate, 39 Collect payment, 40 Edit
 /// invoice), copied from the artboards' SVG data.
 extension PaperGlyph {
-    /// 35: Draft, a ring with its right half filled.
-    static let statusHalf = PaperGlyph(box: 14, [.circle(7, 7, 6, 1.4), .fill("M7 3.2 A3.8 3.8 0 0 1 7 10.8 Z")])
-    /// 35/40: the 14pt clock in a heading pill.
-    static let clockPill = PaperGlyph(box: 14, [.circle(7, 7, 6, 1.4), .stroke("M7 3.8V7L9 8.5", 1.4)])
     /// 35: the quantity pill's trash.
     static let trash = PaperGlyph(box: 16, [.stroke("M3 4.5H13M6.5 4.5V3H9.5V4.5M4.5 4.5L5 13H11L11.5 4.5", 1.5)])
     /// 35: the quantity pill's plus and minus.

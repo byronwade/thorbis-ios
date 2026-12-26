@@ -346,9 +346,9 @@ struct SetupWizardView: View {
     @ViewBuilder private var statePill: some View {
         let toFix = step.facts.filter { facts.fieldErrors[$0] != nil }.count
         if toFix > 0 {
-            StatusWord(text: "\(toFix) to fix", tint: Theme.statusInProgress)
+            StatusWord(text: "\(toFix) to fix", tint: Theme.statusPaused)
         } else if step.facts.contains(where: { facts.queued[$0] != nil }) {
-            StatusWord(text: "To sync", tint: Theme.statusInProgress)
+            StatusWord(text: "To sync", tint: Theme.statusPaused)
         } else if finished.contains(step) && step != .done {
             StatusWord(text: "Saved", tint: Theme.statusDone)
         }

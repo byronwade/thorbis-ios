@@ -77,10 +77,16 @@ struct CustomersView: View {
     private var canArchive: Bool { session.can("customer.archive", feature: "core_crm") }
     private var activeJobs: Int { store.jobs.filter { !["completed", "canceled"].contains($0.status) }.count }
 
+    /// Letters help once the book is longer than a screen. Under that they are more words than rows.
+    static let lettersFrom = 13
+
     /// Paper 47: an alphabetical book, one letter per section. Recent keeps its newest-first
     /// order in one group; letters would re-sort it and break the point of the tab.
     private var sections: [(String, [CustomerRecord])] {
         if scope == .recent { return items.isEmpty ? [] : [("Recently added", items)] }
+        if items.count < Self.lettersFrom {
+            return items.isEmpty ? [] : [("", items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })]
+        }
         let grouped = Dictionary(grouping: items) { customer -> String in
             let letter = customer.name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased()
             return letter.rangeOfCharacter(from: .letters) == nil ? "#" : letter
@@ -112,8 +118,12 @@ struct CustomersView: View {
                 ForEach(Array(sections.enumerated()), id: \.element.0) { index, section in
                     // 22 under the search field, then 16 between a card and the next letter.
                     // Owner 2026-11-21: a letter needs no count beside it (Recent keeps none either).
-                    PaperCardLabel(title: section.0)
-                        .padding(.top, index == 0 ? 14 : 16)
+                    if section.0.isEmpty {
+                        Color.clear.frame(height: 14)
+                    } else {
+                        PaperCardLabel(title: section.0)
+                            .padding(.top, index == 0 ? 14 : 16)
+                    }
                     // Clipped to the card, so a swiped row's Archive cell keeps the card's corners.
                     // Row by row in the lazy stack: one card of every customer built at once stalls
                     // a large book.
