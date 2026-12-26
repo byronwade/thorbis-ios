@@ -18,9 +18,10 @@ final class PaymentReceiptTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/v1/payments/\(payment)/email")
     }
 
-    func testTheDocumentPathNamesThePayment() {
-        XCTAssertEqual(PaymentReceipt.path(payment, "/document"), "/v1/payments/\(payment)/document")
-        XCTAssertFalse(PaymentReceipt.path("a/../b", "/document").contains(".."))
+    func testThePaymentIDStaysOnePathSegment() {
+        XCTAssertEqual(PaymentReceipt.segment(payment), payment)
+        let escaped = PaymentReceipt.segment("a/../b")
+        XCTAssertFalse(escaped.contains("/") || escaped.contains(".."), escaped)
     }
 
     func testARefusalSaysWhatToDoNext() {
