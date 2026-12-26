@@ -44,13 +44,6 @@ struct TeamNames: Equatable {
     static func names(_ people: [JobPerson]) -> [String: String] {
         Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
     }
-
-    /// "Jorge Alvarez and Dana Lee": who else worked on a job, without its holder and without the
-    /// person reading it. nil when there is nobody else.
-    static func others(on job: [JobPerson], holder: String?, me: String?) -> String? {
-        let names = job.filter { $0.userId != holder && $0.userId != me && !$0.displayName.isEmpty }.map(\.displayName)
-        return names.isEmpty ? nil : names.formatted(.list(type: .and))
-    }
 }
 
 /// A person named on a job: an id and a name, nothing else about them.
@@ -58,7 +51,9 @@ typealias JobPerson = FieldAssignee
 
 extension APIClient {
     /// `GET /v1/jobs/{id}/people`: one job's holder first, then whoever wrote a note or photo on it
-    /// or owns a follow-up. Needs only the right to see the job. A server without it refuses.
+    /// or owns a follow-up. It is for naming them where they appear, and no list of who works the
+    /// job: a dispatcher who left one note is in it. Needs only the right to see the job. A server
+    /// without it refuses.
     func peopleOnJob(_ jobID: String) async throws -> [JobPerson] {
         struct Page: Decodable { let items: [JobPerson] }
         let page: Page = try await send("GET", "/v1/jobs/\(try Self.pathSegment(jobID))/people")

@@ -13,8 +13,7 @@ final class JobPeopleTests: XCTestCase {
         let people = try await api.peopleOnJob("019f0000-0000-7000-8000-000000000021")
         XCTAssertEqual(URLProtocolFixture.recorded.last?.url?.path, "/v1/jobs/019f0000-0000-7000-8000-000000000021/people")
         XCTAssertEqual(people.map(\.userId), ["a", "me", "b"])
-        XCTAssertEqual(TeamNames.others(on: people, holder: "a", me: "me"), "Dana Lee", "The holder has a row of their own")
-        XCTAssertNil(TeamNames.others(on: Array(people.prefix(2)), holder: "a", me: "me"))
+        XCTAssertEqual(TeamNames(me: "me", known: TeamNames.names(people)).who("b"), "Dana Lee", "Named where a note of theirs is")
     }
 
     func testEveryPageOfPeopleIsRead() async throws {
