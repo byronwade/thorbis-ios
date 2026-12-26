@@ -17,6 +17,46 @@ final class JobLocationPolicyTests: XCTestCase {
         XCTAssertNil(JobLocationPolicy.directions(for: "foreign", in: choices))
     }
 
+    func testBillingIsStillOnTheAccountButIsNeverAnEditChoice() {
+        let site = location("home")
+        let bill = location("office", kind: "billing")
+        let account = JobLocationPolicy.accountLocations([site, bill, location("other", customer: "another")],
+                                                         customerID: "customer", organizationID: "org")
+        XCTAssertEqual(account, [site, bill])
+        XCTAssertEqual(EditJob.Addresses(locations: account, lock: nil).locations, [site])
+        XCTAssertTrue(EditJob.Addresses(locations: [bill], lock: nil).locations.isEmpty)
+        let edit = EditJob.Addresses(locations: account, lock: nil, currentID: bill.id)
+        XCTAssertEqual(edit.currentBilling, bill)
+        XCTAssertEqual(edit.locations, [site])
+        XCTAssertFalse(edit.canChange(to: bill.id))
+        XCTAssertTrue(edit.canChange(to: site.id))
+        XCTAssertFalse(EditJob.Addresses(locations: account, lock: EditJob.onPaper).canChange(to: site.id))
+        XCTAssertFalse(EditJob.Addresses(locations: [location(site.id, kind: "billing")], lock: nil).canChange(to: site.id))
+    }
+
+    @MainActor
+    func testNewJobNeverBooksBillingOrSubstitutesAnotherSiteForAnInvalidSelection() {
+        let site = location("home")
+        let bill = location("office", kind: "billing")
+        XCTAssertNil(NewJobSheet.chosenLocation(nil, among: [bill], justCreated: false))
+        XCTAssertNil(NewJobSheet.chosenLocation(bill.id, among: [site, bill], justCreated: false))
+        XCTAssertNil(NewJobSheet.chosenLocation(bill.id, among: [site], justCreated: false))
+        XCTAssertEqual(NewJobSheet.chosenLocation(site.id, among: [site, bill], justCreated: false), site.id)
+        XCTAssertEqual(NewJobSheet.chosenLocation(nil, among: [site, bill], justCreated: false), site.id)
+        XCTAssertNil(NewJobSheet.chosenLocation(nil, among: [site, bill], justCreated: true))
+    }
+
+    @MainActor
+    func testNewJobChecksTheActualRequestAgainstCurrentServiceAddresses() {
+        let request = FieldJobCreate(customerId: "customer", title: "Repair", locationId: "home")
+        XCTAssertFalse(NewJobSheet.canBook(request, among: [], organizationID: "org"))
+        XCTAssertFalse(NewJobSheet.canBook(request, among: [location("home", kind: "billing")], organizationID: "org"))
+        XCTAssertFalse(NewJobSheet.canBook(request, among: [location("home", customer: "other")], organizationID: "org"))
+        XCTAssertFalse(NewJobSheet.canBook(request, among: [location("home")], organizationID: "other"))
+        XCTAssertTrue(NewJobSheet.canBook(request, among: [location("home")], organizationID: "org"))
+        XCTAssertTrue(NewJobSheet.canBook(.init(customerId: "customer", title: "Repair"), among: [], organizationID: "org"))
+    }
+
     func testAMissingJobSiteCannotSilentlySendSomeoneToAnotherAddress() {
         let other = location("A")
         let billing = location("Billing", kind: "billing")

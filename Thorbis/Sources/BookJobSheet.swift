@@ -116,6 +116,8 @@ struct NewJobSheet: View {
     @State private var locations: [ServiceLocationRecord] = []
     @State private var locationsLoaded = false
     @State private var locationsProblem: Error?
+    @State private var loadedSiteContext: String?
+    @State private var needsSiteChoice = false
 
     // When
     enum DayChoice: Hashable { case notYet, today, tomorrow, pick }
@@ -183,13 +185,28 @@ struct NewJobSheet: View {
         }
     }
 
-    /// The place a booking takes on its own: a place handed in stays while it is the customer's;
-    /// otherwise their one place on file, with several the CSR picks. A customer made just now gets
+    /// A place handed in must match a service address. Never substitute another one.
+    /// Without a selection, take the customer's only service address. A customer made just now gets
     /// none: their one place is the property made from their address, and which field holds a job's
     /// site waits on BYR-1593 (their job shows it as the customer's only address on file).
     static func chosenLocation(_ chosen: String?, among locations: [ServiceLocationRecord], justCreated: Bool) -> String? {
-        if let chosen, locations.contains(where: { $0.id == chosen }) { return chosen }
-        return locations.count == 1 && !justCreated ? locations[0].id : nil
+        let sites = locations.filter(\.isJobSite)
+        if let chosen { return sites.contains { $0.id == chosen } ? chosen : nil }
+        return sites.count == 1 && !justCreated ? sites.first?.id : nil
+    }
+
+    static func canBook(_ request: FieldJobCreate, among locations: [ServiceLocationRecord], organizationID: String?) -> Bool {
+        guard let id = request.locationId else { return true }
+        return locations.contains {
+            $0.id == id && $0.isJobSite && $0.customerId == request.customerId && $0.organizationId == organizationID
+        }
+    }
+
+    private var siteContext: String? {
+        guard !draft.customerID.isEmpty, canReadCustomers, let organizationID = session.activeOrganization?.id else { return nil }
+        return JobLocationPolicy.context(generation: session.generation, authorityRevision: session.authorityRevision,
+                                         policyVersion: session.policyVersion ?? 0, canView: true,
+                                         organizationID: organizationID, customerID: draft.customerID)
     }
 
     /// Something booked part-way can still be sent again: a time or technician that didn't save, or
@@ -258,13 +275,13 @@ struct NewJobSheet: View {
             // Paper 75: the one commit is the brand circle in the header, so typing never hides it.
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: start)
-            .onChange(of: draft.customerID) { _, _ in callerProblem = nil }
+            .onChange(of: draft.customerID) { _, _ in callerProblem = nil; needsSiteChoice = false }
             .onChange(of: newName) { _, _ in callerProblem = nil }
             .onChange(of: draft.title) { _, _ in titleProblem = nil }
             .onChange(of: dayChoice) { _, _ in timeProblem = nil }
             .onChange(of: preset) { _, _ in timeProblem = nil }
             .task(id: session.generation) { await loadLists() }
-            .task(id: draft.customerID) { await loadLocations() }
+            .task(id: siteContext) { await loadLocations() }
             .task(id: CustomerPhoneLookup.digits(query)) { phoneMatch = await lookup(query) }
             .task(id: CustomerPhoneLookup.digits(newPhone)) {
                 let found = await lookup(newPhone)
@@ -689,7 +706,10 @@ struct NewJobSheet: View {
                     VStack(spacing: 0) {
                         ForEach(locations) { place in
                             let chosen = draft.locationID == place.id
-                            Button { draft.locationID = chosen ? nil : place.id } label: {
+                            Button {
+                                draft.locationID = chosen ? nil : place.id
+                                needsSiteChoice = false
+                            } label: {
                                 PaperListRow(title: place.address, subtitle: place.label) {
                                     if chosen {
                                         Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
@@ -704,6 +724,16 @@ struct NewJobSheet: View {
                     }
                     .padding(.vertical, PaperCardMetrics.edge)
                 }
+            }
+            if needsSiteChoice || (draft.locationID != nil && (locationsProblem != nil || !canReadCustomers)) {
+                FieldProblem(message: "We can\u{2019}t verify that job site. Choose a service address or leave it off this job.")
+                Button("Leave address off this job") {
+                    draft.locationID = nil
+                    needsSiteChoice = false
+                    error = nil
+                }
+                .frame(minHeight: 44)
+                .disabled(locked)
             }
         }
     }
@@ -1029,22 +1059,28 @@ struct NewJobSheet: View {
         }
     }
 
-    /// When the addresses can't be read, the place this form was opened for ("New job here") stays
-    /// on the job.
+    /// A property or unit can suggest a site, but only this customer's current read can confirm it.
     private func loadLocations() async {
         locationsProblem = nil
+        loadedSiteContext = nil
+        locations = []
+        locationsLoaded = false
         let customerID = draft.customerID
-        guard !customerID.isEmpty, canReadCustomers else { return }
-        let generation = session.generation
+        guard let context = siteContext else { return }
         let organizationID = session.activeOrganization?.id
         do {
             let places = try await api.fieldLocations(customerID)
-            guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
-            locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID }
+            guard siteContext == context, !Task.isCancelled else { return }
+            locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID && $0.isJobSite }
+            loadedSiteContext = context
             locationsLoaded = true
-            draft.locationID = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+            if !needsSiteChoice {
+                let chosen = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+                needsSiteChoice = draft.locationID != nil && chosen == nil
+                draft.locationID = chosen
+            }
         } catch {
-            guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
+            guard siteContext == context, !Task.isCancelled else { return }
             locationsProblem = error
         }
     }
@@ -1156,6 +1192,11 @@ struct NewJobSheet: View {
                 job = savedJob
             } else {
                 guard let request = draft.request else { return }
+                let verified = loadedSiteContext != nil && loadedSiteContext == siteContext ? locations : []
+                guard !needsSiteChoice, Self.canBook(request, among: verified, organizationID: organizationID) else {
+                    error = "Check the service address before booking this job."
+                    return
+                }
                 func keep(since: Date?) throws -> JobRecord {
                     guard let kept = outbox.keepJob(request, key: jobKey.value, policyVersion: policyVersion, since: since) else {
                         throw Problem(title: "Not saved", status: nil, detail: FieldOutbox.notKeptWords)
