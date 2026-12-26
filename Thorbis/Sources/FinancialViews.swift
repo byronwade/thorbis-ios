@@ -1503,8 +1503,6 @@ struct InvoiceDetailView: View {
         }.environmentObject(api)
     }
 
-    /// On a job, the invoice opens in that job's Customer view, with its payments and balance beside
-    /// the job's other documents. Without a verified job it stays a single document.
     /// Online only: the server decides the send against current authority and email setup.
     private func emailToCustomer() async {
         guard !emailing else { return }
@@ -1524,6 +1522,9 @@ struct InvoiceDetailView: View {
                 : error.localizedDescription
         }
     }
+
+    /// On a job, the invoice opens in that job's Customer view, with its payments and balance beside
+    /// the job's other documents. Without a verified job it stays a single document.
     private func presentToCustomer() async {
         guard let record else { return }
         guard let fallbackAuthority = CustomerHandoffExitAuthority.capture(api: api, session: session),

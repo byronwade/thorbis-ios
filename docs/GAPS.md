@@ -4,15 +4,13 @@ The iOS app only shows records the Thorbis API returns. A missing route is liste
 
 ## Draft estimate lines
 
-`POST /v1/estimates/{id}/revise` replaces the lines of a sent or declined estimate. On the API's main branch it does not edit an unsent draft. A never-issued draft is refused (409, expected revision 0, current none), and a changed draft is refused (409, "a replacement draft already exists").
-
-Web PR #1615 (BYR-1612) lets revise edit an unsent draft in place when the body carries the draft's `updatedAt` as `expectedUpdatedAt`. Without it the answer is 409 `draft_token_required`; with an old one it is 409 `stale_draft`. The app already sends `expectedUpdatedAt`. Until #1615 merges, saving draft lines fails against production, and the editor keeps the edits on screen with the server's error.
+`POST /v1/estimates/{id}/revise` replaces the lines of a sent or declined estimate, and edits an unsent draft in place when the body carries the draft's `updatedAt` as `expectedUpdatedAt` (web PR #1626, live since 25 December 2026). Without it the answer is 409 `draft_token_required`; with an old one it is 409 `stale_draft`, and the app shows the newer lines before it saves again.
 
 Approved estimates stay on the change-order path. Issued, paid, and void invoices do not accept line edits. Draft invoice lines still save through `POST /v2/invoices/{id}/lines`.
 
 ## Editing a booked job
 
-`POST /v1/jobs/{id}` (`jobs.update`), `userId: null` on `/assign` and `scheduledFor: null` on `/schedule` come from web PR #1626. Edit job, "No one for now" and "Clear the time" use them. A server without them refuses the save, and the sheet keeps what was typed with the server's words.
+`POST /v1/jobs/{id}` (`jobs.update`), `userId: null` on `/assign` and `scheduledFor: null` on `/schedule` came with web PR #1626. Edit job, "No one for now" and "Clear the time" use them. A refused save keeps what was typed, with the server's words.
 
 The address stays once the job has an estimate, an invoice or a billing schedule (409 `job_address_on_paper`), and it is never queued: only the server knows whether it is on paper, and a late refusal would hold back the other work done on the job. Titles and notes are queued as the `jobs.update` command.
 
@@ -23,7 +21,7 @@ Clearing a time does not tell the customer. The confirm says so.
 - A job has no list of contacts and no list of service locations. `JobRecord` has one optional `locationId`, and that id is one of the customer's service locations. Contacts and service locations stay on the customer (`GET /v1/customers/{id}/contacts`, `GET /v1/customers/{id}/locations`).
 - There is no customer-wide route for job notes, media or documents. The customer profile loads each job (`GET /v1/jobs/{id}/notes`, `GET /v1/jobs/{id}/media`) and groups the rows. Documents are media whose kind is not `photo`.
 - Customer history (`GET /v1/customers/{id}/history`) emits `contact`, `location`, `estimate`, `job`, `invoice`, and `payment`. It does not emit calls, messages, or photos. A payment entry has no invoice id, so it cannot open a payment or an invoice.
-- Customer notes: none on the API's main branch. Web PR #1611 adds `GET` and `POST /v1/customers/{id}/notes` behind the `customer_notes` feature. With the feature on, the app reads and adds the company's notes (`CustomerServerNotes`); with it off, it keeps notes on this phone only (`CustomerNotesStore`). The POST has no idempotency key, so after an answer that got lost the app reads the notes again before it sends the same one twice.
+- Customer notes: `GET` and `POST /v1/customers/{id}/notes` are on the API behind the `customer_notes` feature, which stays off until database update 0152 is in production. With the feature on, the app reads and adds the company's notes (`CustomerServerNotes`); with it off, it keeps notes on this phone only (`CustomerNotesStore`). The POST has no idempotency key, so after an answer that got lost the app reads the notes again before it sends the same one twice.
 - `GET /v1/invoices?customerId=` can come back empty for a technician who can still read invoices on an assigned job. The profile also reads `GET /v1/jobs/{id}/invoices` and keeps the customer list when that route answers 404 or 405. Estimates and invoices are skipped entirely when the person lacks `estimate.view` or `invoice.view`.
 
 ## Activity
@@ -41,10 +39,6 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 | --- | --- | --- |
 | `POST /v1/account-lifecycle/reauthentications` | #1605 (BYR-1606), then #1606 and #1607 | Delete account says it is not available yet. #1607 also approves the retention policy, so deletion works only after all three. |
 | `GET /v1/jobs/{id}/service-context` | #1608 (BYR-1599) | The job reads the customer, contacts and locations separately (`JobServiceContextLoader`). |
-| `GET`/`POST /v1/jobs/checklist-templates` and its `{templateId}`, `archive`, `restore` routes | #1617 (BYR-1599) | Checklists are hidden: the `job_checklists` feature is off. |
-| `GET`/`POST /v1/jobs/{id}/checklist-runs`, `.../answers`, `.../complete` | #1617 (BYR-1599) | Same as above. |
-| `GET`/`POST /v1/customers/{id}/notes` | #1611 (BYR-1609) | Customer notes are kept on this phone: the `customer_notes` feature is off. |
-| `POST /v1/jobs/{id}/reopen` | #1612 (BYR-1611) | Reopen is hidden: the `job_reopen` feature is off. |
 | `POST /v1/invoices/{id}/approved-estimates`, `GET /v1/invoices/{id}/revisions` | #1614 (BYR-1611) | Changing an issued invoice is hidden: the `invoice_revisions` feature is off. |
 
 These came with the web's team, account and time changes and have no row on that list yet:
@@ -59,7 +53,7 @@ These came with the web's team, account and time changes and have no row on that
 | `GET /v1/account-lifecycle/deletion` | no (#1621, #1623) | Delete account does what it did before. |
 | `GET /v1/jobs/people`, `GET /v1/jobs/{id}/people` | no | A technician sees "Another tech" where a name would be. |
 
-Draft line edits (#1615) use a route that exists on main with an older contract, as described above. Offer options on a new estimate saves the draft first and then edits it, so it needs #1615 too.
+Routes that are there but wait for a switch: checklists (`job_checklists`, after database update 0153), customer notes (`customer_notes`, after 0152) and reopening a job (`job_reopen`). The app hides each one while its feature is off.
 
 ## Which company a change is for
 
