@@ -13,6 +13,8 @@ struct NewEstimateView: View {
     @State private var customerID: String
     @State private var lines: [EstimateRevisionLineDraft] = []
     @State private var busy = false
+    /// The last Save never left the phone: nothing was created, so it can be pressed again.
+    @State private var notSent = false
     @State private var error: String?
     @State private var picker: EstimateBuilderTarget?
     /// Paper 30/32/33: Add materials (Scan, Paste) and the price book are one set of segments. Two
@@ -260,6 +262,12 @@ struct NewEstimateView: View {
             }
             if let descriptionProblem {
                 FieldProblem(message: descriptionProblem)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.gutter)
+            }
+            // Beside the buttons, not under the items: a long estimate hides what is under them.
+            if notSent {
+                FieldProblem(message: EstimateCreationRecovery.notSent)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.gutter)
             }
@@ -661,6 +669,7 @@ struct NewEstimateView: View {
         }
         focus = nil
         removed = nil
+        notSent = false
         busy = true
         defer { busy = false }
         var createStarted = false
@@ -798,6 +807,11 @@ struct NewEstimateView: View {
             let uncertain = createStarted && !EstimateCreationRecovery.isDefinitiveRejection(error)
             if uncertain { createOutcomeUncertain = true }
             guard creationScope == scope else { return }
+            if createStarted, error.neverReachedServer {
+                notSent = true
+                self.error = nil
+                return
+            }
             if uncertain {
                 self.error = "The save could not be confirmed. Check Estimates or ask your office before starting another. Your text is still here."
             } else if !(error is CancellationError) {
