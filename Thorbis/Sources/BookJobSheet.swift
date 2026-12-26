@@ -51,7 +51,7 @@ enum BookJobSearch {
     }
 
     /// Jobs booked on `day` per technician, from the jobs this person can see. Canceled ones don't count.
-    static func load(_ jobs: [Job], on day: Date, calendar: Calendar = .current) -> [String: Int] {
+    static func load(_ jobs: [Job], on day: Date, calendar: Calendar = .company) -> [String: Int] {
         jobs.reduce(into: [:]) { result, job in
             guard job.status != "canceled", let tech = job.assignedToUserId,
                   let when = JobFiltering.date(job.scheduledFor), calendar.isDate(when, inSameDayAs: day) else { return }
@@ -107,7 +107,7 @@ struct NewJobSheet: View {
     // When
     enum DayChoice: Hashable { case notYet, today, tomorrow, pick }
     @State private var dayChoice: DayChoice = .notYet
-    @State private var pickedDay = Calendar.current.date(byAdding: .day, value: 2, to: Calendar.current.startOfDay(for: .now)) ?? .now
+    @State private var pickedDay = Calendar.company.date(byAdding: .day, value: 2, to: Calendar.company.startOfDay(for: .now)) ?? .now
     @State private var preset: Int?
     @State private var showsCustomTime = false
     @State private var customTime = NewJobSheet.nextHour()
@@ -377,7 +377,7 @@ struct NewJobSheet: View {
         case .notYet: return nil
         case .today: dayWord = "Today"
         case .tomorrow: dayWord = "Tomorrow"
-        case .pick: dayWord = pickedDay.formatted(.dateTime.month(.abbreviated).day())
+        case .pick: dayWord = pickedDay.formatted(.companyTime.month(.abbreviated).day())
         }
         guard let when else { return dayWord }
         return "\(dayWord) \(when.clockTime)"
@@ -691,7 +691,7 @@ struct NewJobSheet: View {
     // MARK: When
 
     private var day: Date? {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         switch dayChoice {
         case .notYet: return nil
         case .today: return calendar.startOfDay(for: .now)
@@ -703,7 +703,7 @@ struct NewJobSheet: View {
     private var when: Date? {
         guard let day else { return nil }
         if showsCustomTime {
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: customTime)
+            let parts = Calendar.company.dateComponents([.hour, .minute], from: customTime)
             return JobScheduleSelection.date(on: day, hour: parts.hour ?? 9, minute: parts.minute ?? 0)
         }
         guard let preset, Self.presets.indices.contains(preset) else { return nil }
@@ -717,7 +717,7 @@ struct NewJobSheet: View {
                 .disabled(busy || timeSaved)
             if let timeProblem { FieldProblem(message: timeProblem) }
             if dayChoice == .pick {
-                DatePicker("Day", selection: $pickedDay, in: Calendar.current.startOfDay(for: .now)..., displayedComponents: .date)
+                DatePicker("Day", selection: $pickedDay, in: Calendar.company.startOfDay(for: .now)..., displayedComponents: .date)
                     .datePickerStyle(.graphical)
                     .tint(Theme.brand)
                     .accessibilityLabel("Choose the day")
@@ -726,6 +726,7 @@ struct NewJobSheet: View {
             if let day {
                 Text("Arrival · 2 hr window").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                     .padding(.top, 6).accessibilityHidden(true)
+                CompanyTimeNote()
                 PaperCard {
                     VStack(spacing: 0) {
                         ForEach(Self.presets.indices, id: \.self) { index in timeRow(index, on: day) }
@@ -940,7 +941,7 @@ struct NewJobSheet: View {
             draft.title = "AC not cooling"
             dayChoice = .today
             showsCustomTime = true
-            customTime = Calendar.current.date(byAdding: .hour, value: 2, to: NewJobSheet.nextHour()) ?? customTime
+            customTime = Calendar.company.date(byAdding: .hour, value: 2, to: NewJobSheet.nextHour()) ?? customTime
             focus = nil
         }
         #endif
@@ -1045,7 +1046,7 @@ struct NewJobSheet: View {
     }
 
     private static func nextHour() -> Date {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let next = calendar.date(byAdding: .hour, value: 1, to: .now) ?? .now
         return calendar.date(bySetting: .minute, value: 0, of: next) ?? next
     }
@@ -1137,7 +1138,7 @@ struct NewJobSheet: View {
             // 3. When and who, each only when chosen.
             var failed: [String] = []
             if canAssign, let when, !timeSaved,
-               let request = JobScheduleSelection.request(for: job, selectedDate: when, timeZone: .current) {
+               let request = JobScheduleSelection.request(for: job, selectedDate: when, timeZone: .company) {
                 do {
                     _ = try await api.scheduleFieldJob(job.id, request: request)
                     timeSaved = true

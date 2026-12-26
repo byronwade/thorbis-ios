@@ -100,7 +100,7 @@ struct SetupWeek: Equatable {
 
     /// "8:00 AM", through the app's shared clock words.
     static func time(_ minutes: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+        let date = Calendar.company.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
         return date.tradeTime
     }
 
@@ -116,7 +116,7 @@ struct SetupWeek: Equatable {
 
 enum SetupTimeZones {
     /// The phone's zone first, then the US zones; a saved zone elsewhere stays on the list.
-    static func choices(current: String, device: String = TimeZone.current.identifier) -> [String] {
+    static func choices(current: String, device: String = TimeZone.current.identifier) -> [String] { // phone time
         let us = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
                   "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"]
         var list: [String] = []
@@ -125,7 +125,7 @@ enum SetupTimeZones {
     }
 
     static func label(_ identifier: String) -> String {
-        TimeZone(identifier: identifier)?.localizedName(for: .generic, locale: .current) ?? identifier
+        TimeZone(identifier: identifier).map { CompanyTime.name($0) } ?? identifier
     }
 }
 
@@ -307,10 +307,10 @@ struct OperatingFactsFields: View {
         let binding = Binding<Date>(
             get: {
                 let minutes = week.days[day]?[keyPath: part] ?? 0
-                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+                return Calendar.company.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
             },
             set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                let parts = Calendar.company.dateComponents([.hour, .minute], from: date)
                 week.days[day]?[keyPath: part] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
                 model.fieldErrors["business_hours"] = nil
             })
@@ -398,7 +398,7 @@ struct OperatingDetailsView: View {
     private func load() async {
         await model.load(api: api)
         if let parsed = SetupWeek.parse(model.profile?.value("business_hours")) { week = parsed; savedWeek = parsed }
-        if (model.drafts["timezone"] ?? "").isEmpty { model.drafts["timezone"] = TimeZone.current.identifier }
+        if (model.drafts["timezone"] ?? "").isEmpty { model.drafts["timezone"] = TimeZone.current.identifier } // phone time
     }
 
     private func save() async {

@@ -1248,7 +1248,7 @@ struct JobScheduleView: View {
         let greeting = first.map { "Hi \($0)," } ?? "Hi,"
         let company = (session.activeOrganization?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let with = company.isEmpty ? "" : " with \(company)"
-        let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let day = date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         var window = date.tradeTime
         if job.scheduledFor == nil, let end = JobScheduleSelection.twoHourWindowEnd(from: date) {
             window += "\u{2013}\(end.tradeTime)"
@@ -1306,7 +1306,7 @@ struct JobScheduleView: View {
     /// Paper 25: "Schedule" at 22 Bold with the close circle, the day chips, the windows, Save.
     private var compactBody: some View {
         let canSave = session.can("job.assign", feature: "jobs")
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let isToday = calendar.isDateInToday(date)
         let isTomorrow = calendar.isDateInTomorrow(date)
         let otherDay = !isToday && !isTomorrow
@@ -1327,7 +1327,7 @@ struct JobScheduleView: View {
                             Button { showsCalendar.toggle() } label: {
                                 let on = showsCalendar || otherDay
                                 HStack(spacing: 6) {
-                                    Text(otherDay ? date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) : "Pick date")
+                                    Text(otherDay ? date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day()) : "Pick date")
                                         .font(Theme.font(14, weight: on ? .semibold : .medium))
                                         .foregroundStyle(on ? Theme.brandText : Theme.foreground)
                                         .lineLimit(1)
@@ -1340,13 +1340,14 @@ struct JobScheduleView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
-                            .accessibilityLabel(otherDay ? "Pick date, \(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))" : "Pick date")
+                            .accessibilityLabel(otherDay ? "Pick date, \(date.formatted(.companyTime.weekday(.wide).month(.wide).day()))" : "Pick date")
                             .accessibilityAddTraits(showsCalendar || otherDay ? .isSelected : [])
                         }
                         .padding(.horizontal, PaperCardMetrics.margin)
                     }
                     .scrollIndicators(.hidden)
                     .padding(.top, 6)
+                    CompanyTimeNote(top: 8, margin: PaperCardMetrics.margin)
                     if showsCalendar {
                         DatePicker("Pick date", selection: calendarDateSelection, in: Date.distantPast..., displayedComponents: .date)
                             .datePickerStyle(.graphical)
@@ -1485,6 +1486,7 @@ struct JobScheduleView: View {
                     }
                     .padding(.horizontal, 4)
                     dayStrip
+                    CompanyTimeNote()
                     if showsCalendar {
                         DatePicker("Pick date", selection: calendarDateSelection, in: Date.distantPast..., displayedComponents: .date)
                             .datePickerStyle(.graphical)
@@ -1493,7 +1495,7 @@ struct JobScheduleView: View {
                             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .accessibilityLabel("Choose schedule date")
                     }
-                    PaperSection("Arrival window · \(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))") {
+                    PaperSection("Arrival window · \(date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day()))") {
                         VStack(spacing: 0) {
                             ForEach(timeOptions, id: \.hour) { option in
                                 timeRow(hour: option.hour, minute: option.minute)
@@ -1688,20 +1690,20 @@ struct JobScheduleView: View {
     /// Paper 53B's day strip: the next six days as tiles, the chosen one in brand, then a
     /// calendar tile for any other date.
     private var dayStrip: some View {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let today = calendar.startOfDay(for: Date())
         let days: [Date] = (0..<6).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
         let inStrip = days.contains { calendar.isDate($0, inSameDayAs: date) }
         return HStack(spacing: 6) {
             ForEach(days, id: \.self) { day in
                 let offset = calendar.dateComponents([.day], from: today, to: day).day ?? 0
-                ScheduleDayTile(weekday: day.formatted(.dateTime.weekday(.abbreviated)),
-                                number: day.formatted(.dateTime.day()),
+                ScheduleDayTile(weekday: day.formatted(.companyTime.weekday(.abbreviated)),
+                                number: day.formatted(.companyTime.day()),
                                 selected: calendar.isDate(day, inSameDayAs: date) && !showsCalendar) {
                     showsCalendar = false
                     selectDay(offset: offset)
                 }
-                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                .accessibilityLabel(day.formatted(.companyTime.weekday(.wide).month(.wide).day()))
             }
             ScheduleDayTile(weekday: "More", number: nil,
                             selected: showsCalendar || !inStrip) {
@@ -1712,7 +1714,7 @@ struct JobScheduleView: View {
     }
 
     private func selectDay(offset: Int) {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let targetDay = calendar.date(byAdding: .day, value: offset, to: Date()) ?? Date()
         if let next = JobScheduleSelection.date(on: targetDay, preservingTimeFrom: date, calendar: calendar) {
             date = next
@@ -1727,7 +1729,7 @@ struct JobScheduleView: View {
             get: { date },
             set: { proposedDate in
                 guard let selection = JobScheduleSelection.date(
-                    on: proposedDate, preservingTimeFrom: date, calendar: .current
+                    on: proposedDate, preservingTimeFrom: date, calendar: .company
                 ) else {
                     error = invalidLocalTimeMessage
                     return
@@ -1783,6 +1785,7 @@ struct JobScheduleView: View {
         components.minute = minute
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: "en_US_POSIX")
+        calendar.timeZone = .company
         let time = calendar.date(from: components) ?? Date()
         return time.tradeTime
     }
@@ -1796,7 +1799,7 @@ struct JobScheduleView: View {
     private func save() async {
         guard session.can("job.assign", feature: "jobs"), !busy,
               let request = JobScheduleSelection.request(for: job, selectedDate: date,
-                                                         timeZone: .current, calendar: .current) else { return }
+                                                         timeZone: .company, calendar: .company) else { return }
         busy = true
         defer { busy = false }
         do {
@@ -2096,8 +2099,8 @@ struct FollowUpBookingSheet: View {
     let onDone: () -> Void
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
-    @State private var day = Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
-    @State private var start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: .now) ?? .now
+    @State private var day = Calendar.company.date(byAdding: .day, value: 1, to: .now) ?? .now
+    @State private var start = Calendar.company.date(bySettingHour: 9, minute: 0, second: 0, of: .now) ?? .now
     @State private var hours = 2
     @State private var need = ""
     @State private var busy = false
@@ -2134,6 +2137,7 @@ struct FollowUpBookingSheet: View {
                         }
                         .tint(Theme.brand)
                     }
+                    CompanyTimeNote()
                     PaperFormField("What the visit is for", error: needProblem) {
                         TextField("Service needed", text: $need, prompt: .placeholder("Service needed"), axis: .vertical).lineLimit(2...4)
                             .font(Theme.font(16)).fieldWell()
@@ -2178,11 +2182,11 @@ struct FollowUpBookingSheet: View {
     /// Paper 21H: the commit names the window, "Book Thu, Jul 23, 8:00 a.m.".
     private var bookTitle: String {
         guard let begins = window?.0 else { return "Book visit" }
-        return "Book \(begins.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(begins.tradeTime)"
+        return "Book \(begins.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())), \(begins.tradeTime)"
     }
 
     private var window: (Date, Date)? {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let time = calendar.dateComponents([.hour, .minute], from: start)
         guard let begins = calendar.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: day),
               let ends = calendar.date(byAdding: .hour, value: hours, to: begins) else { return nil }
@@ -2197,7 +2201,7 @@ struct FollowUpBookingSheet: View {
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let request = FieldFollowUpBookingRequest(intentId: intentID,
                                                   requestedWindow: FieldAppointmentWindow(startsAt: format.string(from: begins), endsAt: format.string(from: ends)),
-                                                  timeZone: TimeZone.current.identifier,
+                                                  timeZone: TimeZone.company.identifier,
                                                   serviceNeed: need.trimmingCharacters(in: .whitespacesAndNewlines),
                                                   requiredTraitIds: [])
         do {

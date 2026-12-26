@@ -1168,14 +1168,14 @@ struct CustomerDetailView: View {
 
     /// "Customer since Mar 2022", the one line under the name on the hub's sub-pages.
     private var sinceLine: String? {
-        JobFiltering.date(record?.createdAt ?? customer.createdAt).map { "Customer since \($0.formatted(.dateTime.month(.abbreviated).year()))" }
+        JobFiltering.date(record?.createdAt ?? customer.createdAt).map { "Customer since \($0.formatted(.companyTime.month(.abbreviated).year()))" }
     }
 
     private var identityLine: String? {
         var parts: [String] = []
         if let phone = primaryPhone, !phone.isEmpty { parts.append(phone) }
         if let date = JobFiltering.date(record?.createdAt ?? customer.createdAt) {
-            parts.append("customer since \(date.formatted(.dateTime.year()))")
+            parts.append("customer since \(date.formatted(.companyTime.year()))")
         }
         guard let first = parts.first else { return nil }
         parts[0] = first.prefix(1).uppercased() + first.dropFirst()
@@ -1476,7 +1476,7 @@ struct CustomerDetailView: View {
 
     private var smsConsentLabel: String {
         guard let smsConsent else { return "Not asked" }
-        let date = JobFiltering.date(smsConsent.recordedAt).map { " · " + $0.formatted(.dateTime.month(.abbreviated).day()) } ?? ""
+        let date = JobFiltering.date(smsConsent.recordedAt).map { " · " + $0.formatted(.companyTime.month(.abbreviated).day()) } ?? ""
         return (smsConsent.decision == "grant" ? "Allowed" : "Stopped") + date
     }
 
@@ -1771,8 +1771,8 @@ struct CustomerDetailView: View {
     /// The label an open job's card sits under: "Today", "Tomorrow", "Upcoming", or "Not scheduled".
     private func openDay(_ job: Job) -> String {
         guard let date = JobFiltering.date(job.scheduledFor) else { return "Not scheduled" }
-        if Calendar.current.isDateInToday(date) { return "Today" }
-        if Calendar.current.isDateInTomorrow(date) { return "Tomorrow" }
+        if Calendar.company.isDateInToday(date) { return "Today" }
+        if Calendar.company.isDateInTomorrow(date) { return "Tomorrow" }
         return date < .now ? "Earlier" : "Upcoming"
     }
 
@@ -1780,7 +1780,7 @@ struct CustomerDetailView: View {
     private func openLine(_ job: Job) -> String {
         var parts = [job.shortRef]
         if let date = JobFiltering.date(job.scheduledFor) {
-            parts.append(Calendar.current.isDateInToday(date) || Calendar.current.isDateInTomorrow(date) ? date.tradeTime : date.visitLabel())
+            parts.append(Calendar.company.isDateInToday(date) || Calendar.company.isDateInTomorrow(date) ? date.tradeTime : date.visitLabel())
         }
         if let tech = tech(job.assignedToUserId) { parts.append(tech) }
         return parts.joined(separator: " · ")
@@ -2022,7 +2022,7 @@ struct CustomerDetailView: View {
         let visible = visibleRecords
         let visibleError = scope != nil && recordsRequestedScope == scope ? recordsError : nil
         let days = Dictionary(jobs.compactMap { job in
-            JobFiltering.date(job.scheduledFor ?? job.updatedAt).map { (job.id, Calendar.current.isDateInToday($0) ? "today" : CustomerTabDates.full($0)) }
+            JobFiltering.date(job.scheduledFor ?? job.updatedAt).map { (job.id, Calendar.company.isDateInToday($0) ? "today" : CustomerTabDates.full($0)) }
         }, uniquingKeysWith: { first, _ in first })
         return VStack(alignment: .leading, spacing: 10) {
             if scope == nil {
@@ -2352,21 +2352,21 @@ struct CustomerDetailView: View {
     /// "Today", "March", or "March 2025" outside this year.
     private func activityGroupTitle(_ raw: String) -> String {
         guard let date = JobFiltering.date(raw) else { return "Earlier" }
-        if Calendar.current.isDateInToday(date) { return "Today" }
-        if Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) {
-            return date.formatted(.dateTime.month(.wide))
+        if Calendar.company.isDateInToday(date) { return "Today" }
+        if Calendar.company.isDate(date, equalTo: .now, toGranularity: .year) {
+            return date.formatted(.companyTime.month(.wide))
         }
-        return date.formatted(.dateTime.month(.wide).year())
+        return date.formatted(.companyTime.month(.wide).year())
     }
 
     /// The row's trailing time: the clock today, else "Mar 12" (with the year outside this one).
     private func activityTime(_ raw: String) -> String {
         guard let date = JobFiltering.date(raw) else { return "" }
-        if Calendar.current.isDateInToday(date) { return date.tradeTime }
-        if Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) {
-            return date.formatted(.dateTime.month(.abbreviated).day())
+        if Calendar.company.isDateInToday(date) { return date.tradeTime }
+        if Calendar.company.isDate(date, equalTo: .now, toGranularity: .year) {
+            return date.formatted(.companyTime.month(.abbreviated).day())
         }
-        return date.formatted(.dateTime.month(.abbreviated).day().year())
+        return date.formatted(.companyTime.month(.abbreviated).day().year())
     }
 
     private func loadActivity(reset: Bool) async {

@@ -304,7 +304,7 @@ struct PlaceCountLabel: View {
 /// The day's numbers, shared by Today's numbers row and the sidebar's "N left" so they always agree.
 enum TodayNumbers {
     /// Today's visits for `assignee` (nil: everyone's), finished ones included, canceled ones not.
-    static func visits(_ jobs: [Job], assignee: String?, now: Date = .now, calendar: Calendar = .current) -> [Job] {
+    static func visits(_ jobs: [Job], assignee: String?, now: Date = .now, calendar: Calendar = .company) -> [Job] {
         jobs.filter { job in
             job.status != "canceled" && (assignee == nil || job.assignedToUserId == assignee) &&
                 (JobFiltering.date(job.scheduledFor).map { calendar.isDate($0, inSameDayAs: now) } ?? false)

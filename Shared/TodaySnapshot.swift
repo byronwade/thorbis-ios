@@ -39,6 +39,9 @@ struct TodaySnapshot: Codable, Equatable {
 
     var items: [Item]
     var writtenAt: Date
+    /// The company's time zone (`CompanyTime`), so the widgets cut the day and show times as the
+    /// app does. Nil while it is unknown, and in older files.
+    var timeZone: String? = nil
 
     static let appGroup = "group.com.thorbis.field"
     static let widgetKind = "TodayJobs"
@@ -53,7 +56,7 @@ struct TodaySnapshot: Codable, Equatable {
     }
 
     /// The job under way first, then what is still booked for `day`, earliest first.
-    func upcoming(on day: Date, calendar: Calendar = .current) -> [Item] {
+    func upcoming(on day: Date, calendar: Calendar = .company) -> [Item] {
         let live = items.filter { Self.liveStatuses.contains($0.status) }
         let booked = items
             .filter { Self.openStatuses.contains($0.status) }
@@ -64,7 +67,7 @@ struct TodaySnapshot: Codable, Equatable {
 
     /// Today's visits (finished ones included, canceled ones not), earliest first, and where the
     /// lead job sits among them: the same count the Today screen's subtitle shows.
-    func progress(on day: Date, calendar: Calendar = .current) -> DayProgress? {
+    func progress(on day: Date, calendar: Calendar = .company) -> DayProgress? {
         let visits = items
             .filter { $0.status != "canceled" && ($0.at.map { calendar.isDate($0, inSameDayAs: day) } ?? false) }
             .sorted { ($0.at ?? .distantFuture) < ($1.at ?? .distantFuture) }
@@ -81,7 +84,9 @@ struct TodaySnapshot: Codable, Equatable {
     }
 
     static func save(_ snapshot: TodaySnapshot) {
-        guard let url = fileURL, load()?.items != snapshot.items,
+        guard let url = fileURL else { return }
+        let last = load()
+        guard last == nil || last?.items != snapshot.items || last?.timeZone != snapshot.timeZone,
               let data = try? JSONEncoder().encode(snapshot) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         reloadWidget()

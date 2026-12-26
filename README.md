@@ -96,6 +96,12 @@ Emoji joiners, variation selectors and tags must be escaped too. Data files (`.j
 `.plist`, ...) are not read. Write an escape in Swift as `"\u{202E}"`; a byte order mark is allowed
 only as a file's first character.
 
+Company time. `python3 scripts/company_time.py --check` (guard job) fails when app code counts or
+shows a time in the phone's time zone. Visits, days and months belong to the company, so use
+`Calendar.company`, `.companyTime` and `companyFormatted(date:time:)` (`Shared/CompanyTime.swift`).
+A line about the phone itself, such as when a copy was saved on it, ends with `// phone time`.
+After a merge that brings in the phone's spellings, `--fix` rewrites them.
+
 Shard weights. Each row of `scripts/ui_test_weights.tsv` says how many seconds a UI test class took
 in CI on one device, and how many tests it had then; the planner scales that to today's count.
 Rename or delete a row in the same change that renames or deletes its class: the guard fails on a

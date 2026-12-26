@@ -66,7 +66,7 @@ struct JobAtAddressView<Extras: View>: View {
                             // Each past visit opens that job, as it did on the Overview's history.
                             NavigationLink(value: PaperRoute.job(visit.id)) {
                                 row(title: visit.title,
-                                    subtitle: [visit.date?.formatted(.dateTime.month(.abbreviated).day().year()), visit.technician]
+                                    subtitle: [visit.date?.formatted(.companyTime.month(.abbreviated).day().year()), visit.technician]
                                         .compactMap { $0 }.joined(separator: " \u{00B7} "),
                                     first: index == 0, chevron: true)
                             }

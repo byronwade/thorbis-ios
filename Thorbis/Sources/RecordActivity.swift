@@ -278,9 +278,9 @@ struct RecordActivitySection: View {
     static func when(_ raw: String) -> String? {
         guard let date = JobFiltering.date(raw) else { return nil }
         // The app's trade time ("6:08 p.m."), with the day in front unless it's today.
-        return Calendar.current.isDateInToday(date)
+        return Calendar.company.isDateInToday(date)
             ? date.clockTime
-            : "\(date.formatted(.dateTime.month(.abbreviated).day())) \(date.clockTime)"
+            : "\(date.formatted(.companyTime.month(.abbreviated).day())) \(date.clockTime)"
     }
 
     private func load() async {

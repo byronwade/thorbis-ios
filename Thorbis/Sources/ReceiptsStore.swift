@@ -62,13 +62,13 @@ enum ReceiptMath {
         receipts.reduce(0) { $0 + $1.totalCents }
     }
 
-    static func monthKey(_ date: Date, calendar: Calendar = .current) -> String {
+    static func monthKey(_ date: Date, calendar: Calendar = .company) -> String {
         let parts = calendar.dateComponents([.year, .month], from: date)
         return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
     }
 
     /// Receipts by calendar month, newest month first; inside a month, newest receipt first.
-    static func months(_ receipts: [ReceiptRecord], calendar: Calendar = .current) -> [ReceiptMonth] {
+    static func months(_ receipts: [ReceiptRecord], calendar: Calendar = .company) -> [ReceiptMonth] {
         var groups: [String: [ReceiptRecord]] = [:]
         for receipt in receipts { groups[monthKey(receipt.date, calendar: calendar), default: []].append(receipt) }
         return groups.keys.sorted(by: >).compactMap { key in
@@ -82,7 +82,7 @@ enum ReceiptMath {
     }
 
     /// The total of the month `now` falls in.
-    static func monthTotal(_ receipts: [ReceiptRecord], containing now: Date, calendar: Calendar = .current) -> Int {
+    static func monthTotal(_ receipts: [ReceiptRecord], containing now: Date, calendar: Calendar = .company) -> Int {
         let key = monthKey(now, calendar: calendar)
         return total(receipts.filter { monthKey($0.date, calendar: calendar) == key })
     }
@@ -95,7 +95,7 @@ enum ReceiptMath {
     }
 
     /// One CSV document: a header row, then a row per receipt, oldest first.
-    static func csv(_ receipts: [ReceiptRecord], calendar: Calendar = .current) -> String {
+    static func csv(_ receipts: [ReceiptRecord], calendar: Calendar = .company) -> String {
         var rows = ["Date,Merchant,Category,Total,Job,Note"]
         let ordered = receipts.sorted { $0.date == $1.date ? $0.createdAt < $1.createdAt : $0.date < $1.date }
         for receipt in ordered {
@@ -254,7 +254,7 @@ enum ReceiptTextParser {
     private static let notMerchants = ["receipt", "invoice", "welcome", "thank", "customer copy", "merchant copy",
                                        "order", "store #", "tel", "phone", "www.", "http", ".com", "cashier", "register"]
 
-    static func parse(lines raw: [String], now: Date = Date(), calendar: Calendar = .current) -> ReceiptReading {
+    static func parse(lines raw: [String], now: Date = Date(), calendar: Calendar = .company) -> ReceiptReading {
         let lines = raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return ReceiptReading(merchant: merchant(lines), date: date(lines, now: now, calendar: calendar),
                               totalCents: total(lines))

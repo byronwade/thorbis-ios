@@ -1,7 +1,7 @@
 import Foundation
 
 enum JobScheduleSelection {
-    static func day(_ date: Date, offset: Int, calendar: Calendar = .current) -> Date? {
+    static func day(_ date: Date, offset: Int, calendar: Calendar = .company) -> Date? {
         guard let target = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: date)) else {
             return nil
         }
@@ -9,7 +9,7 @@ enum JobScheduleSelection {
     }
 
     static func date(on day: Date, preservingTimeFrom selectedDate: Date,
-                     calendar: Calendar = .current) -> Date? {
+                     calendar: Calendar = .company) -> Date? {
         if calendar.isDate(day, inSameDayAs: selectedDate) {
             return minutePrecision(selectedDate)
         }
@@ -19,7 +19,7 @@ enum JobScheduleSelection {
                          calendar: calendar)
     }
 
-    static func date(on day: Date, hour: Int, minute: Int, calendar: Calendar = .current) -> Date? {
+    static func date(on day: Date, hour: Int, minute: Int, calendar: Calendar = .company) -> Date? {
         guard (0...23).contains(hour), (0...59).contains(minute) else { return nil }
         let dayComponents = calendar.dateComponents([.era, .year, .month, .day], from: day)
         var components = DateComponents()
@@ -59,16 +59,16 @@ enum JobScheduleSelection {
         return Date(timeIntervalSince1970: minute)
     }
 
-    static func twoHourWindowEnd(from start: Date, calendar: Calendar = .current) -> Date? {
+    static func twoHourWindowEnd(from start: Date, calendar: Calendar = .company) -> Date? {
         calendar.date(byAdding: .hour, value: 2, to: start)
     }
 
-    static func matchesPreset(_ date: Date, hour: Int, minute: Int, calendar: Calendar = .current) -> Bool {
+    static func matchesPreset(_ date: Date, hour: Int, minute: Int, calendar: Calendar = .company) -> Bool {
         calendar.component(.hour, from: date) == hour && calendar.component(.minute, from: date) == minute
     }
 
     static func request(for job: JobRecord, selectedDate: Date, timeZone: TimeZone,
-                        calendar: Calendar = .current) -> FieldScheduleRequest? {
+                        calendar: Calendar = .company) -> FieldScheduleRequest? {
         let start = minutePrecision(selectedDate)
         let formatter = ISO8601DateFormatter()
         let window: FieldArrivalWindow

@@ -30,18 +30,9 @@ struct EquipmentRecord: Codable, Identifiable, Hashable {
 
     var warrantyEnd: Date? { warrantyExpiresOn.flatMap(EquipmentRecord.day) }
 
-    static func day(_ raw: String) -> Date? { dayFormat.date(from: raw) }
+    static func day(_ raw: String) -> Date? { CompanyTime.day(raw) }
 
-    static func dayString(_ date: Date) -> String { dayFormat.string(from: date) }
-
-    /// Made once: `warrantyEnd` is read per row on every render.
-    private static let dayFormat: DateFormatter = {
-        let format = DateFormatter()
-        format.calendar = Calendar(identifier: .gregorian)
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd"
-        return format
-    }()
+    static func dayString(_ date: Date) -> String { CompanyTime.dayText(date) }
 }
 
 /// The fields a person edits. Encoded as it stands it is an edit: an emptied field is sent as

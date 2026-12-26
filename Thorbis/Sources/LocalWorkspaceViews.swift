@@ -531,10 +531,10 @@ private struct LocalVehicleDetail: View {
             return value
         case "nextOilChange":
             guard let day = EquipmentRecord.day(value) else { return value }
-            return "\(day.formatted(.dateTime.month(.abbreviated).day())) \u{00B7} oil change"
+            return "\(day.formatted(.companyTime.month(.abbreviated).day())) \u{00B7} oil change"
         case "registrationDue", "purchaseDate", "lastOilChange", "lastTireRotation", "lastNewTires":
             guard let day = EquipmentRecord.day(value) else { return value }
-            return day.formatted(.dateTime.month(.abbreviated).day().year())
+            return day.formatted(.companyTime.month(.abbreviated).day().year())
         default:
             return value
         }

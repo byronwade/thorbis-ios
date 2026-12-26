@@ -37,7 +37,7 @@ struct GlanceSnapshotWriter: ViewModifier {
     private var today: [Job] {
         scoped.filter { job in
             TodaySnapshot.liveStatuses.contains(job.status) ||
-                (JobFiltering.date(job.scheduledFor).map { Calendar.current.isDateInToday($0) } ?? false)
+                (JobFiltering.date(job.scheduledFor).map { Calendar.company.isDateInToday($0) } ?? false)
         }
     }
 
@@ -51,6 +51,6 @@ struct GlanceSnapshotWriter: ViewModifier {
             TodaySnapshot.Item(id: $0.id, at: JobFiltering.date($0.scheduledFor), title: $0.title,
                                customer: store.customerName($0.customerId), status: $0.status, street: streets.street($0))
         }
-        TodaySnapshot.save(TodaySnapshot(items: items, writtenAt: Date()))
+        TodaySnapshot.save(TodaySnapshot(items: items, writtenAt: Date(), timeZone: CompanyTime.known?.identifier))
     }
 }

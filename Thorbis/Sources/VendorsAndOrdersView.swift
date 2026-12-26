@@ -248,7 +248,7 @@ struct VendorsAndOrdersView: View {
     @ViewBuilder private var vendorsTab: some View {
         let all = book.vendors
         let shown = all.filter(matches)
-        let year = Calendar.current.component(.year, from: Date())
+        let year = Calendar.company.component(.year, from: Date())
         if all.isEmpty {
             PaperEmptyState(symbol: "shippingbox", title: "No vendors yet",
                             message: "Add the suppliers you buy from, then write purchase orders for them.",
@@ -426,7 +426,7 @@ enum PurchaseOrderTone {
 
     /// "Truck restock · Jul 20": what it is for, then the day that matters for its status.
     static func line(_ order: PurchaseOrderRecord) -> String {
-        let day = (order.receivedAt ?? order.orderedAt ?? order.createdAt).formatted(.dateTime.month(.abbreviated).day())
+        let day = (order.receivedAt ?? order.orderedAt ?? order.createdAt).formatted(.companyTime.month(.abbreviated).day())
         let items = order.lines.count == 1 ? "1 item" : "\(order.lines.count) items"
         let about = (order.note ?? "").isEmpty ? items : (order.note ?? "")
         return "\(about) \u{00B7} \(day)"
@@ -565,7 +565,7 @@ struct VendorDetailView: View {
     @ViewBuilder private func page(_ vendor: VendorRecord) -> some View {
         let orders = book.orders(for: vendor.id)
         let open = orders.filter(\.isOpen).count
-        let year = Calendar.current.component(.year, from: Date())
+        let year = Calendar.company.component(.year, from: Date())
         HStack(alignment: .center, spacing: 14) {
             VendorMark(name: vendor.name, size: 52)
             VStack(alignment: .leading, spacing: 2) {

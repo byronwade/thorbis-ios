@@ -57,7 +57,7 @@ struct MoneyOverviewView: View {
                        Bucket(id: "b90", label: "90+ days", range: 91...Int.max)]
         for (invoice, due) in unpaid {
             let created = JobFiltering.date(invoice.createdAt) ?? now
-            let age = max(0, Calendar.current.dateComponents([.day], from: created, to: now).day ?? 0)
+            let age = max(0, Calendar.company.dateComponents([.day], from: created, to: now).day ?? 0)
             let index = buckets.firstIndex { $0.range.contains(age) } ?? buckets.count - 1
             buckets[index].amount += due
             buckets[index].count += 1
@@ -338,7 +338,7 @@ struct MoneyOverviewView: View {
     /// Which aging bucket an unpaid invoice is in (0: up to 30 days since it was created).
     private static func ageIndex(_ invoice: InvoiceRecord, now: Date = .now) -> Int {
         let created = JobFiltering.date(invoice.createdAt) ?? now
-        let age = max(0, Calendar.current.dateComponents([.day], from: created, to: now).day ?? 0)
+        let age = max(0, Calendar.company.dateComponents([.day], from: created, to: now).day ?? 0)
         if age <= 30 { return 0 }
         if age <= 60 { return 1 }
         return age <= 90 ? 2 : 3

@@ -42,7 +42,7 @@ final class AppUpdateGate: ObservableObject {
 
     /// Opens the sheet at most once a day, once per arrival, and only on a quiet screen. However it
     /// is closed, it was asked today.
-    func askIfNeeded(on screen: AppUpdateScreen, now: Date = Date(), calendar: Calendar = .current) {
+    func askIfNeeded(on screen: AppUpdateScreen, now: Date = Date(), calendar: Calendar = .current) { // phone time
         guard arrived else { return }
         arrived = false
         guard isNeeded, !asking, screen.isQuiet else { return }

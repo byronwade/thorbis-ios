@@ -105,16 +105,16 @@ enum PipelineMath {
     }
 
     /// "9:41 AM" today, "Yesterday", the weekday within a week, otherwise "Jul 9".
-    static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
+    static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .company) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return date.companyFormatted(date: .omitted, time: .shortened) }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday"
         }
         if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day,
            days > 0, days < 7 {
-            return date.formatted(.dateTime.weekday(.abbreviated))
+            return date.formatted(.companyTime.weekday(.abbreviated))
         }
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        return date.formatted(.companyTime.month(.abbreviated).day())
     }
 }
 

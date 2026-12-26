@@ -2468,7 +2468,7 @@ struct ReleaseNote: Identifiable, Equatable, Sendable, Decodable {
     var day: Date? { try? Date("\(date)T12:00:00Z", strategy: .iso8601) }
 
     /// "Oct 28"
-    var dayLabel: String { day?.formatted(.dateTime.month(.abbreviated).day()) ?? date }
+    var dayLabel: String { day?.formatted(.dateTime.month(.abbreviated).day()) ?? date } // phone time
 }
 
 /// In an extension, so the plain initialiser with a default for `fixes` stays.

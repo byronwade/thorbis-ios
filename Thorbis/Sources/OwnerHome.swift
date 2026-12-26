@@ -65,7 +65,7 @@ enum OwnerDay {
     static let activeStatuses: Set<String> = ["en_route", "arrived", "in_progress", "paused"]
 
     /// Today's visits, finished ones included; canceled ones are not part of the day.
-    static func today(_ jobs: [Job], now: Date = .now, calendar: Calendar = .current) -> [Job] {
+    static func today(_ jobs: [Job], now: Date = .now, calendar: Calendar = .company) -> [Job] {
         jobs.filter { job in
             job.status != "canceled" &&
                 (JobFiltering.date(job.scheduledFor).map { calendar.isDate($0, inSameDayAs: now) } ?? false)
@@ -90,7 +90,7 @@ enum OwnerDay {
     }
 
     /// Everyone with work today or a job in hand, in a stable order: busy first, then by next time.
-    static func techs(_ jobs: [Job], now: Date = .now, calendar: Calendar = .current) -> [TechDay] {
+    static func techs(_ jobs: [Job], now: Date = .now, calendar: Calendar = .company) -> [TechDay] {
         let day = today(jobs, now: now, calendar: calendar)
         let ids = Set(day.compactMap(\.assignedToUserId))
             .union(jobs.filter { activeStatuses.contains($0.status) }.compactMap(\.assignedToUserId))
@@ -210,7 +210,7 @@ struct OwnerHomeView: View {
 
     /// "Tue, Jul 21 · 12 jobs in progress" (Paper 52); a quiet day says how many are booked instead.
     private func headline(_ day: [Job]) -> String {
-        let date = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let date = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         let active = day.filter { OwnerDay.activeStatuses.contains($0.status) }.count
         let jobs = active > 0
             ? "\(active) job\(active == 1 ? "" : "s") in progress"
@@ -220,7 +220,7 @@ struct OwnerHomeView: View {
 
     /// "Wade's Plumbing · Tue, Jul 21" (Paper 58).
     private var ownerHeadline: String {
-        let date = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let date = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         return [session.activeOrganization?.name, date].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -404,7 +404,7 @@ struct OwnerHomeView: View {
         let range = period.range().current
         let booked: [Job] = period == .today ? day : store.jobs.filter { job in
             guard job.status != "canceled", let date = JobFiltering.date(job.scheduledFor) else { return false }
-            return date >= range.start && date <= Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: .now))!
+            return date >= range.start && date <= Calendar.company.date(byAdding: .day, value: 1, to: Calendar.company.startOfDay(for: .now))!
         }
         let done = booked.filter { $0.status == "completed" }.count
         return NavigationLink(value: PaperRoute.homeList(.jobs(.done))) {
@@ -432,7 +432,7 @@ struct OwnerHomeView: View {
     // MARK: Money (Paper 52)
 
     private static func isToday(_ raw: String?) -> Bool {
-        JobFiltering.date(raw).map { Calendar.current.isDateInToday($0) } ?? false
+        JobFiltering.date(raw).map { Calendar.company.isDateInToday($0) } ?? false
     }
 
     /// Paper 52's Money card: Outstanding and Collected today, the open balance beside the
@@ -597,7 +597,7 @@ struct OwnerHomeView: View {
         // Paper 52 "Collected today": the newest page of payments, counted only when it reaches
         // back past midnight (or is the whole tape), so the row never comes up short.
         if !isOwner, canInvoices, let tape = try? await api.companyPayments(maxPages: 1) {
-            let midnight = Calendar.current.startOfDay(for: .now)
+            let midnight = Calendar.company.startOfDay(for: .now)
             let covers = tape.complete
                 || tape.payments.contains { (JobFiltering.date($0.recordedAt) ?? .distantFuture) < midnight }
             collectedToday = covers
@@ -798,7 +798,7 @@ struct OwnerHomeListView: View {
     private var unpaid: [(InvoiceRecord, Int)] { NeedsAttention.unpaid(invoices) }
     private var issuedToday: [InvoiceRecord] {
         invoices.filter { $0.status != "void" && $0.status != "draft" &&
-            (JobFiltering.date($0.issuedAt).map { Calendar.current.isDateInToday($0) } ?? false) }
+            (JobFiltering.date($0.issuedAt).map { Calendar.company.isDateInToday($0) } ?? false) }
     }
     private var waiting: [EstimateRecord] {
         if case .estimatesWaiting(true) = list { return NeedsAttention.waiting(estimates) }

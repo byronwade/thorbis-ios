@@ -24,6 +24,14 @@ struct JobActivityAttributes: ActivityAttributes {
     var access: String? = nil
     /// When the visit is booked, for "Booked 10:30 AM" while driving.
     var scheduledFor: Date? = nil
+    /// The company's time zone, which that time is shown in. Nil shows it in the phone's.
+    var timeZone: String? = nil
+
+    /// "10:30 AM", when the visit is booked, by the company's clock.
+    var bookedTime: String? {
+        scheduledFor?.formatted(Date.FormatStyle(date: .omitted, time: .shortened,
+                                                 timeZone: timeZone.flatMap { TimeZone(identifier: $0) } ?? .current))
+    }
 
     /// Street first; without a recorded site the job's own title leads (BYR-1593).
     var headline: String { address ?? title }

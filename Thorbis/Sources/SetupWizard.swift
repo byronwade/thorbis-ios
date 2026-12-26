@@ -762,7 +762,7 @@ struct SetupWizardView: View {
         if let raw = facts.profile?.value("formation_date"), let date = SetupDates.parse(raw) { formedOn = date; hasFormedOn = true }
         let mailing = facts.profile?.value("mailing_address") ?? ""
         if let saved = SetupWeek.parse(facts.profile?.value("business_hours")) { week = saved }
-        if (facts.drafts["timezone"] ?? "").isEmpty { facts.drafts["timezone"] = TimeZone.current.identifier }
+        if (facts.drafts["timezone"] ?? "").isEmpty { facts.drafts["timezone"] = TimeZone.current.identifier } // phone time
         mailingSame = mailing.isEmpty || mailing == facts.profile?.value("business_address")
     }
 
@@ -905,13 +905,13 @@ enum SetupDates {
         return formatter
     }
     static func format(_ date: Date) -> String {
-        let local = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let local = Calendar.company.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", local.year ?? 0, local.month ?? 1, local.day ?? 1)
     }
     static func parse(_ raw: String) -> Date? {
         guard let utc = formatter().date(from: raw) else { return nil }
         let parts = Calendar(identifier: .gregorian).dateComponents(in: .gmt, from: utc)
-        return Calendar.current.date(from: DateComponents(year: parts.year, month: parts.month, day: parts.day, hour: 12))
+        return Calendar.company.date(from: DateComponents(year: parts.year, month: parts.month, day: parts.day, hour: 12))
     }
 }
 

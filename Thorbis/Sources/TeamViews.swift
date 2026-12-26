@@ -144,7 +144,7 @@ struct TeamView: View {
     /// for the whole team, so that part of Paper's line is left out.
     private var teamSubtitle: String {
         if members.isEmpty { return loading ? "Loading…" : "People and what they can do" }
-        let date = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let date = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         let pending = canInvite && !invitations.isEmpty ? " · \(invitations.count) invited" : ""
         return "\(date) · \(members.count) \(members.count == 1 ? "person" : "people")\(pending)"
     }
@@ -517,7 +517,7 @@ private enum TeamInviteCopy {
     }
 
     static func day(_ raw: String) -> String? {
-        JobFiltering.date(raw).map { $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+        JobFiltering.date(raw).map { $0.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day()) }
     }
 }
 

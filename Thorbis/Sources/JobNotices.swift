@@ -35,7 +35,7 @@ struct JobNoticeStatus: Decodable, Identifiable, Hashable {
     /// does not know yet still reads as news about the visit.
     private var news: String {
         let visit = JobFiltering.date(scheduledFor).map {
-            "the visit on \($0.formatted(.dateTime.month(.abbreviated).day())) at \($0.tradeTime)"
+            "the visit on \($0.formatted(.companyTime.month(.abbreviated).day())) at \($0.tradeTime)"
         } ?? "the visit"
         switch stage {
         case "en_route": return "told the technician is on the way"

@@ -309,6 +309,7 @@ struct JobDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             OfflineBanner().padding(.top, 4)
+            CompanyTimeNote(top: 4, margin: PaperCardMetrics.margin)
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
             // Offline, a load with no saved copy clears `error` (the banner above says so); what is
             // left is an action that needs a connection, which must say so rather than fail silently.
@@ -1128,7 +1129,7 @@ struct JobDetailView: View {
     /// mode opens on its first step, the commit reading "On my way".
     private func startsVisit(_ job: JobRecord) -> Bool {
         guard shownStatus(job) == "dispatched", let me = session.user?.id, job.assignedToUserId == me,
-              let scheduled = JobFiltering.date(job.scheduledFor), Calendar.current.isDateInToday(scheduled) else { return false }
+              let scheduled = JobFiltering.date(job.scheduledFor), Calendar.company.isDateInToday(scheduled) else { return false }
         return nextStep == .transition("en_route")
     }
 
@@ -1143,7 +1144,7 @@ struct JobDetailView: View {
         guard let me = session.user?.id else { return nil }
         return PaperWorkGroups.scheduled(store.jobs)
             .filter { $0.id != jobId && $0.assignedToUserId == me }
-            .filter { JobFiltering.date($0.scheduledFor).map(Calendar.current.isDateInToday) == true }
+            .filter { JobFiltering.date($0.scheduledFor).map(Calendar.company.isDateInToday) == true }
             .min { (JobFiltering.date($0.scheduledFor) ?? .distantFuture) < (JobFiltering.date($1.scheduledFor) ?? .distantFuture) }
     }
 
@@ -1726,7 +1727,7 @@ struct JobDetailView: View {
 
     private func whenText(_ job: JobRecord) -> String? {
         if let scheduled = JobFiltering.date(job.scheduledFor) {
-            return Calendar.current.isDateInToday(scheduled) ? "Today \u{00B7} \(scheduled.tradeTime)" : scheduled.visitLabel()
+            return Calendar.company.isDateInToday(scheduled) ? "Today \u{00B7} \(scheduled.tradeTime)" : scheduled.visitLabel()
         }
         return job.status != "completed" && job.status != "canceled" ? "Not scheduled" : nil
     }
@@ -1907,7 +1908,7 @@ struct JobDetailView: View {
             }
             guard let date = JobFiltering.date(stamp) else { continue }
             done.append(JobStatusDoneStep(id: status, title: statusStepTitle(status),
-                                          time: date.formatted(date: .omitted, time: .shortened)))
+                                          time: date.companyFormatted(date: .omitted, time: .shortened)))
         }
         return done
     }
@@ -1972,7 +1973,7 @@ struct JobDetailView: View {
         default: stamp = nil
         }
         guard let date = JobFiltering.date(stamp) else { return nil }
-        return date.formatted(date: .omitted, time: .shortened)
+        return date.companyFormatted(date: .omitted, time: .shortened)
     }
 
     /// "On site 42 min" while there, live each minute from the arrival tap; otherwise the status word.
@@ -3524,7 +3525,7 @@ struct JobDetailView: View {
     /// Paper 21's Activity rows: an 8pt dot, then what happened and when on one 15pt line
     /// ("Ramon marked Driving · 24 min ago"), 56 tall. The row opens Activity.
     private func latestActivityRow(_ entry: TimelineEntry) -> some View {
-        let when = Calendar.current.isDateInToday(entry.date) && Date().timeIntervalSince(entry.date) < 3600 && Date() >= entry.date
+        let when = Calendar.company.isDateInToday(entry.date) && Date().timeIntervalSince(entry.date) < 3600 && Date() >= entry.date
             ? "\(max(1, Int(Date().timeIntervalSince(entry.date) / 60))) min ago" : timeLabel(entry.date, showsDay: true)
         return Button { activityFilter = "All"; withMotion(.snappy) { selectedTab = "Activity" } } label: {
             HStack(spacing: 12) {
@@ -3976,7 +3977,7 @@ struct JobDetailView: View {
             // The visit's time and the job number are said once, in the header (chip and eyebrow).
             DisclosureGroup {
                 if let created = JobFiltering.date(job.createdAt) {
-                    PaperDetailRow("Booked", value: created.formatted(.dateTime.month(.abbreviated).day().year()))
+                    PaperDetailRow("Booked", value: created.formatted(.companyTime.month(.abbreviated).day().year()))
                 }
                 // JH-02: drive and on-site time from the visit steps, live each minute while open (JH-04).
                 TimelineView(.everyMinute) { context in
@@ -4494,23 +4495,23 @@ struct JobDetailView: View {
     }
 
     private func activityDays(_ job: JobRecord) -> [(day: Date, entries: [TimelineEntry])] {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let grouped = Dictionary(grouping: timeline(job, filter: activityFilter)) { calendar.startOfDay(for: $0.date) }
         return grouped.keys.sorted(by: >).map { day in (day, grouped[day] ?? []) }
     }
 
     private func dayTitle(_ day: Date) -> String {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         if calendar.isDateInToday(day) { return "Today" }
         if calendar.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        return day.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     private func timeLabel(_ date: Date, showsDay: Bool) -> String {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         guard showsDay, !calendar.isDateInToday(date) else { return date.tradeTime }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        return date.formatted(.companyTime.month(.abbreviated).day())
     }
 
     /// A note, a status change or the day's photos; notes and status open what they're about,
@@ -4763,7 +4764,7 @@ struct JobDetailView: View {
                                          subject: ActivityFeedSubject(kind: "call", jobID: job.id), opensOverview: true))
         }
         if filter == "All", liveMediaCountContext != nil, liveMediaCountContext == mediaCountContext {
-            let calendar = Calendar.current
+            let calendar = Calendar.company
             let byDay = Dictionary(grouping: mediaPhotos) { photo in
                 calendar.startOfDay(for: JobFiltering.date(photo.capturedAt) ?? JobFiltering.date(photo.createdAt) ?? .distantPast)
             }
@@ -4783,7 +4784,7 @@ struct JobDetailView: View {
     /// One entry for each day the office added photos on the web, with who added them.
     private func webPhotoEvents(_ job: JobRecord) -> [TimelineEntry] {
         guard !webPhotos.isEmpty else { return [] }
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let names = people
         let byDay = Dictionary(grouping: webPhotos) { photo in
             calendar.startOfDay(for: JobFiltering.date(photo.createdAt) ?? .distantPast)

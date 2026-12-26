@@ -145,7 +145,8 @@ struct JobPropertyHistory: Codable, Hashable {
         let make = [unit.brand, unit.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         if !make.isEmpty { parts.append(make) }
         if let installed = unit.installedOn.flatMap(EquipmentRecord.day) {
-            let calendar = Calendar(identifier: .gregorian)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .company
             parts.append("Installed \(calendar.component(.year, from: installed))")
             let years = calendar.dateComponents([.year], from: installed, to: now).year ?? 0
             parts.append(years < 1 ? "Under a year" : "\(years) \(years == 1 ? "yr" : "yrs")")

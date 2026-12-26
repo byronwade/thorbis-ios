@@ -141,8 +141,8 @@ struct CompanyPaymentsView: View {
         case week = "This week", month = "This month", all = "All time"
         var start: Date? {
             switch self {
-            case .week: Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start
-            case .month: Calendar.current.dateInterval(of: .month, for: .now)?.start
+            case .week: Calendar.company.dateInterval(of: .weekOfYear, for: .now)?.start
+            case .month: Calendar.company.dateInterval(of: .month, for: .now)?.start
             case .all: nil
             }
         }
@@ -186,7 +186,7 @@ struct CompanyPaymentsView: View {
         var groups: [DayGroup] = []
         for payment in shown {
             let date = JobFiltering.date(payment.recordedAt)
-            let key = date.map { Calendar.current.startOfDay(for: $0).ISO8601Format() } ?? "unknown"
+            let key = date.map { Calendar.company.startOfDay(for: $0).ISO8601Format() } ?? "unknown"
             if let last = groups.indices.last, groups[last].id == key {
                 groups[last].payments.append(payment)
             } else {
@@ -202,7 +202,7 @@ struct CompanyPaymentsView: View {
 
     /// This calendar week, and whether the payments read reach back past its start (so the week's
     /// numbers are whole). When they don't, the summary says how many payments it covers instead.
-    private var weekStart: Date? { Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start }
+    private var weekStart: Date? { Calendar.company.dateInterval(of: .weekOfYear, for: .now)?.start }
     private var weekCovered: Bool {
         guard let weekStart else { return false }
         return complete || payments.contains { (JobFiltering.date($0.recordedAt) ?? .distantFuture) < weekStart }
@@ -404,9 +404,9 @@ struct CompanyPaymentsView: View {
 
     /// "Today", "Yesterday", then "Mon, Jul 19".
     private func dayLabel(_ date: Date) -> String {
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: date),
-                                                   to: Calendar.current.startOfDay(for: .now)).day ?? 0
-        return days <= 0 ? "Today" : days == 1 ? "Yesterday" : date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let days = Calendar.company.dateComponents([.day], from: Calendar.company.startOfDay(for: date),
+                                                   to: Calendar.company.startOfDay(for: .now)).day ?? 0
+        return days <= 0 ? "Today" : days == 1 ? "Yesterday" : date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     /// "INV-002209 · Card", "INV-008819 · Card · refunded" (the day is the group's label).

@@ -99,7 +99,7 @@ struct LearnDateRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if let chosen = date {
-                        Text(chosen.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()))
+                        Text(chosen.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day().year()))
                             .font(Theme.font(16)).foregroundStyle(Theme.muted)
                             .multilineTextAlignment(.trailing)
                     } else {
@@ -110,7 +110,7 @@ struct LearnDateRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
-            .accessibilityLabel(date == nil ? "Add \(title.lowercased())" : "\(title), \(date?.formatted(date: .abbreviated, time: .omitted) ?? "")")
+            .accessibilityLabel(date == nil ? "Add \(title.lowercased())" : "\(title), \(date?.companyFormatted(date: .abbreviated, time: .omitted) ?? "")")
             .accessibilityHint("Opens the calendar")
             if date != nil {
                 Button { date = nil } label: {

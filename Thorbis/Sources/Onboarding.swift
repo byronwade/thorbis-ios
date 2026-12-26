@@ -571,7 +571,9 @@ struct OrganizationProfile: Decodable, Equatable {
 
 extension APIClient {
     func organizationProfile(requireFresh: Bool = false) async throws -> OrganizationProfile {
-        try await send("GET", "/v1/organization/profile", requireFresh: requireFresh)
+        let profile: OrganizationProfile = try await send("GET", "/v1/organization/profile", requireFresh: requireFresh)
+        onCompanyTimeZone?(profile.organizationId, profile.value("timezone"))
+        return profile
     }
 
     func confirmOrganizationFact(_ key: String, value: String, actorID: String, organizationID: String) async throws {
@@ -580,6 +582,7 @@ extension APIClient {
         let _: EmptyResponse = try await send("POST", "/v1/organization/facts",
                                               body: Body(factKey: key, value: value,
                                                          expectedIdentity: Identity(actorId: actorID, organizationId: organizationID)))
+        if key == "timezone" { onCompanyTimeZone?(organizationID, value) }
     }
 }
 

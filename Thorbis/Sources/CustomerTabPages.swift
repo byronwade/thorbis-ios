@@ -236,19 +236,19 @@ struct CustomerBillingInvoice: Identifiable {
 
 enum CustomerTabDates {
     /// "Mar 12" this year, "Nov 4, 2025" before it.
-    static func short(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    static func short(_ date: Date, now: Date = .now, calendar: Calendar = .company) -> String {
         calendar.isDate(date, equalTo: now, toGranularity: .year)
-            ? date.formatted(.dateTime.month(.abbreviated).day())
-            : date.formatted(.dateTime.month(.abbreviated).day().year())
+            ? date.formatted(.companyTime.month(.abbreviated).day())
+            : date.formatted(.companyTime.month(.abbreviated).day().year())
     }
 
     /// Today's time ("9:39 AM"), else the short date.
-    static func sent(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    static func sent(_ date: Date, now: Date = .now, calendar: Calendar = .company) -> String {
         calendar.isDate(date, inSameDayAs: now) ? date.tradeTime : short(date, now: now, calendar: calendar)
     }
 
     /// A past job's day, always with its year (Paper 48D "Mar 12, 2026").
-    static func full(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day().year()) }
+    static func full(_ date: Date) -> String { date.formatted(.companyTime.month(.abbreviated).day().year()) }
 }
 
 /// Paper 48E's balance card: "Balance" (13 Semibold muted), the figure (34 Bold, -0.02em), what it

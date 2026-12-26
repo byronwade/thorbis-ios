@@ -212,7 +212,7 @@ enum InvitationWords {
     /// "Jul 18 · expires in 4 days" for a recent invite.
     static func recentLine(created: String?, expires: String?, now: Date = Date()) -> String {
         var parts: [String] = []
-        if let made = date(created) { parts.append(made.formatted(.dateTime.month(.abbreviated).day())) }
+        if let made = date(created) { parts.append(made.formatted(.companyTime.month(.abbreviated).day())) }
         if let left = self.expires(expires, now: now) { parts.append("expires \(left.lowercased())") }
         return parts.joined(separator: " · ")
     }

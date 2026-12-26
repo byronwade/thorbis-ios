@@ -171,8 +171,8 @@ struct MediaPhotoViewer: View {
     /// "Today", or "Jul 20" for an earlier day; nil when the capture time was not recorded.
     private func dayWord(_ record: MediaAssetRecord) -> String? {
         guard let taken = record.capturedAt.flatMap({ JobFiltering.isoFractional.date(from: $0) ?? JobFiltering.isoPlain.date(from: $0) }) else { return nil }
-        if Calendar.current.isDateInToday(taken) { return "Today" }
-        return taken.formatted(.dateTime.month(.abbreviated).day())
+        if Calendar.company.isDateInToday(taken) { return "Today" }
+        return taken.formatted(.companyTime.month(.abbreviated).day())
     }
 
     @ViewBuilder private func page(_ record: MediaAssetRecord) -> some View {

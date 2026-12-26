@@ -908,7 +908,7 @@ struct JobMediaView: View {
         if let far = pendingMedia.progress[media.id], far.sentParts > 0 {
             return "\(kind) · \(pendingMedia.uploadingID == media.id ? "sending" : "sent") \(far.percent)%"
         }
-        return "\(kind) · saved on this phone \(media.capturedAt.tradeTime)"
+        return "\(kind) · saved on this phone \(media.capturedAt.phoneTime)"
     }
 
     // MARK: Bars

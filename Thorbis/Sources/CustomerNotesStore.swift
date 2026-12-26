@@ -83,7 +83,7 @@ enum CustomerNoteRules {
     }
 
     /// "Ramon Mendez · Nov 17, 2026" and "edited" when it was.
-    static func byline(_ note: CustomerPhoneNote, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func byline(_ note: CustomerPhoneNote, calendar: Calendar = .company, locale: Locale = .current) -> String {
         var parts = [note.authorName.isEmpty ? "Someone on this phone" : note.authorName]
         if let day = dayLabel(note.createdAt, calendar: calendar, locale: locale) { parts.append(day) }
         if note.editedAt != nil { parts.append("edited") }
@@ -92,7 +92,7 @@ enum CustomerNoteRules {
 
     /// "Ramon Mendez · Nov 17, 2026" for a note the company keeps: "You" for the reader's own, and
     /// only the date when the server has no name for the writer.
-    static func byline(_ note: CustomerNoteRecord, me: String?, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func byline(_ note: CustomerNoteRecord, me: String?, calendar: Calendar = .company, locale: Locale = .current) -> String {
         let sent = (note.authorName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let writer = me != nil && note.authorUserId == me ? "You" : sent
         let day = dayLabel(note.createdAt, calendar: calendar, locale: locale) ?? ""

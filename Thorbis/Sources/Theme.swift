@@ -528,7 +528,7 @@ struct RowPressStyle: ButtonStyle {
 extension Date {
     /// One way to say when a visit is, used on every list and header (Paper 20): "Today, 4:00 PM",
     /// "Tomorrow, 9:00 AM", otherwise "Thu, Oct 30, 9:00 AM".
-    func visitLabel(now: Date = .now, calendar: Calendar = .current) -> String {
+    func visitLabel(now: Date = .now, calendar: Calendar = .company) -> String {
         let time = tradeTime
         if calendar.isDate(self, inSameDayAs: now) { return "Today, \(time)" }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(self, inSameDayAs: tomorrow) {

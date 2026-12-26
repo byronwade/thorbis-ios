@@ -522,7 +522,7 @@ struct PropertyDetailView: View {
                     if job.id != list.first?.id { WellDivider() }
                     NavigationLink(value: PaperRoute.job(job.id)) {
                         JobRoomRow(job: job, when: JobFiltering.date(job.scheduledFor).map {
-                            $0.formatted(.dateTime.month(.abbreviated).day().year())
+                            $0.formatted(.companyTime.month(.abbreviated).day().year())
                         }, inset: PaperCardMetrics.inset)
                     }
                     .buttonStyle(RowPressStyle())

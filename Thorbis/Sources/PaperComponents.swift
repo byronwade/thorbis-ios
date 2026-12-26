@@ -1505,14 +1505,14 @@ extension Date {
     /// A date and time on one line, for stamps (captured, signed, saved, expires):
     /// "Oct 31, 2026, 10:30 AM". The time is `tradeTime`.
     func stampLabel(year: Bool = true) -> String {
-        let day = year ? formatted(.dateTime.month(.abbreviated).day().year())
-                       : formatted(.dateTime.month(.abbreviated).day())
+        let day = year ? formatted(.companyTime.month(.abbreviated).day().year())
+                       : formatted(.companyTime.month(.abbreviated).day())
         return "\(day), \(tradeTime)"
     }
 
     /// "Thu, Oct 30, 9:00 AM": a weekday, the date and the time, for a booked visit.
     var weekdayStampLabel: String {
-        "\(formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(tradeTime)"
+        "\(formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())), \(tradeTime)"
     }
 }
 

@@ -293,6 +293,9 @@ final class APIClient: ObservableObject {
     var openOrganization: (id: String, name: String)?
     /// Opens the company on screen again after the server said this sign-in has another one open.
     var onOrganizationChanged: (() async -> CompanyReopening)?
+    /// The time zone a company's settings name, or nil when it has none, on every read and save of
+    /// them (`CompanyClock`).
+    var onCompanyTimeZone: ((_ organizationID: String, _ name: String?) -> Void)?
     /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
     var onMinimumBuild: ((String) -> Void)?
 

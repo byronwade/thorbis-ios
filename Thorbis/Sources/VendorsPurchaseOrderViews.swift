@@ -201,7 +201,7 @@ struct PurchaseOrderDetailView: View {
         FlowRow(spacing: 8, lineSpacing: 8) {
             PlaceMetaPill(text: PurchaseOrderTone.word(order), glyph: .placeHalfRing)
             if let orderedAt = order.orderedAt {
-                PlaceMetaPill(text: "Ordered \(orderedAt.formatted(.dateTime.month(.abbreviated).day()))", glyph: .placeClock)
+                PlaceMetaPill(text: "Ordered \(orderedAt.formatted(.companyTime.month(.abbreviated).day()))", glyph: .placeClock)
             }
             PlaceMetaPill(text: order.vendorName, initials: VendorInitials.of(order.vendorName))
             PlaceMetaPill(text: PurchaseOrderMath.money(order.totalCents, alwaysCents: true))
@@ -311,11 +311,11 @@ struct PurchaseOrderDetailView: View {
                 fact("For", order.note ?? "", empty: "Not set")
                 if let orderedAt = order.orderedAt {
                     WellDivider()
-                    fact("Ordered", orderedAt.formatted(date: .abbreviated, time: .omitted))
+                    fact("Ordered", orderedAt.companyFormatted(date: .abbreviated, time: .omitted))
                 }
                 if let receivedAt = order.receivedAt {
                     WellDivider()
-                    fact("Received", receivedAt.formatted(date: .abbreviated, time: .omitted))
+                    fact("Received", receivedAt.companyFormatted(date: .abbreviated, time: .omitted))
                 }
             }
         }
@@ -562,7 +562,7 @@ struct PurchaseOrderReceiveSheet: View {
 
     private var summary: String {
         var parts: [String] = []
-        if let orderedAt = order.orderedAt { parts.append("Ordered \(orderedAt.formatted(.dateTime.month(.abbreviated).day()))") }
+        if let orderedAt = order.orderedAt { parts.append("Ordered \(orderedAt.formatted(.companyTime.month(.abbreviated).day()))") }
         parts.append(order.orderedUnits == 1 ? "1 item" : "\(order.orderedUnits) items")
         parts.append(PurchaseOrderMath.money(order.totalCents, alwaysCents: true))
         return parts.joined(separator: " \u{00B7} ")
@@ -686,7 +686,7 @@ extension PurchaseOrderDocument {
             if let company, !company.isEmpty { draw("From  \(company)", attributes(12, .regular, ink)); y += 3 }
             draw("To  \(vendor?.name ?? order.vendorName)", attributes(12, .regular, ink)); y += 3
             if let account = vendor?.accountNumber, !account.isEmpty { draw("Account  \(account)", attributes(12, .regular, ink)); y += 3 }
-            draw("Date  \((order.orderedAt ?? order.createdAt).formatted(date: .abbreviated, time: .omitted))", attributes(12, .regular, ink)); y += 3
+            draw("Date  \((order.orderedAt ?? order.createdAt).companyFormatted(date: .abbreviated, time: .omitted))", attributes(12, .regular, ink)); y += 3
             if let note = order.note, !note.isEmpty { draw("For  \(note)", attributes(12, .regular, ink)) }
             y += 20
             let quantityWidth: CGFloat = 50, costWidth: CGFloat = 90, totalWidth: CGFloat = 90

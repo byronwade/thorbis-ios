@@ -125,11 +125,7 @@ struct PayoutsPage: View {
 
     /// "2026-10-29" as "Thu, Oct 29" (Paper 90 "Mon, Jul 20"); the text as sent when it isn't a day.
     static func day(_ text: String) -> String {
-        let parser = DateFormatter()
-        parser.calendar = Calendar(identifier: .gregorian)
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.dateFormat = "yyyy-MM-dd"
-        guard let date = parser.date(from: String(text.prefix(10))) else { return text }
-        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        guard let date = CompanyTime.day(String(text.prefix(10))) else { return text }
+        return date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 }

@@ -136,7 +136,7 @@ struct ScheduleView: View {
     }
 
     /// Today and the six days after it (Paper 79 "Jul 21 – 27" with today's tile first).
-    static func rollingWeek(now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
+    static func rollingWeek(now: Date = .now, calendar: Calendar = .company) -> DateInterval? {
         let start = calendar.startOfDay(for: now)
         return calendar.date(byAdding: .day, value: 7, to: start).map { DateInterval(start: start, end: $0.addingTimeInterval(-1)) }
     }
@@ -152,21 +152,21 @@ struct ScheduleView: View {
     /// The day on screen when the screen shows one day.
     private var shownDay: Date {
         switch tab {
-        case "Tomorrow": Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
+        case "Tomorrow": Calendar.company.date(byAdding: .day, value: 1, to: .now) ?? .now
         case Self.otherDayTab: pickedDay
         default: .now
         }
     }
     /// One day that isn't today, as a plain list: no next stop, no drive time, nothing "left today".
     private var showsOtherDay: Bool {
-        (tab == "Tomorrow" || tab == Self.otherDayTab) && !Calendar.current.isDateInToday(shownDay)
+        (tab == "Tomorrow" || tab == Self.otherDayTab) && !Calendar.company.isDateInToday(shownDay)
     }
 
     /// Shows `day`, on its own segment when it has one.
     private func show(_ day: Date) {
-        if Calendar.current.isDateInToday(day) {
+        if Calendar.company.isDateInToday(day) {
             tab = "Today"
-        } else if tabOptions.contains("Tomorrow"), Calendar.current.isDateInTomorrow(day) {
+        } else if tabOptions.contains("Tomorrow"), Calendar.company.isDateInTomorrow(day) {
             tab = "Tomorrow"
         } else {
             pickedDay = day
@@ -180,8 +180,8 @@ struct ScheduleView: View {
 
     /// "Fri, Jan 8", with the year when it isn't this one.
     private static func dayWords(_ day: Date) -> String {
-        let thisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
-        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day()
+        let thisYear = Calendar.company.isDate(day, equalTo: .now, toGranularity: .year)
+        let style = Date.FormatStyle.companyTime.weekday(.abbreviated).month(.abbreviated).day()
         return day.formatted(thisYear ? style : style.year())
     }
 
@@ -227,23 +227,23 @@ struct ScheduleView: View {
         }
         // Paper 19: an empty board greets the person, "Tue, Jul 21 · Welcome, Byron".
         if store.jobs.isEmpty && !store.loading {
-            let short = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+            let short = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
             let first = session.user?.name?.split(separator: " ").first.map(String.init) ?? ""
             return first.isEmpty ? short : "\(short) \u{00B7} Welcome, \(first)"
         }
-        let day = Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        let day = Date.now.formatted(.companyTime.weekday(.wide).month(.wide).day())
         let count = todayVisits.count
         return count == 0 ? day : "\(day) · \(count) job\(count == 1 ? "" : "s")"
     }
 
     /// "Jul 21 – 27" (or "Jul 28 – Aug 3" across a month): this week, as the Week range reads it.
     private var weekSpan: String {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         guard let week = Self.rollingWeek() else { return "This week" }
         let last = week.end
-        let start = week.start.formatted(.dateTime.month(.abbreviated).day())
+        let start = week.start.formatted(.companyTime.month(.abbreviated).day())
         let sameMonth = calendar.component(.month, from: week.start) == calendar.component(.month, from: last)
-        let end = sameMonth ? last.formatted(.dateTime.day()) : last.formatted(.dateTime.month(.abbreviated).day())
+        let end = sameMonth ? last.formatted(.companyTime.day()) : last.formatted(.companyTime.month(.abbreviated).day())
         return "\(start) – \(end)"
     }
 
@@ -294,6 +294,7 @@ struct ScheduleView: View {
                     .padding(.top, 16)
                 // 12 between the segments and a banner, as between a banner and the content.
                 OfflineBanner().padding(.top, 12)
+                CompanyTimeNote(top: 12, margin: PaperCardMetrics.margin)
                 if let error = store.error { ErrorBanner(message: error) { _ = await store.refresh(api) } }
                 if let progressError { ErrorBanner(message: progressError) }
                 if let problem = swipes.problem { ErrorBanner(message: problem) }
@@ -303,7 +304,7 @@ struct ScheduleView: View {
                 if tab == Self.otherDayTab {
                     ScheduleStepBar(title: Self.dayWords(pickedDay), back: "Day before", forward: "Day after",
                                     step: { days in
-                                        if let next = Calendar.current.date(byAdding: .day, value: days, to: pickedDay) { show(next) }
+                                        if let next = Calendar.company.date(byAdding: .day, value: days, to: pickedDay) { show(next) }
                                     },
                                     pick: { pickDay() })
                         .paperCardMargin().padding(.top, 12)
@@ -401,7 +402,7 @@ struct ScheduleView: View {
     private var boardSubtitle: String {
         let day = shownDay
         let booked = store.jobs.filter { job in
-            job.status != "canceled" && (JobFiltering.date(job.scheduledFor).map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false)
+            job.status != "canceled" && (JobFiltering.date(job.scheduledFor).map { Calendar.company.isDate($0, inSameDayAs: day) } ?? false)
         }
         let out = Set(booked.filter { $0.status != "completed" }.compactMap(\.assignedToUserId)).count
         let unassigned = booked.filter { $0.assignedToUserId == nil && $0.status != "completed" }.count
@@ -426,7 +427,7 @@ struct ScheduleView: View {
         let assignee = scope.assignee(session.user?.id, range: .today)
         return store.jobs.filter { job in
             job.status != "canceled" && (assignee == nil || job.assignedToUserId == assignee) &&
-                (JobFiltering.date(job.scheduledFor).map { Calendar.current.isDateInToday($0) } ?? false)
+                (JobFiltering.date(job.scheduledFor).map { Calendar.company.isDateInToday($0) } ?? false)
         }
     }
 
@@ -549,14 +550,14 @@ struct ScheduleView: View {
 
     /// Today and the six days after it, as the Week range reads it.
     private var weekDays: [Date] {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         guard let week = Self.rollingWeek() else { return [] }
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
     }
 
     /// Paper 79: the week as a strip of day tiles, then one group per day with its count.
     @ViewBuilder private var weekContent: some View {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let days = Dictionary(grouping: jobs) { calendar.startOfDay(for: JobFiltering.date($0.scheduledFor) ?? .now) }
         let sorted = days.keys.sorted()
         let counts = days.mapValues { $0.count }
@@ -567,7 +568,7 @@ struct ScheduleView: View {
             ForEach(sorted, id: \.self) { day in
                 let dayJobs = days[day] ?? []
                 section(dayTitle(day), dayJobs, leading: .time, week: true,
-                        titleColor: Calendar.current.isDateInToday(day) || Calendar.current.isDateInTomorrow(day) ? Theme.muted : Theme.foreground)
+                        titleColor: Calendar.company.isDateInToday(day) || Calendar.company.isDateInTomorrow(day) ? Theme.muted : Theme.foreground)
                     .id(day)
             }
         }
@@ -575,9 +576,9 @@ struct ScheduleView: View {
 
     /// "Tue 21 · Today", "Wed 22 · Tomorrow", "Thu 23" (Paper 79).
     private func dayTitle(_ day: Date) -> String {
-        let label = "\(day.formatted(.dateTime.weekday(.abbreviated))) \(day.formatted(.dateTime.day()))"
-        if Calendar.current.isDateInToday(day) { return "\(label) · Today" }
-        if Calendar.current.isDateInTomorrow(day) { return "\(label) · Tomorrow" }
+        let label = "\(day.formatted(.companyTime.weekday(.abbreviated))) \(day.formatted(.companyTime.day()))"
+        if Calendar.company.isDateInToday(day) { return "\(label) · Today" }
+        if Calendar.company.isDateInTomorrow(day) { return "\(label) · Tomorrow" }
         return label
     }
 
@@ -695,7 +696,7 @@ private struct ScheduleHero: View {
         if pendingStatus != nil { return "\(label) \u{00B7} \(status.statusLabel) \u{00B7} waiting to sync" }
         if underWay { return "\(label) \u{00B7} \(status.statusLabel)" }
         guard let date = JobFiltering.date(job.scheduledFor) else { return label }
-        return "\(label) \u{00B7} \(Calendar.current.isDateInToday(date) ? date.clockTime : date.visitLabel())"
+        return "\(label) \u{00B7} \(Calendar.company.isDateInToday(date) ? date.clockTime : date.visitLabel())"
     }
 
     /// "24 min away" while there is a drive time; "On site 42 min" once arrived.
@@ -823,21 +824,28 @@ enum TimeColumn {
 extension Date {
     /// The Today column's clock (design.thorbis.com "Time is 7:40"): hours and minutes always, so
     /// 7:40 and 11:15 share a tabular column. The period sits apart (`periodMark`).
-    var columnTime: String {
-        let uses24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: self)
-        let hour24 = parts.hour ?? 0, minute = parts.minute ?? 0
-        if uses24 { return String(format: "%02d:%02d", hour24, minute) }
-        return String(format: "%d:%02d", hour24 % 12 == 0 ? 12 : hour24 % 12, minute)
-    }
+    var columnTime: String { columnTime(in: .company) }
     /// "1:00 PM" (Paper: "10:30 AM", "12:15 PM"): the column's clock with its period, for a time
     /// shown on its own (the Next up card, board cards, the map card).
     var clockTime: String { [columnTime, periodMark].compactMap { $0 }.joined(separator: " ") }
     /// "AM" / "PM" as Paper prints them, or nil on a 24-hour clock.
-    var periodMark: String? {
+    var periodMark: String? { periodMark(in: .company) }
+    /// The same clock by this phone's own zone, for what happened to the phone: a copy saved on it.
+    var phoneTime: String {
+        [columnTime(in: .current), periodMark(in: .current)].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private func columnTime(in calendar: Calendar) -> String {
+        let uses24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
+        let parts = calendar.dateComponents([.hour, .minute], from: self)
+        let hour24 = parts.hour ?? 0, minute = parts.minute ?? 0
+        if uses24 { return String(format: "%02d:%02d", hour24, minute) }
+        return String(format: "%d:%02d", hour24 % 12 == 0 ? 12 : hour24 % 12, minute)
+    }
+    private func periodMark(in calendar: Calendar) -> String? {
         let uses24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
         guard !uses24 else { return nil }
-        return Calendar.current.component(.hour, from: self) < 12 ? "AM" : "PM"
+        return calendar.component(.hour, from: self) < 12 ? "AM" : "PM"
     }
 }
 
@@ -883,7 +891,7 @@ struct TodayRow: View {
 
     private var time: (text: String, spoken: String) {
         if timeStyle == .age, let created = JobFiltering.date(job.createdAt) {
-            return (ScheduleCompactRow.age(since: created), "Waiting since \(created.formatted(date: .abbreviated, time: .omitted))")
+            return (ScheduleCompactRow.age(since: created), "Waiting since \(created.companyFormatted(date: .abbreviated, time: .omitted))")
         }
         if let date = JobFiltering.date(job.scheduledFor) { return (date.clockTime, date.tradeTime) }
         return ("—", "No time")
@@ -995,7 +1003,7 @@ struct ScheduleCompactRow: View {
 
     private var leading: PaperRowLeading {
         if timeStyle == .age, let created = JobFiltering.date(job.createdAt) {
-            return .text(Self.age(since: created), accessibility: "Waiting since \(created.formatted(date: .abbreviated, time: .omitted))")
+            return .text(Self.age(since: created), accessibility: "Waiting since \(created.companyFormatted(date: .abbreviated, time: .omitted))")
         }
         if let date = JobFiltering.date(job.scheduledFor) {
             return .clock(date.columnTime, period: showsPeriod ? date.periodMark : nil, accessibility: date.clockTime)
@@ -1005,8 +1013,8 @@ struct ScheduleCompactRow: View {
 
     /// "Today", "2d", "3w": short enough for the leading column.
     nonisolated static func age(since date: Date, now: Date = .now) -> String {
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: date),
-                                                   to: Calendar.current.startOfDay(for: now)).day ?? 0
+        let days = Calendar.company.dateComponents([.day], from: Calendar.company.startOfDay(for: date),
+                                                   to: Calendar.company.startOfDay(for: now)).day ?? 0
         switch days {
         case ..<1: return "Today"
         case 1..<14: return "\(days)d"
@@ -1080,8 +1088,8 @@ struct JobsView: View {
     @State private var when: JobBoardFilter.When = .any
     /// Paper 20A "Pick dates": a range of booked days, chosen in the sheet.
     @State private var pickedDates = false
-    @State private var dateFrom = Calendar.current.startOfDay(for: .now)
-    @State private var dateTo = Calendar.current.startOfDay(for: .now)
+    @State private var dateFrom = Calendar.company.startOfDay(for: .now)
+    @State private var dateTo = Calendar.company.startOfDay(for: .now)
     private var activeDates: (from: Date, to: Date)? { pickedDates ? (from: dateFrom, to: dateTo) : nil }
 
     /// Paper 20B / 20C: the person's saved views for jobs, from the server.
@@ -1624,7 +1632,7 @@ private struct WeekDayStrip: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(days, id: \.self) { day in
-                tile(day, count: counts[day] ?? 0, today: Calendar.current.isDateInToday(day))
+                tile(day, count: counts[day] ?? 0, today: Calendar.company.isDateInToday(day))
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -1632,15 +1640,15 @@ private struct WeekDayStrip: View {
 
     private func tile(_ day: Date, count: Int, today: Bool) -> some View {
         // Paper 79: Saturday and Sunday read in the muted grey; today on brand at 24%.
-        let ink: Color = today ? Theme.brandText : (Calendar.current.isDateInWeekend(day) ? Theme.muted : Theme.foreground)
+        let ink: Color = today ? Theme.brandText : (Calendar.company.isDateInWeekend(day) ? Theme.muted : Theme.foreground)
         let dot: Color = count == 0 ? Color.clear : (today ? Theme.brandText : Theme.muted)
         let ground: Color = today ? Theme.brandTint : Color.clear
         return Button { jump(day) } label: {
             VStack(spacing: 2) {
-                Text(day.formatted(.dateTime.weekday(.narrow)))
+                Text(day.formatted(.companyTime.weekday(.narrow)))
                     .font(Theme.font(13, weight: .semibold))
                     .foregroundStyle(today ? Theme.brandText : Theme.muted)
-                Text(day.formatted(.dateTime.day()))
+                Text(day.formatted(.companyTime.day()))
                     .font(Theme.font(17, weight: today ? .bold : .semibold)).monospacedDigit()
                     .foregroundStyle(ink)
                 Circle().fill(dot).frame(width: 4, height: 4)
@@ -1651,9 +1659,9 @@ private struct WeekDayStrip: View {
         }
         .buttonStyle(PressStyle())
         .disabled(count == 0)
-        .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide).month(.wide).day())), \(count) job\(count == 1 ? "" : "s")")
+        .accessibilityLabel("\(day.formatted(.companyTime.weekday(.wide).month(.wide).day())), \(count) job\(count == 1 ? "" : "s")")
         .accessibilityHint(count > 0 ? "Jumps to this day" : "")
-        .accessibilityIdentifier("week-day-\(Calendar.current.component(.day, from: day))")
+        .accessibilityIdentifier("week-day-\(Calendar.company.component(.day, from: day))")
     }
 }
 

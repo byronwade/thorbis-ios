@@ -44,7 +44,7 @@ enum PaperCount {
 /// months, then years ("121 days" makes you count; "4 months" doesn't).
 enum PaperAge {
     /// Whole calendar days from `date` to `now`, never negative.
-    static func days(from date: Date, to now: Date = .now, calendar: Calendar = .current) -> Int {
+    static func days(from date: Date, to now: Date = .now, calendar: Calendar = .company) -> Int {
         max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0)
     }
 

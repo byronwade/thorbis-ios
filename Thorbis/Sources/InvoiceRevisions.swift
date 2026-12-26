@@ -276,7 +276,7 @@ enum InvoiceRevisionWords {
         return "\(money(before.amount, currency: before.currency)) \u{2192} \(now)"
     }
 
-    static func when(_ raw: String, timeZone: TimeZone = .current, locale: Locale = .current) -> String? {
+    static func when(_ raw: String, timeZone: TimeZone = .company, locale: Locale = .current) -> String? {
         guard let date = JobFiltering.date(raw) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = locale
@@ -286,7 +286,7 @@ enum InvoiceRevisionWords {
     }
 
     /// "Estimate added · $420.00 → $780.00 · Nov 20, 2:14 PM".
-    static func row(_ item: InvoiceRevisionRecord, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
+    static func row(_ item: InvoiceRevisionRecord, timeZone: TimeZone = .company, locale: Locale = .current) -> String {
         [kindWord(item.kind), amounts(item), when(item.revisedAt, timeZone: timeZone, locale: locale)]
             .compactMap { $0 }.joined(separator: " \u{00B7} ")
     }

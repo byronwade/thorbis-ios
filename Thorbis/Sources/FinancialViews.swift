@@ -1013,7 +1013,7 @@ struct InvoicesView: View {
         case "draft":
             parts.append("not sent")
         case "paid":
-            parts.append(JobFiltering.date(record.paidAt).map { "paid \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? "paid")
+            parts.append(JobFiltering.date(record.paidAt).map { "paid \($0.formatted(.companyTime.month(.abbreviated).day()))" } ?? "paid")
         case "void", "voided":
             parts.append("void")
         default:
@@ -1699,14 +1699,14 @@ struct InvoiceDetailView: View {
 
 /// "Jul 18", with the year only when it isn't this year.
 func documentDate(_ date: Date) -> String {
-    Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
-        ? date.formatted(.dateTime.month(.abbreviated).day())
-        : date.formatted(.dateTime.month(.abbreviated).day().year())
+    Calendar.company.isDate(date, equalTo: Date(), toGranularity: .year)
+        ? date.formatted(.companyTime.month(.abbreviated).day())
+        : date.formatted(.companyTime.month(.abbreviated).day().year())
 }
 
 /// Paper 35C's step date: "Fri Jul 17", no comma.
 func documentWeekday(_ date: Date) -> String {
-    "\(date.formatted(.dateTime.weekday(.abbreviated))) \(date.formatted(.dateTime.month(.abbreviated).day()))"
+    "\(date.formatted(.companyTime.weekday(.abbreviated))) \(date.formatted(.companyTime.month(.abbreviated).day()))"
 }
 
 extension View {
@@ -2304,9 +2304,9 @@ struct EstimateRevisionsView: View {
         var parts: [String] = []
         if let sent = JobFiltering.date(revision.issuedAt) {
             if revision.revisionNumber == newest?.revisionNumber {
-                parts.append(Calendar.current.isDateInToday(sent) ? "Sent today, \(sent.tradeTime)" : "Sent \(sent.stampLabel(year: false))")
+                parts.append(Calendar.company.isDateInToday(sent) ? "Sent today, \(sent.tradeTime)" : "Sent \(sent.stampLabel(year: false))")
             } else {
-                parts.append(sent.formatted(.dateTime.month(.abbreviated).day()))
+                parts.append(sent.formatted(.companyTime.month(.abbreviated).day()))
             }
         }
         if revision.revisionNumber == 1 {

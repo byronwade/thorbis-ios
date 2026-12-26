@@ -118,7 +118,7 @@ enum JobFiltering {
     }
 
     static func schedule(_ jobs: [Job], range: ScheduleRange, assignedTo: String? = nil,
-                         now: Date = Date(), calendar: Calendar = .current) -> [Job] {
+                         now: Date = Date(), calendar: Calendar = .company) -> [Job] {
         jobs.filter { job in
             guard !["completed", "canceled"].contains(job.status) else { return false }
             if let assignedTo, job.assignedToUserId != assignedTo { return false }
@@ -141,7 +141,7 @@ enum JobFiltering {
     }
 
     /// One calendar day of `booked`.
-    static func booked(_ jobs: [Job], on day: Date, assignedTo: String? = nil, calendar: Calendar = .current) -> [Job] {
+    static func booked(_ jobs: [Job], on day: Date, assignedTo: String? = nil, calendar: Calendar = .company) -> [Job] {
         guard let span = calendar.dateInterval(of: .day, for: day) else { return [] }
         return booked(jobs, in: span, assignedTo: assignedTo)
     }
@@ -172,7 +172,7 @@ enum JobFiltering {
         return result
     }
 
-    static func myDay(_ jobs: [Job], actorID: String?, now: Date = Date(), calendar: Calendar = .current) -> [Job] {
+    static func myDay(_ jobs: [Job], actorID: String?, now: Date = Date(), calendar: Calendar = .company) -> [Job] {
         guard let actorID, !actorID.isEmpty else { return [] }
         return jobs.filter { job in
             guard job.assignedToUserId == actorID, let scheduled = date(job.scheduledFor) else { return false }
@@ -246,7 +246,7 @@ enum JobBoardFilter {
     }
 
     /// "Pick dates": booked from the start of the first day to the end of the last, either order.
-    static func isBooked(_ job: Job, from: Date, to: Date, calendar: Calendar = .current) -> Bool {
+    static func isBooked(_ job: Job, from: Date, to: Date, calendar: Calendar = .company) -> Bool {
         guard let time = JobFiltering.date(job.scheduledFor) else { return false }
         let first = calendar.startOfDay(for: min(from, to))
         let lastDay = calendar.startOfDay(for: max(from, to))
@@ -255,16 +255,16 @@ enum JobBoardFilter {
     }
 
     /// "Nov 16", or "Nov 16 – Nov 21" when the range spans more than one day.
-    static func datesLabel(from: Date, to: Date, calendar: Calendar = .current) -> String {
+    static func datesLabel(from: Date, to: Date, calendar: Calendar = .company) -> String {
         let first = min(from, to), last = max(from, to)
-        let style = Date.FormatStyle().month(.abbreviated).day()
+        let style = Date.FormatStyle.companyTime.month(.abbreviated).day()
         if calendar.isDate(first, inSameDayAs: last) { return first.formatted(style) }
         return "\(first.formatted(style)) \u{2013} \(last.formatted(style))"
     }
 
     /// - Parameter dates: a picked range of days; when set it decides the date instead of `when`.
     static func apply(_ jobs: [Job], who: Who, when: When, dates: (from: Date, to: Date)? = nil,
-                      now: Date = Date(), calendar: Calendar = .current) -> [Job] {
+                      now: Date = Date(), calendar: Calendar = .company) -> [Job] {
         jobs.filter { job in
             switch who {
             case .anyone: break

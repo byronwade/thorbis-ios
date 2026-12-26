@@ -160,7 +160,7 @@ struct MemberOffboardSheet: View {
     private var futureJobs: [(job: Job, day: Date)] {
         store.jobs.compactMap { job -> (Job, Date)? in
             guard job.assignedToUserId == member.member.userId, !["completed", "cancelled", "closed"].contains(job.status),
-                  let day = JobFiltering.date(job.scheduledFor), day >= Calendar.current.startOfDay(for: .now) else { return nil }
+                  let day = JobFiltering.date(job.scheduledFor), day >= Calendar.company.startOfDay(for: .now) else { return nil }
             return (job, day)
         }
         .sorted { $0.1 < $1.1 }
@@ -198,7 +198,7 @@ struct MemberOffboardSheet: View {
                             ForEach(futureJobs, id: \.job.id) { item in
                                 if item.job.id != futureJobs.first?.job.id { WellDivider(leading: 0) }
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text("\(item.day.formatted(.dateTime.month(.abbreviated).day())) · \(item.job.title)")
+                                    Text("\(item.day.formatted(.companyTime.month(.abbreviated).day())) · \(item.job.title)")
                                         .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Text(store.customerName(item.job.customerId)).font(Theme.font(13)).foregroundStyle(Theme.muted)

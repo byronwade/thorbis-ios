@@ -34,7 +34,7 @@ enum FollowUpVisit: Equatable {
     }
 
     /// The row's words; nil while there is nothing to say.
-    func line(calendar: Calendar = .current, locale: Locale = .current) -> String? {
+    func line(calendar: Calendar = .company, locale: Locale = .current) -> String? {
         func at(_ window: FieldAppointmentWindow?) -> String {
             let window = window.map { OfficeSlotWindow(startsAt: $0.startsAt, endsAt: $0.endsAt) }
             return OfficeSlotRules.windowLabel(window, calendar: calendar, locale: locale).map { " for \($0)" } ?? ""

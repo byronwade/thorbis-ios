@@ -66,15 +66,15 @@ enum ReceiptFormat {
     static func amount(_ cents: Int) -> String { money(cents, currency: currency) }
 
     /// "Nov 12" this year, "Nov 12, 2025" otherwise.
-    static func day(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    static func day(_ date: Date, now: Date = Date(), calendar: Calendar = .company) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
         return calendar.isDate(date, equalTo: now, toGranularity: .year)
-            ? date.formatted(.dateTime.month(.abbreviated).day())
-            : date.formatted(.dateTime.month(.abbreviated).day().year())
+            ? date.formatted(.companyTime.month(.abbreviated).day())
+            : date.formatted(.companyTime.month(.abbreviated).day().year())
     }
 
-    static func month(_ start: Date) -> String { start.formatted(.dateTime.month(.wide).year()) }
+    static func month(_ start: Date) -> String { start.formatted(.companyTime.month(.wide).year()) }
 
     /// "Parts · Nov 12 · JOB-002214"
     static func rowSubtitle(_ receipt: ReceiptRecord) -> String {
@@ -178,7 +178,7 @@ struct ReceiptsView: View {
     private var shown: [ReceiptRecord] {
         let now = Date()
         return model.receipts.filter { receipt in
-            (!thisMonthOnly || Calendar.current.isDate(receipt.date, equalTo: now, toGranularity: .month))
+            (!thisMonthOnly || Calendar.company.isDate(receipt.date, equalTo: now, toGranularity: .month))
                 && (category == nil || receipt.category == category)
                 && ReceiptFormat.matches(receipt, query: query)
         }
@@ -411,11 +411,11 @@ private struct ReceiptDetailView: View {
 
     /// "Today 9:20 AM", "Yesterday 4:05 PM", "Mon, Nov 9 10:00 AM"
     private func when(_ date: Date) -> String {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let day = calendar.isDateInToday(date) ? "Today" : calendar.isDateInYesterday(date) ? "Yesterday"
             : date.formatted(calendar.isDate(date, equalTo: Date(), toGranularity: .year)
-                             ? .dateTime.weekday(.abbreviated).month(.abbreviated).day()
-                             : .dateTime.month(.abbreviated).day().year())
+                             ? .companyTime.weekday(.abbreviated).month(.abbreviated).day()
+                             : .companyTime.month(.abbreviated).day().year())
         return "\(day) \(date.tradeTime)"
     }
 
@@ -890,11 +890,11 @@ private struct ReceiptEditor: View {
 
     /// "Today, 9:20 AM", "Mon, Nov 9, 10:00 AM"
     private static func dayAndTime(_ date: Date) -> String {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let day = calendar.isDateInToday(date) ? "Today" : calendar.isDateInYesterday(date) ? "Yesterday"
             : date.formatted(calendar.isDate(date, equalTo: Date(), toGranularity: .year)
-                             ? .dateTime.weekday(.abbreviated).month(.abbreviated).day()
-                             : .dateTime.month(.abbreviated).day().year())
+                             ? .companyTime.weekday(.abbreviated).month(.abbreviated).day()
+                             : .companyTime.month(.abbreviated).day().year())
         return "\(day), \(date.tradeTime)"
     }
 

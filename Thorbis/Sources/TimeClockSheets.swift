@@ -61,7 +61,7 @@ struct TimeClockEntryEditor: View {
     private let originalBreakMinutes: Int
     private let openedAt: Date
 
-    init(mode: Mode, model: TimeClockModel, now: Date = Date(), calendar: Calendar = .current) {
+    init(mode: Mode, model: TimeClockModel, now: Date = Date(), calendar: Calendar = .company) {
         self.mode = mode
         self.model = model
         openedAt = now
@@ -323,7 +323,7 @@ struct TimeClockTimeOffEditor: View {
     @State private var confirmDelete = false
     @State private var picking: PlaceDatePick?
 
-    init(request: TimeClockTimeOff?, model: TimeClockModel, now: Date = Date(), calendar: Calendar = .current) {
+    init(request: TimeClockTimeOff?, model: TimeClockModel, now: Date = Date(), calendar: Calendar = .company) {
         self.request = request
         self.model = model
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now

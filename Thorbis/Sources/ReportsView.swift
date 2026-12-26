@@ -11,6 +11,9 @@ struct OperationsReport: Decodable {
     let jobs: Jobs
     let months: [Month]
     let truncated: Bool
+    /// The zone the months were cut in and how it was chosen; absent from an older server.
+    var timeZone: String? = nil
+    var periodBasis: String? = nil
 }
 
 /// `GET /v1/reports/schedule` (ScheduleReport). Booked time only; no invented capacity.
@@ -22,6 +25,9 @@ struct ScheduleReport: Decodable {
     let days: [Day]
     let backlog: Backlog
     let truncated: Bool
+    /// The zone the days were cut in and how it was chosen; absent from an older server.
+    var timeZone: String? = nil
+    var periodBasis: String? = nil
 }
 
 /// `GET /v1/reports/payment-activity` (PaymentActivityReport). Integer minor units; reversals never netted.
@@ -41,6 +47,23 @@ struct PaymentActivityReport: Decodable {
     let months: [Month]
     let totals: Totals
     let truncated: Bool
+    var timeZone: String? = nil
+    var periodBasis: String? = nil
+}
+
+/// What a report's months and days follow. The server cuts them in the company's time zone, or in
+/// UTC until the company has set one, and says which (the web's report-periods.ts).
+enum ReportPeriods {
+    static func isCompanyTime(_ basis: String?) -> Bool { basis?.hasPrefix("company-") == true }
+
+    /// "months in Pacific Time"; a server that doesn't name the zone counted in UTC.
+    static func phrase(_ unit: String, timeZone: String?, basis: String?, locale: Locale = .current) -> String {
+        guard let timeZone else { return "\(unit) in UTC" }
+        if timeZone == "UTC" {
+            return isCompanyTime(basis) ? "\(unit) in UTC" : "\(unit) in UTC until you set your time zone in Settings"
+        }
+        return "\(unit) in \(TimeZone(identifier: timeZone).map { CompanyTime.name($0, locale: locale) } ?? timeZone)"
+    }
 }
 
 /// `GET /v1/reports/activity` (CustomerActivityReport): all-time counts and invoice revenue per customer.
@@ -146,7 +169,7 @@ struct ReportsView: View {
     /// "Wade's Plumbing · Tue, Jul 21" (Paper 59); Reports leads with what it covers (Paper 60).
     private var headerSubtitle: String {
         let company = session.activeOrganization?.name
-        let date = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let date = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         if includesRevenue { return [company, date].compactMap { $0 }.joined(separator: " \u{00B7} ") }
         return ["Work and payments", company].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
@@ -202,7 +225,7 @@ struct ReportsView: View {
                         .padding(.vertical, PaperCardMetrics.edge)
                     }
                 }
-                footer(report.reportVersion, report.generatedAt)
+                footer(report.generatedAt, ReportPeriods.phrase("months", timeZone: report.timeZone, basis: report.periodBasis))
             }
         }
     }
@@ -223,7 +246,7 @@ struct ReportsView: View {
                         rows(recent.map { day in (day.id, dayName(day.day), "\(day.completed) of \(day.scheduled) done") })
                     }
                 }
-                footer(report.reportVersion, report.generatedAt)
+                footer(report.generatedAt, ReportPeriods.phrase("days", timeZone: report.timeZone, basis: report.periodBasis))
             }
         }
     }
@@ -272,7 +295,7 @@ struct ReportsView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Refunds are shown on their own, never subtracted from payments.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
-                    footer(report.reportVersion, report.generatedAt)
+                    footer(report.generatedAt, ReportPeriods.phrase("months", timeZone: report.timeZone, basis: report.periodBasis))
                 }
             }
         }
@@ -333,30 +356,28 @@ struct ReportsView: View {
         .init(label: label, value: "\(value)", tint: alert ? Theme.warning : Theme.foreground)
     }
 
-    private func footer(_ version: Int, _ generatedAt: String) -> some View {
-        Text(generatedLabel(generatedAt)).font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.top, 4)
+    /// "Updated 2 minutes ago · months in Pacific Time".
+    private func footer(_ generatedAt: String, _ periods: String) -> some View {
+        Text(generatedLabel(generatedAt, periods)).font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.top, 4)
     }
 
-    private func generatedLabel(_ raw: String) -> String {
-        guard let date = JobFiltering.date(raw) else { return "Months follow UTC" }
+    private func generatedLabel(_ raw: String, _ periods: String) -> String {
+        guard let date = JobFiltering.date(raw) else { return periods.prefix(1).uppercased() + periods.dropFirst() }
         // Under a minute reads "just now", not "1 second ago" on one tab and "now" on the next.
         let when = Date().timeIntervalSince(date) < 60 ? "just now" : date.formatted(.relative(presentation: .named))
-        return "Updated \(when) · months follow UTC"
+        return "Updated \(when) · \(periods)"
     }
 
     private func monthName(_ raw: String) -> String {
         let parts = raw.split(separator: "-")
         guard parts.count == 2, let year = Int(parts[0]), let month = Int(parts[1]),
               let date = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: .gmt, year: year, month: month, day: 15)) else { return raw }
-        return date.formatted(.dateTime.month(.wide).year())
+        return date.formatted(.companyTime.month(.wide).year())
     }
 
     private func dayName(_ raw: String) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = .gmt
-        guard let date = formatter.date(from: raw) else { return raw }
-        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        guard let date = CompanyTime.day(raw) else { return raw }
+        return date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     private func load() async {

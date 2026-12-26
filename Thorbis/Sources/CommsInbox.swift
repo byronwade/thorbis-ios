@@ -823,13 +823,13 @@ struct CommsRowTitle: View {
 }
 
 /// Paper 49N: the time of day today ("9:38 AM"), then the day ("Mon"), then the date ("Jul 28").
-private func commsRowTime(_ raw: String?, now: Date = .now, calendar: Calendar = .current) -> String {
+private func commsRowTime(_ raw: String?, now: Date = .now, calendar: Calendar = .company) -> String {
     guard let date = JobFiltering.date(raw) else { return "" }
     if calendar.isDate(date, inSameDayAs: now) { return date.tradeTime }
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
     if days == 1 { return "Yesterday" }
-    if days > 1 && days < 7 { return date.formatted(.dateTime.weekday(.abbreviated)) }
-    return date.formatted(.dateTime.month(.abbreviated).day())
+    if days > 1 && days < 7 { return date.formatted(.companyTime.weekday(.abbreviated)) }
+    return date.formatted(.companyTime.month(.abbreviated).day())
 }
 
 /// A caller's row (web rows.tsx CallRow, Paper 49N): the dot, the caller's circle, the name and
@@ -884,7 +884,7 @@ struct CommsNoticeRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// "now", "12m", "3h", "yesterday", "4d", then the date ("Jun 15"). Empty when there is no time.
-    static func relative(_ raw: String?, now: Date = .now, calendar: Calendar = .current) -> String {
+    static func relative(_ raw: String?, now: Date = .now, calendar: Calendar = .company) -> String {
         guard let date = JobFiltering.date(raw) else { return "" }
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "now" }
@@ -894,7 +894,7 @@ struct CommsNoticeRow: View {
         if days <= 0 { return "\(Int(seconds / 3600))h" }
         if days == 1 { return "yesterday" }
         if days < 7 { return "\(days)d" }
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        return date.formatted(.companyTime.month(.abbreviated).day())
     }
 
     var body: some View {

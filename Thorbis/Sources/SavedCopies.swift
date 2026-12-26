@@ -130,9 +130,9 @@ struct SavedCopyNote: View {
     }
 
     static func label(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date)
-            ? date.tradeTime
-            : "\(date.formatted(.dateTime.weekday(.abbreviated))) \(date.tradeTime)"
+        Calendar.current.isDateInToday(date) // phone time
+            ? date.phoneTime
+            : "\(date.formatted(.dateTime.weekday(.abbreviated))) \(date.phoneTime)" // phone time
     }
 }
 

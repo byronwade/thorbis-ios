@@ -138,7 +138,7 @@ enum PurchaseOrderMath {
     }
 
     /// What this workspace ordered from a vendor in a calendar year: orders marked ordered in it.
-    static func spend(_ orders: [PurchaseOrderRecord], vendorID: String, year: Int, calendar: Calendar = .current) -> Int {
+    static func spend(_ orders: [PurchaseOrderRecord], vendorID: String, year: Int, calendar: Calendar = .company) -> Int {
         orders.reduce(0) { sum, order in
             guard order.vendorID == vendorID, let orderedAt = order.orderedAt,
                   calendar.component(.year, from: orderedAt) == year else { return sum }
@@ -309,7 +309,7 @@ enum PurchaseOrderDocument {
         if let company, !company.isEmpty { rows.append("From: \(company)") }
         rows.append("To: \(vendor?.name ?? order.vendorName)")
         if let account = vendor?.accountNumber, !account.isEmpty { rows.append("Account: \(account)") }
-        rows.append("Date: \((order.orderedAt ?? order.createdAt).formatted(date: .abbreviated, time: .omitted))")
+        rows.append("Date: \((order.orderedAt ?? order.createdAt).companyFormatted(date: .abbreviated, time: .omitted))")
         if let note = order.note, !note.isEmpty { rows.append("For: \(note)") }
         rows.append("")
         for line in order.lines {

@@ -249,7 +249,7 @@ struct DispatchBoardView: View {
         let late = TodayNumbers.late(today)
         let underWay = today.filter { ["en_route", "arrived", "in_progress", "paused", "completed"].contains($0.status) }.count
         let out = Set(today.filter { $0.status != "completed" }.compactMap(\.assignedToUserId)).count
-        let day = Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        let day = Date.now.formatted(.companyTime.weekday(.wide).month(.wide).day())
         let stacked = typeSize.isAccessibilitySize
         let row = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         return ScrollView {
@@ -259,6 +259,7 @@ struct DispatchBoardView: View {
                 PaperTabs(options: PaperTabletSchedule.rangeOptions(board: true), selection: range)
                     .frame(maxWidth: 480, alignment: .leading)
                     .padding(.top, 12)
+                CompanyTimeNote(top: 12)
                 VStack(alignment: .leading, spacing: 20) {
                     row {
                         VStack(alignment: .leading, spacing: 6) {
@@ -656,7 +657,7 @@ final class BoardLists {
     private(set) var unscheduled: [Job] = []
 
     /// Recomputes only when the jobs or the day changed (comparing the same array is immediate).
-    func resolve(_ jobs: [Job], day: Date, calendar: Calendar = .current) -> BoardLists {
+    func resolve(_ jobs: [Job], day: Date, calendar: Calendar = .company) -> BoardLists {
         if let last = self.day, calendar.isDate(last, inSameDayAs: day), jobs == self.jobs { return self }
         self.jobs = jobs
         self.day = day

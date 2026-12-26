@@ -69,7 +69,8 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard signedIn, let api, let token, !Self.disabled, pushOn() else { return }
         let body = DeviceRegistration(installationId: Self.installationID, token: token, environment: Self.environment,
                                       appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-                                      timeZone: TimeZone.current.identifier, morningDigest: Self.morningDigest)
+                                      timeZone: TimeZone.current.identifier, // phone time
+                                      morningDigest: Self.morningDigest)
         _ = try? await api.send("POST", "/v1/devices", body: body) as DeviceRegistered
     }
 

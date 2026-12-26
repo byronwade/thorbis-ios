@@ -254,7 +254,7 @@ struct CustomerRecordsView: View {
                         .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(asset.uploadState != "stored" ? "File is not ready yet"
-                         : added.map { "Added \($0.formatted(.dateTime.month(.abbreviated).day().year()))" } ?? "Document")
+                         : added.map { "Added \($0.formatted(.companyTime.month(.abbreviated).day().year()))" } ?? "Document")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

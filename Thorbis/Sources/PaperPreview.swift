@@ -38,6 +38,16 @@ enum PaperPreview {
         ]
     }
     static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--paper-preview") }
+
+    /// `--paper-preview-company-zone America/New_York`: the sample company works in that zone.
+    /// Without it the sample visits are in the simulator's own.
+    @MainActor static func companyClock() -> CompanyClock {
+        let args = ProcessInfo.processInfo.arguments
+        let zone = args.firstIndex(of: "--paper-preview-company-zone").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        let clock = CompanyClock(defaults: defaults(), listens: false)
+        clock.apply(zone.flatMap { TimeZone(identifier: $0) })
+        return clock
+    }
     static var screen: String {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "--paper-preview-screen"), args.indices.contains(index + 1),

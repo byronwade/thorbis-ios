@@ -80,7 +80,7 @@ struct MemberAccessView: View {
 
     /// Monday to Friday of this week, each with how many of this person's jobs are booked that day.
     private var week: [(day: Date, count: Int)] {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         guard let start = calendar.dateInterval(of: .weekOfYear, for: .now)?.start else { return [] }
         let mine = store.jobs.filter { $0.assignedToUserId == member.member.userId && $0.status != "cancelled" }
             .compactMap { JobFiltering.date($0.scheduledFor) }
@@ -244,10 +244,10 @@ private struct MemberWeekDay: View {
     let count: Int
 
     var body: some View {
-        let today = Calendar.current.isDateInToday(day)
+        let today = Calendar.company.isDateInToday(day)
         let ink = today ? Theme.brandText : Theme.foreground
         VStack(spacing: 2) {
-            Text(today ? "TODAY" : day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+            Text(today ? "TODAY" : day.formatted(.companyTime.weekday(.abbreviated)).uppercased())
                 .font(Theme.font(12, weight: .semibold)).foregroundStyle(today ? Theme.brandText : Theme.muted)
             Text("\(count)").font(Theme.font(17, weight: .semibold)).foregroundStyle(ink)
             Text(count == 1 ? "job" : "jobs").font(Theme.font(12)).foregroundStyle(today ? Theme.brandText : Theme.subtleForeground)
@@ -256,7 +256,7 @@ private struct MemberWeekDay: View {
         .frame(maxWidth: .infinity)
         .background(today ? Theme.brandSurface : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(today ? "Today" : day.formatted(.dateTime.weekday(.wide))), \(count) \(count == 1 ? "job" : "jobs")")
+        .accessibilityLabel("\(today ? "Today" : day.formatted(.companyTime.weekday(.wide))), \(count) \(count == 1 ? "job" : "jobs")")
     }
 }
 

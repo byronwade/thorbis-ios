@@ -656,7 +656,7 @@ struct EditCustomerSheet: View {
         // Paper 48C: "Customer since 2022" (13) over a quiet red "Archive customer" (15 Medium, 44 tall).
         VStack(spacing: 4) {
             if let since = JobFiltering.date(value.original.createdAt) {
-                Text("Customer since \(since.formatted(.dateTime.year()))")
+                Text("Customer since \(since.formatted(.companyTime.year()))")
                     .font(Theme.font(13)).foregroundStyle(Theme.subtle)
             }
             if let onArchive, canArchive, !value.original.archived {

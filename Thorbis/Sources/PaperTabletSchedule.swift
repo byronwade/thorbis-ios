@@ -35,7 +35,7 @@ struct PaperTabletSchedule: View {
     private var options: [String] { Self.rangeOptions(board: session.can("job.assign", feature: "jobs")) }
     /// "Tuesday, July 21 · 4 jobs today"
     private var subtitle: String {
-        "\(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs") today"
+        "\(Date().formatted(.companyTime.weekday(.wide).month(.wide).day())) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs") today"
     }
 
     var body: some View {
@@ -84,6 +84,7 @@ struct PaperTabletSchedule: View {
                 .padding(.top, 12)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
+                    CompanyTimeNote()
                     if let error = store.error { ErrorBanner(message: error) }
                     if let problem = swipes.problem { ErrorBanner(message: problem) }
                     if !jobs.isEmpty {
