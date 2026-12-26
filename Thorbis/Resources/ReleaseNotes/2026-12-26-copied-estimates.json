@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-26-copied-estimates",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "doc.on.doc",
+      "title": "Keep tax exemptions when you copy",
+      "detail": "Copy an estimate with tax-exempt work and those items stay exempt on the new estimate."
+    }
+  ],
+  "fixes": 1
+}
