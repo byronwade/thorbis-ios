@@ -21,7 +21,7 @@ final class ServerWordsTests: XCTestCase {
     }
 
     func testTooManyTriesAndATimeout() {
-        XCTAssertEqual(words(429, "command rate limit exceeded; retry after 30s", title: "rate limited"), "Too many tries. Wait a few minutes, then try again.")
+        XCTAssertEqual(words(429, "command rate limit exceeded; retry after 30s", title: "rate limited"), "Too many tries. Wait a minute, then try again.")
         XCTAssertEqual(words(408, "request body was not received within 10000 ms", title: "timeout"), "That took too long to send. Check your signal and try again.")
     }
 

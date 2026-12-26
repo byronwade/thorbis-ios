@@ -16,7 +16,7 @@ enum ServerWords {
     static let notTurnedOn = "This isn\u{2019}t turned on for your company. Ask your office."
     static let missing = "This was moved or deleted. Go back and refresh."
     static let tooSlow = "That took too long to send. Check your signal and try again."
-    static let tooMany = "Too many tries. Wait a few minutes, then try again."
+    static let tooMany = "Too many tries. Wait a minute, then try again."
     static let outage = "Thorbis couldn\u{2019}t answer just now. Try again in a minute."
     static let changed = "Someone else changed this. Refresh to see the latest, then try again."
     static let checkForm = "Something here isn\u{2019}t right. Check what you typed and try again."
