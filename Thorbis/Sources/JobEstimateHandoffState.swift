@@ -35,6 +35,24 @@ struct JobEstimateReviewedItem: Equatable, Identifiable {
     var key: String { "\(id):\(revision.revisionNumber)" }
 }
 
+/// The company's words under one signature for several estimates. Estimates sent with the same words show them once.
+struct JobEstimateBatchTerms: Identifiable, Equatable {
+    /// "EST-004F2A": the estimates these words were sent with.
+    var references: [String]
+    let paper: CustomerPaper
+    var id: String { references.first ?? "" }
+
+    static func each(_ papers: [(reference: String, paper: CustomerPaper?)]) -> [JobEstimateBatchTerms] {
+        var groups: [JobEstimateBatchTerms] = []
+        for (reference, paper) in papers {
+            guard let paper, paper.terms != nil || paper.business?.licenseText != nil else { continue }
+            if let index = groups.firstIndex(where: { $0.paper == paper }) { groups[index].references.append(reference) }
+            else { groups.append(.init(references: [reference], paper: paper)) }
+        }
+        return groups
+    }
+}
+
 enum JobEstimateHandoffOutcome: Equatable {
     case approved(EstimateRecord)
     case needsReview(String)

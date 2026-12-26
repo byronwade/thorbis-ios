@@ -123,6 +123,8 @@ struct CustomerEstimatePresentation: View {
     @State private var name: String
     @State private var strokes: [[CGPoint]] = []
     @State private var consentText: String?
+    /// The license line and terms this estimate was sent with.
+    @State private var paper: CustomerPaper?
     @State private var busy = false
     @State private var error: String?
     @State private var signedAt: Date?
@@ -268,6 +270,7 @@ struct CustomerEstimatePresentation: View {
 
     private var chooseScreen: some View {
         VStack(alignment: .leading, spacing: 18) {
+            CustomerPaperLicenseTop(paper: paper, companyName: session.activeOrganization?.name)
             // Paper 38: "Choose your fix" over what the work is, then "Pick one repair" above the cards.
             header(eyebrow: flow.issuedRevision?.title ?? flow.estimate.title, title: "Choose your fix")
             CustomerIncludedLabel(type: type, title: "Pick one repair")
@@ -411,6 +414,8 @@ struct CustomerEstimatePresentation: View {
                 CustomerFinancingLine(example: example, type: type)
                 seeTerms
             }
+            // CP-20: the company's own terms, in full, above the button that approves.
+            if let terms = paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
         }
     }
 
@@ -428,6 +433,10 @@ struct CustomerEstimatePresentation: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 12)
+            }
+            // CP-19: right under the company's name, word for word.
+            if let license = paper?.business?.licenseText {
+                CustomerPaperLicense(text: license, centered: true).padding(.top, 4)
             }
             Text(presentTitle).font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.44)
                 .multilineTextAlignment(.center)
@@ -488,7 +497,20 @@ struct CustomerEstimatePresentation: View {
 
     private var signScreen: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if handoff != nil { CustomerPaperLicenseTop(paper: paper, companyName: session.activeOrganization?.name) }
             header(eyebrow: "\(flow.choiceName) · \(flow.totalText)", title: "Sign to approve")
+            // From the job's list the signature comes right after the choice, so the terms stand here in full.
+            // After this screen's own review they were just read, and Back shows them again.
+            if let terms = paper?.terms {
+                if handoff != nil {
+                    CustomerPaperTerms(terms: terms).padding(.horizontal, 4)
+                } else {
+                    Text("Your signature also covers the terms you just read. Press Back to read them again.")
+                        .font(Theme.customerFont(CustomerPaperType.text)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+            }
             Text(consentText ?? "By signing, I approve \"\(flow.choiceName)\" for \(flow.totalText) as shown.")
                 .font(Theme.customerFont(type.body))
                 .fixedSize(horizontal: false, vertical: true)
@@ -726,6 +748,7 @@ struct CustomerEstimatePresentation: View {
                 try? flow.useIssuedRevision(handoff.reviewed.revision)
                 flow.selectedOptionID = handoff.reviewed.optionID
                 flow.step = handoff.outcome?.isApproved == true ? .done : .sign
+                paper = IssuedPapers.known(IssuedPaperSource(estimate: flow.estimate), organizationID: session.activeOrganization?.id)
                 reviewGeneration = api.requestGeneration
                 reviewSessionGeneration = session.generation
                 return
@@ -751,7 +774,13 @@ struct CustomerEstimatePresentation: View {
                     throw Problem(title: "This estimate changed. Review its current terms again.", status: 409, detail: nil)
                 }
             }
+            // Read before the review opens: nobody signs terms that were still on their way.
+            let words = try await IssuedPapers.paper(IssuedPaperSource(estimate: flow.estimate), api: api,
+                                                     organizationID: session.activeOrganization?.id, required: session.serverPrintsTerms)
+            try Task.checkCancellation()
+            guard handoff?.current() != false else { return }
             guard currentAuthority(), reviewRequestID == requestID, generation == api.requestGeneration else { return }
+            paper = words
             try flow.useIssuedRevision(revision)
             reviewGeneration = generation
             reviewSessionGeneration = sessionGeneration
@@ -941,8 +970,11 @@ struct CustomerInvoicePresentation: View {
     let currentAuthority: () -> Bool
 
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The company's name, license line and terms this invoice was issued with.
+    @StateObject private var issuedPaper = IssuedPaperReader()
     @State private var offer = FinancingOffer.off
     @State private var applications: [FinancingApplication] = []
     @State private var payChoice: CustomerPayChoice?
@@ -962,12 +994,15 @@ struct CustomerInvoicePresentation: View {
 
     /// Opens on "Choose how to pay" once the offer loads (the pay-screen preview).
     private let opensPayChoice: Bool
+    /// Opened straight on the signature, without this screen's own reading of the invoice first.
+    private let opensSigning: Bool
 
     init(invoice: InvoiceRecord, customerName: String, canSign: Bool, onPay: (() -> Void)?, financing: Bool = false,
          initiallySigning: Bool = false, opensPayChoice: Bool = false, currentAuthority: @escaping () -> Bool = { true },
          onSigned: @escaping (InvoiceRecord) -> Void, onDone: @escaping () -> Void) {
         openedInvoice = invoice
         self.opensPayChoice = opensPayChoice
+        opensSigning = initiallySigning
         self.customerName = customerName
         self.canSign = canSign
         self.onPay = onPay
@@ -1005,6 +1040,12 @@ struct CustomerInvoicePresentation: View {
         .animation(.easeOut(duration: 0.2), value: payChoice)
         .sheet(isPresented: $showTerms) { FinancingTermsSheet(offer: offer, type: type) }
         .task { await loadFinancing() }
+        .task(id: IssuedPaperSource(invoice: invoice)) { await loadIssuedPaper() }
+    }
+
+    private func loadIssuedPaper() async {
+        await issuedPaper.load(IssuedPaperSource(invoice: invoice), api: api,
+                               organizationID: session.activeOrganization?.id, required: session.serverPrintsTerms)
     }
 
     /// The lender's example for the amount due, when the company finances it (CP-13, range rule).
@@ -1021,6 +1062,7 @@ struct CustomerInvoicePresentation: View {
 
     private var invoiceScreen: some View {
         VStack(alignment: .leading, spacing: 20) {
+            CustomerPaperLicenseTop(paper: issuedPaper.paper, companyName: session.activeOrganization?.name)
             // Paper 38D: a centred hero. The quiet label, the amount in the largest Bold, who it's for.
             VStack(alignment: .center, spacing: 2) {
                 if due > 0 {
@@ -1063,6 +1105,8 @@ struct CustomerInvoicePresentation: View {
             }
             .frame(maxWidth: .infinity)
             CustomerLinesCard(lines: invoice.lines, currency: invoice.currency, type: type, rows: amountRows)
+            // CP-20: after the totals, above the button that signs.
+            if let terms = issuedPaper.paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
             // Paper 38D: "Pay over time" is its own row under the invoice, once paying is the next step.
             if !needsSignature, let example = dueExample {
                 Button { pay() } label: {
@@ -1227,6 +1271,16 @@ struct CustomerInvoicePresentation: View {
                 Text("Sign for the work").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 4)
+            if let terms = issuedPaper.paper?.terms {
+                if opensSigning {
+                    CustomerPaperTerms(terms: terms).padding(.horizontal, 4)
+                } else {
+                    Text("Your signature also covers the terms you just read. Press Back to read them again.")
+                        .font(Theme.customerFont(CustomerPaperType.text)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+            }
             Text("By signing, I confirm the work and charges on this invoice.")
                 .font(Theme.customerFont(type.body)).fixedSize(horizontal: false, vertical: true)
             TextField("Your full name", text: $name, prompt: .placeholder("Your full name"))
@@ -1282,13 +1336,15 @@ struct CustomerInvoicePresentation: View {
                 CustomerSecondaryButton(title: "Back", type: type) { payChoice = nil; otherPhone = nil; error = nil }
             } else if signing {
                 let reason = customerSignatureHint(name: name, hasInk: SignatureInk.hasInk(strokes))
-                CustomerPresentationCommit(title: "Sign for \(money(total, currency: invoice.currency))", enabled: reason == nil, busy: busy, type: type) {
+                CustomerPresentationCommit(title: "Sign for \(money(total, currency: invoice.currency))", enabled: reason == nil && issuedPaper.settled, busy: busy, type: type) {
                     Task { await sign() }
                 }
                 if let reason { Text(reason).font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted) }
+                unreadTerms
                 CustomerSecondaryButton(title: "Back", type: type) { signing = false; error = nil }
             } else if canSign && !authorized && invoice.jobId != nil {
-                CustomerPresentationCommit(title: "Sign for the work", enabled: true, busy: false, type: type) { signing = true }
+                CustomerPresentationCommit(title: "Sign for the work", enabled: issuedPaper.settled, busy: false, type: type) { signing = true }
+                unreadTerms
                 CustomerSecondaryButton(title: "Done", type: type) { onDone() }
             } else if due > 0, dueExample != nil || onPay != nil {
                 CustomerPresentationCommit(title: "Pay \(dueText)", enabled: true, busy: false, type: type) { pay() }
@@ -1302,6 +1358,16 @@ struct CustomerInvoicePresentation: View {
         .frame(maxWidth: .infinity)
         .background(Theme.canvas)
         .disabled(busy)
+    }
+
+    /// The terms couldn't be read, so there is nothing to sign yet: say so, with the one way on.
+    @ViewBuilder private var unreadTerms: some View {
+        if issuedPaper.failed {
+            Text("We couldn’t open the company’s terms, so this can’t be signed yet.")
+                .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            CustomerSecondaryButton(title: "Try again", type: type) { Task { await loadIssuedPaper() } }
+        }
     }
 
     /// With financing on the table the customer chooses first; otherwise straight to payment.

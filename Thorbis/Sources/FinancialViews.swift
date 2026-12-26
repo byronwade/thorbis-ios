@@ -1344,6 +1344,7 @@ struct InvoiceDetailView: View {
                                       reference: displayReference(record),
                                       lines: signatureLines(record),
                                       totalText: money(amounts.total, currency: record.currency),
+                                      paper: IssuedPaperSource(invoice: record),
                                       queueOffline: { png, assetID, signer, signedAt in
                                           guard canSignInvoice(record) else { return false }
                                           // OF-01: the ink stays on the phone and authorizes this exact revision once online.

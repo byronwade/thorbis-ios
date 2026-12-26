@@ -240,9 +240,13 @@ private struct CustomerEstimateBookPage: View {
     @State private var retry = UUID()
     @State private var loadToken = UUID()
     @State private var issued: CustomerIssuedEstimateRevision?
+    /// The license line and terms this estimate was sent with.
+    @StateObject private var issuedPaper = IssuedPaperReader()
     @State private var loading = false
     @State private var error: String?
     private var type: CustomerType { CustomerType(sizeClass) }
+    /// Only for the live estimate on the page being read, once its own words are on it.
+    private var paperSource: IssuedPaperSource? { fresh && active && issued != nil ? IssuedPaperSource(estimate: estimate) : nil }
     private var readingAccess: DocumentDescriptionAccess {
         .init(identity: .estimate(scope: scope, record: estimate, issued: issued), organizationID: scope.organizationID,
               capability: "estimate.view", feature: "estimates", sourceGeneration: sourceGeneration, fresh: fresh, active: active, scopeValid: scope.contains(estimate, requestedID: estimate.id))
@@ -271,6 +275,7 @@ private struct CustomerEstimateBookPage: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if issued != nil { CustomerPaperLicenseTop(paper: issuedPaper.paper, companyName: session.activeOrganization?.name) }
                     if estimate.status != "approved" || (readingAccess.permits(session) &&
                         receiptActivation == activation && receiptAuthority?.isCurrent(api: api, session: session) == true &&
                         issued?.matchesDetails(for: estimate) == true) {
@@ -325,6 +330,7 @@ private struct CustomerEstimateBookPage: View {
                             }
                         }
                     }
+                    if issued != nil, let terms = issuedPaper.paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
                 }
                 // Paper: cards sit 16 from the screen edge; the title adds 4 to line up at 20.
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, Theme.gutter)
@@ -342,6 +348,10 @@ private struct CustomerEstimateBookPage: View {
         .task(id: CustomerEstimateBookLoadID(estimate: estimate, fresh: fresh, active: active, activation: activation,
             sessionGeneration: session.generation, authorityRevision: session.authorityRevision,
             apiGeneration: api.requestGeneration, scopeRevision: api.savedCopyScopeRevision, retry: retry)) { await load() }
+        .task(id: paperSource) {
+            // Reading only: what can't be read is left out here. "Review and sign" reads it again before anyone signs.
+            await issuedPaper.load(paperSource, api: api, organizationID: scope.organizationID, required: false)
+        }
     }
 
     @ViewBuilder private func estimateLines(_ lines: [FieldLine], currency: String?, expectedTotal: Int?,
@@ -422,6 +432,10 @@ private struct CustomerInvoiceBookPage: View {
     let sign: () -> Void
     let pay: () -> Void
     @StateObject private var model: InvoicePaymentCollectionModel
+    /// The license line and terms this invoice was issued with.
+    @StateObject private var issuedPaper = IssuedPaperReader()
+    @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showPayments = false
     @State private var choseInitialPaymentVisibility = false
@@ -442,11 +456,13 @@ private struct CustomerInvoiceBookPage: View {
     }
     private var amounts: CustomerDocumentAmounts? { CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid) }
     private var signed: Bool { invoice.customerAuthorization?.linesRevision == invoice.linesRevision }
+    private var paperSource: IssuedPaperSource? { fresh && active ? IssuedPaperSource(invoice: invoice) : nil }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    CustomerPaperLicenseTop(paper: issuedPaper.paper, companyName: session.activeOrganization?.name)
                     Text(invoice.isDeposit ? "Deposit invoice" : "Invoice")
                         .font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
                         .accessibilityAddTraits(.isHeader)
@@ -475,6 +491,7 @@ private struct CustomerInvoiceBookPage: View {
                         CustomerIncludedLabel(type: type)
                     CustomerIncludedLines(lines: invoice.lines, type: type, rows: customerAmountRows(amounts, currency: invoice.currency, invoice: invoice.status != "void"), readingAccess: readingAccess,
                                           descriptionContext: "INV-\(RecordReference.tail(invoice.id))")
+                    if let terms = issuedPaper.paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
                     } else {
                         Text("These amounts couldn't be verified. Hand the device back to your technician.").font(Theme.customerFont(type.body))
                     }
@@ -520,6 +537,9 @@ private struct CustomerInvoiceBookPage: View {
             }
         }
         .task(id: original) { await model.load() }
+        .task(id: paperSource) {
+            await issuedPaper.load(paperSource, api: api, organizationID: scope.organizationID, required: false)
+        }
         .onChange(of: model.historyComplete) { _, complete in
             guard complete, !choseInitialPaymentVisibility else { return }
             // Show a short history immediately; keep large histories easy to scan.

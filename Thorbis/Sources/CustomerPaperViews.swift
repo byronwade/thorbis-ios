@@ -56,13 +56,31 @@ struct CustomerPaperCompany: View {
 /// The license and legal line, whole and with its own line breaks (CP-19).
 struct CustomerPaperLicense: View {
     let text: String
+    /// Under a company name that stands in the middle.
+    var centered = false
 
     var body: some View {
         Text(text)
             .font(Theme.customerFont(CustomerPaperType.text)).foregroundStyle(Theme.foreground)
+            .multilineTextAlignment(centered ? .center : .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
             .accessibilityIdentifier("customer-paper-license")
+    }
+}
+
+/// The company's name over its license line, for a screen the technician holds: nobody calls the office from it.
+/// Without a license line the screens stay as they are.
+struct CustomerPaperLicenseTop: View {
+    let paper: CustomerPaper?
+    /// The company this phone works for, when the paper leaves its name out.
+    var companyName: String? = nil
+
+    var body: some View {
+        if let business = paper?.business, business.licenseText != nil {
+            CustomerPaperCompany(business: .init(name: business.name.isEmpty ? companyName ?? "" : business.name, licenses: business.licenses))
+                .padding(.horizontal, 4)
+        }
     }
 }
 

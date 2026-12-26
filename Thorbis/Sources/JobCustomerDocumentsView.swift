@@ -628,13 +628,21 @@ private struct CustomerJobReadOnlyPaper: View {
     var estimate: EstimateRecord? = nil
     var invoice: InvoiceRecord? = nil
     let handBack: () -> Void
+    @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @StateObject private var issuedPaper = IssuedPaperReader()
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// None for a draft estimate, which isn't a paper yet.
+    private var paperSource: IssuedPaperSource? {
+        estimate.flatMap { IssuedPaperSource(estimate: $0) } ?? invoice.map { IssuedPaperSource(invoice: $0) }
+    }
 
     var body: some View {
         let type = CustomerType(sizeClass)
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    CustomerPaperLicenseTop(paper: issuedPaper.paper, companyName: session.activeOrganization?.name)
                     if let estimate {
                         Text(estimate.title).font(Theme.customerFont(type.heading, weight: .medium))
                         CustomerStatusWord(status: estimate.status, type: type)
@@ -650,12 +658,16 @@ private struct CustomerJobReadOnlyPaper: View {
                         CustomerStatusWord(status: invoice.status, type: type)
                         lines(invoice.lines, currency: invoice.currency, type: type)
                     }
+                    if let terms = issuedPaper.paper?.terms { CustomerPaperTerms(terms: terms).padding(.horizontal, 4) }
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, Theme.gutter)
                 .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
             }
             CustomerCommitButton(title: "Hand back to technician", icon: "lock", busy: false, action: handBack)
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 12)
+        }
+        .task(id: paperSource) {
+            await issuedPaper.load(paperSource, api: api, organizationID: session.activeOrganization?.id, required: false)
         }
     }
 
