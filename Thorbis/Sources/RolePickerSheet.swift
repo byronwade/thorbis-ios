@@ -15,7 +15,7 @@ struct RolePickerSheet: View {
 
     /// Paper 14B's order and words. "Office" is the server's office manager. Paper's "Manager" has no server role, so the
     /// server's admin is offered under its own name: it grants full control and must say so.
-    static let roles: [Role] = [
+    nonisolated static let roles: [Role] = [
         Role(id: "owner", serverID: nil, name: "Owner", detail: "Everything, including billing and payouts. Ownership is transferred, not invited."),
         Role(id: "office_manager", serverID: "office_manager", name: "Office", detail: "Customers, scheduling, estimates, invoices and collections"),
         Role(id: "dispatcher", serverID: "dispatcher", name: "Dispatcher", detail: "Schedule and assign jobs, talk to customers"),
