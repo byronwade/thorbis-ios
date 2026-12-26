@@ -356,6 +356,7 @@ private struct PaperFormRemoveButton: View {
     let identifier: String
     let disabled: Bool
     let action: () -> Void
+    @Environment(\.noSignal) private var noSignal
 
     var body: some View {
         Button(action: action) {
@@ -363,7 +364,8 @@ private struct PaperFormRemoveButton: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(PressStyle())
-        .disabled(disabled)
+        // The form already says that changing it needs a connection.
+        .disabled(disabled || noSignal)
         .accessibilityIdentifier(identifier)
     }
 }

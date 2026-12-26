@@ -1336,8 +1336,11 @@ struct InvoiceDetailView: View {
                             Text("Edit").paperButton(.secondary, tone: .quiet, fills: true)
                         }
                         .buttonStyle(PressStyle())
+                        .disabled(noSignal)
                         .accessibilityLabel("Edit line items")
                         .accessibilityIdentifier("invoice-detail-edit-items")
+                        // Thorbis works the tax and the total out again, and that is what is signed and paid.
+                        NeedsSignalNote(words: "Changing the items needs a connection, so the tax and total come out right.")
                     }
                     EstimateDetailView.LinesCard(label: "Line items", lines: record.lines, totalLabel: "Total", total: total,
                                                  currency: record.currency,

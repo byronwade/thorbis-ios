@@ -184,7 +184,8 @@ struct EstimateRevisionEditorView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.gutter)
             }
-            PaperActionBar(title: saveTitle, symbol: "doc.badge.plus", busy: busy, disabled: !canSave) {
+            PaperActionBar(title: saveTitle, symbol: "doc.badge.plus", busy: busy, disabled: !canSave,
+                           needsSignal: "Saving changes to an estimate needs a connection. Keep this page open until you have signal.") {
                 Task { await save() }
             }
         }

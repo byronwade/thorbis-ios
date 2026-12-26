@@ -231,6 +231,7 @@ struct DeleteAccountSheet: View {
     let onRequested: (AccountDeletionStatus.Request) -> Void
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var typed = ""
     @State private var password = ""
     @State private var missingPassword = false
@@ -250,6 +251,9 @@ struct DeleteAccountSheet: View {
                     .font(Theme.font(15)).foregroundStyle(Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
+                // Said before DELETE and the password are typed, not after.
+                NeedsSignalNote(words: "Deleting your account needs a connection.")
+                    .padding(.top, noSignal ? 10 : 0)
 
                 Text("Deleted").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                     .padding(.top, 18).padding(.bottom, 6)
@@ -329,7 +333,8 @@ struct DeleteAccountSheet: View {
                         .paperButton(.commit, tone: .danger, fills: true)
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(busy)
+                    .disabled(busy || noSignal)
+                    .accessibilityHint(noSignal ? "Needs a connection" : "")
                     .accessibilityIdentifier("account-delete-commit")
                 }
                 .padding(.top, 20)

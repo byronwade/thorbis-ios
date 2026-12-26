@@ -27,13 +27,15 @@ struct LearnIdentity: Equatable {
 struct LearnEditorHeader: View {
     let title: String
     let saveIdentifier: String
+    /// For an editor whose Save goes straight to the server: said, and Save off, without signal.
+    var needsSignal: String? = nil
     let onCancel: () -> Void
     let onSave: () -> Void
 
     var body: some View {
         // Never pre-disabled: pressed with a required field empty, it says which under it.
         PaperTaskBar(title: title,
-                     commit: ThorbisSheetHeaderAction(title: "Save", identifier: saveIdentifier, action: onSave),
+                     commit: ThorbisSheetHeaderAction(title: "Save", identifier: saveIdentifier, needsSignal: needsSignal, action: onSave),
                      onCancel: onCancel)
     }
 }

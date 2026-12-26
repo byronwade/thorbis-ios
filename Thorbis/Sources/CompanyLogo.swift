@@ -29,6 +29,7 @@ enum CompanyLogoImage {
 /// The logo row in guided setup and Company details: the current logo and a way to change it.
 struct CompanyLogoPicker: View {
     @EnvironmentObject private var api: APIClient
+    @Environment(\.noSignal) private var noSignal
     @State private var selection: PhotosPickerItem?
     @State private var showPicker = false
     @State private var logo: UIImage?
@@ -103,10 +104,11 @@ struct CompanyLogoPicker: View {
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(uploading)
+                    .disabled(uploading || noSignal)
                     .accessibilityIdentifier("company-profile-logo")
                 }
             }
+            if canEdit { NeedsSignalNote(words: "Changing the logo needs a connection.") }
             if let error { InlineProblem(message: error).font(Theme.font(13)) }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -133,9 +135,10 @@ struct CompanyLogoPicker: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
-            .disabled(uploading)
+            .disabled(uploading || noSignal)
             .accessibilityLabel(logo == nil ? "Upload logo" : "Change logo")
             .accessibilityValue(uploading ? "Uploading" : (logo == nil ? "No logo yet" : "Logo added"))
+            NeedsSignalNote(words: "Changing the logo needs a connection.")
             if let error {
                 InlineProblem(message: error).font(Theme.font(13))
             }

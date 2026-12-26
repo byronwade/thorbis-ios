@@ -784,6 +784,7 @@ struct CustomerImportCommit: View {
     var prominent = false
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: Store
+    @Environment(\.noSignal) private var noSignal
 
     var body: some View {
         switch model.phase {
@@ -809,16 +810,20 @@ struct CustomerImportCommit: View {
         }
     }
 
-    @ViewBuilder
+    /// Checking and importing both ask the server, so without signal the button says so and waits.
     private func actionButton(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        if prominent {
-            Button(action: action) { Text(title).inkCommit(enabled: enabled) }
-                .buttonStyle(PressStyle())
-                .disabled(!enabled)
-        } else {
-            Button(action: action) { RimmedButtonLabel(title: title, symbol: symbol, enabled: enabled) }
-                .buttonStyle(PressStyle())
-                .disabled(!enabled)
+        let ready = enabled && !noSignal
+        return VStack(alignment: .leading, spacing: 8) {
+            NeedsSignalNote(words: "Importing customers needs a connection.")
+            if prominent {
+                Button(action: action) { Text(title).inkCommit(enabled: ready) }
+                    .buttonStyle(PressStyle())
+                    .disabled(!ready)
+            } else {
+                Button(action: action) { RimmedButtonLabel(title: title, symbol: symbol, enabled: ready) }
+                    .buttonStyle(PressStyle())
+                    .disabled(!ready)
+            }
         }
     }
 }

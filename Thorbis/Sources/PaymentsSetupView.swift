@@ -151,6 +151,7 @@ extension APIClient {
 struct PaymentsSetupView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
+    @Environment(\.noSignal) private var noSignal
     @State private var readiness: MerchantReadiness?
     @State private var availability: MoneyAvailability?
     @State private var hosted: URL?
@@ -232,7 +233,8 @@ struct PaymentsSetupView: View {
             if let title = readiness?.actionTitle {
                 VStack(spacing: 8) {
                     PrimaryButton(title: title, icon: "arrow.up.forward.square", busy: busy) { Task { await openStripe() } }
-                    Text("Opens Stripe in a secure browser. Tap Done there to come back.")
+                        .disabled(noSignal)
+                    Text(noSignal ? "Opening Stripe needs a connection." : "Opens Stripe in a secure browser. Tap Done there to come back.")
                         .font(Theme.font(12)).foregroundStyle(Theme.muted)
                 }
                 .paperActionBarGround(Theme.canvas)

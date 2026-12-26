@@ -9,6 +9,7 @@ struct InvoiceLineEditorView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.noSignal) private var noSignal
     @State private var editor: InvoiceLineEditorState
     @State private var showPriceBook = false
     @State private var showMaterials = false
@@ -391,6 +392,7 @@ struct InvoiceLineEditorView: View {
         guard !busy else { return nil }
         if !canEdit { return "Your role can't change this invoice." }
         if editor.hasUnsupportedLineSources { return "Update the app to change this invoice." }
+        if noSignal { return "Saving these items needs a connection. Keep this page open until you have signal." }
         if !canIssue && !editor.hasChanges { return "No changes to save yet." }
         return nil
     }
@@ -426,12 +428,12 @@ struct InvoiceLineEditorView: View {
                     .contentShape(Capsule())
                 }
                     .buttonStyle(PressStyle())
-                    .disabled(busy || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
+                    .disabled(busy || noSignal || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
                 PrimaryButton(title: "Issue invoice", busy: busy) { confirmIssue = true }
-                    .disabled(busy || !canEdit || editor.hasUnsupportedLineSources)
+                    .disabled(busy || noSignal || !canEdit || editor.hasUnsupportedLineSources)
             } else {
                 PrimaryButton(title: saveTitle, busy: busy) { Task { await save() } }
-                    .disabled(busy || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
+                    .disabled(busy || noSignal || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
             }
         }
     }

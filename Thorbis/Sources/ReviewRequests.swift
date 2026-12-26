@@ -336,7 +336,7 @@ struct ReviewRequestsView: View {
         .safeAreaInset(edge: .bottom) {
             // The commit is the brand pill at the foot, there once something changed.
             if canEdit, model.dirty || model.saving {
-                PaperActionBar(title: "Save", busy: model.saving) {
+                PaperActionBar(title: "Save", busy: model.saving, needsSignal: "Saving this needs a connection.") {
                     editingLink = false
                     Task {
                         if await model.save(api: api, actorID: session.user?.id,

@@ -237,7 +237,8 @@ struct BillingScheduleDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             if let progress, progress.schedule.status == "open", progress.remaining > 0, canBill {
-                PaperActionBar(title: "Bill \(money(progress.remaining, currency: "USD")) now", busy: busy) {
+                PaperActionBar(title: "Bill \(money(progress.remaining, currency: "USD")) now", busy: busy,
+                               needsSignal: "Billing this needs a connection.") {
                     confirm = "bill-remainder"
                 }
             }
@@ -459,7 +460,7 @@ struct JobDepositSheet: View {
                         .padding(.horizontal, Theme.gutter)
                     // Never pre-disabled: pressing it with no amount says what's missing under the field.
                     PaperActionBar(title: cents.map { "Request \(money($0, currency: "USD")) deposit" } ?? "Request deposit",
-                                   busy: busy) { Task { await create() } }
+                                   busy: busy, needsSignal: "Asking for a deposit needs a connection.") { Task { await create() } }
                 }
                 .background(Theme.canvas)
             }

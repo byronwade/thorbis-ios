@@ -328,6 +328,7 @@ struct CommsCallCard: View {
     @State private var linking = false
     @State private var linkError: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.noSignal) private var noSignal
 
     var body: some View {
         let kind = call.kind
@@ -508,9 +509,10 @@ struct CommsCallCard: View {
                     .paperButton(.secondary, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
-                .disabled(linking)
+                .disabled(linking || noSignal)
                 .accessibilityIdentifier("inbox-link-job-\(call.id)")
             }
+            if canLink { NeedsSignalNote(words: "Linking a call to a job needs a connection.") }
             if let linkError { InlineProblem(message: linkError) }
         }
     }

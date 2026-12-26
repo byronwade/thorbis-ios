@@ -161,6 +161,7 @@ private struct ChecklistTemplateEditorRequest: Identifiable {
 struct ServerChecklistTemplatesSection: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
+    @Environment(\.noSignal) private var noSignal
     @StateObject private var model = ChecklistTemplatesModel()
     @State private var editor: ChecklistTemplateEditorRequest?
     @State private var reading: ServerChecklistTemplate?
@@ -216,8 +217,9 @@ struct ServerChecklistTemplatesSection: View {
                         PaperPillLabel(title: "Add the starter checklists", symbol: "plus", height: 48, tinted: true, busy: model.addingStarters)
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(model.addingStarters)
+                    .disabled(model.addingStarters || noSignal)
                     .accessibilityIdentifier("checklist-template-starters")
+                    NeedsSignalNote(words: "Adding them needs a connection.").padding(.horizontal, 4)
                     note("Adds \(Self.list(ChecklistRules.startersToAdd(existing: model.templates ?? []).map(\.title))). You can change them after.")
                 }
                 note(canManage ? "A tech starts one from a job. The answers are saved on the job for the whole team."
@@ -326,6 +328,7 @@ private struct ChecklistTemplateEditor: View {
     let onSave: @MainActor (ServerChecklistTemplate?, String, [ServerChecklistItem]) async -> ChecklistTemplateSaveResult
     let onArchive: @MainActor (ServerChecklistTemplate, Bool) async -> String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     /// The template this edit started from; replaced when someone else's change is read.
     @State private var base: ServerChecklistTemplate?
     @State private var title: String
@@ -354,6 +357,7 @@ private struct ChecklistTemplateEditor: View {
                 PaperTaskBar(title: "Put-away checklist", cancelTitle: "Close", onCancel: { dismiss() })
             } else {
                 LearnEditorHeader(title: base == nil ? "New checklist" : "Edit checklist", saveIdentifier: "checklist-template-save",
+                                  needsSignal: "Changing a company checklist needs a connection.",
                                   onCancel: { dismiss() }, onSave: save)
             }
             ScrollView {
@@ -362,6 +366,7 @@ private struct ChecklistTemplateEditor: View {
                         Text("This checklist is put away. Techs can\u{2019}t start it. Bring it back to use or change it.")
                             .font(Theme.font(14)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
+                        NeedsSignalNote(words: "Bringing it back needs a connection.").padding(.horizontal, 4)
                     }
                     field("Name") {
                         TextField("", text: $title, prompt: .placeholder("AC tune-up"))
@@ -393,6 +398,7 @@ private struct ChecklistTemplateEditor: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
+                        .disabled(noSignal)
                         .padding(.top, 8)
                         .accessibilityIdentifier(archived ? "checklist-template-restore" : "checklist-template-archive")
                         Text(archived ? "It goes back on the list techs start from."

@@ -32,6 +32,7 @@ extension APIClient {
 struct NoticeSettingsView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
+    @Environment(\.noSignal) private var noSignal
     @State private var stored: [NoticePreference] = []
     @State private var loaded = false
     @State private var saving: String?
@@ -72,6 +73,8 @@ struct NoticeSettingsView: View {
                     if let error { ErrorBanner(message: error) { await load() }.padding(.horizontal, -PaperCardMetrics.margin).padding(.bottom, 12) }
                     if !loaded && error == nil { SkeletonRows(count: 4, leading: false, inset: 0) }
                     if loaded {
+                        NeedsSignalNote(words: "Changing who is told needs a connection.")
+                            .padding(.horizontal, 4).padding(.bottom, noSignal ? 12 : 0)
                         // One card per role; the label names the role, so the rows don't.
                         ForEach(roles, id: \.0) { role, label in
                             PaperSection(label, count: nil) {
@@ -86,7 +89,7 @@ struct NoticeSettingsView: View {
                                         }
                                     }
                                     .tint(Theme.brand)
-                                    .disabled(saving == key)
+                                    .disabled(saving == key || noSignal)
                                     .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 12)
                                     .frame(minHeight: 52)
                                     .accessibilityLabel("\(label) \(channelName.lowercased())")

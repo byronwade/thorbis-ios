@@ -666,6 +666,7 @@ private struct WorkspacePriceBookDetailView: View {
     let id: String
     var canEdit = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var detail: PriceBookDetail?
     @State private var error: String?
     @State private var editing = false
@@ -683,12 +684,14 @@ private struct WorkspacePriceBookDetailView: View {
                                                  ("Tax", detail.revision.taxClassification.replacingOccurrences(of: "_", with: " ").capitalized)]
                                             + (detail.item.status != "active" ? [("Status", detail.item.status.capitalized)] : []))
                     if canEdit && detail.item.status == "active" {
+                        NeedsSignalNote(words: "Changing or removing an item needs a connection.").padding(.horizontal, 4)
                         VStack(alignment: .leading, spacing: 6) {
                             Button { confirmArchive = true } label: {
                                 Text("Remove from price book").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.destructive)
                                     .frame(minHeight: 44)
                             }
                             .buttonStyle(PressStyle())
+                            .disabled(noSignal)
                             Text("Estimates and invoices that already use it keep their prices.")
                                 .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         }
@@ -705,7 +708,7 @@ private struct WorkspacePriceBookDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             if canEdit, detail?.item.status == "active" {
-                ThorbisToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
+                ThorbisToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true }.disabled(noSignal) }
             }
         }
         .sheet(isPresented: $editing) { SheetSurface {

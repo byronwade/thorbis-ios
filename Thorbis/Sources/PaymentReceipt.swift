@@ -39,6 +39,7 @@ struct PaymentReceiptCard: View {
     let paymentID: String
     let canEmail: Bool
     let api: APIClient
+    @Environment(\.noSignal) private var noSignal
     @State private var emailing = false
     @State private var emailKey = RetryKey<String>()
     @State private var emailedTo: String?
@@ -63,12 +64,13 @@ struct PaymentReceiptCard: View {
                             PaperMenuRow(emailing ? "Emailing\u{2026}" : "Email receipt", symbol: "envelope", filled: true)
                         }
                         .buttonStyle(RowPressStyle())
-                        .disabled(emailing)
-                        .accessibilityHint("Sends the receipt to the customer's email again")
+                        .disabled(emailing || noSignal)
+                        .accessibilityHint(noSignal ? "Needs a connection" : "Sends the receipt to the customer's email again")
                         .accessibilityIdentifier("payment-receipt-email")
                     }
                 }
             }
+            if canEmail { NeedsSignalNote(words: "Emailing the receipt needs a connection.").padding(.horizontal, 4) }
             if let emailedTo {
                 StateNote(tone: .done, word: "On its way", message: "The receipt is going to \(emailedTo).")
             }

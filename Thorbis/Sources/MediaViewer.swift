@@ -330,6 +330,7 @@ private struct MediaCaptionSheet: View {
     let save: (String) async -> String?
     let onClose: () -> Void
     private let editing: Bool
+    @Environment(\.noSignal) private var noSignal
     @State private var text: String
     @State private var busy = false
     @State private var problem: String?
@@ -345,6 +346,7 @@ private struct MediaCaptionSheet: View {
     var body: some View {
         ThorbisModalSheet(title: editing ? "Edit caption" : "Add caption", closeLabel: "Cancel",
                           onClose: busy ? nil : onClose, detents: [.medium], commitTitle: "Save caption", busy: busy,
+                          commitDisabledReason: noSignal ? "Saving a caption needs a connection." : nil,
                           commitIdentifier: "media-caption-save", commit: { commit() }) {
             ThorbisSheetField(label: "Caption", error: problem) {
                 TextField("Caption", text: $text, prompt: .placeholder("What this photo shows"), axis: .vertical)

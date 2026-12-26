@@ -399,7 +399,7 @@ extension TeamView {
     /// Paper 62's •••: the Roles page (Paper 61D, each role into its editor), then New role.
     fileprivate var roleItems: [ThorbisMenuItem] {
         var items = [ThorbisMenuItem("Roles", icon: "person.badge.key", subtitle: "What each role can see and do") { showingRoles = true },
-                     ThorbisMenuItem("New role", icon: "plus") { newRoleName = ""; naming = true }]
+                     ThorbisMenuItem("New role", icon: "plus") { newRoleName = ""; naming = true }.needingSignal(noSignal)]
         // Paper 62A: the owner's page for handing the company over.
         if members.contains(where: { OwnershipTransferRules.canOffer($0, session: session) }) {
             items.append(ThorbisMenuItem("Ownership", icon: "crown", subtitle: "Who owns the company") { showingOwnership = true })

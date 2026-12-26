@@ -445,7 +445,8 @@ struct DataPlateScannerSheet: View {
             // Paper 21M: "Save to equipment" is the commit; the note is the quiet pill under it.
             // Neither is pre-disabled when nothing has been read: pressing says what to do.
             VStack(spacing: 0) {
-                PaperActionBar(title: "Save to equipment", identifier: "data-plate-equipment", action: {
+                PaperActionBar(title: "Save to equipment", needsSignal: "Saving equipment needs a connection. A job note doesn\u{2019}t.",
+                               identifier: "data-plate-equipment", action: {
                     if model.isEmpty && serial.isEmpty && brand.isEmpty {
                         problem = "Scan the tag, or type the brand, model or serial."
                     } else {

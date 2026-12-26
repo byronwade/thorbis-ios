@@ -1302,7 +1302,8 @@ struct CustomerDetailView: View {
             items.append(ThorbisMenuItem("Edit customer", icon: "pencil") { showEditCustomer = true })
             // Customer view: hands the phone to the customer to check and fix their details.
             items.append(ThorbisMenuItem("Customer view", icon: "person.crop.rectangle",
-                                         subtitle: "Hand the phone over to check their details") { presentCustomerDetails() })
+                                         subtitle: "Hand the phone over to check their details") { presentCustomerDetails() }
+                .needingSignal(session.isOffline))
             items.append(ThorbisMenuItem("Add contact", icon: "person.badge.plus", isDisabled: !contactsLoaded) { contactSheet = .add })
             items.append(ThorbisMenuItem("Add location", icon: "mappin.and.ellipse") { locationSheet = .add })
         }
@@ -1311,7 +1312,7 @@ struct CustomerDetailView: View {
             if isArchived {
                 items.append(ThorbisMenuItem("Restore customer", icon: "arrow.uturn.backward", isDisabled: restoring) {
                     Task { await restoreCustomer() }
-                })
+                }.needingSignal(session.isOffline))
             } else {
                 items.append(ThorbisMenuItem("Archive customer", icon: "archivebox", role: .destructive) { showArchive = true })
             }

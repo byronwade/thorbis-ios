@@ -75,6 +75,7 @@ struct EditProfileSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var name: String
     @State private var original: String
     @State private var saving = false
@@ -150,7 +151,7 @@ struct EditProfileSheet: View {
                     .textContentType(.name)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
-                    .onSubmit { Task { await save() } }
+                    .onSubmit { if !noSignal { Task { await save() } } }
                     .focused($nameFocused)
                     .onChange(of: name) { _, _ in
                         saveError = nil

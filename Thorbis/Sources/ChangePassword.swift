@@ -101,6 +101,7 @@ struct ChangePasswordSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var current = ""
     @State private var newPassword = ""
     @State private var confirmation = ""
@@ -287,7 +288,7 @@ struct ChangePasswordSheet: View {
         .textContentType(.newPassword)
         .submitLabel(field == .new ? .next : .done)
         .onSubmit {
-            if field == .new { focused = .confirm } else { Task { await save() } }
+            if field == .new { focused = .confirm } else if !noSignal { Task { await save() } }
         }
         .focused($focused, equals: field)
         .onChange(of: text.wrappedValue) { _, _ in serverMessage = nil }

@@ -2181,7 +2181,7 @@ struct FollowUpBookingSheet: View {
             .safeAreaInset(edge: .bottom) {
                 if result == nil {
                     // Never pre-disabled: pressed without a purpose, it says so under the field.
-                    PaperActionBar(title: bookTitle, busy: busy) {
+                    PaperActionBar(title: bookTitle, busy: busy, needsSignal: "Booking a visit needs a connection.") {
                         if need.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             needProblem = "Say what the visit is for, like \u{201C}Fit the new capacitor.\u{201D}"
                             needFocused = true

@@ -106,6 +106,7 @@ struct EquipmentEditor: View {
     let onSaved: () async -> Void
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var input = EquipmentInput(name: "")
     @State private var installed: Date?
     @State private var warranty: Date?
@@ -215,7 +216,8 @@ struct EquipmentEditor: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
                         .buttonStyle(PressStyle())
-                        .disabled(busy)
+                        .disabled(busy || noSignal)
+                        .accessibilityHint(noSignal ? "Needs a connection" : "")
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 32)

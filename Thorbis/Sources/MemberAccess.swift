@@ -85,7 +85,7 @@ struct MemberAccessView: View {
             items.append(ThorbisMenuItem("Make \(firstName) the owner", icon: "crown") { transferring = member }.needingSignal(noSignal))
         }
         if MemberRemovalRules.canRemove(member, session: session) {
-            items.append(ThorbisMenuItem("Offboard", icon: "person.badge.minus", role: .destructive) { offboarding = true })
+            items.append(ThorbisMenuItem("Offboard", icon: "person.badge.minus", role: .destructive) { offboarding = true }.needingSignal(noSignal))
         }
         return items
     }

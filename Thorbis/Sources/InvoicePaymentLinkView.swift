@@ -16,6 +16,7 @@ struct InvoicePaymentLinkView: View {
     let onCreate: () -> Void
     let onDone: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.noSignal) private var noSignal
     /// Nil while the code is being drawn. `image` is nil when the link is too long to draw as a code.
     @State private var renderedCode: (url: URL, image: CGImage?)?
     @State private var copiedURL: URL?
@@ -195,7 +196,8 @@ struct InvoicePaymentLinkView: View {
             Text(title).font(Theme.font(22, weight: .bold))
             Text(message).font(Theme.font(15)).foregroundStyle(Theme.muted)
             PrimaryButton(title: "Create new payment link", busy: isCreating, action: onCreate)
-                .disabled(!canCreate || cardRefusal != nil)
+                .disabled(!canCreate || cardRefusal != nil || noSignal)
+            NeedsSignalNote(words: "A payment link needs a connection.")
             // A disabled commit says why (design.thorbis.com "Disabled needs a reason"). The banner
             // above already says it when the company can't take cards.
             if !canCreate && !isCreating && cardRefusal == nil {

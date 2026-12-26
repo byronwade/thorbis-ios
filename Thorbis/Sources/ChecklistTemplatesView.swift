@@ -233,6 +233,7 @@ private struct CloseoutCheckEditorRequest: Identifiable {
 struct ChecklistTemplatesView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
+    @Environment(\.noSignal) private var noSignal
     @StateObject private var model = ChecklistSettingsModel()
     @State private var editor: CloseoutCheckEditorRequest?
     @State private var reordering = false
@@ -333,7 +334,7 @@ struct ChecklistTemplatesView: View {
                             .padding(.vertical, 13).contentShape(Rectangle()).padding(.vertical, -13)
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(model.saving)
+                    .disabled(model.saving || (noSignal && !reordering))
                     .accessibilityIdentifier("checklists-reorder")
                 }
             }
@@ -403,6 +404,9 @@ struct ChecklistTemplatesView: View {
         let photos = photoDraft ?? policy.requiredPhotoCount
         if canEdit || policy.requireNotes || policy.requiredPhotoCount > 0 || !fixed.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
+                if canEdit {
+                    NeedsSignalNote(words: "Changing these needs a connection.").padding(.horizontal, 4)
+                }
                 PaperSection("Options") {
                     if canEdit {
                         Toggle(isOn: Binding(get: { policy.requireNotes }, set: { on in
@@ -414,7 +418,7 @@ struct ChecklistTemplatesView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .tint(Theme.brand)
-                        .disabled(model.saving || reordering)
+                        .disabled(model.saving || reordering || noSignal)
                         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 9)
                         .frame(minHeight: 56)
                         .accessibilityIdentifier("checklists-require-note")
@@ -426,7 +430,7 @@ struct ChecklistTemplatesView: View {
                                 .accessibilityHidden(true)
                             SalesQuantityStepper(value: photos, range: 0...CloseoutPolicyRules.maxPhotos,
                                                  name: photos == 1 ? "photo required" : "photos required") { stepPhotos($0, policy) }
-                                .disabled(reordering)
+                                .disabled(reordering || noSignal)
                         }
                         .padding(.leading, PaperCardMetrics.inset).padding(.trailing, 10).padding(.vertical, 6)
                         .frame(minHeight: 56)
@@ -543,6 +547,7 @@ private struct CloseoutCheckEditor: View {
     let onSave: @MainActor (String) async -> String?
     let onRemove: @MainActor () async -> String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var label: String
     @State private var problem: String?
     @State private var busy = false
@@ -561,6 +566,7 @@ private struct CloseoutCheckEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             LearnEditorHeader(title: existing == nil ? "Add check" : "Edit check", saveIdentifier: "checklists-save",
+                              needsSignal: "Changing your company\u{2019}s checks needs a connection.",
                               onCancel: { dismiss() }, onSave: save)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -593,6 +599,7 @@ private struct CloseoutCheckEditor: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
+                        .disabled(noSignal)
                         .padding(.top, 8)
                         .accessibilityIdentifier("checklists-remove")
                     }

@@ -150,6 +150,7 @@ struct JobSavedViewSaveSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var name = ""
     @State private var busy = false
     @State private var problem: String?
@@ -160,7 +161,7 @@ struct JobSavedViewSaveSheet: View {
     }
     private var blocked: String? {
         if case .failure(let reason) = written { return reason.message }
-        return nil
+        return noSignal ? "Saving a view needs a connection." : nil
     }
 
     var body: some View {
@@ -199,7 +200,7 @@ struct JobSavedViewSaveSheet: View {
     }
 
     private func save() {
-        guard !busy, case .success(let written) = written else { return }
+        guard !busy, blocked == nil, case .success(let written) = written else { return }
         if let refusal = JobSavedViewName.problem(name) { problem = refusal; return }
         let label = JobSavedViewName.trimmed(name)
         busy = true
@@ -409,6 +410,7 @@ private struct JobSavedViewRenameSheet: View {
     let view: SavedJobView
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var name: String
     @State private var busy = false
     @State private var problem: String?
@@ -423,6 +425,7 @@ private struct JobSavedViewRenameSheet: View {
     var body: some View {
         ThorbisModalSheet(title: "Rename view", closeLabel: "Cancel", onClose: busy ? nil : { dismiss() },
                           detents: [.medium], commitTitle: "Save name", busy: busy,
+                          commitDisabledReason: noSignal ? "Renaming a view needs a connection." : nil,
                           commitIdentifier: "jobviews-rename-commit", commit: { save() }) {
             ThorbisSheetField(label: "Name", error: problem) {
                 TextField("Name", text: $name, prompt: .placeholder("View name"))
@@ -441,7 +444,7 @@ private struct JobSavedViewRenameSheet: View {
     }
 
     private func save() {
-        guard !busy else { return }
+        guard !busy, !noSignal else { return }
         if let refusal = JobSavedViewName.problem(name) { problem = refusal; return }
         let label = JobSavedViewName.trimmed(name)
         guard label != view.label else { dismiss(); return }

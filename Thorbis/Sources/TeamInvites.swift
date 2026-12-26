@@ -84,6 +84,7 @@ struct InviteMemberSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noSignal) private var noSignal
     @State private var email = ""
     @State private var role = "technician"
     @State private var busy = false
@@ -130,7 +131,7 @@ struct InviteMemberSheet: View {
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .focused($emailFocused)
                                 .submitLabel(.send)
-                                .onSubmit { Task { await press() } }
+                                .onSubmit { if !noSignal { Task { await press() } } }
                                 .onChange(of: email) { _, _ in emailProblem = nil }
                                 .accessibilityLabel("Email")
                         }
