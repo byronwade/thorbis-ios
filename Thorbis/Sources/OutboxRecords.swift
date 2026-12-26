@@ -121,12 +121,22 @@ struct NewEstimatePayload: Codable, Equatable {
         FieldEstimateCreate(customerId: customerId, title: title, lines: lines, locationId: locationId, jobId: jobId)
     }
 
-    private struct ForAJob: Encodable { let jobId, title: String; let lines: [FieldEstimateLineInput] }
+    /// The batch can contain unrelated work. Mark only this command's charges.
+    /// Older servers ignore this field. REST uses a header and keeps its original body.
+    private struct Command: Encodable {
+        let automaticTaxLines = "excluded"
+        let customerId: String?
+        let locationId: String?
+        let jobId: String?
+        let title: String
+        let lines: [FieldEstimateLineInput]
+    }
 
     /// The command's own input: a job's estimate takes its customer and property from the job.
     func encodeCommand(to encoder: Encoder) throws {
-        if let jobId { try ForAJob(jobId: jobId, title: title, lines: lines).encode(to: encoder) }
-        else { try request.encode(to: encoder) }
+        try Command(customerId: jobId == nil ? customerId : nil,
+                    locationId: jobId == nil ? locationId : nil,
+                    jobId: jobId, title: title, lines: lines).encode(to: encoder)
     }
 }
 

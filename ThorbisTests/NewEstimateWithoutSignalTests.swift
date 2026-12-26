@@ -133,7 +133,9 @@ final class NewEstimateWithoutSignalTests: XCTestCase {
         XCTAssertEqual(try command(0)["command"] as? String, "estimates.create")
         XCTAssertEqual(try command(0)["commandId"] as? String, key)
         let payload = try XCTUnwrap(try command(0)["payload"] as? [String: Any])
-        XCTAssertEqual(Set(payload.keys), ["customerId", "title", "lines"])
+        XCTAssertEqual(Set(payload.keys), ["customerId", "title", "lines", "automaticTaxLines"])
+        XCTAssertEqual(payload["automaticTaxLines"] as? String, "excluded")
+        XCTAssertNil(URLProtocolFixture.recorded[0].header("X-Thorbis-Automatic-Tax-Lines"))
         let lines = try XCTUnwrap(payload["lines"] as? [[String: Any]])
         XCTAssertEqual((lines.first?["source"] as? [String: Any])?["priceBookRevision"] as? Int, 3)
         XCTAssertEqual(lines.last?["group"] as? String, "work")
@@ -150,7 +152,9 @@ final class NewEstimateWithoutSignalTests: XCTestCase {
         XCTAssertTrue(box.entries.isEmpty)
         XCTAssertEqual(try command(0)["command"] as? String, "jobs.createRelatedEstimate")
         let payload = try XCTUnwrap(try command(0)["payload"] as? [String: Any])
-        XCTAssertEqual(Set(payload.keys), ["jobId", "title", "lines"], "The job says whose it is")
+        XCTAssertEqual(Set(payload.keys), ["jobId", "title", "lines", "automaticTaxLines"], "The job says whose it is")
+        XCTAssertEqual(payload["automaticTaxLines"] as? String, "excluded")
+        XCTAssertNil(URLProtocolFixture.recorded[0].header("X-Thorbis-Automatic-Tax-Lines"))
         XCTAssertEqual(box.waitingRecords.current(key), serverEstimate, "The answer is the estimate's place on the job, not the estimate")
         let opened = try await api.fieldEstimate(key)
         XCTAssertEqual(calls.last, "GET /v1/estimates/\(serverEstimate)")
@@ -214,6 +218,38 @@ final class NewEstimateWithoutSignalTests: XCTestCase {
         XCTAssertTrue(box.entries.isEmpty)
         XCTAssertEqual(calls, ["GET /v1/estimates/\(key)", "GET /v1/estimates", "POST /v1/estimates"])
         XCTAssertEqual(URLProtocolFixture.recorded[2].header("Idempotency-Key"), key)
+        XCTAssertEqual(URLProtocolFixture.recorded[2].header("X-Thorbis-Automatic-Tax-Lines"), "excluded")
+        XCTAssertNil(try body(2)["automaticTaxLines"], "The REST fallback keeps its original JSON shape")
+    }
+
+    func testAQueuedManualTaxFilingFeeStaysExemptInBothCommandPayloadsAfterRestart() throws {
+        struct Submitted: Encodable {
+            let saved: NewEstimatePayload
+            func encode(to encoder: Encoder) throws { try saved.encodeCommand(to: encoder) }
+        }
+        let lines = [
+            FieldEstimateLineInput(description: "Repair", quantity: 1, unitPrice: .init(amount: 10_000, currency: "USD"), source: .manual),
+            FieldEstimateLineInput(description: "County tax filing fee", quantity: 1, unitPrice: .init(amount: 1_000, currency: "USD"),
+                                   source: .manual, taxable: false),
+        ]
+        let site = "019f0000-0000-7000-8000-000000000088"
+        for job in [nil, jobID] {
+            let original = FieldEstimateCreate(customerId: customer, title: "Inspection", lines: lines,
+                                               locationId: site, jobId: job)
+            let stored = try JSONEncoder().encode(NewEstimatePayload(original))
+            let restored = try JSONDecoder().decode(NewEstimatePayload.self, from: stored)
+            XCTAssertEqual(restored.request, original)
+            let data = try JSONEncoder().encode(Submitted(saved: restored))
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(payload["automaticTaxLines"] as? String, "excluded")
+            XCTAssertEqual(payload["jobId"] as? String, job)
+            XCTAssertEqual(payload["locationId"] as? String, job == nil ? site : nil)
+            XCTAssertEqual(payload["customerId"] as? String, job == nil ? customer : nil)
+            let submitted = try XCTUnwrap(payload["lines"] as? [[String: Any]])
+            XCTAssertEqual(submitted.map { $0["description"] as? String }, ["Repair", "County tax filing fee"])
+            XCTAssertEqual(submitted.map { ($0["unitPrice"] as? [String: Any])?["amount"] as? Int }, [10_000, 1_000])
+            XCTAssertEqual(submitted.map { $0["taxable"] as? Bool }, [nil, false])
+        }
     }
 
     func testAnEarlierTryWithOtherLinesIsLeftToThePerson() async throws {
