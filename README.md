@@ -119,6 +119,11 @@ iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py -
 with an iPad path, or the workflow and scripts that plan it (`scripts/ci-ipad-scope.sh` holds the
 rule). It is its own check and not yet part of `UI tests` (BYR-1843).
 
+A merge to main does not test the same files twice. When the pull request already held all of main
+and its UI tests passed, main runs the build, the unit tests and the Release build and no UI test,
+so the five macOS runners stay with the pull requests that wait (`scripts/ci_already_tested.py`).
+Merge main into a pull request before its last check to get this.
+
 A failed UI test is a failure. There are three narrow exceptions, all things the simulator does by
 itself. XCTest taps through a virtual touchscreen, and on a busy runner the simulator sometimes
 cancels such a tap by itself: its input server logs `*** unknown digitizer`, the app sees a
