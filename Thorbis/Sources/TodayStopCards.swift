@@ -380,7 +380,7 @@ private struct TodayStopCard<Commit: View>: View {
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Paper v2: a flat card on the canvas, radius 20, no rim and no shadow.
-        .background(Theme.card, in: shape)
+        .background(Theme.panel, in: shape)
         .clipShape(shape)
     }
 
@@ -429,7 +429,7 @@ private struct TodayStopCard<Commit: View>: View {
                     }
                 }
                 // Paper F1: the street at 28 Bold, tracked -0.02em.
-                Text(headline).font(Theme.heading()).tracking(-0.56)
+                Text(headline).font(Theme.heading()).tracking(-0.36)
                     .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -446,7 +446,6 @@ private struct TodayStopCard<Commit: View>: View {
             }
             if etaMinutes != nil || access != nil {
                 VStack(alignment: .leading, spacing: 10) {
-                    Rectangle().fill(Theme.hairline).frame(height: 1).padding(.bottom, 4)
                     if let etaMinutes {
                         TimelineView(.everyMinute) { context in
                             fact("clock", driveLine(minutes: etaMinutes, now: context.date), weight: .semibold, id: "today-stop-drive")
@@ -493,7 +492,7 @@ struct TodayLayoutSegment: View {
                 part("List", on: mode == .list)
             }
             .padding(2)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }

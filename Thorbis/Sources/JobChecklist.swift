@@ -72,6 +72,17 @@ enum JobChecklistStore {
         defaults.set(all.filter { !$0.key.hasPrefix(owner + "|") }, forKey: key)
     }
 
+    /// Every job with something filled in and not posted yet, for every company and person: sign-out
+    /// deletes them all.
+    static func unsentSlots(defaults: UserDefaults = .standard) -> Set<String> {
+        let filled = (defaults.dictionary(forKey: key) ?? [:]).filter { _, value in
+            guard let data = value as? Data, let run = try? JSONDecoder().decode(ChecklistRun.self, from: data) else { return false }
+            return !run.done.isEmpty || !run.photos.isEmpty ||
+                run.readings.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        return Set(filled.keys)
+    }
+
     static func clearAll() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
@@ -134,7 +145,7 @@ struct JobChecklistSheet: View {
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.background)
+            .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             // Paper 21F: the bar is the 44pt back circle alone. "Start over" is behind More. The
             // page sheet's circle row, not a system bar, so it opens at the same height as the rest.
@@ -152,7 +163,7 @@ struct JobChecklistSheet: View {
                         }
                     }
                 }
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
             .toolbar {
                 ThorbisKeyboardDoneBar { focused = nil }
@@ -176,7 +187,7 @@ struct JobChecklistSheet: View {
                             }
                         }
                     }
-                    .background(Theme.background)
+                    .background(Theme.canvas)
                 } else if finished {
                     PaperActionBar(title: "Done") { onDone() }
                 }
@@ -273,7 +284,7 @@ struct JobChecklistSheet: View {
             .accessibilityValue(isDone ? "Done" : "Not done")
             .accessibilityIdentifier("checklist-tick-\(item.id)")
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.label).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(item.label).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if let reading = item.reading {
@@ -299,7 +310,7 @@ struct JobChecklistSheet: View {
             if canPhoto {
                 // Paper 21F: "Add photo" as a brand chip on the row.
                 Button { photoFor = item } label: {
-                    Text("Add photo").paperButton(.secondary, tone: .tinted)
+                    Text("Add photo").paperButton(.secondary, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Add a photo for \(item.label)")

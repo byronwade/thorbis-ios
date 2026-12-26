@@ -95,7 +95,7 @@ struct BillingSchedulesView: View {
     var body: some View {
         ScrollView {
             // v2 List room, as on Invoices and Estimates: the header, a 13 Medium label per status,
-            // then plain rows on the canvas with the amount over the status word.
+            // then a panel of rows with the amount over the status word.
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Billing", subtitle: "Progress billing and deposits by job")
                     .environment(\.paperMenuButton, false)
@@ -103,16 +103,19 @@ struct BillingSchedulesView: View {
                 if loading && schedules.isEmpty { ListRoomSkeleton(count: 4, threeLines: false) }
                 let groups = paperDocumentGroups(schedules, status: \.status, order: ["open", "closed"])
                 ForEach(Array(groups.enumerated()), id: \.element.0) { index, pair in
-                    ListGroupLabel(title: pair.0 == "open" ? "Open" : "Closed", count: pair.1.count, first: index == 0)
-                    ForEach(pair.1) { schedule in
-                        NavigationLink(value: PaperRoute.billingSchedule(schedule.id)) {
-                            MoneyListRow(title: store.customerName(schedule.customerId),
-                                         subtitle: "SOV-\(RecordReference.tail(schedule.id))\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
-                                         status: schedule.status == "open" ? DocumentStatus(tone: .scheduled, word: "Open")
-                                                                           : DocumentStatus(tone: .done, word: "Closed"),
-                                         amount: money(schedule.total, currency: "USD"))
+                    PaperCardLabel(title: pair.0 == "open" ? "Open" : "Closed", count: pair.1.count)
+                        .padding(.top, index == 0 ? 8 : ListRoom.groupGap)
+                    PaperRowsCard {
+                        ForEach(pair.1) { schedule in
+                            NavigationLink(value: PaperRoute.billingSchedule(schedule.id)) {
+                                MoneyListRow(title: store.customerName(schedule.customerId),
+                                             subtitle: "SOV-\(RecordReference.tail(schedule.id))\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
+                                             status: schedule.status == "open" ? DocumentStatus(tone: .scheduled, word: "Open")
+                                                                               : DocumentStatus(tone: .done, word: "Closed"),
+                                             amount: money(schedule.total, currency: "USD"))
+                            }
+                            .buttonStyle(RowPressStyle())
                         }
-                        .buttonStyle(RowPressStyle())
                     }
                 }
                 if more && !schedules.isEmpty {
@@ -127,7 +130,7 @@ struct BillingSchedulesView: View {
                                   message: "A schedule starts when a job is billed in stages or takes a deposit.")
                 }
             }
-            .environment(\.paperRowInset, ListRoom.gutter)
+            .environment(\.paperRowInset, PaperCardMetrics.inset)
             .padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
@@ -176,7 +179,7 @@ struct BillingScheduleDetailView: View {
                     // it, the progress card, then the stages on one card. The schedule's number and
                     // whether it is open stay as one quiet word under the subtitle.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Billing schedule").font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        Text("Billing schedule").font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         // The schedule's number and whether it is open ride the same quiet line.
@@ -226,7 +229,7 @@ struct BillingScheduleDetailView: View {
                             .frame(minHeight: 44).padding(.top, 8).disabled(busy)
                     }
                 } else if error == nil {
-                    SkeletonRows(count: 4, leading: false, inset: 0)
+                    SkeletonPanel(count: 4)
                 }
                 if let error { ErrorBanner(message: error).padding(.horizontal, -Theme.gutter).padding(.top, 8) }
             }
@@ -297,7 +300,7 @@ struct BillingScheduleDetailView: View {
         if !known {
             EmptyView()
         } else if remaining <= 0 {
-            Text("Billed").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.success)
+            StatusWord(text: "Billed", tint: Theme.success)
         } else if billed > 0 {
             Text("\(money(remaining, currency: "USD"))\u{00A0}left")
                 .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -328,7 +331,7 @@ struct BillingScheduleDetailView: View {
             .accessibilityHidden(true)
         }
         .padding(.horizontal, 16).padding(.vertical, 16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(money(progress.billedToDate, currency: "USD")) billed, \(money(progress.remaining, currency: "USD")) remaining")
     }
@@ -490,14 +493,8 @@ struct JobDepositSheet: View {
     private func shareChip(_ title: String, spoken: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(Theme.font(14, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(isOn ? Theme.brandText : Theme.foreground)
-                .lineLimit(1).fixedSize()
-                .padding(.horizontal, 14)
-                .frame(minHeight: PaperControl.chipHeight)
-                .background(isOn ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .monospacedDigit().lineLimit(1).fixedSize()
+                .choiceChip(isOn: isOn)
         }
         .buttonStyle(PressStyle())
         .disabled(busy)
@@ -518,17 +515,16 @@ struct JobDepositSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(deposit.map { money(total - $0, currency: "USD") } ?? "\u{2014}")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44).monospacedDigit()
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             .padding(.top, 8)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
             .accessibilityElement(children: .combine)
         }
         .foregroundStyle(Theme.foreground)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func arithmeticRow(_ label: String, _ value: String) -> some View {

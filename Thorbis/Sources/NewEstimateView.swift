@@ -268,6 +268,8 @@ struct NewEstimateView: View {
             .task(id: PriceBookCatalogLoad(context: PriceBookCatalogContext(organizationID: session.activeOrganization?.id, sessionGeneration: session.generation, authority: session.priceBookAuthority),
                                            verification: session.verificationRevision)) { await refreshCatalog() }
             .onChange(of: customerID) { _, _ in customerProblem = nil }
+            // Never on a save still waiting for its answer: that is sent again word for word.
+            .onChange(of: lines) { old, _ in if recovery.canEdit { lines.settlePercentDiscounts(after: old) } }
             .onChange(of: lines.count) { _, _ in
                 linesProblem = nil
                 if descriptionProblem != nil { refreshDescriptionProblem() }
@@ -333,8 +335,8 @@ struct NewEstimateView: View {
             HStack(spacing: 8) {
                 Button { commit(present: presents) } label: {
                     HStack(spacing: 7) {
-                        if busy { ProgressView().tint(.white) }
-                        else if presents { PaperIcon(.shieldCheck, size: 15, color: .white) }
+                        if busy { ProgressView() }
+                        else if presents { PaperIcon(.shieldCheck, size: 15, color: Theme.onInk) }
                         Text(presents ? "Present to customer" : commitTitle).font(Theme.font(16, weight: .semibold))
                     }
                     .inkCommit(enabled: canCommit)
@@ -364,7 +366,7 @@ struct NewEstimateView: View {
             }
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 10).padding(.bottom, 8)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     /// What Paper keeps behind "…": scanning or pasting a parts list, and leaving without saving.
@@ -397,9 +399,10 @@ struct NewEstimateView: View {
                 Spacer(minLength: 8)
                 PaperRowChevron()
             }
-            .padding(.horizontal, 12).frame(minHeight: 48)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .padding(.top, 4)
@@ -468,9 +471,7 @@ struct NewEstimateView: View {
                     .accessibilityLabel("Estimate title")
                     .disabled(!recovery.canEdit)
                     .onChange(of: title) { _, _ in titleProblem = nil }
-                    .padding(.horizontal, 12).padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .fieldWell()
                 if let titleProblem { FieldProblem(message: titleProblem) }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
@@ -480,16 +481,14 @@ struct NewEstimateView: View {
                         PaperIcon(.statusHalf, size: 14, color: Theme.muted)
                         Text("Draft").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                     }
-                    .padding(.leading, 10).padding(.trailing, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Status, Draft")
                     HStack(spacing: 6) {
                         PaperIcon(.clockPill, size: 14, color: Theme.muted)
                         Text("Today \u{00B7} \(opened.tradeTime)").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                     }
-                    .padding(.leading, 10).padding(.trailing, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Started today at \(opened.tradeTime)")
                     ThorbisMenu(items: store.customers.filter { $0.archived != true }.map { customer in
@@ -594,18 +593,17 @@ struct NewEstimateView: View {
                     .padding(.leading, 4)
                 Text("Choose customer").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
             } else {
-                Text(initials(store.customerName(customerID))).font(Theme.font(11, weight: .semibold))
-                    .foregroundStyle(Theme.brandText)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.brandSurface, in: Circle())
+                Text(String(initials(store.customerName(customerID)).prefix(1))).font(Theme.font(12, weight: .medium))
+                .foregroundStyle(Theme.subtle)
+                .frame(width: 20, height: 20)
+                .background(Theme.fill, in: Circle())
                     .dynamicTypeSize(...DynamicTypeSize.large)
                     .accessibilityHidden(true)
                 Text(shortCustomer(store.customerName(customerID))).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                     .lineLimit(1)
             }
         }
-        .padding(.leading, 6).padding(.trailing, 12).frame(minHeight: 40)
-        .background(Theme.card, in: Capsule())
+        .factChip(leading: 4)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -641,7 +639,7 @@ struct NewEstimateView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(total.map { money($0, currency: "USD") } ?? "\u{2014}")
-                    .font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.56)
+                    .font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.36)
                     .foregroundStyle(Theme.foreground)
                     .contentTransition(.numericText())
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -661,7 +659,7 @@ struct NewEstimateView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 18)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

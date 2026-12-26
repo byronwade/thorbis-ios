@@ -175,7 +175,7 @@ struct RecordActivitySection: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 9)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
@@ -186,7 +186,7 @@ struct RecordActivitySection: View {
         }
         .task(id: "\(recordType)|\(recordID)|\(session.generation)") { await load() }
         .sheet(isPresented: $showAll) {
-            SheetSurface { allActivity.presentationDetents([.medium, .large]) }
+            allActivity.presentationDetents([.medium, .large]).thorbisSheetSurface()
         }
     }
 
@@ -215,7 +215,7 @@ struct RecordActivitySection: View {
                             row(item, divided: item.id != items.first?.id)
                         }
                     }
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     if nextCursor != nil {
                         Button { Task { await loadMore() } } label: {
                             Text(moreFailed ? "Try loading earlier activity" : "Load earlier activity")
@@ -256,9 +256,6 @@ struct RecordActivitySection: View {
             }
             .padding(.trailing, 16).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .overlay(alignment: .top) {
-                if divided { Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true) }
-            }
         }
         .padding(.leading, 16)
         .accessibilityElement(children: .combine)

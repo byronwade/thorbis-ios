@@ -183,7 +183,7 @@ struct OperatingFactsFields: View {
                                     if setup {
                                         PaperIcon(.setupClock, size: 20, color: Theme.subtle).frame(width: 24).accessibilityHidden(true)
                                     }
-                                    Text(span.name).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                                    Text(span.name).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     Text(span.hours).font(Theme.font(15)).foregroundStyle(setup ? Theme.subtle : Theme.muted)
                                         .multilineTextAlignment(.trailing)
@@ -228,10 +228,7 @@ struct OperatingFactsFields: View {
             HStack {
                 PaperSheetTitle(title: "Business hours")
                 Button { editingHours = false } label: {
-                    Text("Done").font(Theme.font(16, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 18).frame(minHeight: 44)
-                        .background(Theme.brand, in: Capsule())
-                        .contentShape(Capsule())
+                    Text("Done").paperButton(.secondary, tone: .ink)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityIdentifier("hours-editor-done")
@@ -382,7 +379,7 @@ struct OperatingDetailsView: View {
             .frame(maxWidth: 600, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -152,7 +152,7 @@ struct CustomerDisplaySettingsView: View {
             let facts = self.facts
             HStack(alignment: .top, spacing: 14) {
                 if let logo {
-                    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
                     Image(uiImage: logo).resizable().scaledToFit()
                         .padding(4)
                         .frame(width: 56, height: 56)
@@ -161,7 +161,7 @@ struct CustomerDisplaySettingsView: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(facts.name).font(Theme.customerFont(22, weight: .bold)).tracking(-0.4)
+                    Text(facts.name).font(Theme.customerFont(22, weight: .bold)).tracking(-0.2)
                         .fixedSize(horizontal: false, vertical: true)
                     if let contact = facts.contactLine {
                         Text(contact).font(Theme.customerFont(15)).foregroundStyle(Theme.muted)

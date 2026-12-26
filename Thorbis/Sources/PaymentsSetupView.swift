@@ -260,11 +260,7 @@ struct PaymentsSetupView: View {
     /// Paper 15A: a pill beside "Customer payments": Verified once Stripe takes cards and pays out.
     private func stateBadge(_ readiness: MerchantReadiness) -> some View {
         let ready = readiness.chargesReady && readiness.payoutsReady
-        return Text(ready ? "Verified" : "Stripe Connect")
-            .font(Theme.font(13, weight: .semibold))
-            .foregroundStyle(ready ? Theme.success : Theme.brandText)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(ready ? Theme.successSurface : Theme.brandSurface, in: Capsule())
+        return StatusWord(text: ready ? "Verified" : "Stripe Connect", tint: ready ? Theme.success : nil)
     }
 
     private func statusRow(_ title: String, on: Bool) -> some View {
@@ -286,7 +282,7 @@ struct PaymentsSetupView: View {
             }
             .foregroundStyle(Theme.foreground)
             .padding(PaperCardMetrics.inset).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         ForEach(snapshot.balances) { balance in
             VStack(alignment: .leading, spacing: 8) {
@@ -331,7 +327,7 @@ struct PaymentsSetupView: View {
             Spacer()
             // Paper: a money row's figure in 16 Semibold tabular beside its 16 Medium label.
             Text(MoneyAvailability.amountText(amount, currency: currency)).font(Theme.monoFont(16, weight: .semibold)).moneyStyle(.row)
-                .foregroundStyle(amount < 0 ? Theme.warning : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
         }
         .padding(.horizontal, PaperCardMetrics.inset)
         .frame(minHeight: 56)
@@ -343,7 +339,7 @@ struct PaymentsSetupView: View {
             Text(title).font(Theme.font(16, weight: .medium))
             Spacer()
             Text(count == 1 ? "1 item" : "\(count) items").font(Theme.font(15))
-                .foregroundStyle(urgent ? Theme.warning : Theme.muted)
+                .foregroundStyle(urgent ? Theme.foreground : Theme.muted)
         }
         .padding(.horizontal, PaperCardMetrics.inset)
         .frame(minHeight: 56)

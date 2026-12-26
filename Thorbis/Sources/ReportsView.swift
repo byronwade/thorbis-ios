@@ -174,7 +174,7 @@ struct ReportsView: View {
         return ["Work and payments", company].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
-    private var loadingState: some View { SkeletonRows(count: 4, leading: false, inset: 0) }
+    private var loadingState: some View { SkeletonPanel(count: 4) }
 
     // design 2026-10-30: every figure on a panel under its 13pt label; list rows are PaperListRow
     // with the figure on the right, never loose rows on the cream ground.

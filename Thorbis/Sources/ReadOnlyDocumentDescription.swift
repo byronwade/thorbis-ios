@@ -90,7 +90,7 @@ struct ReadOnlyDocumentDescription: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(16)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                                 .stroke(Theme.hairline, lineWidth: 1))
                             .padding(.horizontal, 16)

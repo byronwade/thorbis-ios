@@ -57,23 +57,20 @@ struct JobSavedViewChips: View {
                 if showsSave {
                     Button(action: onSave) {
                         HStack(spacing: 6) {
-                            Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
-                            Text("Save this view").font(Theme.font(14, weight: .semibold))
+                            Image(systemName: "plus").font(.system(size: 13, weight: .medium)).accessibilityHidden(true)
+                            Text("Save this view")
                         }
-                        .foregroundStyle(Theme.foreground)
-                        .padding(.leading, 11).padding(.trailing, 14).frame(minHeight: 40)
-                        .background(Theme.foreground.opacity(0.09), in: Capsule())
-                        .frame(minHeight: 44).contentShape(Rectangle())
+                        .choiceChip(isOn: false)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("jobviews-save")
                 }
                 if !entries.isEmpty {
                     Button(action: onManage) {
-                        Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                        Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .frame(width: 40, height: 40)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
@@ -93,17 +90,15 @@ struct JobSavedViewChips: View {
         return Button { onPick(entry) } label: {
             HStack(spacing: 6) {
                 if favorites.contains(entry.id) {
-                    Image(systemName: "star.fill").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
+                    Image(systemName: "star.fill").font(.system(size: 10, weight: .medium)).accessibilityHidden(true)
                 }
-                Text(entry.view.label).font(Theme.font(14, weight: selected ? .semibold : .medium)).lineLimit(1)
+                Text(entry.view.label).lineLimit(1)
                 if !usable {
                     Image(systemName: "exclamationmark.circle").font(.system(size: 13, weight: .medium)).accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(selected ? Theme.brandText : usable ? Theme.foreground : Theme.muted)
-            .padding(.horizontal, 14).frame(minHeight: 40)
-            .background(selected ? Theme.brandTint : Theme.quietFill, in: Capsule())
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .choiceChip(isOn: selected)
+            .opacity(usable ? 1 : 0.6)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(entry.view.label)
@@ -184,7 +179,7 @@ struct JobSavedViewSaveSheet: View {
                 PaperSectionLabel(title: "Filters in this view", gap: 0)
                 FlowRow(spacing: 6, lineSpacing: 6) {
                     ForEach(JobSavedViewMapping.summary(choices, me: session.user?.id, techName: { roster[$0] }), id: \.self) { word in
-                        Text(word).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.subtle)
+                        Text(word).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
                             .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
                             .background(Theme.fill, in: Capsule())
                     }
@@ -266,7 +261,7 @@ struct JobSavedViewsSheet: View {
                             .font(Theme.font(15)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     } else {
                         ThorbisSheetGroup {
                             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -278,14 +273,14 @@ struct JobSavedViewsSheet: View {
                     if canSaveCurrent {
                         Button { dismiss(); onSaveCurrent() } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).accessibilityHidden(true)
+                                Image(systemName: "plus").font(.system(size: 15, weight: .medium)).accessibilityHidden(true)
                                 Text("Save current filters as a view").font(Theme.font(16, weight: .semibold))
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(Theme.brandText)
                             .padding(.horizontal, 16).frame(minHeight: 56)
-                            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
@@ -301,7 +296,7 @@ struct JobSavedViewsSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .accessibilityIdentifier("jobviews-sheet")
         .sheet(item: $renaming) { view in
@@ -339,7 +334,7 @@ struct JobSavedViewsSheet: View {
                     Text(view.label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(detail(entry)).font(Theme.font(14))
-                        .foregroundStyle(entry.choices == nil ? Theme.warning : Theme.muted)
+                        .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

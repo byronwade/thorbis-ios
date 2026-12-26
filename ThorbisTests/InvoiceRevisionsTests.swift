@@ -170,6 +170,7 @@ final class InvoiceRevisionsTests: XCTestCase {
         XCTAssertEqual(posts.count, 2)
         let retry = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(posts.last?.body)) as? [String: Any])
         XCTAssertEqual(retry["expectedLinesRevision"] as? Int, 5, "The retry carries the revision just read")
+        XCTAssertEqual(retry["expectedStatus"] as? String, "issued", "and the status the person was shown")
         XCTAssertEqual(adder.billed(on: try invoice()), [estimateID])
     }
 
@@ -210,6 +211,7 @@ final class InvoiceRevisionsTests: XCTestCase {
     func testEveryNamedRefusalHasPlainWords() {
         let words: [String: String] = [
             "invoice_lines_revision_stale": "This invoice changed. Check it and try again.",
+            "invoice_issued_since_read": "This invoice was sent while you had it open. Check it, then try again.",
             "estimate_already_billed": "This estimate is already on the invoice.",
             "estimate_not_approved_for_job": "Only an approved estimate for this job can be added.",
             "invoice_total_below_paid": "That would make the invoice less than what\u{2019}s been paid.",
@@ -411,9 +413,17 @@ final class InvoiceRevisionsTests: XCTestCase {
         XCTAssertEqual(InvoiceRevisionWords.row(revision(1, kind: "created", total: 42_000, at: "2026-11-18T17:02:00Z"), timeZone: zone, locale: locale),
                        "Created \u{00B7} $420.00 \u{00B7} Nov 18, 11:02 AM")
         XCTAssertEqual(InvoiceRevisionWords.kindWord("lines_edited"), "Lines changed")
+        XCTAssertEqual(InvoiceRevisionWords.kindWord("issued"), "Issued")
         XCTAssertEqual(InvoiceRevisionWords.kindWord("something_new"), "Changed")
         XCTAssertEqual(InvoiceRevisionWords.row(revision(4, kind: "created", total: 100, at: "not a date"), timeZone: zone, locale: locale),
                        "Created \u{00B7} $1.00")
+    }
+
+    func testAnInvoiceThatWasOnlyMadeAndIssuedHasNoChanges() {
+        XCTAssertFalse(history([]).hasChanges)
+        XCTAssertFalse(history([revision(1, kind: "created"), revision(2, kind: "issued")]).hasChanges)
+        XCTAssertTrue(history([revision(1, kind: "issued"), revision(2, kind: "lines_edited")]).hasChanges)
+        XCTAssertTrue(history([revision(1, kind: "created"), revision(2, kind: "estimate_added")]).hasChanges)
     }
 
     func testTheUnsignedNoteNeedsAnEarlierSignedVersionOnAnIssuedInvoice() {

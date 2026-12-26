@@ -728,7 +728,7 @@ private struct SearchScreen: View {
     /// Paper 76: the 34 Bold title, then the field on a 46-tall card (radius 14), its rim in brand
     /// while words are in it.
     private var sheetField: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 14) {
             PaperPageTitle(title: "Search", columnInset: PaperCardMetrics.margin, top: 0)
             HStack(spacing: 8) {
@@ -749,7 +749,7 @@ private struct SearchScreen: View {
             }
             .padding(.leading, 12).padding(.trailing, 6)
             .frame(minHeight: 46)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .overlay { if !model.query.isEmpty { shape.strokeBorder(Theme.brand, lineWidth: 1.5) } }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 4)
@@ -895,7 +895,7 @@ private struct SearchScreen: View {
             .padding(.horizontal, 4).padding(.bottom, 8)
             VStack(alignment: .leading, spacing: 0) { rows() }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
         }
         .padding(.horizontal, 16).padding(.top, 20)
@@ -1009,8 +1009,8 @@ private struct SearchScreen: View {
                 .accessibilityLabel("Remove \(words) from recent searches")
             }
         }
-        // The card shows through; the arrow keys' row sits on the brand tint.
-        .background(selected ? Theme.brandSurface : Color.clear)
+        // The card shows through; the arrow keys' row sits on the chosen fill.
+        .background(selected ? Theme.chosen : Color.clear)
         .id(hit.id)
     }
 

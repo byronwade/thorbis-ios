@@ -357,7 +357,7 @@ final class NewCustomerSaveTests: XCTestCase {
         XCTAssertEqual(NewCustomerSave.refusalMessage(decoded, field: "name"), "request body is required")
     }
 
-    func testARefusalThatIsNotValidationKeepsTodaysWords() throws {
+    func testARefusalThatIsNotValidationSaysItInPlainWords() throws {
         let body = #"{"title":"authorization","status":403,"category":"authorization","detail":"customer.create is not allowed for this role"}"#
         let forbidden = try JSONDecoder().decode(Problem.self, from: Data(body.utf8))
         XCTAssertEqual(NewCustomerSave.refusalMessage(forbidden, field: "name"), forbidden.localizedDescription)

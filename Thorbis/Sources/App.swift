@@ -233,6 +233,10 @@ struct ThorbisApp: App {
                     .onAppear { whatsNew.signedInThisLaunch = true }
             case .choosingWorkspace, .noWorkspace:
                 WorkspaceSelectionView().leftCompanyNotice()
+            case .ready where session.signingOut:
+                // Sign-out first waits for this phone's alerts to stop. Anything saved in the app
+                // during that wait would be deleted unseen, so the app is closed already.
+                SessionLoadingView(message: String(localized: "Signing out…"))
             case .ready:
                 // Made again when the company's zone changes its times, never while something is open.
                 RootView().id("\(session.generation)|\(clock.redraws)").modifier(CompanyTimeRedraw(clock: clock))

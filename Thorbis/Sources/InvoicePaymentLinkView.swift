@@ -71,7 +71,7 @@ struct InvoicePaymentLinkView: View {
             // Paper 39C: the link pill sits over the bottom edge, 16 from the sides.
             .safeAreaInset(edge: .bottom, spacing: 0) { shareBar(at: context.date) }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         // Paper 39C: "Scan to pay" as the large title, drawn in the content like every other page.
         .navigationTitle("")
@@ -127,7 +127,7 @@ struct InvoicePaymentLinkView: View {
                         .blendMode(.multiply)
                         .frame(width: 192, height: 192)
                         .frame(width: 240, height: 240)
-                        .background(Self.codeCard, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .background(Self.codeCard, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         .padding(.top, 4)
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("Payment QR code")
@@ -139,7 +139,7 @@ struct InvoicePaymentLinkView: View {
                         .font(Theme.font(15)).foregroundStyle(Theme.muted)
                 } else {
                     // Still drawing: the card holds the code's place, so nothing below it moves.
-                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Self.codeCard)
+                    RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Self.codeCard)
                         .frame(width: 240, height: 240)
                         .padding(.top, 4)
                         .frame(maxWidth: .infinity)

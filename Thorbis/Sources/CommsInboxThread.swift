@@ -102,13 +102,13 @@ struct CommsRecordingControl: View {
                 Button { Task { await player.toggle(callID, path: path, api: api) } } label: {
                     ZStack {
                         // Paper 51: the 48pt play circle is the brand's, its glyph white.
-                        Circle().fill(Theme.brand)
+                        Circle().fill(Theme.ink)
                         if player.loadingID == callID {
-                            ProgressView().tint(Color.white)
+                            ProgressView()
                         } else if active && player.isPlaying {
-                            Image(systemName: "pause.fill").font(.system(size: 16, weight: .medium)).foregroundStyle(Color.white)
+                            Image(systemName: "pause.fill").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.onInk)
                         } else {
-                            PaperIcon(.playSolid, size: 18, color: .white)
+                            PaperIcon(.playSolid, size: 18, color: Theme.onInk)
                         }
                     }
                     .frame(width: 48, height: 48)
@@ -347,7 +347,7 @@ struct CommsCallCard: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .padding(.top, 4)
             } else if let note = call.recordingNote, kind != .missed {
                 Text(note).font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
@@ -364,7 +364,7 @@ struct CommsCallCard: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: card)
+                .background(Theme.panel, in: card)
             }
             if hasTranscript { transcript }
             jobRow
@@ -394,25 +394,22 @@ struct CommsCallCard: View {
                                                   : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
         return layout {
             HStack(spacing: 6) {
-                PaperIcon(.arrowInbound, size: 14, color: alarming ? Theme.destructive : Theme.brandText)
-                Text(word).font(Theme.font(14, weight: .semibold)).foregroundStyle(alarming ? Theme.destructive : Theme.brandText)
+                PaperIcon(.arrowInbound, size: 14, color: alarming ? Theme.destructive : Theme.muted)
+                Text(word).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
             }
-            .padding(.horizontal, 12).frame(minHeight: 40)
-            .background(alarming ? Theme.destructiveSurface : Theme.brandTint, in: Capsule())
+            .factChip()
             if let when = call.startedDate {
                 HStack(spacing: 6) {
                     PaperIcon(.clockSmall, size: 14, color: Theme.muted)
                     Text(Self.stamp(when)).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12).frame(minHeight: 40)
-                .background(Theme.card, in: Capsule())
+                .factChip()
             }
             if let length = call.length, kind != .missed {
                 Text(length >= 60 ? "\(length / 60)m \(length % 60)s" : "\(length)s")
                     .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                    .padding(.horizontal, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityLabel("\(length / 60) minutes \(length % 60) seconds")
             }
         }
@@ -474,7 +471,7 @@ struct CommsCallCard: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
         }
     }
@@ -495,7 +492,7 @@ struct CommsCallCard: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .frame(minHeight: 60).contentShape(Rectangle())
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Opens the job this call is linked to")
@@ -637,8 +634,8 @@ struct CommsLocalThreadView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(RowPressStyle())
         .padding(.horizontal, 16).padding(.top, 12)
@@ -794,7 +791,7 @@ struct CommsLocalThreadView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(ours ? Theme.brandSurface : Theme.card, in: shape)
+                .background(ours ? Theme.chosen : Theme.card, in: shape)
                 .overlay {
                     if draft {
                         shape.strokeBorder(Theme.brand, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -856,7 +853,7 @@ struct CommsLocalThreadView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func addressLine(_ label: String, _ addresses: [String]) -> some View {
@@ -928,7 +925,7 @@ struct CommsTextComposer: View {
             }
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 6)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .onAppear {
             guard !loaded else { return }
             body_ = thread.composing ?? ""
@@ -964,7 +961,7 @@ struct CommsTextComposer: View {
         }
         .padding(.leading, 16).padding(.trailing, actions ? 2 : 16)
         .frame(minHeight: 48)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 49C keeps the field to the words and the send circle, so Schedule draft leads the
@@ -976,9 +973,9 @@ struct CommsTextComposer: View {
     /// Saves the text as a draft (nothing sends): the brand circle with an up arrow.
     private func sendButton(ready: Bool) -> some View {
         Button { save(nil) } label: {
-            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.white)
+            Image(systemName: "arrow.up").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.onInk)
                 .frame(width: 36, height: 36)
-                .background(Theme.brand, in: Circle())
+                .background(Theme.ink, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -1196,7 +1193,7 @@ private struct CommsNewMessageSheet: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .task {
             if session.can("customer.view", feature: "core_crm") {
@@ -1234,7 +1231,7 @@ private struct CommsNewMessageSheet: View {
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// 36pt initials on the brand surface, the name (16 Medium, the typed letters heavier) over
@@ -1324,13 +1321,13 @@ private struct CommsNewMessageSheet: View {
                 .focused($focus, equals: .message)
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .frame(minHeight: 44)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityLabel("Text message")
                 .accessibilityIdentifier("inbox-new-text-message")
             Button(action: start) {
-                PaperIcon(.arrowUp, size: 18, color: ready ? Color.white : Theme.subtleForeground)
+                PaperIcon(.arrowUp, size: 18, color: ready ? Theme.onInk : Theme.subtleForeground)
                     .frame(width: 44, height: 44)
-                    .background(ready ? Theme.brand : Theme.fill, in: Circle())
+                    .background(ready ? Theme.ink : Theme.fill, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(PressStyle())
@@ -1339,7 +1336,7 @@ private struct CommsNewMessageSheet: View {
             .accessibilityHint("Opens the conversation with these words. Nothing is sent.")
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     private func start() {
@@ -1534,7 +1531,7 @@ struct CommsMailSheet: View {
             }
             if let recoveryError {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(recoveryError).font(Theme.font(14)).foregroundStyle(Theme.warning)
+                    Text(recoveryError).font(Theme.font(13)).foregroundStyle(Theme.foreground)
                     if recoveryBlocked {
                         Button("Retry recovery") { recoveryLoaded = false; loadRecovery() }
                             .inboxQuietAction()

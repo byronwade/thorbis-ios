@@ -50,7 +50,7 @@ struct ServiceLocationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(13)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 4)
@@ -105,12 +105,12 @@ struct ServiceLocationSheet: View {
             .disabled(busy || needsSignal)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Theme.cardRadius)
-        .thorbisSheetSurface()
+        .paperPageGround()
         .interactiveDismissDisabled(busy)
     }
 
@@ -129,7 +129,7 @@ struct ServiceLocationSheet: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 

@@ -72,7 +72,7 @@ struct NoticeSettingsView: View {
                 VisitEmailsSection()
                 if managesRoles {
                     if let error { ErrorBanner(message: error) { await load() }.padding(.horizontal, -PaperCardMetrics.margin).padding(.bottom, 12) }
-                    if !loaded && error == nil { SkeletonRows(count: 4, leading: false, inset: 0) }
+                    if !loaded && error == nil { SkeletonPanel(count: 4) }
                     if loaded {
                         NeedsSignalNote(words: "Changing who is told needs a connection.")
                             .padding(.horizontal, 4).padding(.bottom, noSignal ? 12 : 0)

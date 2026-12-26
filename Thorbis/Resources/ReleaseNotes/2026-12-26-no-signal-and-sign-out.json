@@ -1,0 +1,17 @@
+{
+  "id": "2026-12-26-no-signal-and-sign-out",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "wifi.slash",
+      "title": "Save an estimate again after no signal",
+      "detail": "No connection when you save a new estimate? Your work stays on the screen, and you can save it again."
+    },
+    {
+      "symbol": "rectangle.portrait.and.arrow.right",
+      "title": "Sign out tells you what you’d lose",
+      "detail": "Every Sign out button now warns you first if work on this phone hasn’t been sent."
+    }
+  ],
+  "fixes": 2
+}

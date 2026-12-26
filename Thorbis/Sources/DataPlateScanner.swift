@@ -250,7 +250,7 @@ struct DataPlateScannerSheet: View {
     }
     private var cameraDenied: Bool { [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) }
     private var noteText: String? { DataPlateParser.note(brand: brand, model: model, serial: serial, made: made) }
-    private var canEditEquipment: Bool { session.can("customer.edit", feature: "core_crm") }
+    private var canEditEquipment: Bool { session.can("customer.edit", feature: AlphaFeature.equipmentMemberships) }
     private var saved: Bool { result?.succeeded == true }
 
     var body: some View {
@@ -318,7 +318,7 @@ struct DataPlateScannerSheet: View {
         ZStack(alignment: .topTrailing) {
             LiveDataPlateScanner { lines, barcodes in absorb(lines: lines, barcodes: barcodes) }
                 .frame(height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityLabel("Camera. Point it at the equipment tag.")
             if AVCaptureDevice.default(for: .video)?.hasTorch == true {
                 // Paper 21M: the light as a 44pt card circle.
@@ -405,12 +405,12 @@ struct DataPlateScannerSheet: View {
             HStack(spacing: 12) {
                 Text(title).font(Theme.font(15)).foregroundStyle(Theme.muted).frame(width: 64, alignment: .leading)
                 TextField(placeholder ?? title, text: text, prompt: .placeholder(placeholder ?? title))
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16).monospacedDigit()
+                    .font(Theme.font(16, weight: .medium)).monospacedDigit()
                     .textInputAutocapitalization(capitalization).autocorrectionDisabled()
                     .accessibilityLabel(title)
                     .accessibilityIdentifier("data-plate-\(title.lowercased())")
                 if !text.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.success).accessibilityHidden(true)
                 }
             }
@@ -466,7 +466,7 @@ struct DataPlateScannerSheet: View {
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 8)
                 }
             }
-            .background(Theme.background)
+            .background(Theme.canvas)
         } else {
             // Not pre-disabled when nothing has been read yet: pressing says what to do, under the
             // fields. Without the note permission it stays off, and the sentence under it says why.

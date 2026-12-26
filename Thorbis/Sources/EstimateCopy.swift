@@ -106,7 +106,7 @@ struct EstimateCopySheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if let error { ErrorBanner(message: error, action: .init(title: "Try again") { await load() }, outer: 0) }
                     if !loaded, error == nil {
-                        SkeletonRows(count: 4, leading: false, inset: 0)
+                        SkeletonPanel(count: 4)
                     } else if loaded, customerEstimates.isEmpty, ownEstimates.isEmpty, error == nil {
                         PaperEmptyState(symbol: "doc.on.doc", title: "Nothing to copy yet",
                                         message: "Estimates you write show up here to start the next one.")
@@ -119,6 +119,7 @@ struct EstimateCopySheet: View {
         }
         .background(Theme.canvas)
         .presentationDetents([.medium, .large])
+        .thorbisSheetSurface()
         .task { await load() }
     }
 

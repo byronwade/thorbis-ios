@@ -175,13 +175,13 @@ struct NewCustomerSheet: View {
                     .accessibilityIdentifier("keyboard-done")
                 }
                 .padding(.horizontal, Theme.gutter).padding(.vertical, 8)
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
             .foregroundStyle(Theme.foreground)
             .sheet(isPresented: $editingReferral) { ReferralSourceSheet(value: $referral) }
@@ -353,7 +353,7 @@ struct NewCustomerSheet: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
@@ -509,6 +509,7 @@ struct NewCustomerSheet: View {
             try NewCustomerSave.keep(body, referralSource: referralSource, gateCode: clean(gateCode), accessNotes: clean(accessNotes),
                                      person: person, key: key.value, since: since, outbox: outbox, policyVersion: policyVersion, access: access)
         }
+        let personAlreadySaid = missedPerson
         do {
             var outcome: NewCustomerSave.Outcome
             if let owed {
@@ -556,8 +557,10 @@ struct NewCustomerSheet: View {
             // The customer is kept either way; a property that didn't save is said in the error line.
             let notices = [outcome.owed?.notice, missedPerson].compactMap { $0 }
             error = notices.isEmpty ? nil : notices.joined(separator: " ")
-            if thenBook {
+            if thenBook, missedPerson == personAlreadySaid {
                 // The booking still opens: Book job tries an owed property again and says how it went.
+                // It says nothing about a person who was not added, so this form stays to say that
+                // first, and the next press opens the booking.
                 focused = nil
                 bookFor = outcome.customer
             } else if notices.isEmpty {
@@ -648,7 +651,7 @@ enum NewCustomerSave {
     }
 
     static func savedEarlierNotice(_ customer: Customer) -> String {
-        "\(customer.name) was already saved from your first try. What you changed after that isn\u{2019}t on their record."
+        "\(customer.name) was already saved from your first try. Their record doesn\u{2019}t have what you changed after that, or any property or contact you typed here."
     }
 
     /// The saved customer, with the details the form can be compared with.

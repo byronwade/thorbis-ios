@@ -123,7 +123,11 @@ struct EstimateRevisionEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ThorbisToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { if editor.hasChanges { confirmDiscard = true } else { dismiss() } }.disabled(busy)
+                    // The same way out as New estimate and Edit invoice.
+                    PaperCircleButton(symbol: "xmark", label: "Cancel", size: 44, fill: Theme.card) {
+                        if editor.hasChanges { confirmDiscard = true } else { dismiss() }
+                    }
+                    .disabled(busy)
                 }
             }
             .keyboardDoneButton()
@@ -153,6 +157,10 @@ struct EstimateRevisionEditorView: View {
             .task(id: estimate.customerId) { memberPricing = try? await api.memberPricing(estimate.customerId) }
             .task(id: storesLineGroups) { editor.storesLineGroups = storesLineGroups }
             .onChange(of: catalog.items.map(\.id)) { classifyLines() }
+            // A saved estimate opens as it was saved; its percents follow the work once it is edited.
+            .onChange(of: editor) { old, _ in
+                if editor.hasChanges { editor.settlePercentDiscounts(after: old) }
+            }
             .onChange(of: (editor.lines + editor.options.flatMap(\.lines)).map(\.description)) { _, _ in
                 if descriptionProblem != nil { refreshDescriptionProblem() }
             }
@@ -288,9 +296,7 @@ struct EstimateRevisionEditorView: View {
                     .font(Theme.font(17, weight: .medium))
                     .accessibilityLabel("Estimate title")
                     .disabled(busy || !canEdit)
-                    .padding(.horizontal, 12).padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .fieldWell()
             }
             .padding(.top, 16)
             // At accessibility sizes the customer drops under the status instead of wrapping beside it.
@@ -301,13 +307,11 @@ struct EstimateRevisionEditorView: View {
                     Circle().fill(status.tone.hue).frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(status.word).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                 }
-                .padding(.horizontal, 12).frame(minHeight: 40)
-                .background(Theme.card, in: Capsule())
+                .factChip()
                 .accessibilityElement(children: .combine)
                 Text(customer)
                     .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
-                    .padding(.horizontal, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityLabel("Customer \(customer)")
             }
             .padding(.top, 12)

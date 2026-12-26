@@ -43,12 +43,12 @@ enum SetupStep: String, CaseIterable, Identifiable {
         case .company: "This shows up on the estimates and invoices your customers see."
         case .legal: "Optional. Payment providers and lenders ask for these, so you only type them once."
         case .messages: "Estimates and invoices are emailed in your company’s name, and replies come back to you."
-        case .customers: "Start with a full book of work — or skip and add people as you go."
-        case .services: "Add the services and parts you sell with prices — these become line items on estimates and invoices."
-        case .team: "We’ll email each person an invite to join with their role. They can accept anytime — this doesn’t block setup."
-        case .payments: "Accept customer payments by card. Stripe handles sensitive details — Thorbis never stores them."
+        case .customers: "Bring your customers over now, or skip and add them as you go."
+        case .services: "Add the services and parts you sell with prices. These become line items on estimates and invoices."
+        case .team: "We’ll email each person an invite to join with their role. They can accept anytime; setup goes on."
+        case .payments: "Accept customer payments by card. Stripe handles sensitive details; Thorbis never stores them."
         case .hours: "Set your hours, time zone, sales tax and payment terms. Tweak what matters."
-        case .done: "Your workspace is live. Pick a first action — anything you skipped stays in Settings until you finish it."
+        case .done: "Your workspace is live. Pick a first action. Anything you skipped stays in Settings until you finish it."
         }
     }
 
@@ -213,14 +213,12 @@ struct SetupWizardView: View {
                     // Paper 08-17: the 34 Bold title and its reason, 20 from the edge.
                     VStack(alignment: .leading, spacing: 4) {
                         if step == .done {
-                            // Paper 17: a 24 brand tick (2.5 stroke) on a 48 brand-surface circle.
-                            PaperIcon(.setupTick, size: 24, color: Theme.brand)
-                                .frame(width: 48, height: 48)
-                                .background(Theme.brandSurface, in: Circle())
+                            // The finished step's own mark: the done tick, no tile behind it.
+                            PaperIcon(.setupTick, size: 28, color: Theme.success)
                                 .padding(.bottom, 8)
                                 .accessibilityHidden(true)
                         }
-                        Text(step.title).font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        Text(step.title).font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         Text(step.reason).font(Theme.font(15)).lineSpacing(2).foregroundStyle(Theme.muted)
@@ -237,7 +235,7 @@ struct SetupWizardView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .safeAreaInset(edge: .bottom) { footer }
         .toolbar(.hidden, for: .navigationBar)
@@ -297,7 +295,7 @@ struct SetupWizardView: View {
                 } label: {
                     PaperIcon(.setupBack, size: 20, color: Theme.foreground)
                         .frame(width: 44, height: 44)
-                        .background(Theme.card, in: Circle())
+                        .background(Theme.panel, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(PressStyle())
@@ -332,11 +330,11 @@ struct SetupWizardView: View {
     @ViewBuilder private var statePill: some View {
         let toFix = step.facts.filter { facts.fieldErrors[$0] != nil }.count
         if toFix > 0 {
-            SetupStatePill(text: "\(toFix) to fix", dot: Theme.statusInProgress, word: Theme.warning, fill: Theme.warningSurface)
+            StatusWord(text: "\(toFix) to fix", tint: Theme.statusInProgress)
         } else if step.facts.contains(where: { facts.queued[$0] != nil }) {
-            SetupStatePill(text: "To sync", dot: Theme.statusInProgress, word: Theme.warning, fill: Theme.warningSurface)
+            StatusWord(text: "To sync", tint: Theme.statusInProgress)
         } else if finished.contains(step) && step != .done {
-            SetupStatePill(text: "Saved", dot: Theme.statusDone, word: Theme.success, fill: Theme.successSurface)
+            StatusWord(text: "Saved", tint: Theme.statusDone)
         }
     }
 
@@ -350,7 +348,7 @@ struct SetupWizardView: View {
                 Task { await advance(from: from) }
             } label: {
                 HStack(spacing: 8) {
-                    if facts.saving { ProgressView().tint(.white) }
+                    if facts.saving { ProgressView() }
                     Text(step == .done ? "Open Today" : "Continue")
                 }
                 .inkCommit()
@@ -471,15 +469,15 @@ struct SetupWizardView: View {
                 Button { addingItem = true } label: {
                     HStack(spacing: 10) {
                         PaperIcon(.setupPlus, size: 18, color: Theme.muted)
-                        Text("Quick add — name · price").font(Theme.font(16)).foregroundStyle(Theme.muted)
+                        Text("Quick add: name · price").font(Theme.font(16)).foregroundStyle(Theme.muted)
                             .lineLimit(1).minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text("Add").paperButton(.secondary, tone: .quiet)
                     }
                     .padding(.leading, 16).padding(.trailing, 8)
                     .frame(minHeight: 50)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(priceItems.isEmpty ? "Add your first service" : "Add another service")
@@ -497,7 +495,7 @@ struct SetupWizardView: View {
                                 PaperIcon(.priceBook, size: 20, color: Theme.subtle).frame(width: 24)
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(item.description).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                    Text(item.description).font(Theme.font(16, weight: .medium))
                                         .foregroundStyle(Theme.foreground)
                                     Text(item.unit).font(Theme.font(14)).foregroundStyle(Theme.muted)
                                 }
@@ -540,7 +538,7 @@ struct SetupWizardView: View {
                 }
                 addRow(invites.isEmpty ? "Invite a teammate" : "Add another teammate") { inviting = true }
                 note(invites.isEmpty ? "You choose each person’s role when you invite them. Change roles and permissions anytime from Business settings."
-                                     : "Each person gets an email with a link to join — this doesn’t block setup.")
+                                     : "Each person gets an email with a link to join; setup goes on.")
             }
         case .payments:
             // Paper 15/15A: "Customer payments" with its state, what it does, then the way into Stripe.
@@ -552,9 +550,9 @@ struct SetupWizardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                     if finished.contains(.payments) {
-                        SetupStatePill(text: "Cards on", dot: Theme.statusDone, word: Theme.success, fill: Theme.successSurface, insets: (10, 4))
+                        StatusWord(text: "Cards on", tint: Theme.statusDone)
                     } else {
-                        SetupStatePill(text: "Stripe Connect", dot: nil, word: Theme.brandText, fill: Theme.brandSurface, insets: (10, 4))
+                        StatusWord(text: "Stripe Connect")
                     }
                 }
                 .padding(.horizontal, 4).padding(.top, -2).padding(.bottom, 4)
@@ -593,7 +591,7 @@ struct SetupWizardView: View {
                         HStack(spacing: 12) {
                             PaperIcon(.setupDone, size: 20, color: Theme.statusDone).frame(width: 24)
                                 .accessibilityHidden(true)
-                            Text(item.doneTitle).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                            Text(item.doneTitle).font(Theme.font(16, weight: .medium))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(.horizontal, PaperCardMetrics.inset)
@@ -622,11 +620,9 @@ struct SetupWizardView: View {
                         ForEach(later) { item in
                             Button { step = item } label: {
                                 Text(item.doneTitle).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.foreground)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 40)
-                                    .background(Theme.card, in: Capsule())
+                                    .factChip()
                                     .frame(minHeight: 44)
-                                    .contentShape(Capsule())
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                             .accessibilityLabel("Finish \(item.doneTitle)")
@@ -643,7 +639,7 @@ struct SetupWizardView: View {
             HStack(spacing: 12) {
                 PaperIcon(glyph, size: 20, color: Theme.subtle).frame(width: 24).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     Text(subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -688,7 +684,8 @@ struct SetupWizardView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 50)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                 .contentShape(Rectangle())
             }
             .accessibilityValue(shown.isEmpty ? "Not set" : shown)
@@ -855,26 +852,6 @@ enum SetupPriceBookCount {
         let extra = count - shown
         if more { return extra > 0 ? "+ at least \(extra) more in your price book · edit any price" : "+ more in your price book · edit any price" }
         return extra > 0 ? "+ \(extra) more in your price book · edit any price" : nil
-    }
-}
-
-/// Paper 08-17's header pill ("Saved", "2 to fix"): a dot and a 13 Semibold word on a tinted capsule.
-private struct SetupStatePill: View {
-    let text: String
-    let dot: Color?
-    let word: Color
-    let fill: Color
-    /// Horizontal and vertical padding: 11/5 in the top bar, 10/4 beside a group label (Paper 15).
-    var insets: (CGFloat, CGFloat) = (11, 5)
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let dot { Circle().fill(dot).frame(width: 6, height: 6).accessibilityHidden(true) }
-            Text(text).font(Theme.font(13, weight: .semibold)).foregroundStyle(word).lineLimit(1)
-        }
-        .padding(.horizontal, insets.0).padding(.vertical, insets.1)
-        .background(fill, in: Capsule())
-        .fixedSize()
     }
 }
 

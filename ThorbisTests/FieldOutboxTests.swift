@@ -688,7 +688,7 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertEqual(box.entries.first { $0.id == fact.id }?.state, .rejected("Add the business name."))
     }
 
-    func testARefusedCompanyDetailWithWordsForAnotherFieldShowsThose() async throws {
+    func testARefusedCompanyDetailWithWordsForAnotherFieldShowsThemWithoutTheServersPrefix() async throws {
         let box = outbox()
         let fact = try XCTUnwrap(box.enqueue(.organizationFact(.init(factKey: "legal_name", value: "Wade", label: "Business name")), policyVersion: 1))
 
@@ -697,10 +697,10 @@ final class FieldOutboxTests: XCTestCase {
         ]), useCommandEndpoint: true)
 
         XCTAssertEqual(box.entries.first { $0.id == fact.id }?.state, .rejected("Remove the hidden character."),
-                       "No words for the value: the server's plain words for the field it names (ServerWords)")
+                       "No words for the value: the refusal's own words, without \"validation failed\"")
     }
 
-    func testARefusedChangeOfAnotherKindShowsTheServersPlainWords() async throws {
+    func testARefusedChangeOfAnotherKindShowsTheWordsWrittenForPeople() async throws {
         let box = outbox()
         let note = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate code")), policyVersion: 1))
 
@@ -709,7 +709,7 @@ final class FieldOutboxTests: XCTestCase {
         ]), useCommandEndpoint: false)
 
         XCTAssertEqual(box.entries.first { $0.id == note.id }?.state, .rejected("Add the business name."),
-                       "Every refusal reads in the server's plain words, never as a field name (ServerWords)")
+                       "Every refusal reads the words the server wrote for people")
     }
 
     func testATimedOutPaymentThatAlreadyLandedIsClearedNotRefused() async throws {
@@ -765,10 +765,10 @@ final class FieldOutboxTests: XCTestCase {
     }
     private let refusedFile = URLProtocolFixture.Reply(422, #"{"title":"Refused","status":422,"detail":"This photo can't be kept."}"#)
     /// The order the app sends in: files, then changes.
-    private func sendAll(_ box: FieldOutbox, _ media: PendingMediaStore, _ replies: [URLProtocolFixture.Reply]) async {
+    private func sendAll(_ box: FieldOutbox, _ media: PendingMediaStore, _ replies: [URLProtocolFixture.Reply], askNow: Set<String> = []) async {
         let network = URLProtocolFixture.session(replies)
         await box.drain(after: media, api: APIClient(session: network, baseURL: "https://app.thorbis.com"), useCommandEndpoint: true,
-                        canUpload: { true }, storageSession: network)
+                        askNow: askNow, canUpload: { true }, storageSession: network)
     }
     private var sentPaths: [String?] { URLProtocolFixture.recorded.map { $0.url?.path } }
 
@@ -990,6 +990,26 @@ final class FieldOutboxTests: XCTestCase {
 
         await sendAll(box, media, [.init(201, registered(photo)), .init(200, "{}"), .init(200, stored(photo)), applied(complete)])
         XCTAssertTrue(box.entries.isEmpty); XCTAssertTrue(media.items.isEmpty)
+    }
+
+    func testSendNowAlsoTriesACompletionTheServerFailedOnBefore() async throws {
+        let box = outbox(), media = mediaStore()
+        try media.save(file(), data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobA)), policyVersion: 1))
+        await sendAll(box, media, [refusedFile, .init(503)])
+        XCTAssertEqual(box.entries.first?.retry?.failures, 1)
+
+        // By itself it keeps its wait.
+        await sendAll(box, media, [refusedFile])
+        XCTAssertEqual(box.pending.map(\.id), [complete.id])
+        XCTAssertEqual(sentPaths, ["/v1/jobs/\(jobA)/media"])
+
+        // Send now: the first pass keeps it back for its photo, the second one sends it.
+        await box.drain(api: api([]), useCommandEndpoint: true, retryNow: true, holding: [jobA])
+        XCTAssertTrue(sentPaths.isEmpty)
+        await sendAll(box, media, [refusedFile, applied(complete)], askNow: [jobA])
+        XCTAssertEqual(sentPaths, ["/v1/jobs/\(jobA)/media", "/v1/commands"])
+        XCTAssertTrue(box.entries.isEmpty)
     }
 
     func testACompletionRefusedForMissingPhotosStaysForReview() async throws {

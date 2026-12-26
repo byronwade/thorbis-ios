@@ -182,6 +182,16 @@ struct EstimateRevisionEditorState: Equatable {
         }
     }
 
+    /// Percent discounts follow the work, in the shared lines and in each option on its own.
+    mutating func settlePercentDiscounts(after old: EstimateRevisionEditorState) {
+        lines.settlePercentDiscounts(after: old.lines)
+        for index in options.indices {
+            let id = options[index].id
+            let before = old.options.first { $0.id == id }?.lines ?? []
+            options[index].lines.settlePercentDiscounts(after: before)
+        }
+    }
+
     var hasCreditLines: Bool {
         (lines + options.flatMap(\.lines)).contains { (Self.parsePrice($0.unitPrice) ?? 0) < 0 }
     }

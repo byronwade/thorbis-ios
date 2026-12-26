@@ -177,7 +177,7 @@ struct DispatchBoardView: View {
             }
         }
         if !rosterLoaded {
-            SkeletonRows(count: 2, inset: 0)
+            SkeletonPanel(count: 2)
         } else if canAssign && roster.isEmpty {
             PaperInlineEmpty("No one can be assigned right now.")
                 .padding(.horizontal, 4)
@@ -265,11 +265,8 @@ struct DispatchBoardView: View {
                     row {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Jobs today").font(Theme.font(15)).foregroundStyle(Theme.muted)
-                            Text("\(today.count)").font(Theme.monoFont(34, weight: .bold)).foregroundStyle(Theme.foreground)
-                            Text("\(underWay) done or under way").font(Theme.font(14, weight: .semibold))
-                                .foregroundStyle(Theme.subtle)
-                                .padding(.horizontal, 12).frame(minHeight: 40)
-                                .background(Theme.fill, in: Capsule())
+                            Text("\(today.count)").font(Theme.display()).tracking(Theme.displayTracking()).foregroundStyle(Theme.foreground)
+                            Text("\(underWay) done or under way").font(Theme.font(13)).foregroundStyle(Theme.muted)
                         }
                         .padding(.leading, 4)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,7 +309,7 @@ struct DispatchBoardView: View {
         }
         .padding(16)
         .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 200, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -328,12 +325,12 @@ struct DispatchBoardView: View {
 
     private func techStateRow(_ person: FieldAssignee) -> some View {
         let state = Self.techState(today.filter { $0.assignedToUserId == person.userId })
-        let tint: Color = state.tone == .late ? Theme.warning : (state.tone == .good ? Theme.success : Theme.muted)
+        let tint: Color? = state.tone == .late ? Theme.statusAttention : (state.tone == .good ? Theme.statusDone : nil)
         return HStack(spacing: 8) {
             Text(person.displayName).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             Spacer(minLength: 8)
-            Text(state.word).font(Theme.font(14, weight: .medium)).foregroundStyle(tint)
+            StatusWord(text: state.word, tint: tint)
         }
         .padding(.horizontal, PaperCardMetrics.inset)
         .frame(minHeight: 56)
@@ -366,9 +363,7 @@ struct DispatchBoardView: View {
                             .multilineTextAlignment(.leading)
                         // Paper 53: what the tech is doing now, as a word beside the name.
                         if let state {
-                            Text(state.word).font(Theme.font(13, weight: .semibold))
-                                .foregroundStyle(state.tone == .late ? Theme.destructive : Theme.success)
-                                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            StatusWord(text: state.word, tint: state.tone == .late ? Theme.statusAttention : Theme.statusDone)
                         }
                     }
                     Spacer(minLength: 8)
@@ -441,11 +436,8 @@ struct DispatchBoardView: View {
         let behind = Self.behindWord(job) != nil
         let statusWord = job.assignedToUserId == nil && job.status != "completed" ? "No tech assigned" : Self.rowWord(job)
         let detail = [time?.clockTime, statusWord].compactMap { $0 }.joined(separator: " · ")
-        // Paper 53: "AC tune-up · 88 Birch Ln"; the job no one has reads "Drain backup — 214 Maple St".
-        let joiner = assignChip ? " \u{2014} " : " \u{00B7} "
-        let title = "\(job.title)\(joiner)\(street ?? customer)"
-        let detailTint: Color = assignChip ? Theme.muted
-            : behind ? Theme.destructive : (ScheduleLead.activeStatuses.contains(job.status) ? Theme.warning : Theme.muted)
+        // Paper 53: "AC tune-up · 88 Birch Ln", the same whether or not someone has the job.
+        let title = "\(job.title) \u{00B7} \(street ?? customer)"
         return HStack(spacing: 0) {
             Button { menuJob = job } label: {
                 HStack(spacing: 0) {
@@ -461,15 +453,13 @@ struct DispatchBoardView: View {
                             .padding(.trailing, typeSize.isAccessibilitySize ? 12 : 0)
                     }
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        Text(title).font(Theme.font(16, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        // Paper 53: a visit under way reads in the warning hue.
-                        Text(detail).font(Theme.font(14)).monospacedDigit()
-                            .foregroundStyle(detailTint)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        MarkedDetail(text: detail, mark: behind && !assignChip ? Theme.statusAttention : nil)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, assignChip ? 0 : 8)
                     if !assignChip {
                         if movingJobID == job.id {
                             ProgressView().controlSize(.small).frame(width: 28)
@@ -495,7 +485,7 @@ struct DispatchBoardView: View {
             .accessibilityHint("Assign, reschedule or open this job")
             .accessibilityIdentifier("board-row-\(job.id)")
             if assignChip {
-                Button { assigning = job } label: { brandChip("Assign") }
+                Button { assigning = job } label: { rowAction("Assign") }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Assign \(job.title)")
                     .padding(.trailing, 10)
@@ -529,7 +519,7 @@ struct DispatchBoardView: View {
             .accessibilityHint("Assign, reschedule or open this job")
             .accessibilityIdentifier("board-row-\(job.id)")
             if canAssign {
-                Button { scheduling = job } label: { Text("Schedule").paperButton(.compact, tone: .tinted) }
+                Button { scheduling = job } label: { rowAction("Schedule") }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Schedule \(job.title)")
                     .padding(.trailing, 10)
@@ -537,10 +527,9 @@ struct DispatchBoardView: View {
         }
     }
 
-    /// The brand chip Paper uses for a row's one action (Assign, Schedule): the compact 36pt pill,
-    /// the same as the waiting rows' Schedule, so a long title keeps the row's width.
-    private func brandChip(_ title: String) -> some View {
-        Text(title).paperButton(.compact, tone: .tinted)
+    /// A row's one action (Assign, Schedule): the compact quiet button, the same on every row.
+    private func rowAction(_ title: String) -> some View {
+        Text(title).paperButton(.compact, tone: .quiet)
     }
 
     private func menuTitle(_ job: Job) -> String {

@@ -214,7 +214,7 @@ struct ServerChecklistTemplatesSection: View {
                 }
                 if offersStarters {
                     Button { confirmStarters = true } label: {
-                        PaperPillLabel(title: "Add the starter checklists", symbol: "plus", height: 48, tinted: true, busy: model.addingStarters)
+                        PaperPillLabel(title: "Add the starter checklists", symbol: "plus", height: 48, quiet: true, busy: model.addingStarters)
                     }
                     .buttonStyle(PressStyle())
                     .disabled(model.addingStarters || noSignal)
@@ -379,7 +379,7 @@ private struct ChecklistTemplateEditor: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in step(index, item) }
                     if !archived, items.count < ChecklistRules.itemLimit {
                         Button(action: addStep) {
-                            PaperPillLabel(title: "Add a step", symbol: "plus", height: 48, tinted: true)
+                            PaperPillLabel(title: "Add a step", symbol: "plus", height: 48, quiet: true)
                         }
                         .buttonStyle(PressStyle())
                         .accessibilityIdentifier("checklist-template-add-step")
@@ -394,7 +394,7 @@ private struct ChecklistTemplateEditor: View {
                             Text(archived ? "Bring back" : "Put away").font(Theme.font(16, weight: .medium))
                                 .foregroundStyle(archived ? Theme.brandText : Theme.destructive)
                                 .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
@@ -414,7 +414,7 @@ private struct ChecklistTemplateEditor: View {
             .disabled(busy)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onAppear { if base == nil { focused = "title" } }
         .thorbisConfirm("Put this checklist away?",
                         message: "Techs can\u{2019}t start it any more. Ones already on a job stay as they are. You can bring it back.",
@@ -429,7 +429,7 @@ private struct ChecklistTemplateEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .disabled(archived)
     }
 
@@ -488,14 +488,14 @@ private struct ChecklistTemplateEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .disabled(archived)
     }
 
     private func move(_ index: Int, by offset: Int, symbol: String, word: String) -> some View {
         let possible = items.indices.contains(index + offset)
         return Button { withMotion { items.swapAt(index, index + offset) } } label: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
                 .foregroundStyle(possible ? Theme.foreground : Theme.muted.opacity(0.5))
                 .frame(width: 36, height: 36).background(Theme.fill, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())

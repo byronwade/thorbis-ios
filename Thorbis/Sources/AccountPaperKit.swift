@@ -1,10 +1,8 @@
 import SwiftUI
 
-// Paper's settings grammar (main file 65 Settings, 67 Account and data, 69 Privacy and
-// permissions; Navigation file 61N Business settings), with Paper's own values: a 13 Semibold
-// label over one radius-20 card; rows 16 in with a 34pt glyph slot, the title in 16 Medium
-// (-0.01em), one 14 muted line under it, a 14 muted value and a small chevron; hairlines start
-// under the words (50 from the card's edge).
+// The settings grammar: a 13/500 label over one card; rows 16 in with a 34pt glyph slot, the title at
+// 15/500, one 13 muted line under it, a 13 muted value and a small chevron. Rows are told apart by their
+// own space.
 
 extension PaperGlyph {
     // 65 Settings (17pt box, 1.4 stroke).
@@ -45,7 +43,7 @@ extension PaperGlyph {
 /// Which mark ends a settings row.
 enum AccountRowEnd { case none, chevron, chevronLarge, arrowOut }
 
-/// One settings row. Give it a `WellDivider(leading: AccountRow.dividerInset)` between rows.
+/// One settings row.
 struct AccountRow<Trailing: View>: View {
     static var dividerInset: CGFloat { 50 }
 
@@ -84,7 +82,7 @@ struct AccountRow<Trailing: View>: View {
                                     : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
                 words {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        Text(title).font(Theme.font(15, weight: .medium))
                             .foregroundStyle(titleColor)
                             .fixedSize(horizontal: false, vertical: true)
                         if let subtitle, !subtitle.isEmpty {
@@ -109,7 +107,7 @@ struct AccountRow<Trailing: View>: View {
             }
             .padding(.vertical, 8)
             .padding(.trailing, 16)
-            .frame(minHeight: subtitle == nil ? 56 : 64)
+            .frame(minHeight: subtitle == nil ? 48 : 56)
         }
         .padding(.leading, 16)
         .multilineTextAlignment(.leading)
@@ -126,7 +124,7 @@ extension AccountRow where Trailing == EmptyView {
     }
 }
 
-/// A 13 Semibold muted label (4 in from the card's edge, 8 over it) and one radius-20 card of rows.
+/// A 13/500 muted label (4 in from the card's edge, 8 over it) and one card of rows.
 /// Sits inside a column that is already 16 from the screen's edges.
 struct AccountGroup<Content: View>: View {
     let title: String?
@@ -134,14 +132,14 @@ struct AccountGroup<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             if let title {
                 PaperSectionLabel(title: title, countText: count)
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
         }
     }
@@ -160,21 +158,17 @@ struct AccountPageTitle: View {
     }
 }
 
-/// The person at the top of Settings and Account and data: a 40pt brand circle with white
-/// initials, the name in 16 Medium, the email in 14 muted, and a chevron. 64 tall.
+/// The person at the top of Settings and Account and data: a 40pt initials circle, the name at 15/500,
+/// the email in 13 muted, and a chevron. 64 tall.
 struct AccountPersonRow: View {
     let name: String
     let email: String?
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(initials(name))
-                .font(.custom("Inter-Regular", fixedSize: 13).weight(.semibold)).foregroundStyle(Color.white)
-                .frame(width: 40, height: 40)
-                .background(Theme.brand, in: Circle())
-                .accessibilityHidden(true)
+            PaperInitials(name: name, size: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(name).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(name).font(Theme.font(15, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if let email {
@@ -192,13 +186,11 @@ struct AccountPersonRow: View {
     }
 }
 
-/// Paper 04 / 05: the 44pt brand tile with a white "T" (20 Bold), radius 12.
+/// The Thorbis mark, the same shield as the app icon, the launch screen and Choose company.
 struct AccountBrandTile: View {
     var body: some View {
-        Text(verbatim: "T")
-            .font(.custom("Inter-Regular", fixedSize: 20).weight(.bold)).foregroundStyle(Color.white)
+        Image("ThorbisMark").resizable().scaledToFit()
             .frame(width: 44, height: 44)
-            .background(Theme.brand, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement()
             .accessibilityLabel("Thorbis")
     }

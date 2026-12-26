@@ -256,9 +256,9 @@ private struct JobContactRow: View {
         HStack(spacing: 12) {
             Text(initials(person.name))
                 .font(Theme.font(13, weight: .semibold))
-                .foregroundStyle(person.primary ? Theme.brandText : Theme.subtle)
+                .foregroundStyle(Theme.subtle)
                 .frame(width: 36, height: 36)
-                .background(person.primary ? Theme.brandSurface : Theme.fill, in: Circle())
+                .background(Theme.fill, in: Circle())
                 .dynamicTypeSize(...DynamicTypeSize.large)
                 .accessibilityHidden(true)
             HStack(spacing: 8) {
@@ -283,9 +283,6 @@ private struct JobContactRow: View {
             }
             .padding(.trailing, 12).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .overlay(alignment: .top) {
-                if divided { Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true) }
-            }
         }
         .padding(.leading, 16)
     }

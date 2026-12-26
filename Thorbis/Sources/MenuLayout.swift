@@ -196,7 +196,7 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         case .priceBook: session.can("pricebook.view", feature: "price_book")
         case .money: session.can("invoice.view", feature: "invoicing") && session.can("invoice.view", feature: "payments")
         case .reports: session.can("estimate.view", feature: "estimates") || session.can("job.view", feature: "jobs")
-        case .scorecard: session.can("job.view", feature: "jobs")
+        case .scorecard: session.can("job.view", feature: "jobs") && session.isFeatureOn(AlphaFeature.teamGoals)
         case .team: session.can("organization.members.manage") || session.can("organization.permissions.manage")
         case .notices: session.can("organization.settings.edit", feature: "job_booking_notices")
             || PushNotifications.receivesMorningDigest(session)
@@ -204,10 +204,13 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         // Paper 58N: the owner's menu ends on Business settings (61N).
         case .businessSettings: session.can("organization.settings.edit")
         // Kept on this phone: anyone who works jobs has a clock, receipts, a truck and training.
-        case .timeClock, .receipts, .truckStock, .training: session.can("job.view", feature: "jobs")
+        // These books are out of the alpha (BYR-2004) until the company has device_books.
+        case .timeClock, .receipts, .truckStock, .training:
+            session.can("job.view", feature: "jobs") && session.isFeatureOn(AlphaFeature.deviceBooks)
         case .pipeline: session.can("customer.view", feature: "core_crm") && WorkRole(session) != .technician
-        case .vendors: WorkRole(session) != .technician
-        case .marketing: session.can("organization.settings.edit")
+            && session.isFeatureOn(AlphaFeature.deviceBooks)
+        case .vendors: WorkRole(session) != .technician && session.isFeatureOn(AlphaFeature.deviceBooks)
+        case .marketing: session.can("organization.settings.edit") && session.isFeatureOn(AlphaFeature.deviceBooks)
         }
     }
 }
@@ -506,7 +509,7 @@ struct CustomizeMenuView: View {
                 phoneList
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .thorbisDestination(isPresented: $showingWhatsNew) { WhatsNewHistoryView() }
         .thorbisDestination(isPresented: $showingNavigation) { NavigationChoiceView() }
@@ -536,7 +539,6 @@ struct CustomizeMenuView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
@@ -558,14 +560,12 @@ struct CustomizeMenuView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
                 .scrollContentBackground(.hidden)
                 List {
                     menuSection
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
                 .environment(\.editMode, .constant(editable ? .active : .inactive))
                 .scrollContentBackground(.hidden)
             }
@@ -603,6 +603,7 @@ struct CustomizeMenuView: View {
                 .moveDisabled(true)
                 .deleteDisabled(true)
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(Self.rowInsets)
             } header: {
                 sectionLabel("Open the app to")
@@ -656,6 +657,7 @@ struct CustomizeMenuView: View {
             .moveDisabled(!editable)
             .deleteDisabled(true)
             .listRowBackground(Theme.card)
+            .listRowSeparator(.hidden)
             .listRowInsets(Self.rowInsets)
         } header: {
             sectionLabel("Your menu")
@@ -692,6 +694,7 @@ struct CustomizeMenuView: View {
                 .moveDisabled(true)
                 .deleteDisabled(true)
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(Self.rowInsets)
             }
             // A button, not a link: the phone's list is in edit mode, where row links don't open.
@@ -708,6 +711,7 @@ struct CustomizeMenuView: View {
             .moveDisabled(true)
             .deleteDisabled(true)
             .listRowBackground(Theme.card)
+            .listRowSeparator(.hidden)
             .listRowInsets(Self.rowInsets)
         } header: {
             sectionLabel("More")
@@ -759,6 +763,7 @@ struct NavigationChoiceView: View {
                     row(style)
                 }
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             } footer: {
                 Text("The bottom bar keeps your main places one tap away; More opens the full menu. The sidebar opens from the menu button at the top of each place.")
@@ -767,12 +772,11 @@ struct NavigationChoiceView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
         .scrollContentBackground(.hidden)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("navigation-choice")
     }

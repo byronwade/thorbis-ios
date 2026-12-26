@@ -14,8 +14,11 @@ struct EstimateCreationRecovery {
     }
 
     /// These client/server input or authorization rejections are definitive; other responses
-    /// can follow a commit and must not enable another creation in this editor.
+    /// can follow a commit and must not enable another creation in this editor. A request that
+    /// never left the phone (`neverReachedServer`) created nothing either. A timeout or a dropped
+    /// connection is not that: the server may have it.
     static func isDefinitiveRejection(_ error: Error) -> Bool {
+        if error.neverReachedServer { return true }
         guard let status = (error as? Problem)?.status else { return false }
         return [400, 403, 404, 409, 413, 422].contains(status)
     }
@@ -34,7 +37,7 @@ struct EstimateCreationRecovery {
     /// - Parameter wasOffline: there was no signal when Save was pressed. Without it, "no connection" can also be
     ///   the answer to a request that went out just before the signal dropped (`neverLeavesThePhone`).
     static func failedCreate(_ error: Error, serverSavesOnce: Bool, wasOffline: Bool) -> FailedCreate {
-        if isDefinitiveRejection(error) || (wasOffline && error.neverReachedServer) { return .nothingSaved }
+        if error.neverReachedServer ? wasOffline : isDefinitiveRejection(error) { return .nothingSaved }
         return serverSavesOnce ? .saveAgain : .held
     }
 
@@ -45,9 +48,13 @@ struct EstimateCreationRecovery {
 
     static let createRefused = "You can\u{2019}t create estimates yet. Your office needs to turn this on."
 
-    /// What to show when saving fails for sure. A 403 on the create itself gets plain words
-    /// instead of the server's; everything else keeps its own message.
+    /// What to show when saving fails for sure. A price book price typed lower counts as a discount,
+    /// with or without a discount line, so a refused discount is told apart first. Any other 403 on
+    /// the create itself gets plain words instead of the server's; everything else keeps its own message.
     static func refusalMessage(_ error: Error, creating: Bool) -> String {
+        if let problem = error as? Problem, problem.status == 403, problem.detail?.contains("estimate.discount") == true {
+            return EstimateSaveFailure.discountOverLimitMessage
+        }
         if error.neverReachedServer { return needsConnection }
         if creating, let problem = error as? Problem, problem.status == 403 { return createRefused }
         return error.localizedDescription

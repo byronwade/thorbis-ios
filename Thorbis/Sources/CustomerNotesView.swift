@@ -28,7 +28,7 @@ struct CustomerNotesSection: View {
         let notes = model.notes(for: customerID)
         VStack(alignment: .leading, spacing: 20) {
             if let message = problem ?? model.error {
-                Text(message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: message)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("customer-notes-problem")
@@ -274,7 +274,7 @@ private struct CustomerNoteEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onAppear { focused = true }
     }
 

@@ -68,7 +68,7 @@ struct LoginView: View {
 
                     Text("Welcome back")
                         .font(Theme.font(34, weight: .bold))
-                        .tracking(-0.85)
+                        .tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 20)
@@ -172,7 +172,7 @@ struct LoginView: View {
                 // Paper 04: Log in sits 24 under the password, not pinned to the bottom edge.
                 Button { Task { await signIn() } } label: {
                     HStack(spacing: 8) {
-                        if busy { ProgressView().tint(.white) }
+                        if busy { ProgressView() }
                         Text("Log in")
                     }
                     .inkCommit()
@@ -257,16 +257,12 @@ struct FieldProblem: View {
     let message: String
 
     var body: some View {
-        // Paper 09A "Error text": 13/18 in the red text colour, 4 in from the field's edge, no mark.
-        HStack(spacing: 0) {
-            Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Error: \(message)")
-        .accessibilityIdentifier("field-problem")
+        ProblemLine(message: message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Error: \(message)")
+            .accessibilityIdentifier("field-problem")
     }
 }
 
@@ -331,12 +327,12 @@ struct PasswordResetRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResetMarkTile(symbol: "lock")
             Text("Forgot password?")
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
                 .accessibilityAddTraits(.isHeader)
-            Text("No worries — enter your email and we’ll send a reset link.")
+            Text("Enter your email and we’ll send a reset link.")
                 .font(Theme.font(15))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -364,7 +360,7 @@ struct PasswordResetRequestView: View {
         // email, it says so under the field.
         Button { Task { await requestReset() } } label: {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 Text("Send reset link")
             }
             .inkCommit()
@@ -379,7 +375,7 @@ struct PasswordResetRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResetMarkTile(symbol: "envelope")
             Text("Check your email")
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
@@ -396,9 +392,7 @@ struct PasswordResetRequestView: View {
             .font(Theme.font(14, weight: .medium))
             .foregroundStyle(Theme.foreground)
             .lineLimit(1).truncationMode(.middle)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(Theme.card, in: Capsule())
+            .factChip()
             .padding(.top, 18)
         if let outcome {
             FieldProblem(message: outcome).padding(.top, 12)
@@ -474,16 +468,15 @@ struct PasswordResetRequestView: View {
     }
 }
 
-/// Paper 06/07: the 44pt brand-tinted tile that leads the reset screens (a lock, then an envelope).
+/// The 44pt quiet tile that leads the reset screens (a lock, then an envelope).
 private struct ResetMarkTile: View {
     let symbol: String
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(Theme.brand)
-            .frame(width: 44, height: 44)
-            .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .font(.system(size: 26, weight: .light))
+            .foregroundStyle(Theme.muted)
+            .frame(height: 44)
             .accessibilityHidden(true)
     }
 }

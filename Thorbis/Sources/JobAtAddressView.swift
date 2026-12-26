@@ -62,13 +62,12 @@ struct JobAtAddressView<Extras: View>: View {
                 }
                 if !history.visits.isEmpty {
                     section("Past visits") {
-                        ForEach(Array(history.visits.enumerated()), id: \.element.id) { index, visit in
+                        ForEach(history.visits, id: \.id) { visit in
                             // Each past visit opens that job, as it did on the Overview's history.
                             NavigationLink(value: PaperRoute.job(visit.id)) {
                                 row(title: visit.title,
                                     subtitle: [visit.date?.formatted(.companyTime.month(.abbreviated).day().year()), visit.technician]
-                                        .compactMap { $0 }.joined(separator: " \u{00B7} "),
-                                    first: index == 0, chevron: true)
+                                        .compactMap { $0 }.joined(separator: " \u{00B7} "), chevron: true)
                             }
                             .buttonStyle(RowPressStyle())
                             .accessibilityIdentifier("job-property-visit-\(visit.id)")
@@ -78,16 +77,16 @@ struct JobAtAddressView<Extras: View>: View {
                 }
                 if !history.equipment.isEmpty {
                     section("Equipment", count: history.equipment.count) {
-                        ForEach(Array(history.equipment.enumerated()), id: \.element.id) { index, unit in
+                        ForEach(history.equipment, id: \.id) { unit in
                             let record = equipment?.first { $0.id == unit.id }
                             if session.can("customer.edit", feature: "core_crm"), let record {
                                 Button { editing = EquipmentEditorItem(record: record) } label: {
-                                    row(title: unit.name, subtitle: unit.detail ?? "", first: index == 0, chevron: true)
+                                    row(title: unit.name, subtitle: unit.detail ?? "", chevron: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                                 .accessibilityHint("Opens this equipment")
                             } else {
-                                row(title: unit.name, subtitle: unit.detail ?? "", first: index == 0)
+                                row(title: unit.name, subtitle: unit.detail ?? "")
                                     .accessibilityElement(children: .combine)
                             }
                         }
@@ -96,10 +95,9 @@ struct JobAtAddressView<Extras: View>: View {
                 if !notices.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         section("Who was notified") {
-                            ForEach(Array(notices.enumerated()), id: \.element.id) { index, notice in
+                            ForEach(notices, id: \.id) { notice in
                                 row(title: notice.who,
-                                    subtitle: notice.sentence,
-                                    first: index == 0)
+                                    subtitle: notice.sentence)
                                     .accessibilityElement(children: .combine)
                             }
                         }
@@ -150,12 +148,12 @@ struct JobAtAddressView<Extras: View>: View {
         }
     }
 
-    /// Paper's row: 16 Medium over 14 in the marker grey, 64 tall, a hairline above every row but
-    /// the first, a chevron when it opens something.
-    private func row(title: String, subtitle: String, first: Bool, chevron: Bool = false) -> some View {
+    /// Paper's row: 16 Medium over 14 in the marker grey, 64 tall, a chevron when it opens
+    /// something. Space tells the rows apart.
+    private func row(title: String, subtitle: String, chevron: Bool = false) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
@@ -169,7 +167,6 @@ struct JobAtAddressView<Extras: View>: View {
         }
         .padding(.trailing, 14).padding(.vertical, 8)
         .frame(minHeight: 64)
-        .overlay(alignment: .top) { if !first { Rectangle().fill(Theme.border).frame(height: 1) } }
         .padding(.leading, 16)
         .contentShape(Rectangle())
     }
@@ -181,6 +178,8 @@ struct JobAtAddressView<Extras: View>: View {
             notices = page.items
             noticesMore = page.more
         }
+        // Equipment is out of the alpha (BYR-2004) until the company has it.
+        guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { equipment = []; return }
         if let context = try? await JobServiceContextLoader.load(job.id, api: api) {
             guard session.generation == generation else { return }
             equipment = context.equipmentRecords.filter { $0.customerId == job.customerId }

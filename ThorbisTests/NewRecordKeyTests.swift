@@ -144,7 +144,7 @@ final class NewRecordKeyRequestTests: XCTestCase {
         XCTAssertNil(outcome.owed)
         XCTAssertEqual(keys(), [key.value, key.value], "Nothing else is sent: the address may not be theirs")
         XCTAssertEqual(NewCustomerSave.savedEarlierNotice(outcome.customer),
-                       "Daniele Marlowe was already saved from your first try. What you changed after that isn\u{2019}t on their record.")
+                       "Daniele Marlowe was already saved from your first try. Their record doesn\u{2019}t have what you changed after that, or any property or contact you typed here.")
     }
 
     func testABusinessSavedBeforeItsTermsWereTypedIsShownAsItWasSaved() async throws {

@@ -71,8 +71,8 @@ struct ScorecardView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         // TG-19: the count opens exactly the jobs it counts.
         if let sources {
@@ -87,7 +87,7 @@ struct ScorecardView: View {
 
         if card.truncated {
             Text("Some older work wasn't counted, so these numbers may be low.")
-                .font(Theme.font(13)).foregroundStyle(Theme.warning).padding(.top, 10).padding(.horizontal, 4)
+                .font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.top, 10).padding(.horizontal, 4)
         }
 
         // TG-13: a number this role can't see shows a dash, never a zero and never a missing row.
@@ -154,17 +154,17 @@ struct ScorecardView: View {
         let showsYou = entry.me && !entry.displayName.isEmpty && entry.displayName != "You"
         return HStack(alignment: .center, spacing: 12) {
             Text("\(entry.rank)").font(Theme.monoFont(15, weight: .semibold))
-                .foregroundStyle(entry.me ? Theme.brandText : Theme.muted)
+                .foregroundStyle(entry.me ? Theme.foreground : Theme.muted)
                 .frame(minWidth: 16)
             Text(initials(name)).font(Theme.font(13, weight: .semibold))
-                .foregroundStyle(entry.me ? Theme.brandText : Theme.foreground)
+                .foregroundStyle(entry.me ? Theme.foreground : Theme.subtle)
                 .lineLimit(1)
                 .frame(width: 36, height: 36)
-                .background(entry.me ? Theme.brandSurface : Theme.fill, in: Circle())
+                .background(entry.me ? Theme.card : Theme.fill, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(name).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    Text(name).font(Theme.font(16, weight: .medium))
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     if showsYou {
@@ -179,7 +179,7 @@ struct ScorecardView: View {
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 11)
         .frame(minHeight: 58)
-        .background(entry.me ? Theme.brand.opacity(0.12) : Color.clear)
+        .background(entry.me ? Theme.chosen : Color.clear)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Rank \(entry.rank), \(entry.me ? "you" : entry.displayName), \(percent) of goal")
     }

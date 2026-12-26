@@ -26,6 +26,14 @@ as far as XCTest's own record of the test shows it:
     wait on the same predicate that failed, can write the same steps as one wait that failed, and
     that record cannot show that the test failed on the wait right after its tap. Such a failure
     stands;
+  - one look at the same element may stand between the tap and that wait. The tests' own
+    waitForExistence (ThorbisUITests/LayoutUITestSupport.swift) looks once before it waits, so a
+    wait for something not there yet is written as "Checking existence of `X`" and then
+    "Waiting 10.0s for X to exist" (BYR-2018). XCTest named X alike in both, in all 2,688 waits of
+    run 51846975658. The look is then the start of the wait: the simulator must have cancelled the
+    tap before the look, not only before the "Waiting" step. A look cannot fail a test, and only a
+    look at something not there is followed by its wait. A second look, or a look at anything
+    else, is a step of its own and the failure stands;
   - that first failure does not speak of a crash, a launch, a termination, a lost connection,
     an exception, a background assertion or anything unexpected, and xcodebuild counted no
     unexpected failure.
@@ -218,6 +226,11 @@ NOT_A_LOST_TAP = ("crash", "launch", "terminate", "lost connection", "not runnin
 # second is what it says after waiting 60 s for the app's animations to finish, which can happen
 # inside a tap: the tap is still the step, and the wait after it is still the next one.
 NOT_A_STEP = ("Collecting debug information", "App animations complete notification not received")
+# The tests' own waitForExistence looks once and then, if nothing is there, waits (BYR-2018).
+LOOK = re.compile(r"^Checking existence of `(.*)$")
+WAIT_FOR = re.compile(r"^Waiting \d+(?:\.\d+)?s for (.*)$")
+# How much of a step `stamp` keeps.
+STEP_WIDTH = 120
 # Any line of that log that names backboardd, with the message after the subsystem. A message
 # can span lines; in compact style only its first line carries a time.
 STAMPED = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")
@@ -303,10 +316,10 @@ def stamp(times_path: str) -> int:
             if spaces == 1 and text.startswith(LEFT):
                 if text == "Set Up" or text == "Tear Down":
                     after_set_up = text == "Set Up"
-                note("step", f"{offset} {text[:120]}")
+                note("step", f"{offset} {text[:STEP_WIDTH]}")
             elif after_set_up or spaces == level:
                 level, after_set_up = spaces, False
-                note("step", f"{offset} {text[:120]}")
+                note("step", f"{offset} {text[:STEP_WIDTH]}")
             continue
         match = ERROR.search(line)
         if match:
@@ -455,6 +468,40 @@ def read_run(rows):
     return tests
 
 
+def looked_before(look, wait):
+    """Whether `look` checks for the very element that `wait` then waits for."""
+    looked, waited = LOOK.match(look), WAIT_FOR.match(wait)
+    if not looked or not waited:
+        return False
+    # `stamp` keeps the first STEP_WIDTH characters of a step, so a long name may be cut short in one
+    # line or both. What is left of it must agree.
+    seen, awaited = looked.group(1).removesuffix("`"), waited.group(1).removesuffix(" to exist")
+    if STEP_WIDTH in (len(look), len(wait)):
+        kept = min(len(seen), len(awaited))
+        return seen[:kept] == awaited[:kept]
+    return seen == awaited
+
+
+def own_steps(test):
+    """The test's steps before its first failure, when each began, and XCTest's notices after each. A
+    look at an element right before the wait for it is the start of that wait, not a step of its own."""
+    steps, starts, notices = [], [], []
+    for at, text in test["steps_before_error"] or ():
+        if text.startswith(NOT_A_STEP):
+            if notices:
+                notices[-1].append((at, text))
+            continue
+        start = at
+        if steps and looked_before(steps[-1][1], text):
+            start = steps.pop()[0]
+            starts.pop()
+            notices.pop()
+        steps.append((at, text))
+        starts.append(start)
+        notices.append([])
+    return steps, starts, notices
+
+
 def lost_tap(test, events):
     """When the simulator cancelled the tap this test failed on, or a reason it did not."""
     name = test["name"]
@@ -467,11 +514,10 @@ def lost_tap(test, events):
         return None, f"{name}: no failure message from XCTest was seen. This failure stands."
     if any(word in message.lower() for word in NOT_A_LOST_TAP):
         return None, f"{name}: its first failure is not a wait ({message[:160]}). This failure stands."
-    steps = [step for step in test["steps_before_error"]
-             if not step[1].startswith(NOT_A_STEP)]
+    steps, starts, _ = own_steps(test)
     if len(steps) < 2:
         return None, f"{name}: fewer than two steps came before its first failure. This failure stands."
-    (tapped_at, tap), (waited_at, wait) = steps[-2], steps[-1]
+    (tapped_at, tap), (_, wait), waited_at = steps[-2], steps[-1], starts[-1]
     if not (tap.startswith("Tap ") or tap.startswith("Double tap ")) or not wait.startswith("Waiting "):
         return None, (f"{name}: it did not fail on the wait right after a tap (its last two steps: "
                       f"{tap[:80]!r}, {wait[:80]!r}). This failure stands.")
@@ -486,12 +532,9 @@ def lost_tap(test, events):
                        f"failed on the wait that came next.")
 
 
-def chord_steps(test):
-    """The test's steps before its first failure, and whether it failed on the wait after a chord."""
-    steps = [step for step in test["steps_before_error"] or ()
-             if not step[1].startswith(NOT_A_STEP)]
-    shaped = len(steps) >= 2 and CHORD.match(steps[-2][1]) is not None and steps[-1][1].startswith("Waiting ")
-    return steps, shaped
+def chord_shaped(steps):
+    """Whether the test failed on the wait after a chord."""
+    return len(steps) >= 2 and CHORD.match(steps[-2][1]) is not None and steps[-1][1].startswith("Waiting ")
 
 
 def lost_chord(test, keys):
@@ -507,8 +550,8 @@ def lost_chord(test, keys):
         return None, f"{name}: no failure message from XCTest was seen. This failure stands."
     if any(word in message.lower() for word in NOT_A_LOST_TAP):
         return None, f"{name}: its first failure is not a wait ({message[:160]}). This failure stands."
-    steps, shaped = chord_steps(test)
-    if not shaped:
+    steps, starts, notices = own_steps(test)
+    if not chord_shaped(steps):
         return None, f"{name}: it did not fail on the wait right after a key chord. This failure stands."
     last_at, last_chord = steps[-2]
     key, mask = CHORD.match(last_chord).groups()
@@ -555,7 +598,7 @@ def lost_chord(test, keys):
             return None, (f"{name}: it pressed more than one chord ({text[:60]!r} and {last_chord[:60]!r}). "
                           "This failure stands.")
         low = max(began, began + at - BEFORE_TAP)
-        high = min(finished, began + steps[index + 1][0] + AFTER_NEXT)
+        high = min(finished, began + starts[index + 1] + AFTER_NEXT)
         inside = [(when, line) for when, line in keys if low <= when <= high]
         missed = [when for when, line in inside if MISSED.match(line)]
         routed = [(when, ROUTED_TO.findall(line)) for when, line in inside if ROUTED.match(line)]
@@ -603,14 +646,6 @@ def lost_chord(test, keys):
     if environment != "keyboardFocus" or (key not in listed and f'"{key}"' not in listed):
         return None, (f"{name}: the key commands the app (pid {app}) registered at {clock(registered_at)} do not "
                       f"include {last_chord[5:40]!r}. This failure stands.")
-    # XCTest's notices after each step, up to the next step: notices[i] follows steps[i].
-    notices = []
-    for when, text in test["steps_before_error"]:
-        if not text.startswith(NOT_A_STEP):
-            notices.append([])
-        elif notices:
-            notices[-1].append((when, text))
-
     def ran_out(position, timed):
         """Whether steps[position] is a "Waiting <N>s" step after which, before the next step, XCTest wrote its
         "Collecting debug information" notice no sooner than the wait began, and if `timed`, at least N s after it."""
@@ -957,7 +992,7 @@ def decide(rows, events, limit: int = DEFAULT_LIMIT, keys=(), launches=None, lau
     held = []
     for test in failed:
         at, reason = lost_tap(test, events)
-        if at is None and chord_steps(test)[1]:
+        if at is None and chord_shaped(own_steps(test)[0]):
             at, reason = lost_chord(test, keys)
         elif at is None and launch_shaped(test) is not None:
             if launches is None:

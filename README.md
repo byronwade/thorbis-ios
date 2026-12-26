@@ -125,6 +125,11 @@ iPad simulator: the test classes with an iPad path (`scripts/ui_test_shards.py -
 with an iPad path, or the workflow and scripts that plan it (`scripts/ci-ipad-scope.sh` holds the
 rule). It is its own check and not yet part of `UI tests` (BYR-1843).
 
+A merge to main does not test the same files twice. When the pull request already held all of main
+and its UI tests passed, main runs the build, the unit tests and the Release build and no UI test,
+so the five macOS runners stay with the pull requests that wait (`scripts/ci_already_tested.py`).
+Merge main into a pull request before its last check to get this.
+
 A failed UI test is a failure. There are three narrow exceptions, all things the simulator does by
 itself. XCTest taps through a virtual touchscreen, and on a busy runner the simulator sometimes
 cancels such a tap by itself: its input server logs `*** unknown digitizer`, the app sees a
@@ -135,8 +140,10 @@ right after a tap, that error was logged at that tap by XCTest's own clock, the 
 failure holds none of the words "crash", "launch", "terminate", "lost connection", "not running",
 "exception", "unexpected", "signal" or "background assertion" in any letter case (later failures
 are not read for them), there are at most three of them, and the run is otherwise fully accounted
-for (xcodebuild exited 65, its counts match the log, no unexpected failure). The
-same rule covers one more thing the simulator does by itself (BYR-1843): it hands a keyboard chord
+for (xcodebuild exited 65, its counts match the log, no unexpected failure). The tests' own
+`waitForExistence` looks once before it hands over to XCTest's, which waits a second first
+(BYR-2018), so one "Checking existence of" step for the same element may come right before that
+wait; the error must then be logged by the time of that look. The same rule covers one more thing the simulator does by itself (BYR-1843): it hands a keyboard chord
 to the app as a command only once the app has registered its key commands with the input server, and
 on the iPad that registration now and then comes only after a test has pressed twice. The script
 follows backboardd's lines about that too, and a test that failed on the wait right after a chord

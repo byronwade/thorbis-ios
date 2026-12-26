@@ -283,6 +283,33 @@ extension Array where Element == EstimateRevisionLineDraft {
         return line.id
     }
 
+    /// A line that tells the customer "10%" has to be 10%. The server stores one amount per credit
+    /// line, so the percent lives in the words the customer reads and its amount follows the work:
+    /// every charge, less the credits above it. The web office app does the same.
+    ///
+    /// `old` is the lines before the change: an amount the person typed themselves stays, and the
+    /// line stops calling it a percent. Lines that can't be added up yet are left as they are.
+    mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft]) {
+        func cents(_ line: EstimateRevisionLineDraft) -> Int? { [line].subtotal() }
+        guard contains(where: { $0.discountPercent != nil }),
+              var running = filter({ !($0.isCredit) }).subtotal() else { return }
+        for index in indices where self[index].isCredit {
+            if let percent = self[index].discountPercent, let off = EstimateDiscount.cents(percent: percent, of: running) {
+                let settled = EstimateRevisionEditorState.priceText(-off)
+                if EstimateRevisionEditorState.parsePrice(self[index].unitPrice) != -off {
+                    let before = old.first { $0.id == self[index].id }
+                    if let before, before.description == self[index].description, before.unitPrice != self[index].unitPrice {
+                        self[index].description = EstimateDiscount.withoutPercent(self[index].description)
+                    } else {
+                        self[index].unitPrice = settled
+                    }
+                }
+            }
+            guard let amount = cents(self[index]) else { return }
+            running += amount
+        }
+    }
+
     /// The same lines with fresh identities, for "Copy option": nothing points at the original
     /// server lines, while the price book source and wording stay.
     func copiedForNewOption() -> [EstimateRevisionLineDraft] {
@@ -672,7 +699,7 @@ private struct PriceBookCatalogResultRow: View {
             .accessibilityHidden(true)
             Button(action: addItem) {
                 ZStack(alignment: .topTrailing) {
-                    PaperCircleLabel(symbol: "plus", size: 36, fill: quantity == nil ? Theme.fill : Theme.brandSurface)
+                    PaperCircleLabel(symbol: "plus", size: 36, fill: quantity == nil ? Theme.fill : Theme.chosen)
                     if let quantity {
                         Text("\(quantity)")
                             .font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Theme.onInk)
@@ -723,7 +750,7 @@ private struct PriceBookCatalogResultRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ZStack(alignment: .topTrailing) {
-                        PaperCircleLabel(symbol: "plus", size: 44, fill: quantity == nil ? Theme.fill : Theme.brandSurface)
+                        PaperCircleLabel(symbol: "plus", size: 44, fill: quantity == nil ? Theme.fill : Theme.chosen)
                         if let quantity {
                             Text("\(quantity)")
                                 .font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Theme.onInk)
@@ -828,7 +855,7 @@ struct BuilderLineRow: View {
     private var closeLineButton: some View {
         Button(action: toggle) {
             // Paper 35A: Done on the brand surface.
-            Text("Done").paperButton(.secondary, tone: .tinted)
+            Text("Done").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Close line")
@@ -863,12 +890,12 @@ struct BuilderLineRow: View {
             Button(action: toggle) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name.isEmpty ? "Describe this item" : name)
-                        .font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                        .font(Theme.font(16, weight: .medium))
                         .foregroundStyle(name.isEmpty ? Theme.muted : Theme.foreground)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(detailText).font(Theme.font(14)).monospacedDigit()
-                        .foregroundStyle(priceText == nil ? Theme.warning : Theme.muted)
+                        .foregroundStyle(priceText == nil ? Theme.foreground : Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if let note {
                         Text(note).font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -935,7 +962,7 @@ struct BuilderLineRow: View {
             .accessibilityLabel(expanded ? "One more" : "Increase quantity")
             .accessibilityValue("\(quantityValue)")
         }
-        .background(Theme.quietFill, in: Capsule())
+        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .fixedSize()
         .sensoryFeedback(.selection, trigger: quantity)
     }
@@ -1000,7 +1027,7 @@ struct BuilderLineRow: View {
                     }
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Theme.brand, lineWidth: focus.wrappedValue == .description(lineID) ? 1.5 : 0))
                     VStack(alignment: .leading, spacing: 0) {
@@ -1020,7 +1047,7 @@ struct BuilderLineRow: View {
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(width: stacked || typeSize >= .xxLarge ? nil : 104, alignment: .leading)
                     .frame(maxWidth: stacked || typeSize >= .xxLarge ? .infinity : nil, minHeight: 50, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Theme.brand, lineWidth: focus.wrappedValue == .price(lineID) ? 1.5 : 0))
                 }
@@ -1060,7 +1087,7 @@ struct BuilderLineRow: View {
                 }
             }
             .padding(10)
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .padding(.bottom, 12)
             #if DEBUG
             .task {
@@ -1355,16 +1382,17 @@ struct EstimateBuilderSection<Header: View>: View {
     private var addItemField: some View {
         Button(action: addItem) {
             HStack(spacing: 8) {
-                PaperIcon(.plusLight, size: 18, color: Theme.brandText)
+                PaperIcon(.plusLight, size: 18, color: Theme.muted)
                 Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 8)
                 if let addItemNote {
                     Text(addItemNote).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 48)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(disabled || lines.count >= [EstimateRevisionLineDraft].maximumLines)
@@ -1420,7 +1448,7 @@ struct EstimateBuilderSection<Header: View>: View {
             }
             .buttonStyle(.plain)
             .disabled(disabled)
-            .accessibilityHint("Adds a credit line with a fixed amount")
+            .accessibilityHint("Adds a credit line for a percent or an amount")
         }
     }
 
@@ -1460,7 +1488,7 @@ struct EstimateBuilderSection<Header: View>: View {
                                              lineActionsLeading: lineActionsLeading, removed: removed)
                     Button(action: addItem) {
                         HStack(spacing: 10) {
-                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
+                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                             Text("Add item").font(Theme.font(16, weight: .medium))
                             Spacer(minLength: 0)
                         }
@@ -1638,7 +1666,51 @@ struct EstimateBuilderTotal: View {
 
 // MARK: - Discount (credit line)
 
-/// "Add discount": an amount or a percent of the section, written as one fixed credit line.
+/// The words and the arithmetic of a percent discount, shared by the sheet and the line it makes.
+enum EstimateDiscount {
+    private static let label = "Discount"
+
+    static func words(percent: String) -> String { "\(label) \u{00B7} \(percent)%" }
+
+    /// Cents off for a percent of the subtotal, or nil when it comes to nothing.
+    static func cents(percent: Decimal, of subtotal: Int) -> Int? {
+        guard percent > 0, percent <= 100, subtotal > 0 else { return nil }
+        let amount = NSDecimalNumber(decimal: Decimal(subtotal) * percent / 100)
+            .rounding(accordingToBehavior: NSDecimalNumberHandler(roundingMode: .plain, scale: 0, raiseOnExactness: false,
+                                                                  raiseOnOverflow: false, raiseOnUnderflow: false, raiseOnDivideByZero: false))
+        return amount.intValue > 0 ? amount.intValue : nil
+    }
+
+    /// "Discount · 10%", alone or before " — a reason": its percent and what follows it.
+    static func parse(_ description: String) -> (percent: Decimal, rest: String)? {
+        let start = "\(label) \u{00B7} "
+        guard description.hasPrefix(start), let sign = description.firstIndex(of: "%") else { return nil }
+        let number = String(description[description.index(description.startIndex, offsetBy: start.count)..<sign])
+        let rest = String(description[description.index(after: sign)...])
+        guard rest.isEmpty || rest.hasPrefix(" \u{2014} "),
+              number.range(of: #"^(?:\d+(?:\.\d*)?|\.\d+)$"#, options: .regularExpression) != nil,
+              let percent = Decimal(string: number, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        return (percent, rest)
+    }
+
+    static func withoutPercent(_ description: String) -> String {
+        parse(description).map { label + $0.rest } ?? description
+    }
+}
+
+extension EstimateRevisionLineDraft {
+    /// Money off: the server takes a credit as a negative price.
+    var isCredit: Bool { unitPrice.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") }
+
+    /// The percent a single credit line names, or nil when it is a plain amount.
+    var discountPercent: Decimal? {
+        guard isCredit, quantity.trimmingCharacters(in: .whitespacesAndNewlines) == "1" else { return nil }
+        return EstimateDiscount.parse(description)?.percent
+    }
+}
+
+/// "Add discount": an amount or a percent of the section, written as one credit line. A percent
+/// stays that percent when the work changes; an amount stays that amount.
 struct EstimateDiscountSheet: View {
     let target: String
     /// The items' total. Sales tax is never in it: the discount comes off first.
@@ -1656,12 +1728,8 @@ struct EstimateDiscountSheet: View {
     private var cents: Int? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if percent {
-            guard let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
-                  rate > 0, rate <= 100, let subtotal, subtotal > 0 else { return nil }
-            let amount = NSDecimalNumber(decimal: Decimal(subtotal) * rate / 100)
-                .rounding(accordingToBehavior: NSDecimalNumberHandler(roundingMode: .plain, scale: 0, raiseOnExactness: false,
-                                                                      raiseOnOverflow: false, raiseOnUnderflow: false, raiseOnDivideByZero: false))
-            return amount.intValue > 0 ? amount.intValue : nil
+            guard let rate = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")), let subtotal else { return nil }
+            return EstimateDiscount.cents(percent: rate, of: subtotal)
         }
         guard let amount = MoneyInput.cents(value), amount > 0 else { return nil }
         if let subtotal, amount > subtotal { return nil }
@@ -1670,7 +1738,7 @@ struct EstimateDiscountSheet: View {
 
     private var label: String {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return percent ? "Discount · \(value)%" : "Discount"
+        return percent ? EstimateDiscount.words(percent: value) : "Discount"
     }
 
     /// The credit line's wording: the label, then the reason when one was typed ("Discount — Loyalty").
@@ -1691,7 +1759,7 @@ struct EstimateDiscountSheet: View {
             // Paper 40D: "Amount off" over the field; the affix sits inside the sunk well and the
             // problem shows under it after Add is pressed.
             FormField(label: percent ? "Percent off" : "Amount off",
-                      help: "Goes on \(target) as a credit line the customer sees. It's a fixed amount: it won't change if you change the items later.",
+                      help: "Goes on \(target) as a credit line the customer sees. It stays that \(percent ? "percent" : "amount") if you change the items later.",
                       error: problem) {
                 HStack(spacing: 6) {
                     if !percent { Text("$").font(Theme.monoFont(22)).foregroundStyle(Theme.muted) }
@@ -1741,19 +1809,19 @@ struct EstimateDiscountSheet: View {
     private func newTotalCard(subtotal: Int, off: Int) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(beforeTax ? "New total before sales tax" : "New total").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.success)
+                Text(beforeTax ? "New total before sales tax" : "New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Was \(money(subtotal, currency: "USD"))").font(Theme.font(14)).monospacedDigit()
                     .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(money(subtotal - off, currency: "USD"))
-                .font(Theme.font(24, weight: .bold)).monospacedDigit().tracking(-0.4)
+                .font(Theme.font(24, weight: .bold)).monospacedDigit().tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

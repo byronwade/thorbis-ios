@@ -52,7 +52,7 @@ struct CustomerPickerSheet: View {
                             addRow
                         }
                     }
-                    .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 .padding(.bottom, 24)
             }
@@ -60,9 +60,9 @@ struct CustomerPickerSheet: View {
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.surface)
+        .background(Theme.canvas)
         .presentationDetents([.large])
-        .presentationCornerRadius(28)
+        .presentationCornerRadius(Theme.cardRadius)
     }
 
     /// Cancel pill, the 17 Semibold title, and New in brand text when the caller can create.
@@ -73,10 +73,7 @@ struct CustomerPickerSheet: View {
                 .accessibilityAddTraits(.isHeader)
             HStack {
                 Button { dismiss() } label: {
-                    Text("Cancel").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(Theme.card, in: Capsule())
-                        .contentShape(Capsule())
+                    Text("Cancel").paperButton(.secondary, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 Spacer(minLength: 8)
@@ -108,8 +105,8 @@ struct CustomerPickerSheet: View {
         .padding(.horizontal, 16)
         .frame(minHeight: PaperControl.fieldHeight)
         .background(Theme.field, in: RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(Theme.brandText, lineWidth: searching ? 1.5 : 0))
+        .overlay(RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous)
+            .strokeBorder(searching ? Theme.brand : Theme.border, lineWidth: searching ? 1.5 : 1))
     }
 
     /// 40pt initials circle, the name in 16 Medium (matched letters bold), a tick on the chosen one.
@@ -119,16 +116,16 @@ struct CustomerPickerSheet: View {
             HStack(spacing: 12) {
                 Text(initials(customer.name))
                     .font(Theme.font(14, weight: .semibold))
-                    .foregroundStyle(chosen ? Theme.brandText : Theme.subtle)
+                    .foregroundStyle(Theme.subtle)
                     .frame(width: 40, height: 40)
-                    .background(chosen ? Theme.brandSurface : Theme.quietFill, in: Circle())
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
                 Text(highlighted(customer.name))
                     .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if chosen {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                    Image(systemName: "checkmark").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.brandText)
                         .accessibilityHidden(true)
                 }
             }
@@ -146,11 +143,11 @@ struct CustomerPickerSheet: View {
         Button { onNew(query) } label: {
             HStack(spacing: 12) {
                 Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.brandText)
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.muted)
                     .frame(width: 40, height: 40)
                     .accessibilityHidden(true)
                 Text("Add “\(trimmed)” as a new customer")
-                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -345,14 +342,14 @@ struct CustomerContactSheet: View {
                             focusedField = .email
                         } label: {
                             HStack(spacing: 10) {
-                                PaperIcon(.jobPlus, size: 18, color: Theme.brandText)
-                                Text("Add email").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                                PaperIcon(.jobPlus, size: 18, color: Theme.muted)
+                                Text("Add email").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.leading, 16).padding(.trailing, 14)
                             .frame(maxWidth: .infinity, minHeight: 56)
-                            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         }
                         .buttonStyle(PressStyle())
                         .padding(.top, 2)
@@ -374,10 +371,10 @@ struct CustomerContactSheet: View {
                 }
                 Button { Task { await save() } } label: {
                     HStack(spacing: 8) {
-                        if busy { ProgressView().tint(.white) }
+                        if busy { ProgressView() }
                         Text(contact == nil ? "Save contact" : "Save changes")
                     }
-                    .paperButton(.commit, tone: .brand, fills: true)
+                    .paperButton(.commit, tone: .ink, fills: true)
                     .opacity(saveBlockedReason == nil ? 1 : 0.5)
                 }
                 .buttonStyle(PressStyle())
@@ -439,12 +436,11 @@ struct CustomerContactSheet: View {
                 }
                 .tint(Theme.brand)
                 .padding(.horizontal, 14)
-                .frame(minHeight: 50)
-                .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(minHeight: PaperControl.fieldHeight)
+                .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .overlay {
-                    if focusedField == field {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.brand, lineWidth: 1.5)
-                    }
+                    RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                        .strokeBorder(focusedField == field ? Theme.brand : Theme.border, lineWidth: focusedField == field ? 1.5 : 1)
                 }
         }
     }
@@ -463,16 +459,10 @@ struct CustomerContactSheet: View {
     private func roleChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if selected { PaperIcon(.contactTick, size: 12, color: Theme.brandText) }
-                Text(title).font(Theme.font(14, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
-                    .lineLimit(1)
+                if selected { PaperIcon(.contactTick, size: 12, color: Theme.foreground) }
+                Text(title).lineLimit(1)
             }
-            .padding(.leading, selected ? 12 : 14).padding(.trailing, 14)
-            .frame(minHeight: 40)
-            .background(selected ? Theme.brandTint : Theme.quietFill, in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .choiceChip(isOn: selected)
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -148,10 +148,14 @@ struct FieldInvoiceLinesRequest: Encodable {
     let expectedLinesRevision: Int
     let lines: [FieldInvoiceLineInput]
     let priceBookOverrideReason: String?
+    /// The status the person was shown. The server refuses a change that was made to a draft and
+    /// arrives after the invoice was issued, instead of changing paper the customer holds.
+    let expectedStatus: String?
 
     init(expectedLinesRevision: Int, lines: [FieldInvoiceLineInput],
-         priceBookOverrideReason: String? = nil) {
+         priceBookOverrideReason: String? = nil, expectedStatus: String? = nil) {
         self.expectedLinesRevision = expectedLinesRevision
+        self.expectedStatus = InvoiceRevisionWords.revisableStatus(expectedStatus)
         self.lines = lines
         self.priceBookOverrideReason = priceBookOverrideReason
     }
@@ -503,10 +507,16 @@ extension APIClient {
 
     /// Web parity (invoice-detail): a draft takes a discount as one negative "Discount — reason" line.
     /// The server refuses a sent invoice, a discount above the total, or one past the role's limit.
-    func discountFieldInvoice(_ id: String, amountCents: Int, reason: String) async throws -> InvoiceRecord {
-        struct Body: Encodable { let description: String; let amount: FieldMoney }
+    /// - Parameters:
+    ///   - lineID: the new line's id, made once when the form opens (BYR-1285). Sending the same one
+    ///     again after a lost answer takes the discount once.
+    ///   - expectedLinesRevision: the lines on screen. The server refuses the discount when they
+    ///     changed since, so one saved from a form that was closed is not taken again.
+    func discountFieldInvoice(_ id: String, lineID: UUID, expectedLinesRevision: Int, amountCents: Int, reason: String) async throws -> InvoiceRecord {
+        struct Body: Encodable { let lineId: String; let expectedLinesRevision: Int; let description: String; let amount: FieldMoney }
         return try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/discount"),
-                              body: Body(description: reason, amount: FieldMoney(amount: amountCents, currency: "USD")))
+                              body: Body(lineId: lineID.uuidString.lowercased(), expectedLinesRevision: expectedLinesRevision,
+                                         description: reason, amount: FieldMoney(amount: amountCents, currency: "USD")))
     }
 
     func fieldPayments(_ invoiceID: String) async throws -> [FieldPaymentRecord] {

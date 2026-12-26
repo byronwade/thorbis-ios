@@ -93,7 +93,7 @@ struct SignUpView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         AccountBrandTile()
                         Text("Create your account")
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 20)
                             .accessibilityAddTraits(.isHeader)
@@ -163,7 +163,7 @@ struct SignUpView: View {
                     // Paper 05: Create account sits under the fields; only "Log in" stays at the bottom.
                     Button { Task { await create() } } label: {
                         HStack(spacing: 8) {
-                            if busy { ProgressView().tint(.white) }
+                            if busy { ProgressView() }
                             Text("Create account")
                         }
                         .inkCommit()
@@ -265,8 +265,7 @@ struct WorkspaceGateView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         if session.phase != .ready {
                             VStack(alignment: .leading, spacing: 6) {
-                                Image("ThorbisMark").resizable().scaledToFit().frame(width: 36, height: 36)
-                                    .accessibilityHidden(true)
+                                AccountBrandTile().accessibilityHidden(true)
                                 Text(session.user?.email.map { "You’re logged in as \($0). Pick the company to open." } ?? "Pick the company to open.")
                                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                                     .padding(.top, 10)
@@ -274,7 +273,7 @@ struct WorkspaceGateView: View {
                             .padding(.horizontal, 4)
                         }
                         if let error = session.error, !error.isEmpty {
-                            ErrorBanner(message: error).padding(.horizontal, -Theme.gutter).padding(.top, -8)
+                            ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin).padding(.top, -8)
                         }
                         // Paper 29A: one panel. Each company leads with its initial on a 28pt tile (the
                         // open one in brand blue with the check), then a hairline, then the actions.
@@ -290,7 +289,7 @@ struct WorkspaceGateView: View {
                                         if opening == organization.id {
                                             ProgressView().controlSize(.small)
                                         } else if current {
-                                            Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold))
+                                            Image(systemName: "checkmark").font(.system(size: 17, weight: .medium))
                                                 .foregroundStyle(Theme.brandText)
                                                 .accessibilityLabel("Current")
                                         }
@@ -348,8 +347,7 @@ struct WorkspaceGateView: View {
                         ThorbisToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                     }
                 }
-                .thorbisConfirm("Sign out of Thorbis?", isPresented: $confirmSignOut,
-                                actions: [ThorbisConfirmAction("Sign out", role: .destructive) { Task { await session.signOut() } }])
+                .signOutConfirm(isPresented: $confirmSignOut) { Task { await session.signOut() } }
             }
         }
     }
@@ -364,10 +362,10 @@ private struct WorkspaceChoiceRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
-                .font(Theme.font(14, weight: .bold))
-                .foregroundStyle(current ? Color.white : Theme.foreground)
+                .font(Theme.font(13, weight: .medium))
+                .foregroundStyle(Theme.foreground)
                 .frame(width: 28, height: 28)
-                .background(current ? Theme.brand : Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityHidden(true)
             Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .lineLimit(2)
@@ -422,13 +420,13 @@ struct CreateCompanyForm: View {
                     if firstCompany {
                         StepLabel(step: 2, of: 3)
                         Text(greeting)
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 6)
                             .accessibilityAddTraits(.isHeader)
                     } else {
                         Text("New company")
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .accessibilityAddTraits(.isHeader)
                     }
                     Text("What’s your company called? Customers see this name on estimates and invoices. You can change it later.")
@@ -485,7 +483,7 @@ struct CreateCompanyForm: View {
         .safeAreaInset(edge: .bottom) {
             Button { Task { await create() } } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text("Create company")
                 }
                 .inkCommit()
@@ -499,8 +497,7 @@ struct CreateCompanyForm: View {
         .toolbar(firstCompany ? .hidden : .automatic, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = true }
-        .thorbisConfirm("Sign out of Thorbis?", isPresented: $confirmSignOut,
-                        actions: [ThorbisConfirmAction("Sign out", role: .destructive) { Task { await session.signOut() } }])
+        .signOutConfirm(isPresented: $confirmSignOut) { Task { await session.signOut() } }
     }
 
     private var greeting: String {
@@ -812,7 +809,7 @@ struct CompanyDetailsForm: View {
                 VStack(spacing: 6) {
                     Button { Task { await save() } } label: {
                         HStack(spacing: 8) {
-                            if model.saving { ProgressView().tint(.white) }
+                            if model.saving { ProgressView() }
                             Text("Save details")
                         }
                         .inkCommit(enabled: model.dirty && !model.saving)
@@ -1008,7 +1005,7 @@ struct CompanyFeaturesView: View {
                         Spacer()
                         Text(decision.enabled ? "On" : "Off")
                             .font(Theme.font(13, weight: .medium))
-                            .foregroundStyle(decision.enabled ? Theme.success : Theme.muted)
+                            .foregroundStyle(decision.enabled ? Theme.foreground : Theme.muted)
                     }
                     .frame(minHeight: 44)
                     .accessibilityElement(children: .combine)
@@ -1187,7 +1184,7 @@ struct BusinessSetupView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if presented { StepLabel(step: 3, of: 3).padding(.bottom, 4) }
                     Text(presented ? "Set up \(session.activeOrganization?.name ?? "your business")" : "Business settings")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if presented {
@@ -1201,8 +1198,9 @@ struct BusinessSetupView: View {
                     }
                     if presented && current && model.unavailable.isEmpty && !steps.isEmpty {
                         HStack(spacing: 4) {
-                            ForEach(steps) { step in
-                                Capsule().fill(model.done.contains(step) ? Theme.statusDone : Theme.card).frame(height: 4)
+                            // How far along, filled from the left whichever step was done first.
+                            ForEach(steps.indices, id: \.self) { index in
+                                Capsule().fill(index < doneCount ? Theme.statusDone : Theme.fill).frame(height: 4)
                             }
                         }
                         .padding(.top, 14)
@@ -1329,7 +1327,8 @@ struct BusinessSetupView: View {
             var rows: [BusinessPlace] = []
             if steps.contains(.team) || MenuItem.team.permitted(session) { rows.append(.team) }
             // Team goals open from Team; someone who sets goals but cannot open Team keeps the row.
-            if session.can("organization.performance.view"), !MenuItem.team.permitted(session) { rows.append(.goals) }
+            if session.can("organization.performance.view"), session.isFeatureOn(AlphaFeature.teamGoals),
+               !MenuItem.team.permitted(session) { rows.append(.goals) }
             return rows
         }
         VStack(alignment: .leading, spacing: 22) {

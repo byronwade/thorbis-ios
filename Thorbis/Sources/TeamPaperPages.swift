@@ -7,7 +7,7 @@ struct TeamDetailTitle<Line: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(Theme.heading()).tracking(-0.56)
+            Text(title).font(Theme.heading()).tracking(-0.36)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(2).minimumScaleFactor(0.5)
                 .accessibilityAddTraits(.isHeader)
@@ -29,10 +29,10 @@ struct TeamCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .clipShape(shape)
     }
 }
@@ -94,7 +94,7 @@ struct TeamRolesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                TeamDetailTitle(title: "Roles", subtitle: "What each kind of teammate can see and do")
+                PaperPageTitle(title: "Roles", subtitle: "What each kind of teammate can see and do")
                 if !rows.isEmpty {
                     PaperRowsCard {
                         ForEach(rows) { row in
@@ -182,12 +182,12 @@ struct MemberOffboardSheet: View {
                             Text("\(member.member.displayName) · \(member.roleLabel)")
                                 .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("Loses access right away").font(Theme.font(14)).foregroundStyle(Theme.warning)
+                            Text("Loses access right away").font(Theme.font(13)).foregroundStyle(Theme.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 12)
-                    .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityElement(children: .combine)
 
                     if !futureJobs.isEmpty {
@@ -276,8 +276,8 @@ struct OwnershipView: View {
                     label("Owner")
                     HStack(alignment: .center, spacing: 12) {
                         Text(initials(owner.member.displayName))
-                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
-                            .frame(width: 40, height: 40).background(Theme.brand.opacity(0.24), in: Circle())
+                            .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.subtle)
+                            .frame(width: 40, height: 40).background(Theme.fill, in: Circle())
                             .dynamicTypeSize(...DynamicTypeSize.large)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 0) {
@@ -287,7 +287,7 @@ struct OwnershipView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.horizontal, PaperCardMetrics.margin)
                     .accessibilityElement(children: .combine)
                 }
@@ -305,7 +305,7 @@ struct OwnershipView: View {
                                 PaperIcon(.chevronDown, size: 16, color: Theme.muted)
                             }
                             .padding(.horizontal, 14).frame(minHeight: 50)
-                            .background(Theme.foreground.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("ownership-new-owner")
@@ -316,7 +316,7 @@ struct OwnershipView: View {
                         Button {
                             if let picked { transferring = picked } else { error = "Choose who the new owner is first." }
                         } label: {
-                            Text("Transfer ownership").paperButton(.commit, tone: .tinted, fills: true)
+                            Text("Transfer ownership").paperButton(.commit, tone: .quiet, fills: true)
                         }
                         .buttonStyle(PressStyle())
                         .disabled(noSignal)
@@ -324,7 +324,7 @@ struct OwnershipView: View {
                         NeedsSignalNote(words: "Handing over ownership needs a connection.").padding(.horizontal, 4)
                     }
                     .padding(12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.horizontal, PaperCardMetrics.margin)
                 }
                 if let error { ErrorBanner(message: error).padding(.top, 12) }

@@ -151,7 +151,7 @@ struct SignatureCaptureSheet: View {
                     .disabled(busy)
                 }
                 // The page's ground (`paperPageGround` above does not reach this inset).
-                .background(Theme.background)
+                .background(Theme.canvas)
             }
             .onAppear { if name.isEmpty { name = suggestedName } }
         }
@@ -188,7 +188,7 @@ struct SignatureCaptureSheet: View {
                 .font(Theme.font(16))
                 .padding(.horizontal, 16)
                 .frame(minHeight: PaperControl.fieldHeight)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: PaperControl.fieldRadius, style: .continuous))
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 22)
         HStack(alignment: .center) {
@@ -219,7 +219,7 @@ struct SignatureCaptureSheet: View {
             .accessibilityHidden(true)
         }
         .frame(height: 200)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityLabel("Signature pad")
         .padding(.horizontal, PaperCardMetrics.margin)
         if let error {
@@ -264,7 +264,7 @@ struct SignatureCaptureSheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("Total").font(Theme.font(16, weight: .semibold))
                         Spacer(minLength: 8)
-                        Text(totalText).font(Theme.heading()).tracking(-0.56)
+                        Text(totalText).font(Theme.heading()).tracking(-0.36)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(Theme.foreground)
@@ -273,7 +273,7 @@ struct SignatureCaptureSheet: View {
                 }
             }
             .padding(.horizontal, PaperCardMetrics.inset)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 22)
     }

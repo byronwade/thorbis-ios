@@ -291,7 +291,8 @@ struct InviteMemberSheet: View {
             await onSent(invitation)
             dismiss()
         } catch is CancellationError {
-        } catch let problem as Problem where problem.status == 409 {
+        } catch let problem as Problem where problem.status == 409 && problem.code != "invitation_limit" {
+            // At the limit of 50 the server says which limit it is and what to do.
             error = "That email already belongs to someone on the team or has an open invite."
         } catch {
             self.error = error.isConnectivityFailure ? "Inviting needs a connection." : error.localizedDescription

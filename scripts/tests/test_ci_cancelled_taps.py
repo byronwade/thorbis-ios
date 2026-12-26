@@ -1495,6 +1495,98 @@ class EveryChordAndTheSystemsRecordTests(unittest.TestCase):
                                   f"backboardd sent a key on at {taps.clock(taps.local_seconds('2026-11-25 08:35:38.000'))}"
                                   ", after the test's first chord")
 
+def looked(rows, lead=0.12):
+    """`rows` as the tests' own waitForExistence writes them (BYR-2018): one look at the element `lead`
+    seconds before each wait for it."""
+    out = []
+    for when, kind, value in rows:
+        offset, _, text = value.partition(" ")
+        if kind == "step" and text.startswith("Waiting ") and text.endswith(" to exist"):
+            element = text.split(" for ", 1)[1].removesuffix(" to exist")
+            out.append((when, kind, f"{float(offset) - lead:.2f} Checking existence of `{element}`"))
+        out.append((when, kind, value))
+    return out
+
+
+class LookBeforeTheWaitTests(unittest.TestCase):
+    """The tests' own waitForExistence looks at the element once before it waits (BYR-2018)."""
+
+    def failed_after(self, *steps, event=TAP):
+        steps = ((16.70, 'Tap "row" Button'),) + steps + ((27.60, "Collecting debug information to assist"),)
+        return taps.decide(session(case(B, "failed", 1, steps=steps)), [at(1, event)])
+
+    def test_every_kind_of_lost_tap_and_chord_is_still_known(self):
+        rows = looked(session(case(A, "passed", 0), case(B, "failed", 1)))
+        self.assertEqual(sum("Checking existence" in value for _, _, value in rows), 4)
+        self.assertEqual(taps.decide(rows, [at(1, TAP)])[0], [B])
+        again, reasons = taps.decide(looked(session(chord_case())), [], keys=chord_keys())
+        self.assertEqual(again, [K], reasons)
+        again, reasons = taps.decide(looked(real_rows(REAL_F_TIMES, REAL_S_TIMES)), [],
+                                     keys=real_keys(REAL_SPRINGBOARD_TABLE, REAL_F_LOG, REAL_S_LOG))
+        self.assertEqual(again, [F, S], reasons)
+
+    def test_a_failure_without_its_evidence_still_stands(self):
+        self.assertEqual(taps.decide(looked(session(case(B, "failed", 1))), [])[0], [])
+        self.assertEqual(taps.decide(looked(session(case(B, "failed", 1))), [at(1, 25.0)])[0], [])
+        self.assertEqual(taps.decide(looked(session(chord_case())), [])[0], [])
+
+    def test_the_tap_must_have_been_cancelled_before_the_look(self):
+        look, wait = (17.00, 'Checking existence of `"form" Any`'), (18.00, 'Waiting 9.0s for "form" Any to exist')
+        self.assertEqual(self.failed_after(look, wait, event=17.00 + 0.5)[0], [B])
+        self.assertEqual(self.failed_after(look, wait, event=17.00 + 0.6)[0], [])
+        self.assertEqual(self.failed_after(wait, event=17.00 + 0.6)[0], [B])
+
+    def test_the_chord_must_have_been_lost_before_the_look(self):
+        # The last chord's bare key, 17.405, came more than half a second after a look at 16.80.
+        steps = [(16.60 if offset == 17.11 else offset, text) for offset, text in CHORD_STEPS]
+        steps.insert(7, (16.80, 'Checking existence of `"search-field" TextField`'))
+        again, reasons = taps.decide(session(chord_case(steps=steps)), [], keys=chord_keys())
+        self.assertEqual(again, [])
+        self.assertIn("no chord the simulator failed to deliver", reasons[0])
+        self.assertEqual(taps.decide(session(chord_case(steps=steps[:7] + steps[8:])), [], keys=chord_keys())[0], [K])
+
+    def test_a_wait_after_a_chord_runs_from_its_own_step_not_from_the_look(self):
+        # SpringBoard's form needs the notice at least 4.0 s after the wait began. The look, 0.5 s sooner, is no help.
+        rows = looked(real_rows(REAL_F_TIMES), lead=0.3)
+        keys = real_keys(REAL_SPRINGBOARD_TABLE, REAL_F_LOG)
+        self.assertEqual(taps.decide(rows, [], keys=keys)[0], [F])
+        last = max(index for index, row in enumerate(rows) if row[1] == "step" and " Waiting 4.0s " in row[2])
+        waited = float(rows[last][2].split(" ", 1)[0])
+        notice = next(index for index in range(last, len(rows)) if "Collecting debug information" in rows[index][2])
+        rows[notice] = rows[notice][:2] + (f"{waited + 3.8:.2f} Collecting debug information to assist",)
+        again, reasons = taps.decide(rows, [], keys=keys)
+        self.assertEqual(again, [])
+        self.assertIn("does not show that its last wait", reasons[0])
+
+    def test_only_one_look_at_the_same_element_is_part_of_the_wait(self):
+        look = (17.10, 'Checking existence of `"form" Any`')
+        wait = (17.44, 'Waiting 10.0s for "form" Any to exist')
+        self.assertEqual(self.failed_after(look, wait)[0], [B])
+        for steps in ((look, (17.20, look[1]), wait),                                       # two looks
+                      ((17.10, 'Checking existence of `"other" Any`'), wait),               # at something else
+                      ((17.10, 'Checking existence of `"form" Any, more`'), wait),
+                      (look,),                                                              # nothing waited for
+                      (look, (17.30, 'Tap "form" Any')),
+                      (look, (17.44, 'Waiting 10.0s for "form" Any to not exist')),
+                      (look, (17.30, "Find the Window (First Match)"), wait),
+                      (wait, (27.50, look[1]))):                                            # the look came after
+            with self.subTest(steps=steps):
+                again, reasons = self.failed_after(*steps)
+                self.assertEqual(again, [])
+                self.assertIn("This failure stands", reasons[0])
+
+    def test_a_name_too_long_for_the_record_is_compared_as_far_as_it_goes(self):
+        def kept(text):
+            return text[:taps.STEP_WIDTH]
+
+        for length in range(80, 125):
+            name = "x" * length
+            look, wait = kept(f"Checking existence of `{name}`"), kept(f"Waiting 10.0s for {name} to exist")
+            with self.subTest(length=length):
+                self.assertTrue(taps.looked_before(look, wait))
+                self.assertFalse(taps.looked_before(kept(f"Checking existence of `y{name}`"), wait))
+
+
 class ReadKeysTests(unittest.TestCase):
     def test_messages_are_joined_and_only_backboardds_count(self):
         with tempfile.TemporaryDirectory() as folder:

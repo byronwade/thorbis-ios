@@ -107,14 +107,14 @@ struct MemberAccessView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 14) {
                     Text(initials(member.member.displayName))
-                        .font(Theme.font(20, weight: .semibold)).foregroundStyle(Theme.brandText)
-                        .frame(width: 60, height: 60)
-                        .background(Theme.brandSurface, in: Circle())
+                        .font(Theme.font(20, weight: .medium)).foregroundStyle(Theme.subtle)
+                        .frame(width: 56, height: 56)
+                        .background(Theme.fill, in: Circle())
                         .dynamicTypeSize(...DynamicTypeSize.large)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(member.member.displayName)
-                            .font(Theme.heading()).tracking(-0.56)
+                            .font(Theme.heading()).tracking(-0.36)
                             .lineLimit(2).minimumScaleFactor(0.6)
                             .accessibilityAddTraits(.isHeader)
                         Text(current.roleLabel).font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -137,12 +137,11 @@ struct MemberAccessView: View {
                 }
 
                 PaperRowsCard {
-                    HStack(alignment: .center, spacing: 0) {
-                        Text("Email").font(Theme.font(15)).foregroundStyle(Theme.muted)
-                            .frame(width: 80, alignment: .leading)
-                        Text(member.member.email).font(Theme.font(16)).foregroundStyle(Theme.foreground)
+                    HStack(alignment: .center, spacing: 16) {
+                        Text("Email").font(Theme.font(15)).foregroundStyle(Theme.foreground)
+                        Text(member.member.email).font(Theme.font(15)).foregroundStyle(Theme.muted)
                             .lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                             .textSelection(.enabled)
                     }
                     .padding(.horizontal, PaperCardMetrics.inset)
@@ -246,16 +245,16 @@ private struct MemberWeekDay: View {
 
     var body: some View {
         let today = Calendar.company.isDateInToday(day)
-        let ink = today ? Theme.brandText : Theme.foreground
+        let ink = Theme.foreground
         VStack(spacing: 2) {
-            Text(today ? "TODAY" : day.formatted(.companyTime.weekday(.abbreviated)).uppercased())
-                .font(Theme.font(12, weight: .semibold)).foregroundStyle(today ? Theme.brandText : Theme.muted)
+            Text(today ? "Today" : day.formatted(.companyTime.weekday(.abbreviated)))
+                .font(Theme.font(12, weight: .semibold)).foregroundStyle(today ? Theme.foreground : Theme.muted)
             Text("\(count)").font(Theme.font(17, weight: .semibold)).foregroundStyle(ink)
-            Text(count == 1 ? "job" : "jobs").font(Theme.font(12)).foregroundStyle(today ? Theme.brandText : Theme.subtleForeground)
+            Text(count == 1 ? "job" : "jobs").font(Theme.font(12)).foregroundStyle(Theme.subtleForeground)
         }
         .padding(.bottom, 2)
         .frame(maxWidth: .infinity)
-        .background(today ? Theme.brandSurface : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(today ? Theme.chosen : .clear, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(today ? "Today" : day.formatted(.companyTime.weekday(.wide))), \(count) \(count == 1 ? "job" : "jobs")")
     }
@@ -380,7 +379,7 @@ struct MemberOverridesView: View {
                 TeamDetailTitle(title: "Just for \(firstName)", subtitle: "\(member.roleLabel) · on top of their role")
                 NeedsSignalNote(words: "Changing access needs a connection.").paperCardMargin().padding(.top, 12)
                 if catalog == nil && error == nil {
-                    SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                    SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16)
                 } else if !filtered.isEmpty {
                     PaperRowsCard {
                         ForEach(filtered) { capability in

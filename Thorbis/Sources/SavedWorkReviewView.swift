@@ -86,6 +86,7 @@ struct SavedWorkReviewView: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
         .onChange(of: current) { _, valid in if !valid { discardID = nil; close() } }
         .onChange(of: editable) { _, allowed in
@@ -210,7 +211,7 @@ struct SavedWorkReviewView: View {
             Button { startSync() } label: {
                 ZStack {
                     Text("Send now")
-                    if busy { HStack { ProgressView().tint(.white); Spacer() } }
+                    if busy { HStack { ProgressView(); Spacer() } }
                 }
                 .inkCommit()
             }
@@ -269,7 +270,7 @@ struct SavedWorkReviewView: View {
     private func openLabel(_ words: String) -> some View {
         HStack(spacing: 6) {
             Text(words)
-            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
         }
         .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
         .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
@@ -289,7 +290,7 @@ struct SavedWorkReviewView: View {
                         statusWord(row)
                     }
                     if let reason = row.reason {
-                        Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.destructive : Theme.muted)
+                        Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.foreground : Theme.muted)
                     }
                     Text(row.date.stampLabel()).font(Theme.monoFont(13)).foregroundStyle(Theme.muted)
                 }
@@ -327,13 +328,13 @@ struct SavedWorkReviewView: View {
         let noSignal = session.isOffline && waits
         let word = sending ? "Sending" : (noSignal ? "Waiting for signal" : row.state.title)
         return Text(word).font(Theme.font(14, weight: .medium))
-            .foregroundStyle(sending ? Theme.brandText : (noSignal ? Theme.warning : Theme.muted))
+            .foregroundStyle(sending || noSignal ? Theme.foreground : Theme.muted)
     }
 
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.
     @ViewBuilder private func recoveryButtons(_ row: SavedWorkRow) -> some View {
         Button { retryCommand(row.originalID) } label: {
-            Text("Retry").paperButton(.secondary, tone: .tinted)
+            Text("Retry").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Retry \(row.title)")
@@ -364,14 +365,15 @@ struct SavedWorkReviewView: View {
             // The person asked, so work held back after a server failure is tried without its wait.
             // Every photo here is about to be tried again, a refused one too, so its job's completion
             // waits for the second pass.
+            let held = Set(media.items.filter(\.isJobPhoto).map(\.jobID))
             await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), retryNow: true,
-                               holding: Set(media.items.filter(\.isJobPhoto).map(\.jobID)), canSend: {
+                               holding: held, canSend: {
                 scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
             })
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
             // The files, then a completion that waited for them. What failed just now keeps its wait.
             let allowed: @MainActor () -> Bool = { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline }
-            await outbox.drain(after: media, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), askNow: true,
+            await outbox.drain(after: media, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), askNow: held,
                                canUpload: allowed, canSend: allowed)
             finishWork(id)
         }

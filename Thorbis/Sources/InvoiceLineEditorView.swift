@@ -193,15 +193,16 @@ struct InvoiceLineEditorView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Button { showPriceBook = true } label: {
                     HStack(spacing: 8) {
-                        PaperIcon(.plusLight, size: 18, color: Theme.brandText)
+                        PaperIcon(.plusLight, size: 18, color: Theme.muted)
                         Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.muted)
                         Spacer(minLength: 8)
                         Text(canUsePriceBook ? "Price book or custom" : "Custom item").font(Theme.font(13))
                             .foregroundStyle(Theme.muted).lineLimit(1)
                     }
-                    .padding(.horizontal, 12).frame(minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 14).frame(minHeight: 48)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(linesDisabled || editor.lines.count >= 500)
@@ -319,7 +320,7 @@ struct InvoiceLineEditorView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                 Spacer(minLength: 8)
-                Text(value).font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.56)
+                Text(value).font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.36)
                     .foregroundStyle(Theme.foreground)
                     .contentTransition(.numericText())
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -327,7 +328,7 @@ struct InvoiceLineEditorView: View {
             .padding(.top, 4)
         }
         .padding(.horizontal, 16).padding(.vertical, 18)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -344,7 +345,7 @@ struct InvoiceLineEditorView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 
@@ -417,15 +418,7 @@ struct InvoiceLineEditorView: View {
                 Button { Task { await save() } } label: {
                     // Paper 40: Save draft is the quiet pill beside the commit.
                     Text(saveTitle)
-                    .font(Theme.font(15, weight: .semibold))
-                    .foregroundStyle(Theme.foreground)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, accessible ? 16 : 22)
-                    .padding(.vertical, accessible ? 12 : 0)
-                    .frame(height: accessible ? nil : 50)
-                    .frame(maxWidth: accessible ? .infinity : nil, minHeight: 50)
-                    .background(Theme.quietFill, in: Capsule())
-                    .contentShape(Capsule())
+                    .paperButton(.commit, tone: .quiet, fills: accessible)
                 }
                     .buttonStyle(PressStyle())
                     .disabled(busy || noSignal || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
@@ -529,15 +522,14 @@ struct InvoiceLineEditorView: View {
                 headingPill(symbol: status.word == "Draft" ? "circle.dashed" : "circle", text: status.word)
                     .accessibilityLabel("Status, \(status.word)")
                 HStack(spacing: 6) {
-                    Text(initials(customer)).font(Theme.font(11, weight: .semibold)).foregroundStyle(Theme.brandText)
-                        .frame(width: 22, height: 22)
-                        .background(Theme.brandSurface, in: Circle())
+                    Text(String(initials(customer).prefix(1))).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
+                        .frame(width: 20, height: 20)
+                        .background(Theme.fill, in: Circle())
                         .dynamicTypeSize(...DynamicTypeSize.large)
                         .accessibilityHidden(true)
                     Text(shortCustomer(customer)).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
                 }
-                .padding(.leading, 6).padding(.trailing, 12).frame(minHeight: 40)
-                .background(Theme.card, in: Capsule())
+                .factChip(leading: 4)
                 .accessibilityElement(children: .combine)
                 if let total = editor.total {
                     headingPill(symbol: nil, text: money(total, currency: invoice.currency))
@@ -571,7 +563,7 @@ struct InvoiceLineEditorView: View {
                 .accessibilityIdentifier("invoice-more")
             }
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     private var moreItems: [ThorbisMenuItem] {
@@ -594,8 +586,7 @@ struct InvoiceLineEditorView: View {
             }
             Text(text).font(Theme.font(14, weight: .medium)).monospacedDigit().foregroundStyle(Theme.subtle)
         }
-        .padding(.leading, symbol == nil ? 12 : 10).padding(.trailing, 12).frame(minHeight: 40)
-        .background(Theme.card, in: Capsule())
+        .factChip()
         .accessibilityElement(children: .combine)
     }
 

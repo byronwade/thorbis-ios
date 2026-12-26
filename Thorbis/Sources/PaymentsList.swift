@@ -312,13 +312,13 @@ struct CompanyPaymentsView: View {
             ForEach(Array(day.payments.enumerated()), id: \.element.id) { index, payment in
                 Button { openInvoice = payment.invoiceID } label: {
                     // Paper 54A: 16 Medium name, 16 Semibold amount, the 14 muted line; money that
-                    // went back in full reads "−$60.00" in the destructive text colour.
+                    // went back in full reads "−$60.00" in the muted colour.
                     DocumentCardRow(title: invoiceCustomers[payment.invoiceID] ?? "Payment",
                                     amount: amountText(payment),
                                     subtitle: subtitle(payment),
                                     divider: index > 0,
                                     compact: true,
-                                    amountTint: payment.fullyRefunded ? Theme.destructive : Theme.foreground)
+                                    amountTint: payment.fullyRefunded ? Theme.muted : Theme.foreground)
                 }
                 .buttonStyle(RowPressStyle())
                 .disabled(payment.invoiceID.isEmpty)
@@ -366,14 +366,14 @@ struct CompanyPaymentsView: View {
                 .padding(.horizontal, 4).padding(.top, 20).padding(.bottom, 8)
             VStack(spacing: 0) {
                 summaryRow("Collected", money(collectedCents, currency: "USD"), tint: Theme.foreground, divider: false)
-                summaryRow("Refunds", refundText, tint: refundCents > 0 ? Theme.destructive : Theme.foreground, divider: true)
+                summaryRow("Refunds", refundText, tint: Theme.foreground, divider: true)
                 if !kept.isEmpty {
                     summaryRow("Average payment", money(collectedCents / kept.count, currency: "USD"),
                                tint: Theme.foreground, divider: true)
                 }
             }
             .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 

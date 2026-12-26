@@ -7,15 +7,16 @@ extension APIClient {
     /// The caller keeps the key until the send is answered (`RetryKey`), as with an estimate's email.
     func emailPaymentReceipt(_ paymentID: String, idempotencyKey: String) async throws -> PaymentReceiptSent {
         struct Body: Encodable { let idempotencyKey: String }
-        return try await send("POST", PaymentReceipt.path(paymentID, "/email"), body: Body(idempotencyKey: idempotencyKey))
+        return try await send("POST", "/v1/payments/\(PaymentReceipt.segment(paymentID))/email", body: Body(idempotencyKey: idempotencyKey))
     }
 }
 
 /// A payment's receipt (web payment-receipt.tsx): the one place staff save it or send it again.
 enum PaymentReceipt {
-    static func path(_ paymentID: String, _ suffix: String) -> String {
-        let id = paymentID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) ?? ""
-        return "/v1/payments/\(id)\(suffix)"
+    /// The payment ID as one path segment: anything that could end the segment is escaped. The two
+    /// paths are written out where they are used, so the route check can read them.
+    static func segment(_ paymentID: String) -> String {
+        paymentID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) ?? ""
     }
 
     /// Why the receipt could not be emailed, in words that say what to do next.
@@ -50,7 +51,7 @@ struct PaymentReceiptCard: View {
             PaperCard {
                 VStack(spacing: 0) {
                     NavigationLink {
-                        CommercialDocumentView(path: PaymentReceipt.path(paymentID, "/document"))
+                        CommercialDocumentView(path: "/v1/payments/\(PaymentReceipt.segment(paymentID))/document")
                             .toolbar(.visible, for: .navigationBar)
                             .thorbisBackButton()
                     } label: {

@@ -288,8 +288,9 @@ struct CustomersView: View {
             filterMenu
         }
         .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 
@@ -688,8 +689,15 @@ struct CustomerDetailView: View {
         .task { await load() }
         .task { await loadSmsConsent() }
         .task { await loadJobEmails(); await loadSharedNotes() }
-        .task(id: customer.id) { pricing = try? await api.memberPricing(customer.id) }
-        .task(id: customer.id) { equipment = try? await api.customerEquipment(customer.id) }
+        // Keyed on the switch too, so turning it on while the page is open fills the rows.
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
+            guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
+            pricing = try? await api.memberPricing(customer.id)
+        }
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
+            guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
+            equipment = try? await api.customerEquipment(customer.id)
+        }
         // The hub's Texts and calls and Notes rows: this sign-in's call log and on-phone books.
         .task(id: session.generation) {
             comms.messagingOn = InboxMessaging.on(session)
@@ -866,10 +874,13 @@ struct CustomerDetailView: View {
         var rows = [CustomerHubRow(part: .jobs, subtitle: jobsSummary)]
         if session.can("estimate.view", feature: "estimates") { rows.append(CustomerHubRow(part: .estimates, subtitle: nil)) }
         if session.can("invoice.view", feature: "invoicing") { rows.append(CustomerHubRow(part: .money, subtitle: nil)) }
-        rows += [CustomerHubRow(part: .property, subtitle: propertySummary),
-                 CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
-                 CustomerHubRow(part: .membership, subtitle: membershipSummary),
-                 CustomerHubRow(part: .media, subtitle: nil)]
+        rows.append(CustomerHubRow(part: .property, subtitle: propertySummary))
+        // Equipment and the plan are out of the alpha (BYR-2004) until the company has them.
+        if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
+            rows += [CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
+                     CustomerHubRow(part: .membership, subtitle: membershipSummary)]
+        }
+        rows.append(CustomerHubRow(part: .media, subtitle: nil))
         if session.user?.id != nil && session.activeOrganization?.id != nil {
             rows.append(CustomerHubRow(part: .comms, subtitle: commsSummary))
         }
@@ -1152,7 +1163,7 @@ struct CustomerDetailView: View {
         Button(action: action) {
             PaperIcon(symbol == "phone" ? .handset : .bubble, size: 18)
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: Circle())
+                .background(Theme.panel, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -1455,7 +1466,7 @@ struct CustomerDetailView: View {
             .disabled(!canEdit || jobEmailsSaving || session.isOffline)
             .accessibilityHint("Booking, schedule and cancel emails to this customer")
             if let jobEmailsError {
-                Text(jobEmailsError).font(Theme.font(12)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: jobEmailsError)
             }
         }
         .font(Theme.font(15))
@@ -1538,7 +1549,7 @@ struct CustomerDetailView: View {
     }
 
     private func mutationError(_ message: String, id: String) -> some View {
-        Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
+        ProblemLine(message: message)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .accessibilityIdentifier(id)
@@ -1904,9 +1915,7 @@ struct CustomerDetailView: View {
                         if index > 0 { WellDivider(leading: 16) }
                         Button { openedRoute = .invoice(invoice.id) } label: {
                             CustomerFigureRow(title: invoice.heading, line: invoice.line(),
-                                              lineColor: invoice.isOpen ? Theme.warning : Theme.muted,
                                               figure: invoice.isVoid ? nil : invoice.total.map { summaryMoney($0, currency: invoice.currency) },
-                                              figureColor: invoice.status == "paid" ? Theme.success : Theme.foreground,
                                               figureWeight: invoice.isOpen ? .semibold : .medium)
                         }
                         .buttonStyle(RowPressStyle())
@@ -1987,7 +1996,7 @@ struct CustomerDetailView: View {
                         CustomerFigureRow(title: payment.methodLabel, line: paymentLine(payment),
                                           figure: payment.fullyRefunded ? "\u{2212}\(summaryMoney(payment.amount, currency: "USD"))"
                                                                         : summaryMoney(payment.kept, currency: "USD"),
-                                          figureColor: payment.fullyRefunded ? Theme.destructive : Theme.foreground)
+                                          figureColor: payment.fullyRefunded ? Theme.muted : Theme.foreground)
                     }
                     .buttonStyle(RowPressStyle())
                     .disabled(payment.invoiceID.isEmpty)
@@ -2310,9 +2319,9 @@ struct CustomerDetailView: View {
         return Button { openPart = .comms } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "phone").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(missed ? Theme.destructive : Theme.brandText)
+                    .foregroundStyle(missed ? Theme.destructive : Theme.subtle)
                     .frame(width: 32, height: 32)
-                    .background(missed ? Theme.destructiveSurface : Theme.brandSurface, in: Circle())
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2349,13 +2358,13 @@ struct CustomerDetailView: View {
 
     private func activityMark(_ kind: String) -> CustomerActivityMark {
         switch kind {
-        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.successSurface)
-        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.warning, fill: Theme.warningSurface)
-        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.foreground, fill: Theme.fill)
-        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.foreground, fill: Theme.fill)
-        default: return CustomerActivityMark(symbol: "clock", ink: Theme.foreground, fill: Theme.fill)
+        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.fill)
+        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.subtle, fill: Theme.fill)
+        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.subtle, fill: Theme.fill)
+        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.subtle, fill: Theme.fill)
+        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.subtle, fill: Theme.fill)
+        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.subtle, fill: Theme.fill)
+        default: return CustomerActivityMark(symbol: "clock", ink: Theme.subtle, fill: Theme.fill)
         }
     }
 
@@ -2539,7 +2548,7 @@ private struct RecentlyArchivedCustomersPage: View {
                 ScrollView { ErrorBanner(message: error, outer: PaperCardMetrics.margin).padding(.top, 12) }
                     .background(Theme.canvas)
             } else {
-                ScrollView { SkeletonRows(count: 4, leading: false, inset: PaperCardMetrics.inset).paperCardMargin().padding(.top, 12) }
+                ScrollView { SkeletonPanel(count: 4).paperCardMargin().padding(.top, 12) }
                     .background(Theme.canvas)
             }
         }

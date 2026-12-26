@@ -192,7 +192,7 @@ struct RoleEditorView: View {
                 if let nameProblem { FieldProblem(message: nameProblem).padding(.horizontal, Theme.gutter).padding(.top, 2) }
 
                 if catalog == nil && error == nil {
-                    SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                    SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16)
                 }
                 // A role with nothing turned on can start from a ready-made one. It only fills in the
                 // switches below; nothing is saved until Save changes.
@@ -337,7 +337,7 @@ struct RoleEditorView: View {
                 else { grants[capability.id] = nil }
             })) {
                 // Paper 63: one line per permission in 16 Medium; what it means is read to VoiceOver.
-                Text(capability.label).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(capability.label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .tint(Theme.brand)
