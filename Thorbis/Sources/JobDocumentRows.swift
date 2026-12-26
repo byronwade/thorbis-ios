@@ -20,6 +20,8 @@ struct JobDocumentRow: View {
     var invoiceWord: String? = nil
     /// "3 days late" or "Due Jan 24" on an unpaid invoice (only the day on the customer's row).
     var dueWords: String? = nil
+    /// "Waiting to send" on an estimate that is only on this phone, in place of what happens next.
+    var waitingWords: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -40,6 +42,13 @@ struct JobDocumentRow: View {
     func asJobEstimateCard() -> JobDocumentRow {
         var row = self
         row.jobEstimateCard = true
+        return row
+    }
+
+    /// The row of an estimate made on this phone that Thorbis doesn't have yet.
+    func waiting(_ words: String?) -> JobDocumentRow {
+        var row = self
+        row.waitingWords = words
         return row
     }
 
@@ -113,7 +122,7 @@ struct JobDocumentRow: View {
     /// What follows the status word: what happens next, then when it was signed or what it holds.
     private var estimateNotes: [String] {
         var notes: [String] = []
-        if let message = estimateStatusMessage { notes.append(message) }
+        if let message = waitingWords ?? estimateStatusMessage { notes.append(message) }
         if let statusNote {
             notes.append(statusNote)
         } else if let detail {
@@ -125,7 +134,7 @@ struct JobDocumentRow: View {
     /// VoiceOver keeps the reference the row no longer draws: "EST-002218, Sent · Waiting on customer · 2 options".
     private var estimateSpokenSubtitle: String {
         var parts: [String] = [statusWordText]
-        if let message = estimateStatusMessage { parts.append(message) }
+        if let message = waitingWords ?? estimateStatusMessage { parts.append(message) }
         if let statusNote { parts.append(statusNote) }
         if let detail { parts.append(detail) }
         return "\(reference), " + parts.joined(separator: " · ")

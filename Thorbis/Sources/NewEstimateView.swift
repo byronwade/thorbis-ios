@@ -3,10 +3,15 @@ import SwiftUI
 /// The estimate builder for a new estimate (EB-01..EB-14): one search field over the whole
 /// price book at the top, tap to add, lines in Work and Materials edited where they sit,
 /// optionally for a job, which the estimate is linked to after creation.
+///
+/// Without signal, or for a job or customer that is still waiting to send, Save keeps the estimate
+/// on this phone (`FieldOutbox.keepEstimate`): it opens like any other and is sent after what it is
+/// for. The customer signs what Thorbis has, so presenting it and offering options need a connection.
 struct NewEstimateView: View {
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var store: Store
     @EnvironmentObject var session: SessionController
+    @EnvironmentObject var outbox: FieldOutbox
     @Environment(\.dismiss) var dismiss
     @ObservedObject private var catalog = PriceBookCatalog.shared
     @State private var title: String
@@ -40,6 +45,8 @@ struct NewEstimateView: View {
     /// This form's one key (`NewRecordKey`): a create that reaches the server twice makes one
     /// estimate. An older server ignores it, so there an answer that never came still holds the form.
     @State private var createKey = TimeOrderedUUID.string()
+    /// When the first create without a clear answer started: the queue looks for that one first.
+    @State private var firstTry: Date?
     @State private var memberPricing: MemberPricing?
     /// Shown after Save is pressed (validate on commit): what is missing, under its place.
     @State private var titleProblem: String?
@@ -84,7 +91,7 @@ struct NewEstimateView: View {
     }
     /// Good, better and best, for a workspace that has them and someone who can open the saved draft.
     private var canOfferOptions: Bool {
-        created == nil && recovery.canEdit && !lines.isEmpty && session.can("estimate.create", feature: "estimate_option_signing")
+        created == nil && recovery.canEdit && !lines.isEmpty && !isKeptHere && session.can("estimate.create", feature: "estimate_option_signing")
             && session.can("estimate.view", feature: "estimates")
     }
     private var editableLines: Binding<[EstimateRevisionLineDraft]> {
@@ -99,6 +106,18 @@ struct NewEstimateView: View {
         return .init(actorID: actor, organizationID: organization, sessionGeneration: session.generation, authorityRevision: session.authorityRevision,
                      requestGeneration: api.requestGeneration, origin: origin)
     }
+    /// What this estimate is for is still on this phone too.
+    private var waitsWith: String? {
+        let waiting = outbox.waitingRecords
+        if waiting.holds(jobID) { return "The job is still waiting to send. The estimate is sent right after it." }
+        return waiting.holds(customerID) ? "The customer is still waiting to send. The estimate is sent right after them." : nil
+    }
+    private var keptHereNote: String? {
+        guard created == nil else { return nil }
+        return session.isOffline ? "Showing it to your customer needs a connection." : waitsWith
+    }
+    /// Saving keeps it here instead of sending it.
+    private var isKeptHere: Bool { created == nil && (session.isOffline || waitsWith != nil) }
     private var canCommit: Bool {
         if createOutcomeUncertain || requiresManualReview { return false }
         if created != nil {
@@ -306,23 +325,25 @@ struct NewEstimateView: View {
     /// Paper 35's bar: the 50pt brand pill "Present to customer" with its shield, and the 50pt save
     /// circle on the quiet fill beside it. Presenting saves first; the circle only saves. Once the
     /// estimate is saved and something still needs an answer, the pill says what (retry, continue).
+    /// An estimate that waits here can't be presented, so then the pill is the save itself.
     private var commitBar: some View {
         let recovering = created != nil
+        let presents = !recovering && !isKeptHere
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button { commit(present: !recovering) } label: {
+                Button { commit(present: presents) } label: {
                     HStack(spacing: 7) {
                         if busy { ProgressView().tint(.white) }
-                        else if !recovering { PaperIcon(.shieldCheck, size: 15, color: .white) }
-                        Text(recovering ? commitTitle : "Present to customer").font(Theme.font(16, weight: .semibold))
+                        else if presents { PaperIcon(.shieldCheck, size: 15, color: .white) }
+                        Text(presents ? "Present to customer" : commitTitle).font(Theme.font(16, weight: .semibold))
                     }
                     .inkCommit(enabled: canCommit)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(busy || !canCommit)
-                .accessibilityHint(commitDisabledReason ?? (recovering ? "" : "Saves the estimate, then hands it to the customer"))
-                .accessibilityIdentifier("estimate-present")
-                if !recovering {
+                .accessibilityHint(commitDisabledReason ?? (presents ? "Saves the estimate, then hands it to the customer" : ""))
+                .accessibilityIdentifier(isKeptHere ? "estimate-keep" : "estimate-present")
+                if presents {
                     Button { commit(present: false) } label: {
                         PaperIcon(.saveDisk, size: 17, color: Theme.foreground)
                             .frame(width: 50, height: 50)
@@ -336,8 +357,8 @@ struct NewEstimateView: View {
                     .accessibilityIdentifier("estimate-save")
                 }
             }
-            if let commitDisabledReason {
-                Text(commitDisabledReason).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            if let below = commitDisabledReason ?? keptHereNote {
+                Text(below).font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
             }
@@ -430,6 +451,10 @@ struct NewEstimateView: View {
     private var builder: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaperPageTitle(title: created == nil ? "New estimate" : "Estimate saved", subtitle: subtitle)
+            if created == nil {
+                KeptWithoutSignalNote(words: "No signal. The estimate is kept on this phone and sent when you\u{2019}re back online.")
+                    .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 // The label stays above the field; the placeholder is only an example.
                 // "Name", not "Title": it is what the customer reads beside the price.
@@ -495,6 +520,13 @@ struct NewEstimateView: View {
                                          : "No items yet. Add a custom item: your role can't use the price book.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 4)
+                    if canUsePriceBook, session.isOffline, !catalog.loading, catalog.items.isEmpty {
+                        Text("Your price book isn\u{2019}t on this phone yet. Type custom items for now.")
+                            .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                            .accessibilityIdentifier("estimate-no-price-book")
+                    }
                     if canCopyPast { copyPastRow }
                 } else {
                     if let copiedNote {
@@ -729,6 +761,19 @@ struct NewEstimateView: View {
             jobId: FieldEstimateCreate.linkedJobID(jobID: jobID, customerID: customerID, jobCustomerID: jobCustomerID, hasOptions: false))
     }
 
+    /// Keeps the estimate on this phone. It is sent, and put on its job, when there is signal.
+    private func keep() {
+        guard let estimate = outbox.keepEstimate(creationRequest(), key: createKey, policyVersion: session.policyVersion ?? 0, since: firstTry) else {
+            error = FieldOutbox.notKeptWords
+            return
+        }
+        presentAfterSave = false
+        optionsAfterSave = false
+        outbox.sendNow(api: api, session: session)
+        onCreated(estimate)
+        dismiss()
+    }
+
     private func save() async {
         guard !requiresManualReview, (!requiresGroupDisclosure || acceptedGroupLoss),
               recovery.mayProceed(validDraft: valid) else { return }
@@ -746,6 +791,15 @@ struct NewEstimateView: View {
         defer { busy = false }
         var createStarted = false
         let wasOffline = session.isOffline
+        if isKeptHere {
+            guard session.can("estimate.create", feature: "estimates") else {
+                error = "Your role can't create estimates. Ask your office."
+                return
+            }
+            keep()
+            return
+        }
+        let started = Date()
         do {
             let estimate: EstimateRecord
             if let created {
@@ -889,6 +943,14 @@ struct NewEstimateView: View {
             let failed = createStarted
                 ? EstimateCreationRecovery.failedCreate(error, serverSavesOnce: session.serverVoidsInvoices, wasOffline: wasOffline)
                 : .nothingSaved
+            if createStarted, failed != .nothingSaved, firstTry == nil { firstTry = started }
+            // The signal went on the way, or nobody can say if it was saved: the queue takes it from here.
+            // It looks for this try on the server first, so there is never a second one.
+            if createStarted, creationScope == scope,
+               error.isConnectivityFailure || (failed == .held && session.can("estimate.view", feature: "estimates")) {
+                keep()
+                return
+            }
             if failed == .held { createOutcomeUncertain = true }
             guard creationScope == scope else { return }
             if failed == .held {

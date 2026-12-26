@@ -88,6 +88,13 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(try snapshot(entries: [job]).line(offline: true), "Offline — saved here: New job Water heater leaking into the garage an…")
         XCTAssertEqual(try snapshot(entries: [job, command("note")]).line(offline: false), "Waiting to send: New job Water heater leaking into the garage an… and 1 more")
         XCTAssertEqual(try snapshot(entries: [command("note")], syncing: true).line(offline: false), "Back online — sending Note")
+        func estimate(_ id: String, job: String?) -> OutboxEntry {
+            entry(id, .newEstimate(NewEstimatePayload(FieldEstimateCreate(customerId: customerID, title: "Coil replacement", lines: [], jobId: job))), date: 2)
+        }
+        let estimates = try snapshot(entries: [entries[0], entries[1], estimate("e1", job: jobB), estimate("e2", job: nil)])
+        XCTAssertEqual(estimates.groups.map { $0.rows.map(\.title) }, [["New customer Daniele Marlowe", "New estimate Coil replacement"],
+                                                                        ["New job AC not cooling", "New estimate Coil replacement"]],
+                       "An estimate is listed with its job, or with its customer")
         XCTAssertEqual(try snapshot().line(offline: true), "Offline — changes save on this phone")
     }
     func testForeignActorOrWorkspaceCommandsAreAbsent() throws {

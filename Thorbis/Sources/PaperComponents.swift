@@ -527,13 +527,15 @@ extension PaperMenuRow where Trailing == AnyView {
 /// The sticky bottom bar: one ink commit (MA-08), at most one quiet square beside it.
 /// v2 (design.thorbis.com "Don't lock the commit"): prefer leaving it pressable and saying what is
 /// missing under the field. When it truly must be off, pass `disabledReason`: the sentence sits
-/// under the commit, so a grey commit is never a locked door.
+/// under the commit, so a grey commit is never a locked door. A commit that can't wait on this phone
+/// passes `needsSignal`: without signal it is off from the start, with that sentence under it.
 struct PaperActionBar<Secondary: View>: View {
     let title: String
     var symbol: String? = nil
     var busy = false
     var disabled = false
     var disabledReason: String? = nil
+    var needsSignal: String? = nil
     /// Paper 35C: one 13pt muted line centred above the pill, saying what the commit will do
     /// ("Nudge texts Nikolai a friendly check-in.").
     var hint: String? = nil
@@ -546,6 +548,11 @@ struct PaperActionBar<Secondary: View>: View {
     var identifier: String? = nil
     let action: () -> Void
     @ViewBuilder var secondary: Secondary
+    @Environment(\.noSignal) private var noSignal
+
+    private var heldForSignal: Bool { needsSignal != nil && noSignal }
+    private var isOff: Bool { disabled || heldForSignal }
+    private var offReason: String? { heldForSignal ? needsSignal : disabledReason }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -570,16 +577,16 @@ struct PaperActionBar<Secondary: View>: View {
                         }
                         Text(title)
                     }
-                    .inkCommit(enabled: !disabled)
+                    .inkCommit(enabled: !isOff)
                 }
                 .buttonStyle(PressStyle())
-                .disabled(busy || disabled)
-                .accessibilityHint(disabled ? (disabledReason ?? "") : (hint ?? ""))
+                .disabled(busy || isOff)
+                .accessibilityHint(isOff ? (offReason ?? "") : (hint ?? ""))
                 .modifier(OptionalIdentifier(identifier: identifier))
                 secondary
             }
-            if disabled, let disabledReason {
-                Text(disabledReason).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            if isOff, let offReason {
+                Text(offReason).font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
             }
@@ -641,10 +648,10 @@ private struct PaperCanvasFade: View {
 
 extension PaperActionBar where Secondary == EmptyView {
     init(title: String, symbol: String? = nil, busy: Bool = false, disabled: Bool = false, disabledReason: String? = nil,
-         hint: String? = nil, height: CGFloat = Theme.commitHeight,
+         needsSignal: String? = nil, hint: String? = nil, height: CGFloat = Theme.commitHeight,
          ground: Color? = nil, identifier: String? = nil, action: @escaping () -> Void) {
         self.init(title: title, symbol: symbol, busy: busy, disabled: disabled, disabledReason: disabledReason,
-                  hint: hint, height: height, ground: ground, identifier: identifier, action: action) { EmptyView() }
+                  needsSignal: needsSignal, hint: hint, height: height, ground: ground, identifier: identifier, action: action) { EmptyView() }
     }
 }
 
@@ -913,6 +920,17 @@ struct WaitingPartsReload: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: waiting.parts(of: customerID)) { _, _ in Task { await reload() } }
+    }
+}
+
+/// The same for an open job (`WaitingRecords.parts(ofJob:)`).
+struct WaitingJobReload: ViewModifier {
+    let jobID: String
+    let reload: @MainActor () async -> Void
+    @Environment(\.waitingRecords) private var waiting
+
+    func body(content: Content) -> some View {
+        content.onChange(of: waiting.parts(ofJob: jobID)) { _, _ in Task { await reload() } }
     }
 }
 

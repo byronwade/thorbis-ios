@@ -1866,7 +1866,7 @@ struct CustomerDetailView: View {
                         if index > 0 { WellDivider(leading: 16) }
                         Button { openedRoute = row.route } label: {
                             CustomerFigureRow(title: "\(row.reference) · \(row.title)",
-                                              line: [estimate.status.statusLabel, row.meta].compactMap { $0 }.joined(separator: " · "),
+                                              line: [waiting.mark(for: estimate.id) ?? estimate.status.statusLabel, row.meta].compactMap { $0 }.joined(separator: " · "),
                                               figure: row.amount.map { _ in "" }.flatMap { _ in
                                                   CustomerDocumentAmounts(lines: estimate.lines, currency: "USD").map { summaryMoney($0.total, currency: "USD") }
                                               })
@@ -1928,7 +1928,7 @@ struct CustomerDetailView: View {
                         if index > 0 { WellDivider(leading: 16) }
                         Button { openedRoute = row.route } label: {
                             CustomerFigureRow(title: "\(row.reference) · \(row.title)",
-                                              line: [estimate.status.statusLabel, row.meta].compactMap { $0 }.joined(separator: " · "),
+                                              line: [waiting.mark(for: estimate.id) ?? estimate.status.statusLabel, row.meta].compactMap { $0 }.joined(separator: " · "),
                                               figure: row.amount.map { _ in "" }.flatMap { _ in
                                                   CustomerDocumentAmounts(lines: estimate.lines, currency: "USD").map { summaryMoney($0.total, currency: "USD") }
                                               })

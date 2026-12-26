@@ -1,6 +1,6 @@
 import Foundation
 
-/// The customers, properties, contacts and jobs made on this phone that the server doesn't have
+/// The customers, properties, contacts, jobs and estimates made on this phone that the server doesn't have
 /// yet, read out of the queue (`FieldOutbox.entries`), so they show in their lists and open like
 /// any other record while they wait to send.
 ///
@@ -19,6 +19,9 @@ struct WaitingRecords: Equatable, Sendable {
     private(set) var properties: [ServiceLocationRecord] = []
     private(set) var contacts: [CustomerContactRecord] = []
     private(set) var jobs: [JobRecord] = []
+    private(set) var estimates: [EstimateRecord] = []
+    /// The job each of those estimates was made for.
+    private var estimateJobs: [String: String] = [:]
     /// Notes about a customer, on any customer.
     private(set) var customerNotes: [CustomerNoteRecord] = []
     /// What waits for a job, by job: also for one the server has.
@@ -83,6 +86,16 @@ struct WaitingRecords: Equatable, Sendable {
                     arrivalMethod: nil, startedAt: nil, pausedAt: nil, pauseReason: nil, pauseNextAction: nil, pauseOwnerUserId: nil,
                     pauseCycleAuditId: nil, lastResumeAuditId: nil, scheduleCycleAuditId: nil, completedAt: nil, canceledAt: nil,
                     allowedTransitions: steps ?? Self.newJobSteps))
+            case .newEstimate(let estimate):
+                estimateJobs[entry.id] = estimate.jobId
+                estimates.append(EstimateRecord(
+                    id: entry.id, organizationId: entry.organizationId, customerId: estimate.customerId, createdByUserId: entry.actorId,
+                    locationId: estimate.locationId, status: "draft", currentRevisionNumber: nil, title: estimate.title,
+                    lines: estimate.lines.enumerated().map { index, line in
+                        FieldLine(id: "\(entry.id)-\(index)", description: line.description, quantity: line.quantity, unitPrice: line.unitPrice,
+                                  source: nil, group: line.group, showToCustomer: line.showToCustomer, taxable: line.taxable)
+                    },
+                    options: nil, createdAt: made, updatedAt: made, sentAt: nil, approvedAt: nil, declinedAt: nil))
             case .customerNote(let payload):
                 if entry.state != .pending { refused.insert(entry.id) }
                 customerNotes.append(CustomerNoteRecord(id: entry.id, customerId: payload.customerId, authorUserId: entry.actorId,
@@ -117,6 +130,13 @@ struct WaitingRecords: Equatable, Sendable {
 
     /// The id the server knows this record by.
     func current(_ id: String) -> String { sentAs[id] ?? id }
+
+    /// The estimates that wait here for one job, in the order they were made. The job's own list
+    /// (`JobDocumentCollections`) stays the server's: what the customer signs is read out of it.
+    func estimates(forJob id: String) -> [EstimateRecord] {
+        let job = current(id)
+        return estimates.filter { estimateJobs[$0.id] == job }
+    }
 
     /// Both ids are the same record: a screen opened before it was sent, and what was saved for it since.
     func same(_ left: String, _ right: String) -> Bool { left == right || current(left) == current(right) }
@@ -160,9 +180,22 @@ struct WaitingRecords: Equatable, Sendable {
     /// person just added shows, and what was sent becomes the server's own record.
     func parts(of customer: String) -> [String] {
         let id = current(customer)
-        return customers.filter { $0.id == id }.map(\.id) + properties.filter { $0.customerId == id }.map(\.id)
-            + contacts.filter { $0.customerId == id }.map(\.id) + customerNotes.filter { $0.customerId == id }.map(\.id)
-            + (customerEdits[id] ?? []).map { _ in "edit" }
+        var parts: [String] = customers.filter { $0.id == id }.map(\.id)
+        parts += properties.filter { $0.customerId == id }.map(\.id)
+        parts += contacts.filter { $0.customerId == id }.map(\.id)
+        parts += customerNotes.filter { $0.customerId == id }.map(\.id)
+        parts += estimates.filter { $0.customerId == id }.map(\.id)
+        parts += (customerEdits[id] ?? []).map { _ in "edit" }
+        return parts
+    }
+
+    /// The same for one job: the job itself, its estimates, a new time, tech or words.
+    func parts(ofJob job: String) -> [String] {
+        let id = current(job)
+        var parts: [String] = ids.contains(id) ? [id] : []
+        parts += estimates(forJob: id).map(\.id)
+        if visits[id] != nil { parts.append("visit") }
+        return parts
     }
 
     static let waitingWords = "Waiting to send"
@@ -232,6 +265,7 @@ struct WaitingRecords: Equatable, Sendable {
             switch parts[1] {
             case "customers": return customers.first { $0.id == id }.flatMap { record($0, made: $0.createdAt) } ?? .refused(Self.notSent)
             case "jobs": return jobs.first { $0.id == id }.flatMap { record($0, made: $0.createdAt) } ?? .refused(Self.notSent)
+            case "estimates": return estimates.first { $0.id == id }.flatMap { record($0, made: $0.createdAt) } ?? .refused(Self.notSent)
             default: return .refused(Self.notSent)
             }
         }
@@ -308,6 +342,9 @@ struct WaitingRecords: Equatable, Sendable {
         case "/v1/jobs":
             let customer = asked("customerId")
             return (rows(jobs.filter { customer == nil || $0.customerId == customer }), true)
+        case "/v1/estimates":
+            let customer = asked("customerId")
+            return (rows(estimates.filter { customer == nil || $0.customerId == customer }), true)
         default:
             break
         }

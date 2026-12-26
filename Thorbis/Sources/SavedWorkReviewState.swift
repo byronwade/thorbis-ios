@@ -168,7 +168,11 @@ struct SavedWorkSnapshot: Equatable {
         let customerNames = Dictionary(customers.map { ($0.id, $0.name) } + entries.compactMap { entry in
             if case .newCustomer(let customer) = entry.action { (entry.id, customer.name) } else { nil }
         }, uniquingKeysWith: { _, typed in typed })
-        let customerWork = Set(entries.filter(\.isAboutACustomer).map(\.jobID))
+        // A new estimate is listed with the job it is for, or with its customer.
+        func group(_ entry: OutboxEntry) -> String {
+            if case .newEstimate(let estimate) = entry.action { estimate.jobId ?? estimate.customerId } else { entry.jobID }
+        }
+        let customerWork = Set(entries.filter(\.isAboutACustomer).map(group))
         let newJobs = Dictionary(entries.compactMap { entry in
             if case .newJob(let job) = entry.action { (entry.id, job.title) } else { nil }
         }, uniquingKeysWith: { _, typed in typed })
@@ -195,11 +199,12 @@ struct SavedWorkSnapshot: Equatable {
             case .newContact: "person.crop.circle"
             case .newProperty: "house"
             case .newJob: "briefcase"
+            case .newEstimate: "doc.text"
             case .schedule: "calendar"
             case .assign: "person.badge.plus"
             case .customerNote: "note.text"
             }
-            rowsByJob[entry.jobID, default: []].append(.init(id: "command:\(entry.id)", originalID: entry.id,
+            rowsByJob[group(entry), default: []].append(.init(id: "command:\(entry.id)", originalID: entry.id,
                 title: entry.summary, date: entry.createdAt, state: state, isMedia: false, symbol: symbol,
                 waitsFor: entries.inFront(of: entry).map { String(localized: "Waiting for \($0.summary), which was not accepted.") }))
         }

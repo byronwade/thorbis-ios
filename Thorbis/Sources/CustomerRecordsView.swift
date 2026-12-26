@@ -23,6 +23,7 @@ struct CustomerRecordsView: View {
     @State private var shownMediaJobs: Set<String> = []
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.paperGroupedWells) private var wells
+    @Environment(\.waitingRecords) private var waiting
     @State private var openedLegacy: LegacyCustomerPhoto?
     /// These rows sit on a hub page pushed by state (Paper 48N), where a value link never opens:
     /// each row pushes its own destination by state too.
@@ -544,7 +545,7 @@ struct CustomerRecordsView: View {
     private func moneyLink(_ row: CustomerMoneyRow) -> some View {
         Button { openedRoute = row.route } label: {
             DocumentListRowContent(status: row.status, title: row.title, subtitle: row.reference,
-                                   meta: row.meta, amount: row.amount, amountNote: row.amountNote)
+                                   meta: waiting.mark(for: row.id) ?? row.meta, amount: row.amount, amountNote: row.amountNote)
                 .environment(\.paperRowInset, 0)
         }
         .buttonStyle(RowPressStyle())

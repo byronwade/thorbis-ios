@@ -776,6 +776,8 @@ struct JobDetailView: View {
                 if let job { await loadJobEstimates(job) }
             }
         }
+        // What waited here for this job was sent, or something new waits: read the job again.
+        .modifier(WaitingJobReload(jobID: jobId) { await retry() })
         // The Lock Screen card follows the status shown here, queued steps included.
         .task(id: liveActivityKey) {
             guard let job else { return }
@@ -3692,8 +3694,9 @@ struct JobDetailView: View {
 
     /// "Add another" once the job has one; how many it has is on Money.
     private var estimateTileDetail: String {
-        guard estimatesLoaded, !estimatesFailed, !jobEstimates.isEmpty else { return "Build one for this job" }
-        return "\(jobEstimates.count) on this job \u{00B7} add another"
+        let count = jobEstimates.count + waitingEstimates.count
+        guard !waitingEstimates.isEmpty || (estimatesLoaded && !estimatesFailed), count > 0 else { return "Build one for this job" }
+        return "\(count) on this job \u{00B7} add another"
     }
 
     /// "4 added": the visit's photos on the first page read, plus any still on this phone.
@@ -4034,10 +4037,11 @@ struct JobDetailView: View {
                               actionIdentifier: "job-add-estimate", action: buildEstimate)
                 if estimatesPending {
                     SkeletonRows(count: 2, leading: false, inset: 0)
-                } else if estimateRead?.isComplete == true && count == 0 {
+                } else if estimateRead?.isComplete == true && count == 0 && waitingEstimates.isEmpty {
                     PaperEmptyState(symbol: "doc.text", title: "No estimates on this job",
                                     message: "Build one from the price book.")
                 }
+                if !waitingEstimates.isEmpty { waitingEstimatesCard }
                 if count > 0 { estimateRowsCard(unavailable) }
                 if let failure = estimateAdder.failure {
                     ErrorBanner(message: failure, outer: 0).accessibilityIdentifier("job-estimate-add-to-invoice-error")
@@ -4083,6 +4087,23 @@ struct JobDetailView: View {
             for record in jobEstimates where JobEstimateSummary.needsReceipt(record) && acceptedEstimates[record.id]?.matches(record) != true {
                 guard let receipt = await api.jobEstimateAccepted(record), !Task.isCancelled else { continue }
                 acceptedEstimates[record.id] = receipt
+            }
+        }
+    }
+
+    /// The estimates made on this phone for this job that are still to be sent, over the ones
+    /// Thorbis has. They open to be read; the customer signs only what Thorbis has.
+    private var waitingEstimates: [EstimateRecord] { outbox.waitingRecords.estimates(forJob: jobId) }
+
+    private var waitingEstimatesCard: some View {
+        JobPanel {
+            ForEach(waitingEstimates) { estimate in
+                NavigationLink { EstimateDetailView(id: estimate.id, jobID: jobId).thorbisBackButton() } label: {
+                    JobDocumentRow(estimate: estimate, fresh: true).waiting(outbox.waitingRecords.mark(for: estimate.id))
+                        .asJobEstimateCard().onWell()
+                }
+                .buttonStyle(RowPressStyle())
+                .accessibilityIdentifier("job-estimate-waiting-\(estimate.id)")
             }
         }
     }
@@ -4191,6 +4212,11 @@ struct JobDetailView: View {
               let authority = CustomerHandoffExitAuthority.capture(api: api, session: session) else {
             overviewEstimatesAuthority = nil
             documents.clearEstimates()
+            return
+        }
+        guard !outbox.waitingRecords.holds(job.id) else {
+            documents.noEstimatesYet(scope: scope)
+            overviewEstimatesAuthority = authority
             return
         }
         let generation = session.generation
@@ -4954,7 +4980,7 @@ struct JobDetailView: View {
 
     /// The job's estimates once read (or none, for a role that can't read them); nil while loading.
     private var stepEstimates: [EstimateRecord]? {
-        (estimatesLoaded && !estimatesFailed) || !session.can("estimate.view", feature: "estimates") ? jobEstimates : nil
+        (estimatesLoaded && !estimatesFailed) || !session.can("estimate.view", feature: "estimates") ? jobEstimates + waitingEstimates : nil
     }
 
     /// The money moves kept one tap away beside the bar's step, whatever the stage (collect what
@@ -5017,7 +5043,8 @@ struct JobDetailView: View {
     private func buildEstimate() {
         guard !preparingEstimate, session.can("estimate.create", feature: "estimates"),
               let job, let scope = scope(for: job) else { return }
-        if canBuildEstimate { showNewEstimate = true; return }
+        // Without signal nobody can say which estimates the job has by now; writing one still works.
+        if canBuildEstimate || session.isOffline { showNewEstimate = true; return }
         guard session.can("estimate.view", feature: "estimates"),
               let authority = CustomerHandoffExitAuthority.capture(api: api, session: session) else { return }
         preparingEstimate = true
@@ -5030,7 +5057,7 @@ struct JobDetailView: View {
                     session.can("estimate.view", feature: "estimates") && session.can("estimate.create", feature: "estimates")
             }
             let read = await JobDocumentsLoader.estimates(scope: scope, api: api, retaining: nil, isCurrent: current)
-            guard current(), JobEstimateCreation.canOpen(canCreate: true, canView: true, estimatesComplete: read?.isComplete == true) else {
+            guard current(), session.isOffline || JobEstimateCreation.canOpen(canCreate: true, canView: true, estimatesComplete: read?.isComplete == true) else {
                 error = "Couldn't prepare this estimate. Check your connection and try again."
                 return
             }

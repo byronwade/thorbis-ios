@@ -829,12 +829,24 @@ extension InvoiceRecord {
     var isDeposit: Bool { origin == "deposit" }
 }
 
-enum FieldEstimateLineSourceInput: Hashable, Encodable {
+enum FieldEstimateLineSourceInput: Hashable, Codable {
     case manual
     case priceBookSelection(itemID: String, revision: Int)
     case unsupported(String)
 
     private enum CodingKeys: String, CodingKey { case kind, priceBookItemId, priceBookRevision }
+
+    /// Reads back a line kept on this phone (`NewEstimatePayload`).
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .kind) {
+        case "manual": self = .manual
+        case "price_book":
+            self = .priceBookSelection(itemID: try values.decode(String.self, forKey: .priceBookItemId),
+                                       revision: try values.decode(Int.self, forKey: .priceBookRevision))
+        case let kind: self = .unsupported(kind)
+        }
+    }
 
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -852,7 +864,7 @@ enum FieldEstimateLineSourceInput: Hashable, Encodable {
     }
 }
 
-struct FieldEstimateLineInput: Encodable {
+struct FieldEstimateLineInput: Codable, Equatable {
     let description: String
     let quantity: Int
     let unitPrice: FieldMoney
@@ -883,7 +895,7 @@ struct JobEstimateLink: Codable, Identifiable, Hashable, Sendable {
     let linkedAt: String?
 }
 
-struct FieldEstimateCreate: Encodable {
+struct FieldEstimateCreate: Encodable, Equatable {
     let customerId: String
     let title: String
     let lines: [FieldEstimateLineInput]
@@ -1143,6 +1155,18 @@ extension APIClient {
     }
     func jobsMade(for customerID: String, since earliest: Date) async throws -> [JobRecord] {
         try await newest("/v1/jobs", queryItems: [URLQueryItem(name: "customerId", value: customerID)], since: earliest, madeAt: \.createdAt)
+    }
+    /// The same for an estimate. One made for a job is looked for on that job, where a tech may read it.
+    func estimatesMade(for estimate: NewEstimatePayload, since earliest: Date) async throws -> [EstimateRecord] {
+        guard let jobID = estimate.jobId else {
+            return try await newest("/v1/estimates", queryItems: [URLQueryItem(name: "customerId", value: estimate.customerId)], since: earliest, madeAt: \.createdAt)
+        }
+        let links = try await SavedCopies.$liveOnly.withValue(true, operation: { try await fieldJobEstimateLinks(jobID) })
+        var made: [EstimateRecord] = []
+        for link in links where JobFiltering.date(link.linkedAt).map({ $0 >= earliest }) ?? true {
+            made.append(try await fieldEstimate(link.estimateId, requireFresh: true))
+        }
+        return made
     }
     private func newest<T: Decodable>(_ path: String, queryItems: [URLQueryItem] = [], since earliest: Date, madeAt: KeyPath<T, String>) async throws -> [T] {
         var items: [T] = []

@@ -24,6 +24,7 @@ struct EstimatesView: View {
     @State private var showCreate = false
     /// iPad's toolbar already carries the one create +; the list doesn't add a second.
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.waitingRecords) private var waiting
     /// Title, customer or reference, so "EST-004F2A" or a customer's name finds it too.
     private var visible: [EstimateRecord] {
         let query = search.trimmingCharacters(in: .whitespaces)
@@ -122,6 +123,8 @@ struct EstimatesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: showAll) { await load() }
         .refreshable { await load() }
+        // One made without signal shows at once, and becomes the server's own when it is sent.
+        .onChange(of: waiting.estimates.map(\.id)) { _, _ in Task { await load() } }
         .toolbar {
             // The same quiet + circle as the Jobs and Customers headers, not the stock glass button.
             if session.can("estimate.create", feature: "estimates"), sizeClass != .regular {
@@ -139,7 +142,7 @@ struct EstimatesView: View {
     /// "EST-002218 · Sent last week · AC repair": the row's one muted line.
     private func estimateLine(_ record: EstimateRecord) -> String {
         // Where it stands comes before the work, so a long title is what gets cut.
-        ["EST-\(RecordReference.tail(record.id))", estimateNote(record) ?? DocumentStatus(estimateStatus: record.status).word,
+        ["EST-\(RecordReference.tail(record.id))", waiting.mark(for: record.id) ?? estimateNote(record) ?? DocumentStatus(estimateStatus: record.status).word,
          record.title.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
     }
@@ -174,7 +177,11 @@ struct EstimatesView: View {
             return
         }
         do { records = try await api.fieldEstimates(); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        catch is CancellationError {} catch {
+            // Without signal and without a saved list, the ones made on this phone still show.
+            if records.isEmpty, error.isConnectivityFailure { records = waiting.estimates.reversed() }
+            self.error = error.localizedDescription
+        }
     }
 }
 
@@ -220,13 +227,27 @@ struct EstimateDetailView: View {
     @State private var madeJobs: [RelatedRecord] = []
     @State private var madeInvoices: [RelatedRecord] = []
     @State private var openedRoute: PaperRoute?
+    @Environment(\.waitingRecords) private var waiting
+    @Environment(\.noSignal) private var noSignal
+    /// Made on this phone and not in Thorbis yet: it can be read, and nothing else can happen to it.
+    private var isWaitingHere: Bool { waiting.holds(id) }
     /// Paper 35C: the reference and status pill, the customer at 28 Bold, what it's for and its total;
     /// then (16 from the edges) the progress card, the lines on one card, Edit, and the activity.
     private var scrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 OfflineBanner()
-                SavedCopyNote(savedAt: api.savedCopyDate("/v1/estimates/\(id)"))
+                if isWaitingHere {
+                    VStack(alignment: .leading, spacing: 4) {
+                        NotSentYetLabel(id: id)
+                        Text("Once it is sent you can edit it, send it or show it to your customer.")
+                            .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 4)
+                } else {
+                    SavedCopyNote(savedAt: api.savedCopyDate("/v1/estimates/\(id)"))
+                }
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
@@ -245,7 +266,7 @@ struct EstimateDetailView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         estimateTimeline(record)
                         if let request = record.changeRequest {
-                            changeRequestCard(request, canRevise: isLive && canEdit(record))
+                            changeRequestCard(request, canRevise: isLive && canEdit(record) && !noSignal)
                         }
                         if let signature = record.approvalSignature {
                             SignatureBadge(label: "Approved by", signature: signature)
@@ -269,14 +290,16 @@ struct EstimateDetailView: View {
                                       memberLine: memberLine(option.lines, currency: option.currency))
                         }
                         // A change request brings its own Revise, right under what the customer asked for.
-                        if isLive, canEdit(record), record.changeRequest == nil {
+                        if isLive, !isWaitingHere, canEdit(record), record.changeRequest == nil {
                             Button { showRevisionEditor = true } label: {
                                 Text("Edit").paperButton(.secondary, tone: .quiet, fills: true)
                             }
                             .buttonStyle(PressStyle())
+                            .disabled(noSignal)
                             .accessibilityLabel(record.status == "draft" ? "Edit lines" : "Revise estimate")
                         }
-                        RecordActivitySection(recordType: "estimate", recordID: record.id)
+                        if isLive, !isWaitingHere, canEdit(record) { NeedsSignalNote(words: "Editing an estimate needs a connection.") }
+                        if !isWaitingHere { RecordActivitySection(recordType: "estimate", recordID: record.id) }
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
                 } else if error == nil {
@@ -615,18 +638,18 @@ struct EstimateDetailView: View {
 
     /// Everything that isn't the next step: approve, decline, the PDF and the customer.
     private var menuItems: [ThorbisMenuItem] {
-        guard let record else { return [] }
+        guard let record, !isWaitingHere else { return [] }
         var items: [ThorbisMenuItem] = []
         // Paper 35C/35D: Edit is the pill under the lines, so the menu keeps the rest.
         if record.status == "draft", jobID != nil, TechJobFlow.canShow(record, can: estimateAbilities),
            session.can("estimate.send", feature: "estimates") {
             // The commit shows (and so sends) it; sending without showing stays one tap away.
-            items.append(ThorbisMenuItem("Send estimate", icon: "paperplane") { action = "Send"; confirm = true })
+            items.append(ThorbisMenuItem("Send estimate", icon: "paperplane") { action = "Send"; confirm = true }.needingSignal(noSignal))
         }
         if record.status == "sent", session.can("estimate.approve", feature: "estimates") {
             items.append(ThorbisMenuItem(jobID != nil && (record.options ?? []).isEmpty ? "Approve without a signature" : "Approve estimate",
-                                         icon: "checkmark.circle") { action = "Approve"; confirm = true })
-            items.append(ThorbisMenuItem("Decline estimate", icon: "xmark.circle", role: .destructive) { action = "Decline"; confirm = true })
+                                         icon: "checkmark.circle") { action = "Approve"; confirm = true }.needingSignal(noSignal))
+            items.append(ThorbisMenuItem("Decline estimate", icon: "xmark.circle", role: .destructive) { action = "Decline"; confirm = true }.needingSignal(noSignal))
         }
         // An issued revision goes to the customer's inbox with a link to review, choose and sign.
         if record.status != "draft", let revision = record.currentRevisionNumber, revision > 0,
@@ -634,9 +657,9 @@ struct EstimateDetailView: View {
             items.append(ThorbisMenuItem(emailing ? "Emailing…" : "Email to customer", icon: "envelope",
                                          subtitle: "With a link to review and approve", isDisabled: emailing) {
                 Task { await emailToCustomer(revision: revision) }
-            })
+            }.needingSignal(noSignal))
         }
-        items.append(ThorbisMenuItem("View PDF", icon: "doc.text") { showPDF = true })
+        items.append(ThorbisMenuItem("View PDF", icon: "doc.text") { showPDF = true }.needingSignal(noSignal))
         // Paper 35B: every sent version, newest first. A draft that was never sent has none.
         let sentRevisions = record.currentRevisionNumber ?? 0
         if sentRevisions > 0 {
@@ -662,7 +685,7 @@ struct EstimateDetailView: View {
             if let record = record ?? savedCopy {
                 RecordBarTitle(title: record.title.isEmpty ? "EST-\(RecordReference.tail(record.id))" : record.title, shown: headerCollapsed)
             }
-            if record != nil {
+            if record != nil, !isWaitingHere {
                 ThorbisToolbarItem(placement: .topBarTrailing) {
                     // Paper 35D: the page's own menu is a bottom sheet under "EST-001039 · Nikolai Petrov".
                     ThorbisMenu(items: menuItems, title: menuTitle, accessibilityLabel: "Edit, approve or open the PDF",
@@ -703,6 +726,7 @@ struct EstimateDetailView: View {
             savedCopy = SavedDocumentPreview.estimate(JobDetailCache.estimate(id), id: id, organization: session.activeOrganization?.id)
         }
         .task { await loadAndMaybePresent() }
+        .onChange(of: isWaitingHere) { _, waits in if !waits { Task { await load() } } }
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
         .onDisappear { if busy { presentTask?.cancel() } }
     }
@@ -730,11 +754,15 @@ struct EstimateDetailView: View {
         }
     }
     @ViewBuilder private var estimateBar: some View {
-        if let record, record.status == "draft", jobID != nil, TechJobFlow.canShow(record, can: estimateAbilities) {
+        if isWaitingHere {
+            EmptyView()
+        } else if let record, record.status == "draft", jobID != nil, TechJobFlow.canShow(record, can: estimateAbilities) {
             // TF-05: on site, showing is sending. The draft is issued as it's handed over, no second step.
-            PaperActionBar(title: "Show customer", symbol: "iphone", busy: busy) { Task { await handToCustomer() } }
+            PaperActionBar(title: "Show customer", symbol: "iphone", busy: busy,
+                           needsSignal: "Your customer approves the estimate Thorbis has, so this needs a connection.") { Task { await handToCustomer() } }
         } else if let record, record.status == "draft", session.can("estimate.send", feature: "estimates") {
-            PaperActionBar(title: "Send estimate", symbol: "paperplane", busy: busy) { action = "Send"; confirm = true }
+            PaperActionBar(title: "Send estimate", symbol: "paperplane", busy: busy,
+                           needsSignal: "Sending an estimate needs a connection.") { action = "Send"; confirm = true }
         } else if let record, record.status == "sent", canShowSent(record) {
             // On site, the next step is the customer's yes: hand them the options to choose and sign.
             // Options (and estimates without a job) are signed through an issued link, which needs estimate.send.
@@ -753,7 +781,8 @@ struct EstimateDetailView: View {
         #if DEBUG
         if PaperPreview.enabled, PaperPreview.screen == "estimate-revisions", record != nil { showRevisions = true }
         #endif
-        guard presentsOnOpen, !autoPresented, let record, TechJobFlow.canShow(record, can: estimateAbilities) else { return }
+        guard presentsOnOpen, !autoPresented, !isWaitingHere, let record, TechJobFlow.canShow(record, can: estimateAbilities),
+              !noSignal || record.status != "draft" else { return }
         autoPresented = true
         await handToCustomer()
     }
@@ -875,8 +904,9 @@ struct EstimateDetailView: View {
             let loaded = try await api.fieldEstimate(id)
             record = loaded
             savedCopy = nil
-            JobDetailCache.save(estimate: loaded)
             error = nil
+            guard !isWaitingHere else { return }
+            JobDetailCache.save(estimate: loaded)
             await loadAround(loaded)
         }
         catch is CancellationError {} catch {

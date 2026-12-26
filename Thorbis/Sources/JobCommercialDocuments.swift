@@ -133,6 +133,12 @@ final class JobDocumentCollections: ObservableObject {
                           unavailableIDs: read.unavailableIDs, kind: "estimates")
     }
 
+    /// A job that is only on this phone has no estimates in Thorbis to read or to wait for.
+    func noEstimatesYet(scope: JobDocumentScope) {
+        clearEstimates()
+        estimates = .init(scope: scope, records: [], freshIDs: [], isComplete: true, kind: "estimates")
+    }
+
     @discardableResult
     func loadEstimates(scope: JobDocumentScope, api: APIClient,
                        onPartial: @escaping @MainActor (JobDocumentRead<EstimateRecord>) -> Void = { _ in },

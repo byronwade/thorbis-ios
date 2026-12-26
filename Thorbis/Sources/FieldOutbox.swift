@@ -25,6 +25,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case newProperty(NewPropertyPayload)
         case newContact(NewContactPayload)
         case newJob(NewJobPayload)
+        case newEstimate(NewEstimatePayload)
         /// A visit's time and its tech. The time has no offline command (REST only).
         case schedule(SchedulePayload)
         case assign(AssignPayload)
@@ -194,6 +195,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .edit: "jobs.update"
         case .newCustomer: "customers.create"
         case .newJob: "jobs.create"
+        case .newEstimate(let payload): payload.jobId == nil ? "estimates.create" : "jobs.createRelatedEstimate"
         case .assign: "jobs.assign"
         case .customerEdit: "customers.update"
         case .customerNote: "customers.addNote"
@@ -245,6 +247,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .newProperty(let payload): "New property \(payload.location.address)"
         case .newContact(let payload): "New contact \(payload.contact.name)"
         case .newJob(let payload): "New job \(payload.title)"
+        case .newEstimate(let payload): "New estimate \(payload.title)"
         case .schedule(let payload): payload.words
         case .assign(let payload): payload.userId == nil ? "Tech taken off the job" : label.map { "Tech: \($0)" } ?? "Tech for the job"
         case .customerEdit: "Customer details"
@@ -279,7 +282,8 @@ struct OutboxOutcome: Decodable {
     let recordID: String?
 
     private enum CodingKeys: String, CodingKey { case commandId, status, category, detail, result }
-    private struct Made: Decodable { let id: String }
+    /// An estimate made for a job comes back as its place on that job: `id` is the link's.
+    private struct Made: Decodable { let id: String; let jobId: String?; let estimateId: String? }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -287,7 +291,8 @@ struct OutboxOutcome: Decodable {
         status = try fields.decode(String.self, forKey: .status)
         category = try fields.decodeIfPresent(String.self, forKey: .category)
         detail = try fields.decodeIfPresent(String.self, forKey: .detail)
-        recordID = (try? fields.decode(Made.self, forKey: .result))?.id
+        let made = try? fields.decode(Made.self, forKey: .result)
+        recordID = made?.jobId == nil ? made?.id : made?.estimateId ?? made?.id
     }
 
     /// The server doesn't take this command from the queue: an older one has never heard of it
@@ -749,7 +754,7 @@ final class FieldOutbox: ObservableObject {
         case .customerEdit(let payload):
             guard let saved = try? await api.fieldCustomer(payload.customerId, requireFresh: true) else { return false }
             applied = saved.applying(payload.update) == saved
-        case .note, .followUp, .edit, .newCustomer, .newProperty, .newContact, .newJob, .customerNote:
+        case .note, .followUp, .edit, .newCustomer, .newProperty, .newContact, .newJob, .newEstimate, .customerNote:
             return false
         }
         return applied && current()
@@ -1000,6 +1005,7 @@ final class FieldOutbox: ObservableObject {
                 case .edit(let payload): try payload.encode(to: encoder)
                 case .newCustomer(let payload): try payload.encode(to: encoder)
                 case .newJob(let payload): try payload.encode(to: encoder)
+                case .newEstimate(let payload): try payload.encodeCommand(to: encoder)
                 case .assign(let payload):
                     try payload.request.encode(to: encoder)
                     var fields = encoder.container(keyedBy: Target.self)
@@ -1219,7 +1225,7 @@ final class FieldOutbox: ObservableObject {
         var made: String?
         do {
             switch entry.action {
-            case .newCustomer, .newProperty, .newContact, .newJob:
+            case .newCustomer, .newProperty, .newContact, .newJob, .newEstimate:
                 // A try that got no answer may have made the record. Look for it first, so a server
                 // that doesn't know this phone's ids never makes a second one.
                 if entry.attempted == true {
@@ -1335,6 +1341,8 @@ final class FieldOutbox: ObservableObject {
         case .newProperty(let payload): try await api.createFieldLocation(payload.customerId, request: payload.location).id
         case .newContact(let payload): try await api.createFieldContact(payload.customerId, request: payload.contact).id
         case .newJob(let payload): try await api.createFieldJob(payload.request, key: entry.id).id
+        // The server puts it on its job in the same step.
+        case .newEstimate(let payload): try await api.createFieldEstimate(payload.request, key: entry.id).id
         default: nil
         }
     }
@@ -1363,6 +1371,16 @@ final class FieldOutbox: ObservableObject {
                     return .found(saved.id, correction: payload.correction(of: saved).map { .edit($0) })
                 }
                 found = try await api.jobsMade(for: payload.customerId, since: since).first { isNew($0.createdAt) && payload.request.matches($0) }?.id
+            case .newEstimate(let payload):
+                // The server names a job's estimate itself, so there is nothing under this id.
+                if payload.jobId == nil, let saved = try await underThisID({ try await api.fieldEstimate(entry.id, requireFresh: true) }) {
+                    guard !payload.changed(since: saved) else {
+                        return .refused(Problem(title: "Conflict", status: 409, detail: Self.earlierEstimateWords, wordsAreOurs: true))
+                    }
+                    return .found(saved.id)
+                }
+                found = try await api.estimatesMade(for: payload, since: since)
+                    .first { isNew($0.createdAt) && $0.createdByUserId.lowercased() == entry.actorId.lowercased() && payload.matches($0) }?.id
             case .newProperty(let payload):
                 found = try await api.allLocationsForRecovery(payload.customerId, currentAuthority: { true })
                     .last { isNew($0.createdAt) && payload.matches($0) }?.id
@@ -1378,6 +1396,9 @@ final class FieldOutbox: ObservableObject {
 
     /// The person changed the customer between two tries of one form, and the first one was saved.
     static let otherCustomerWords = "Your first try was saved as a job for another customer. Open that job to change it, then discard this one and book it again."
+
+    /// The same for an estimate whose lines or name were changed in between.
+    static let earlierEstimateWords = "Your first try was saved without your last changes. Make them on that estimate, then discard this one."
 
     /// Marks a note, follow-up or new record as about to be sent, keeping the start of its first such send.
     private func markAttempted(_ id: String) {

@@ -98,6 +98,38 @@ struct NewJobPayload: Codable, Equatable {
     }
 }
 
+/// A new estimate: `estimates.create` input, or for a job `jobs.createRelatedEstimate` input, which
+/// makes it and puts it on the job in one step. That is also what lets a tech make one. The server
+/// gives a job's estimate an id of its own (`FieldOutbox.landed` follows it).
+struct NewEstimatePayload: Codable, Equatable {
+    var customerId: String
+    let title: String
+    let lines: [FieldEstimateLineInput]
+    var locationId: String? = nil
+    var jobId: String? = nil
+
+    init(_ request: FieldEstimateCreate) {
+        customerId = request.customerId
+        title = request.title
+        lines = request.lines
+        locationId = request.locationId
+        jobId = request.jobId
+    }
+
+    /// `POST /v1/estimates`, which takes the job too.
+    var request: FieldEstimateCreate {
+        FieldEstimateCreate(customerId: customerId, title: title, lines: lines, locationId: locationId, jobId: jobId)
+    }
+
+    private struct ForAJob: Encodable { let jobId, title: String; let lines: [FieldEstimateLineInput] }
+
+    /// The command's own input: a job's estimate takes its customer and property from the job.
+    func encodeCommand(to encoder: Encoder) throws {
+        if let jobId { try ForAJob(jobId: jobId, title: title, lines: lines).encode(to: encoder) }
+        else { try request.encode(to: encoder) }
+    }
+}
+
 /// `POST /v1/jobs/{id}/schedule`. No offline command exists for it. Sending the same time twice
 /// leaves the job where it is, and `expected` refuses it when the office moved the visit meanwhile.
 struct SchedulePayload: Codable, Equatable {
@@ -244,6 +276,14 @@ extension NewJobPayload {
     }
 }
 
+extension NewEstimatePayload {
+    /// The same estimate as it was sent: nobody has sent it to the customer or changed it since.
+    func matches(_ saved: EstimateRecord) -> Bool { EstimateCreationRecovery.matchesSubmittedTerms(request, created: saved) }
+
+    /// An earlier try saved the form as it was then, and the person changed it before this one.
+    func changed(since saved: EstimateRecord) -> Bool { untouched(saved.createdAt, saved.updatedAt) && !matches(saved) }
+}
+
 extension NewPropertyPayload {
     func matches(_ saved: ServiceLocationRecord) -> Bool {
         sameWords(saved.address, location.address) && sameWords(saved.label, location.label) && saved.kind == location.kind
@@ -273,7 +313,7 @@ extension OutboxEntry {
 
     static func isRecord(_ action: Action) -> Bool {
         switch action {
-        case .newCustomer, .newProperty, .newContact, .newJob: true
+        case .newCustomer, .newProperty, .newContact, .newJob, .newEstimate: true
         default: false
         }
     }
@@ -284,6 +324,7 @@ extension OutboxEntry {
         var named: Set<String?> = [jobID]
         switch action {
         case .newJob(let payload): named.formUnion([payload.customerId, payload.locationId])
+        case .newEstimate(let payload): named.formUnion([payload.customerId, payload.locationId, payload.jobId])
         default: break
         }
         return Set(named.compactMap { $0 }).subtracting([id])
@@ -315,6 +356,7 @@ extension OutboxEntry {
     var isAboutACustomer: Bool {
         switch action {
         case .newCustomer, .newProperty, .newContact, .customerEdit, .customerNote: true
+        case .newEstimate(let payload): payload.jobId == nil
         default: false
         }
     }
@@ -372,7 +414,7 @@ extension OutboxEntry.Action {
         case .organizationFact: OutboxEntry.organizationRecord
         case .followUp(let payload): payload.jobId
         case .edit(let payload): payload.jobId
-        case .newCustomer, .newJob: nil
+        case .newCustomer, .newJob, .newEstimate: nil
         case .newProperty(let payload): payload.customerId
         case .newContact(let payload): payload.customerId
         case .schedule(let payload): payload.jobId
@@ -457,5 +499,12 @@ extension FieldOutbox {
     func keepJob(_ job: FieldJobCreate, key: String, policyVersion: Int, since: Date?) -> JobRecord? {
         guard let entry = enqueue(.newJob(NewJobPayload(job)), policyVersion: policyVersion, attemptedSince: since, id: key) else { return nil }
         return waitingRecords.jobs.first { $0.id == entry.id }
+    }
+
+    /// Keeps a new estimate until there is signal. It is a draft like any other, and its job and its
+    /// customer may be waiting here too.
+    func keepEstimate(_ estimate: FieldEstimateCreate, key: String, policyVersion: Int, since: Date?) -> EstimateRecord? {
+        guard let entry = enqueue(.newEstimate(NewEstimatePayload(estimate)), policyVersion: policyVersion, attemptedSince: since, id: key) else { return nil }
+        return waitingRecords.estimates.first { $0.id == entry.id }
     }
 }
