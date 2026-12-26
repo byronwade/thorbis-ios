@@ -113,6 +113,8 @@ RAW_TRANSPORT: dict[tuple[str, str], tuple[str, str]] = {
     (S + "API.swift", "sendData"): ("root", "every API request"),
     (S + "API.swift", "legacyJobPhotoData"):
         ("origin-path", "streams one historical job photo with a size limit"),
+    (S + "API.swift", "liveChanges"):
+        ("origin-path", "keeps the line for live changes open and reads it line by line"),
     (S + "MediaTransfer.swift", "upload"):
         ("storage", "puts the file to the upload URL the server returned"),
     (S + "MediaTransfer.swift", "uploadLarge"):
