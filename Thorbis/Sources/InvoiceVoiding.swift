@@ -15,11 +15,14 @@ enum InvoiceVoiding {
         case ready
     }
 
-    static func offer(_ invoice: InvoiceRecord, allowed: Bool, serverCan: Bool, offline: Bool) -> Offer {
+    /// - Parameter paymentWaiting: money was taken on this phone and the server doesn't have it yet
+    ///   (`InvoicePaymentCollectionModel.holdsUnrecordedPayment`). A void would leave that payment nowhere to go.
+    static func offer(_ invoice: InvoiceRecord, allowed: Bool, serverCan: Bool, offline: Bool, paymentWaiting: Bool) -> Offer {
         guard allowed, serverCan, ["draft", "issued", "paid"].contains(invoice.status) else { return .hidden }
         // An issued bill from a billing schedule is put right on the schedule.
         if invoice.scheduleId != nil, invoice.status != "draft" { return .hidden }
         if invoice.amountPaid > 0 { return .blocked("Refund the payments first") }
+        if paymentWaiting { return .blocked("A payment is waiting to record") }
         return offline ? .blocked("Needs a connection") : .ready
     }
 
