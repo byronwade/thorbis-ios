@@ -365,8 +365,8 @@ struct ScheduleView: View {
         }
         .task(id: "roster|\(session.generation)|\(session.isOffline)") {
             guard session.can("job.view", feature: "jobs"), !session.isOffline,
-                  let people = try? await api.fieldAssignees() else { return }
-            roster = Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+                  let names = await TeamNames.onJobs(api) else { return }
+            roster = names
         }
         // The addresses jobs without a site fall back to are in the id, so one that arrives later
         // (a saved copy of the customer list, then the server's) is shown without a relaunch.
@@ -1279,8 +1279,8 @@ struct JobsView: View {
         .task(id: "views|\(JobSavedViewsBook.identity(session))|\(session.isOffline)|\(canUseViews)") { await loadSavedViews() }
         .task(id: "roster|\(session.generation)|\(session.isOffline)") {
             guard session.can("job.view", feature: "jobs"), !session.isOffline,
-                  let people = try? await api.fieldAssignees() else { return }
-            roster = Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+                  let names = await TeamNames.onJobs(api) else { return }
+            roster = names
         }
         .task(id: "addr|\(jobs.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)|\(session.isOffline)") {
             guard session.can("customer.view", feature: "core_crm") else { return }

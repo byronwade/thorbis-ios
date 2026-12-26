@@ -25,13 +25,15 @@ struct JobAtAddressView<Extras: View>: View {
     /// The server has older notices than the page the screen read.
     @State private var noticesMore = false
     @State private var editing: EquipmentEditorItem?
+    /// Coworkers' names by user id, for who made each past visit.
+    @State private var names: [String: String] = [:]
 
     private var canViewCustomer: Bool { session.can("customer.view", feature: "core_crm") }
     private var ready: Bool { visitsLoaded && equipment != nil && (locationsLoaded || !canViewCustomer) }
 
     private var live: JobPropertyHistory {
         JobPropertyHistory.make(job: job, locations: locations, equipment: equipment ?? [], visits: visits,
-                                listedJobs: store.jobs, currentUserID: session.user?.id)
+                                listedJobs: store.jobs, currentUserID: session.user?.id, names: names)
     }
 
     /// Fresh when every source answered; else the copy saved on this phone for this company, job
@@ -174,6 +176,7 @@ struct JobAtAddressView<Extras: View>: View {
 
     private func load() async {
         let generation = session.generation
+        if let known = await TeamNames.onJobs(api), session.generation == generation { names = known }
         if let page = try? await api.jobNotices(job.id), session.generation == generation {
             notices = page.items
             noticesMore = page.more

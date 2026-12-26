@@ -676,8 +676,9 @@ final class JobChecklistModel: ObservableObject {
             ChecklistDraftStore.save(runs: jobRuns, owner: owner, jobID: jobID, defaults: defaults)
             ChecklistDraftStore.save(templates: templates, owner: owner, defaults: defaults)
             loadError = nil; showingSaved = false; loaded = true
-            if people, names.isEmpty, let roster = try? await api.fieldAssignees(), generation == api.requestGeneration {
-                names = Dictionary(roster.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+            if people, names.isEmpty, generation == api.requestGeneration,
+               let known = TeamNames.merged(try? await api.fieldAssignees(), try? await api.peopleOnJob(jobID)), generation == api.requestGeneration {
+                names = known
             }
             await flush(api: api)
         } catch is CancellationError {

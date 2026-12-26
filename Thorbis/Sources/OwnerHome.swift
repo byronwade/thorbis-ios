@@ -689,8 +689,8 @@ struct OwnerHomeListView: View {
         .task(id: session.generation) {
             // Names for the Techs rows. The roster is never kept on the phone, so offline the rows
             // say "Technician" rather than guess.
-            guard list == .techs, session.can("job.view", feature: "jobs"), let people = try? await api.fieldAssignees() else { return }
-            roster = Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+            guard list == .techs, session.can("job.view", feature: "jobs"), let names = await TeamNames.onJobs(api) else { return }
+            roster = names
             rosterLoaded = true
         }
         .refreshable {

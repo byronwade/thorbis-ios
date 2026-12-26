@@ -160,6 +160,8 @@ struct JobDetailView: View {
     @State private var bookingCall: BookingCallRecord?
     /// The company's people by user id, for whoever may assign the job.
     @State private var teamNames: [String: String] = [:]
+    /// Everyone on this job, its holder first; empty on a server that does not say.
+    @State private var jobPeople: [JobPerson] = []
     /// Who did what on the job, newest first, from the server's audit trail; empty when it can't be read.
     @State private var trail: [RecordActivityItem] = []
     @State private var trailCursor: String?
@@ -3342,7 +3344,8 @@ struct JobDetailView: View {
     private func customerPanel(_ job: JobRecord) -> some View {
         // Paper 21 "Details": one card of label-and-value rows (Customer, Address, Equipment),
         // 56 tall, the label in the marker grey and the value at 15 Medium on the right.
-        let hasRows = showsTechnicianRow(job) || equipmentLine(job) != nil || job.pauseReason != nil || job.pauseNextAction != nil
+        let others = TeamNames.others(on: jobPeople, holder: job.assignedToUserId, me: session.user?.id)
+        let hasRows = showsTechnicianRow(job) || others != nil || equipmentLine(job) != nil || job.pauseReason != nil || job.pauseNextAction != nil
         return VStack(alignment: .leading, spacing: 8) {
         if hasRows {
         JobPanelLabel(title: "Details")
@@ -3361,6 +3364,11 @@ struct JobDetailView: View {
                     detailValueRow("Technician", value: assignee)
                         .accessibilityElement(children: .combine)
                 }
+            }
+            if let others {
+                detailValueRow("Also on this job", value: others)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("job-people")
             }
             if let equipmentLine = equipmentLine(job) {
                 Button { showAtAddress = true } label: { detailValueRow("Equipment", value: equipmentLine, glyph: .jobUpDown) }
@@ -5431,9 +5439,15 @@ struct JobDetailView: View {
         webPhotos = loaded
     }
 
+    /// The people on this job, which anyone who may see it can read, then the whole roster for
+    /// someone who may assign it.
     private func loadTeamNames(generation: UUID) async {
+        if let people = try? await api.peopleOnJob(jobId), session.generation == generation {
+            jobPeople = people
+            teamNames.merge(TeamNames.names(people)) { _, fresh in fresh }
+        }
         guard let names = await TeamNames.roster(api, session: session), session.generation == generation else { return }
-        teamNames = names
+        teamNames.merge(names) { _, fresh in fresh }
     }
 
     /// Who did what. Quiet: when it can't be read, Activity keeps the job's own time stamps.
