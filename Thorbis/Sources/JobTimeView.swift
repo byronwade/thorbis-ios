@@ -101,8 +101,8 @@ struct JobTimeView: View {
         if job.status == "completed" {
             state = "finished"
             if let done = JobFiltering.date(job.completedAt) {
-                state += Calendar.current.isDate(done, inSameDayAs: now) ? " today"
-                    : " \(done.formatted(.dateTime.month(.abbreviated).day()))"
+                state += Calendar.company.isDate(done, inSameDayAs: now) ? " today"
+                    : " \(done.formatted(.companyTime.month(.abbreviated).day()))"
             }
         }
         return "\(title) \u{00B7} \(state)"

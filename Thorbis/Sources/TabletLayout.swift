@@ -1043,11 +1043,11 @@ struct TabletWeekBoard: View {
     @State private var anchor = Date.now
     @State private var pickingDay: PlaceDatePick?
 
-    private var week: DateInterval? { Calendar.current.dateInterval(of: .weekOfYear, for: anchor) }
+    private var week: DateInterval? { Calendar.company.dateInterval(of: .weekOfYear, for: anchor) }
     private var isThisWeek: Bool { week?.contains(.now) ?? true }
 
     private var days: [Date] {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         guard let week else { return [] }
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
     }
@@ -1061,14 +1061,14 @@ struct TabletWeekBoard: View {
 
     private var subtitle: String {
         guard let first = days.first, let last = days.last else { return "" }
-        let span = "\(first.formatted(.dateTime.month(.abbreviated).day())) – \(last.formatted(.dateTime.month(.abbreviated).day()))"
+        let span = "\(first.formatted(.companyTime.month(.abbreviated).day())) – \(last.formatted(.companyTime.month(.abbreviated).day()))"
         return "\(span) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs")\(isThisWeek ? " this week" : "")"
     }
 
     private var weekWords: String {
         if isThisWeek { return "This week" }
         guard let first = days.first else { return "Week" }
-        return "Week of \(first.formatted(.dateTime.month(.abbreviated).day()))"
+        return "Week of \(first.formatted(.companyTime.month(.abbreviated).day()))"
     }
 
     var body: some View {
@@ -1082,7 +1082,7 @@ struct TabletWeekBoard: View {
                 Spacer(minLength: 0)
                 ScheduleStepBar(title: weekWords, back: "Week before", forward: "Week after",
                                 step: { weeks in
-                                    if let next = Calendar.current.date(byAdding: .day, value: weeks * 7, to: anchor) { anchor = next }
+                                    if let next = Calendar.company.date(byAdding: .day, value: weeks * 7, to: anchor) { anchor = next }
                                 },
                                 pick: {
                                     pickingDay = PlaceDatePick(id: "schedule-week", title: "Pick a week", date: anchor) { anchor = $0 }
@@ -1094,6 +1094,7 @@ struct TabletWeekBoard: View {
             PaperTabs(options: PaperTabletSchedule.rangeOptions(board: session.can("job.assign", feature: "jobs")), selection: $range)
                 .frame(maxWidth: 480, alignment: .leading)
                 .padding(.bottom, 16)
+            CompanyTimeNote(bottom: 12, margin: Theme.gutter)
             GeometryReader { geometry in
                 let spacing: CGFloat = 10
                 let fit = (geometry.size.width - Theme.gutter * 2 - spacing * 6) / 7
@@ -1118,14 +1119,14 @@ struct TabletWeekBoard: View {
     }
 
     private func dayColumn(_ day: Date) -> some View {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let today = calendar.isDateInToday(day)
         let members = jobs.filter { JobFiltering.date($0.scheduledFor).map { calendar.isDate($0, inSameDayAs: day) } ?? false }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                Text(day.formatted(.companyTime.weekday(.abbreviated)))
                     .font(Theme.font(13, weight: .medium)).foregroundStyle(today ? Theme.foreground : Theme.muted)
-                Text(day.formatted(.dateTime.day()))
+                Text(day.formatted(.companyTime.day()))
                     .font(Theme.font(15, weight: .medium)).monospacedDigit()
                     .foregroundStyle(today ? Theme.onInk : Theme.foreground)
                     .frame(minWidth: 28, minHeight: 28)

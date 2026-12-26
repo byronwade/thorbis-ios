@@ -16,7 +16,7 @@ enum ServerWords {
     static let notTurnedOn = "This isn\u{2019}t turned on for your company. Ask your office."
     static let missing = "This was moved or deleted. Go back and refresh."
     static let tooSlow = "That took too long to send. Check your signal and try again."
-    static let tooMany = "Too many tries. Wait a few minutes, then try again."
+    static let tooMany = "Too many tries. Wait a minute, then try again."
     static let outage = "Thorbis couldn\u{2019}t answer just now. Try again in a minute."
     static let changed = "Someone else changed this. Refresh to see the latest, then try again."
     static let checkForm = "Something here isn\u{2019}t right. Check what you typed and try again."
@@ -108,9 +108,13 @@ enum ServerWords {
     }
     /// `sender_not_configured`, `en_route`.
     private static func isCode(_ word: Substring) -> Bool { bare(word).wholeMatch(of: #/[a-z0-9]+(_[a-z0-9]+)+/#) != nil }
+    private static let permissionVerbs: Set<Substring> = ["view", "edit", "create", "assign", "refund", "discount", "void", "send",
+                                                          "manage", "delete", "approve", "record", "note"]
     /// `invoice.refund`, `organization.settings.edit`; never an address like app.thorbis.com.
     private static func isPermission(_ word: Substring) -> Bool {
-        bare(word).wholeMatch(of: #/[a-z_]+(\.[a-z_]+)*\.(view|edit|create|assign|refund|discount|void|send|manage|delete|approve|record|note)/#) != nil
+        let parts = bare(word).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count > 1, let verb = parts.last, permissionVerbs.contains(verb) else { return false }
+        return parts.allSatisfy { $0.wholeMatch(of: #/[a-z_]+/#) != nil }
     }
     private static func isRecordID(_ word: Substring) -> Bool { UUID(uuidString: String(bare(word))) != nil }
 

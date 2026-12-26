@@ -16,7 +16,7 @@ enum CustomerNameLookup {
         var all: [String] { open + finished }
     }
 
-    static func order(_ jobs: [Job], now: Date = Date(), calendar: Calendar = .current) -> Order {
+    static func order(_ jobs: [Job], now: Date = Date(), calendar: Calendar = .company) -> Order {
         enum Turn: Int { case today, upcoming, open, finished }
         struct Place { let customerID: String; let turn: Turn; let distance: TimeInterval }
         let places = jobs.compactMap { job -> Place? in

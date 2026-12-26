@@ -180,7 +180,7 @@ enum CustomerComms {
     }
 
     /// The row's time: the clock today, "Mar 12" this year, "Mar 12, 2025" before it.
-    static func when(_ raw: String?, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func when(_ raw: String?, now: Date = .now, calendar: Calendar = .company, locale: Locale = .current) -> String {
         guard let date = JobFiltering.date(raw) else { return "" }
         let formatter = DateFormatter()
         formatter.calendar = calendar
@@ -197,7 +197,7 @@ enum CustomerComms {
     }
 
     /// The hub row's line (Paper: "Running 10 min late?" · 9:39 AM): the newest thing, and when.
-    static func summary(_ entries: [CustomerCommsEntry], now: Date = .now, calendar: Calendar = .current,
+    static func summary(_ entries: [CustomerCommsEntry], now: Date = .now, calendar: Calendar = .company,
                         locale: Locale = .current) -> String? {
         guard let latest = entries.first else { return nil }
         let time = when(latest.at, now: now, calendar: calendar, locale: locale)

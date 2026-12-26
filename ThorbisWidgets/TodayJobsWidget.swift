@@ -17,16 +17,23 @@ struct TodayProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<TodayEntry>) -> Void) {
         let now = Date()
         // Redraw as each booking passes and again at midnight; the app reloads on every change.
-        let upcoming = TodaySnapshot.load()?.upcoming(on: now).compactMap(\.at).filter { $0 > now } ?? []
+        let upcoming = Self.snapshot()?.upcoming(on: now).compactMap(\.at).filter { $0 > now } ?? []
         // The next calendar day, not now + 24h: on a 25-hour day that is still today.
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(86_400)
         let dates = [now] + upcoming.prefix(6) + [midnight]
         completion(Timeline(entries: dates.map(Self.entry(at:)), policy: .after(now.addingTimeInterval(1_800))))
     }
 
+    /// The app's last snapshot, read in the time zone it was written for.
+    private static func snapshot() -> TodaySnapshot? {
+        let snapshot = TodaySnapshot.load()
+        CompanyTime.use(snapshot?.timeZone.flatMap { TimeZone(identifier: $0) })
+        return snapshot
+    }
+
     static func entry(at date: Date) -> TodayEntry {
-        guard let snapshot = TodaySnapshot.load() else { return TodayEntry(date: date, items: [], signedOut: true) }
+        guard let snapshot = Self.snapshot() else { return TodayEntry(date: date, items: [], signedOut: true) }
         return TodayEntry(date: date, items: snapshot.upcoming(on: date), signedOut: false, progress: snapshot.progress(on: date))
     }
 }
@@ -34,11 +41,11 @@ struct TodayProvider: TimelineProvider {
 struct TodayJobsWidget: Widget {
     /// Placeholder rows for the widget gallery only (never shown as someone's day).
     nonisolated static let sample = [
-        TodaySnapshot.Item(id: "1", at: Calendar.current.date(bySettingHour: 10, minute: 30, second: 0, of: .now),
+        TodaySnapshot.Item(id: "1", at: Calendar.company.date(bySettingHour: 10, minute: 30, second: 0, of: .now),
                            title: "AC not cooling", customer: "Danielle Marlowe", status: "dispatched", street: "412 Birchwood Ln"),
-        TodaySnapshot.Item(id: "2", at: Calendar.current.date(bySettingHour: 13, minute: 0, second: 0, of: .now),
+        TodaySnapshot.Item(id: "2", at: Calendar.company.date(bySettingHour: 13, minute: 0, second: 0, of: .now),
                            title: "Water heater flush", customer: "David Chen", status: "scheduled", street: "88 Pine St"),
-        TodaySnapshot.Item(id: "3", at: Calendar.current.date(bySettingHour: 14, minute: 30, second: 0, of: .now),
+        TodaySnapshot.Item(id: "3", at: Calendar.company.date(bySettingHour: 14, minute: 30, second: 0, of: .now),
                            title: "Outlet replacement", customer: "Elena Alvarez", status: "scheduled"),
     ]
 

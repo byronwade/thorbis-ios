@@ -30,18 +30,9 @@ struct EquipmentRecord: Codable, Identifiable, Hashable {
 
     var warrantyEnd: Date? { warrantyExpiresOn.flatMap(EquipmentRecord.day) }
 
-    static func day(_ raw: String) -> Date? { dayFormat.date(from: raw) }
+    static func day(_ raw: String) -> Date? { CompanyTime.day(raw) }
 
-    static func dayString(_ date: Date) -> String { dayFormat.string(from: date) }
-
-    /// Made once: `warrantyEnd` is read per row on every render.
-    private static let dayFormat: DateFormatter = {
-        let format = DateFormatter()
-        format.calendar = Calendar(identifier: .gregorian)
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd"
-        return format
-    }()
+    static func dayString(_ date: Date) -> String { CompanyTime.dayText(date) }
 }
 
 /// The fields a person edits. Encoded as it stands it is an edit: an emptied field is sent as
@@ -273,6 +264,17 @@ struct MemberPricing: Codable, Hashable {
     let isMember: Bool
     let discountPercent: Int
     let membership: Membership?
+
+    /// "15% off · renews Aug 1". The server sends a day without a time, which is that day in the
+    /// company's time; read as midnight in UTC it showed as the day before.
+    func line(now: Date = .now) -> String? {
+        var parts: [String] = []
+        if discountPercent > 0 { parts.append("\(discountPercent)% off") }
+        if let renews = membership?.renewsOn.flatMap(EquipmentRecord.day) {
+            parts.append("\(parts.isEmpty ? "Renews" : "renews") \(CustomerTabDates.short(renews, now: now))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    }
 
     /// The server's rule: round(unitPrice * (100 - discount) / 100).
     func memberPrice(_ cents: Int) -> Int {

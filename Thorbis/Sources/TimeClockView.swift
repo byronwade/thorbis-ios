@@ -77,23 +77,23 @@ enum TimeClockWords {
 
     /// "Tue · Jul 21"
     static func dayChip(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.abbreviated)) + dot + date.formatted(.dateTime.month(.abbreviated).day())
+        date.formatted(.companyTime.weekday(.abbreviated)) + dot + date.formatted(.companyTime.month(.abbreviated).day())
     }
 
     /// "Mon, Jul 20"
     static func longDay(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        date.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     /// "Jul 13 – Jul 19"
     static func weekRange(_ week: DateInterval) -> String {
         let last = week.end.addingTimeInterval(-1)
-        let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        let style = Date.FormatStyle.companyTime.month(.abbreviated).day()
         return "\(week.start.formatted(style)) \u{2013} \(last.formatted(style))"
     }
 
     /// A punch said with its day when it is not on `day` ("Mon, Jul 20, 10:00 p.m.").
-    static func punch(_ date: Date, on day: Date, calendar: Calendar = .current) -> String {
+    static func punch(_ date: Date, on day: Date, calendar: Calendar = .company) -> String {
         calendar.isDate(date, inSameDayAs: day) ? date.tradeTime : "\(longDay(date)), \(date.tradeTime)"
     }
 
@@ -109,7 +109,7 @@ enum TimeClockWords {
     static func shortSpan(_ day: TimeClockMath.Day) -> String {
         guard let first = day.firstIn else { return "No hours" }
         func plain(_ date: Date) -> String {
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            let parts = Calendar.company.dateComponents([.hour, .minute], from: date)
             return String(format: "%d:%02d", ((parts.hour ?? 0) + 11) % 12 + 1, parts.minute ?? 0)
         }
         guard let last = day.lastOut else { return plain(first) }
@@ -117,10 +117,10 @@ enum TimeClockWords {
     }
 
     /// "Jul 13\u{2013}19", or "Jul 27 \u{2013} Aug 2" across two months.
-    static func shortRange(from start: Date, to end: Date, calendar: Calendar = .current) -> String {
-        let month = Date.FormatStyle.dateTime.month(.abbreviated).day()
+    static func shortRange(from start: Date, to end: Date, calendar: Calendar = .company) -> String {
+        let month = Date.FormatStyle.companyTime.month(.abbreviated).day()
         if calendar.isDate(start, equalTo: end, toGranularity: .month) {
-            return "\(start.formatted(month))\u{2013}\(end.formatted(.dateTime.day()))"
+            return "\(start.formatted(month))\u{2013}\(end.formatted(.companyTime.day()))"
         }
         return "\(start.formatted(month)) \u{2013} \(end.formatted(month))"
     }
@@ -130,7 +130,7 @@ enum TimeClockWords {
         return "\(entry.clockIn.tradeTime) \u{2013} \(punch(out, on: entry.clockIn))"
     }
 
-    static func timeOffRange(_ request: TimeClockTimeOff, calendar: Calendar = .current) -> String {
+    static func timeOffRange(_ request: TimeClockTimeOff, calendar: Calendar = .company) -> String {
         if request.allDay {
             return calendar.isDate(request.from, inSameDayAs: request.to)
                 ? longDay(request.from) : "\(longDay(request.from)) \u{2013} \(longDay(request.to))"
@@ -138,7 +138,7 @@ enum TimeClockWords {
         return "\(longDay(request.from)), \(request.from.tradeTime) \u{2013} \(punch(request.to, on: request.from, calendar: calendar))"
     }
 
-    static func timeOffLength(_ request: TimeClockTimeOff, calendar: Calendar = .current) -> String {
+    static func timeOffLength(_ request: TimeClockTimeOff, calendar: Calendar = .company) -> String {
         if request.allDay {
             let days = TimeClockMath.timeOffDays(request, calendar: calendar)
             return days == 1 ? "1 day" : "\(days) days"
@@ -389,7 +389,7 @@ struct TimeClockView: View {
     // MARK: Page
 
     @ViewBuilder private func page(now: Date) -> some View {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let entries = model.entries
         let week = TimeClockMath.weekInterval(containing: now, calendar: calendar)
         let days = TimeClockMath.days(entries, in: week, now: now, calendar: calendar)
@@ -628,7 +628,7 @@ struct TimeClockView: View {
     /// Paper 27: the day in a 52pt column, the punches, the hours at the trailing edge.
     private func weekRow(_ day: TimeClockMath.Day, isToday: Bool) -> some View {
         let live = isToday && day.isOpen
-        let name = isToday ? "Today" : day.date.formatted(.dateTime.weekday(.abbreviated))
+        let name = isToday ? "Today" : day.date.formatted(.companyTime.weekday(.abbreviated))
         let hours = "\(TimeClockMath.decimalHours(day.seconds))h"
         return HStack(alignment: .center, spacing: 12) {
             Text(name).font(Theme.font(15, weight: isToday ? .semibold : .medium))
@@ -729,7 +729,7 @@ struct TimeClockEntriesView: View {
     var body: some View {
         let now = Date()
         let entries = model.entries
-        let groups = weeks(entries, calendar: .current)
+        let groups = weeks(entries, calendar: .company)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 TimeClockPageTitle(title: "Past entries",
@@ -852,7 +852,7 @@ struct TimeClockTimesheetView: View {
     }
 
     @ViewBuilder private func page(now: Date) -> some View {
-        let calendar = Calendar.current
+        let calendar = Calendar.company
         let second = TimeClockMath.weekInterval(containing: now, offsetBy: offset * 2, calendar: calendar)
         let first = TimeClockMath.weekInterval(containing: now, offsetBy: offset * 2 - 1, calendar: calendar)
         let weeks = [first, second].map { (week: $0, days: TimeClockMath.days(model.entries, in: $0, now: now, calendar: calendar)) }
@@ -925,7 +925,7 @@ struct TimeClockTimesheetView: View {
     /// Paper 56C: "Mon 13" in a 58pt column, the punches and break, the hours trailing. A day with
     /// no clock-out sits on the warning surface with its fix under it.
     @ViewBuilder private func dayRow(_ day: TimeClockMath.Day, now: Date, calendar: Calendar) -> some View {
-        let label = "\(day.date.formatted(.dateTime.weekday(.abbreviated))) \(day.date.formatted(.dateTime.day()))"
+        let label = "\(day.date.formatted(.companyTime.weekday(.abbreviated))) \(day.date.formatted(.companyTime.day()))"
         let off = model.timeOff.first { TimeClockMath.timeOffCovers($0, day: day.date, calendar: calendar) }
         let missed = day.entries.first { TimeClockMath.isMissedClockOut($0, now: now) }
         let hours = day.entries.isEmpty ? "\u{2014}" : "\(TimeClockMath.decimalHours(day.seconds)) h"

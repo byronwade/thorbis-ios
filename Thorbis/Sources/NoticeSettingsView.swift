@@ -69,6 +69,7 @@ struct NoticeSettingsView: View {
                     }
                     .padding(.bottom, 20)
                 }
+                VisitEmailsSection()
                 if managesRoles {
                     if let error { ErrorBanner(message: error) { await load() }.padding(.horizontal, -PaperCardMetrics.margin).padding(.bottom, 12) }
                     if !loaded && error == nil { SkeletonRows(count: 4, leading: false, inset: 0) }

@@ -42,7 +42,7 @@ struct JobPropertyHistory: Codable, Hashable {
         let id: String
         let title: String
         let date: Date?
-        /// "You" or "Another tech": visit history carries a user id, not a name.
+        /// "You", the coworker's name, or "Another tech" when this phone was not told their name.
         let technician: String?
         let status: String
         /// What was done, from the visit's own notes, when it has any.
@@ -67,7 +67,7 @@ struct JobPropertyHistory: Codable, Hashable {
     /// Builds the section from what is loaded. `listedJobs` (the cached job list) is the only
     /// place a past visit's location is known, so at an address a visit without one is left out.
     static func make(job: JobRecord, locations: [ServiceLocationRecord], equipment: [EquipmentRecord],
-                     visits: [JobVisitRecord], listedJobs: [Job], currentUserID: String?,
+                     visits: [JobVisitRecord], listedJobs: [Job], currentUserID: String?, names: [String: String] = [:],
                      now: Date = .now) -> JobPropertyHistory {
         let scope: Scope = job.locationId == nil ? .customer : .address
         let place = accessPlace(job: job, locations: locations)
@@ -88,7 +88,7 @@ struct JobPropertyHistory: Codable, Hashable {
             .prefix(visitLimit)
             .map { visit in
                 Visit(id: visit.id, title: visit.title, date: visit.when,
-                      technician: visit.assignedToUserId.map { $0 == currentUserID ? "You" : "Another tech" },
+                      technician: visit.assignedToUserId.map { $0 == currentUserID ? "You" : names[$0] ?? "Another tech" },
                       status: visit.status,
                       notes: visit.notes.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
             }
@@ -145,7 +145,8 @@ struct JobPropertyHistory: Codable, Hashable {
         let make = [unit.brand, unit.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         if !make.isEmpty { parts.append(make) }
         if let installed = unit.installedOn.flatMap(EquipmentRecord.day) {
-            let calendar = Calendar(identifier: .gregorian)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .company
             parts.append("Installed \(calendar.component(.year, from: installed))")
             let years = calendar.dateComponents([.year], from: installed, to: now).year ?? 0
             parts.append(years < 1 ? "Under a year" : "\(years) \(years == 1 ? "yr" : "yrs")")

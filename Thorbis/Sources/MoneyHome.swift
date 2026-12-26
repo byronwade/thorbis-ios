@@ -5,15 +5,15 @@ import SwiftUI
 // Cash position, bank accounts, bills, payroll, costs and profit are not kept anywhere the app can
 // read, so those cards are not drawn (see the notes on each screen).
 
-/// "2026-07" → "Jul" / "Jul 2026". Report months follow UTC.
+/// "2026-07" → "Jul" / "Jul 2026". The key is a whole month, cut by the server (`ReportPeriods`).
 enum ReportMonth {
     static func date(_ key: String) -> Date? {
         let parts = key.split(separator: "-")
         guard parts.count == 2, let year = Int(parts[0]), let month = Int(parts[1]) else { return nil }
         return Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: .gmt, year: year, month: month, day: 15))
     }
-    static func short(_ key: String) -> String { date(key)?.formatted(.dateTime.month(.abbreviated)) ?? key }
-    static func shortWithYear(_ key: String) -> String { date(key)?.formatted(.dateTime.month(.abbreviated).year()) ?? key }
+    static func short(_ key: String) -> String { date(key)?.formatted(.companyTime.month(.abbreviated)) ?? key }
+    static func shortWithYear(_ key: String) -> String { date(key)?.formatted(.companyTime.month(.abbreviated).year()) ?? key }
 }
 
 struct MoneyHomeView: View {
@@ -107,7 +107,7 @@ struct MoneyHomeView: View {
     }
 
     private var ownerSubtitle: String {
-        let date = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let date = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         return [session.activeOrganization?.name, date].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 

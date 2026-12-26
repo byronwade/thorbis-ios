@@ -279,11 +279,11 @@ final class IntroInviteTests: XCTestCase {
         XCTAssertFalse(refused.contains("open this"), refused)
         XCTAssertEqual(ConfirmationEmailWords.notSent(Problem(title: nil, status: 403, detail: nil)), refused)
         XCTAssertEqual(ConfirmationEmailWords.notSent(Problem(title: nil, status: 429, detail: nil)),
-                       "Too many confirmation emails were requested. Wait a few minutes, then try again.")
+                       "Too many confirmation emails were requested. Wait a minute, then try again.")
         let outage = Problem(title: nil, status: 500, detail: nil)
         XCTAssertEqual(ConfirmationEmailWords.notSent(outage), outage.plainMessage())
         XCTAssertNotEqual(ConfirmationEmailWords.notSent(outage),
-                          "Too many confirmation emails were requested. Wait a few minutes, then try again.")
+                          "Too many confirmation emails were requested. Wait a minute, then try again.")
         let lost = Problem(title: "Network error", status: nil, detail: "No connection.", transportFailure: true)
         XCTAssertEqual(ConfirmationEmailWords.notSent(lost), InvitationRefusal.unreachable.message)
         XCTAssertEqual(ConfirmationEmailWords.notSent(Problem(title: "Conflict", status: 409, detail: "Already a member")),

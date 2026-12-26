@@ -100,7 +100,7 @@ extension APIClient {
     }
 }
 
-/// Paper 62: everyone in the workspace and the access they have. Changing roles stays on the web for now.
+/// Paper 62: everyone in the workspace and the access they have. A person's page changes their role.
 struct TeamView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
@@ -119,7 +119,8 @@ struct TeamView: View {
     @State private var newRoleName = ""
     @State private var createRoleKey = RetryKey<String>()
     @State private var editingRoleID: String?
-    @State private var invitations: [TeamInvitation] = []
+    @State private var allInvitations: [TeamInvitation] = []
+    private var invitations: [TeamInvitation] { TeamInvitationRules.shown(allInvitations) }
     /// The server had more open invitations than the app read.
     @State private var invitationsMore = false
     @State private var inviting = false
@@ -144,7 +145,7 @@ struct TeamView: View {
     /// for the whole team, so that part of Paper's line is left out.
     private var teamSubtitle: String {
         if members.isEmpty { return loading ? "Loading…" : "People and what they can do" }
-        let date = Date.now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let date = Date.now.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())
         let pending = canInvite && !invitations.isEmpty ? " · \(invitations.count) invited" : ""
         return "\(date) · \(members.count) \(members.count == 1 ? "person" : "people")\(pending)"
     }
@@ -273,11 +274,13 @@ struct TeamView: View {
             }
         }
         .thorbisDestination(item: $openingInvite) { invitation in
-            TeamInviteDetailView(invitation: invitation) { await load() }
+            TeamInviteDetailView(invitation: invitation, onResent: { old, sent in
+                allInvitations = TeamInvitationRules.replacing(old.id, with: sent, in: allInvitations)
+            }) { await load() }
         }
         .sheet(isPresented: $inviting) {
             InviteMemberSheet { sent in
-                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email), but the email didn't go out. Open it below to share the link."
+                notice = TeamInvitationRules.createdWords(sent)
                 await load()
             }
             // Paper 62C draws the invite as a full page on the app's ground.
@@ -353,7 +356,7 @@ struct TeamView: View {
             members = loaded
             if canManage { customRoles = (try? await api.organizationRoles()) ?? customRoles }
             if canInvite, let open = try? await api.openInvitations() {
-                invitations = open.items
+                allInvitations = open.items
                 invitationsMore = open.more
             }
             error = nil
@@ -415,7 +418,8 @@ extension TeamView {
                 TeamRoomRow(title: invitation.email, detail: TeamInviteCopy.sentLine(invitation),
                             avatar: TeamRosterAvatar(text: String(invitation.email.prefix(1)).uppercased(), style: .invited),
                             trailingInset: PaperCardMetrics.inset) {
-                    Text("Pending").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.warning)
+                    Text(invitation.isExpired() ? "Expired" : "Pending").font(Theme.font(14, weight: .semibold))
+                        .foregroundStyle(invitation.isExpired() ? Theme.muted : Theme.warning)
                 }
             }
             .buttonStyle(RowPressStyle())
@@ -448,7 +452,7 @@ extension TeamView {
     fileprivate func cancel(_ invitation: TeamInvitation) async {
         do {
             _ = try await api.cancelInvitation(invitation.id)
-            invitations.removeAll { $0.id == invitation.id }
+            allInvitations.removeAll { $0.id == invitation.id }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -514,7 +518,7 @@ private enum TeamInviteCopy {
     }
 
     static func day(_ raw: String) -> String? {
-        JobFiltering.date(raw).map { $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+        JobFiltering.date(raw).map { $0.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day()) }
     }
 }
 
@@ -568,26 +572,47 @@ private extension View {
     }
 }
 
-/// Paper 62D: one invite that hasn't been accepted. What it is for and where it went, and Revoke.
-/// Resend and changing an invite's role have no route yet, so they are not offered.
+/// Paper 62D: one invite that hasn't been accepted. What it is for and where it went, Send again
+/// (where the server can) and Revoke. Send again ends this link and makes a new one, so the page
+/// then shows the invitation that came back. An invite's role has no route of its own: revoke it
+/// and invite them again.
 private struct TeamInviteDetailView: View {
-    let invitation: TeamInvitation
+    let onResent: (TeamInvitation, TeamInvitation) -> Void
     let onChanged: () async -> Void
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    @State private var invitation: TeamInvitation
     @State private var confirmRevoke = false
     @Environment(\.noSignal) private var noSignal
     @State private var busy = false
     @State private var error: String?
+    @State private var canResend = false
+    @State private var resending = false
+    /// What became of the email Send again asked for.
+    @State private var sentAgain: String?
+
+    init(invitation: TeamInvitation, onResent: @escaping (TeamInvitation, TeamInvitation) -> Void,
+         onChanged: @escaping () async -> Void) {
+        _invitation = State(initialValue: invitation)
+        self.onResent = onResent
+        self.onChanged = onChanged
+    }
+
+    private var offersResend: Bool {
+        canResend && TeamInvitationRules.canResend(invitation, managesPermissions: session.can("organization.permissions.manage"))
+    }
 
     var body: some View {
+        let expired = invitation.isExpired()
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 TeamDetailTitle(title: invitation.email) {
                     HStack(spacing: 8) {
-                        Text("Invite pending").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.warning)
+                        Text(expired ? "Invite expired" : "Invite pending").font(Theme.font(13, weight: .semibold))
+                            .foregroundStyle(expired ? Theme.muted : Theme.warning)
                             .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-                            .background(Theme.warningSurface, in: Capsule())
+                            .background(expired ? Theme.fill : Theme.warningSurface, in: Capsule())
                         if let sent = TeamInviteCopy.sentShort(invitation) {
                             Text(sent).font(Theme.font(15)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -606,7 +631,7 @@ private struct TeamInviteDetailView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Text("Not accepted yet").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                             if let expires = TeamInviteCopy.day(invitation.expiresAt) {
-                                Text("Link works until \(expires)").font(Theme.font(14)).foregroundStyle(Theme.muted)
+                                Text(expired ? "The link stopped working on \(expires)" : "Link works until \(expires)").font(Theme.font(14)).foregroundStyle(Theme.muted)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -621,7 +646,26 @@ private struct TeamInviteDetailView: View {
                         detailRow("Sent to", invitation.email)
                     }
                     if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
-                    if let link = InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin) {
+                    if let sentAgain {
+                        Text(sentAgain).font(Theme.font(14)).foregroundStyle(Theme.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                            .accessibilityIdentifier("invite-sent-again")
+                    }
+                    if offersResend {
+                        Button { Task { await resend() } } label: {
+                            HStack(spacing: 8) {
+                                if resending { ProgressView() }
+                                Text("Send again")
+                            }
+                            .paperButton(.commit, tone: .quiet, fills: true)
+                        }
+                        .buttonStyle(PressStyle())
+                        .disabled(busy || resending || noSignal)
+                        .accessibilityHint("Emails a new link. The old link stops working.")
+                        .accessibilityIdentifier("resend-team-invite")
+                    }
+                    if !expired, let link = InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin) {
                         ShareLink(item: link) {
                             Text("Share the link").paperButton(.commit, tone: .quiet, fills: true)
                         }
@@ -639,8 +683,8 @@ private struct TeamInviteDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(busy || noSignal)
-                    NeedsSignalNote(words: "Revoking an invite needs a connection.").padding(.horizontal, 4)
+                    .disabled(busy || resending || noSignal)
+                    NeedsSignalNote(words: offersResend ? "Sending or revoking an invite needs a connection." : "Revoking an invite needs a connection.").padding(.horizontal, 4)
                     Text("Revoking turns off the link right away. They won't be told.")
                         .font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
                         .fixedSize(horizontal: false, vertical: true)
@@ -656,6 +700,26 @@ private struct TeamInviteDetailView: View {
         .thorbisConfirm("Revoke this invite?", message: "\(invitation.email) won't be able to join with this link.",
                         isPresented: $confirmRevoke,
                         actions: [ThorbisConfirmAction("Revoke", role: .destructive) { Task { await revoke() } }])
+        .task { canResend = await api.canResendInvitations() }
+    }
+
+    private func resend() async {
+        guard !resending, !busy else { return }
+        resending = true
+        defer { resending = false }
+        error = nil
+        sentAgain = nil
+        do {
+            let sent = try await api.resendInvitation(invitation.id)
+            let words = TeamInvitationRules.resentWords(sent)
+            onResent(invitation, sent)
+            invitation = sent
+            if words.wentOut { sentAgain = words.text } else { error = words.text }
+            AccessibilityNotification.Announcement(words.text).post()
+        } catch is CancellationError {
+        } catch {
+            self.error = error.isConnectivityFailure ? "Sending an invite again needs a connection." : error.localizedDescription
+        }
     }
 
     /// Paper 62D: the label in ink, its answer in the muted tone, both 16.
@@ -686,15 +750,19 @@ private struct TeamInviteDetailView: View {
     }
 }
 
-/// Pick a role for one person: one the company made, or a ready-made one, which becomes the
-/// company's own role the first time it is picked. Online only; the server rejects a stale change.
+/// Pick a role for one person: a built-in one, or one the company made. A server that can't move
+/// people between built-in roles gets the ready-made ones instead, which become the company's own
+/// role the first time they are picked. Online only; the server rejects a stale change.
 struct MemberRoleSheet: View {
     let member: RoleMember
     let onChanged: () async -> Void
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
     @State private var roles: [OrganizationRole] = []
     @State private var presets: [RoleBuilderCatalog.Preset] = []
+    /// Their role as it is now, and whether it may change.
+    @State private var reading: MemberAccessReading?
     @State private var loaded = false
     @State private var busy = false
     @State private var error: String?
@@ -702,43 +770,62 @@ struct MemberRoleSheet: View {
     @State private var presetKey = RetryKey<String>()
     @Environment(\.noSignal) private var noSignal
 
+    private var current: RoleMember { reading?.current ?? member }
+    private var builtIn: [MemberAdministrationRules.BuiltInRole] {
+        MemberAdministrationRules.builtInRoles(for: reading?.administration, member: current)
+    }
+    private var locked: String? {
+        MemberAdministrationRules.roleLockedReason(reading?.administration, member: current,
+                                                   isSelf: member.member.userId == session.user?.id)
+    }
+    /// The ready-made roles are copies of the built-in ones, so only one of the two is offered.
     private var offered: [RoleBuilderCatalog.Preset] {
-        RoleBuilderCatalog.offered(presets, besides: roles.map(\.revision.name))
+        builtIn.isEmpty ? RoleBuilderCatalog.offered(presets, besides: roles.map(\.revision.name)) : []
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ForEach(roles) { role in
-                        Button { Task { await choose(role) } } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(role.revision.name).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
-                                    if let detail = role.revision.description, !detail.isEmpty {
-                                        Text(detail).font(Theme.font(13)).foregroundStyle(Theme.muted)
-                                    }
-                                }
-                                Spacer()
-                                if member.authority.role?.roleId == role.role.id || (member.authority.role?.roleId == nil && member.roleLabel == role.revision.name) {
-                                    Image(systemName: "checkmark").foregroundStyle(Theme.brandText)
-                                }
-                            }
-                        }
-                        .disabled(busy || noSignal)
-                    }
-                } header: {
-                    Text(member.member.displayName)
-                } footer: {
-                    Text("Their access changes as soon as you pick a role.")
-                }
-                if !offered.isEmpty {
+                if let locked {
                     Section {
-                        ForEach(offered) { preset in presetRow(preset) }
+                        Text(locked).font(Theme.font(15)).foregroundStyle(Theme.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
                     } header: {
-                        Text("Ready-made roles")
-                    } footer: {
-                        Text("You can change what a role can do later, from Team.")
+                        Text(member.member.displayName)
+                    }
+                } else {
+                    if !builtIn.isEmpty {
+                        Section {
+                            ForEach(builtIn) { role in
+                                roleRow(role.name, detail: role.detail,
+                                        held: MemberAdministrationRules.currentBuiltInRole(current) == role.id) { await choose(role) }
+                                    .accessibilityIdentifier("member-role-built-in-\(role.id)")
+                            }
+                        } header: {
+                            Text(member.member.displayName)
+                        } footer: {
+                            Text("Their access changes as soon as you pick a role.")
+                        }
+                    }
+                    if !roles.isEmpty || builtIn.isEmpty {
+                        Section {
+                            ForEach(roles) { role in
+                                roleRow(role.revision.name, detail: role.revision.description, held: holds(role)) { await choose(role) }
+                            }
+                        } header: {
+                            Text(builtIn.isEmpty ? member.member.displayName : "Roles your company made")
+                        } footer: {
+                            if builtIn.isEmpty { Text("Their access changes as soon as you pick a role.") }
+                        }
+                    }
+                    if !offered.isEmpty {
+                        Section {
+                            ForEach(offered) { preset in presetRow(preset) }
+                        } header: {
+                            Text("Ready-made roles")
+                        } footer: {
+                            Text("You can change what a role can do later, from Team.")
+                        }
                     }
                 }
                 if let error { Section { ListErrorRow(message: error) } }
@@ -756,23 +843,56 @@ struct MemberRoleSheet: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .task {
+                async let access = api.memberAccess(member.member.memberId)
+                async let catalog = api.roleBuilderCatalog()
                 do { roles = try await api.organizationRoles() } catch { self.error = error.localizedDescription }
-                presets = (try? await api.roleBuilderCatalog())?.presets ?? []
+                reading = try? await access
+                presets = (try? await catalog)?.presets ?? []
                 loaded = true
             }
         }
         .presentationDetents([.medium, .large])
     }
 
-    private func presetRow(_ preset: RoleBuilderCatalog.Preset) -> some View {
-        Button { Task { await choose(preset) } } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(preset.label).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
-                Text(preset.description).font(Theme.font(13)).foregroundStyle(Theme.muted)
+    private func holds(_ role: OrganizationRole) -> Bool {
+        let now = current.authority.role
+        return now?.roleId == role.role.id || (now?.roleId == nil && current.authority.kind == "tenant_role" && now?.name == role.revision.name)
+    }
+
+    /// One role: its name, what it is for, and a check on the one they have.
+    private func roleRow(_ name: String, detail: String?, held: Bool, pick: @escaping () async -> Void) -> some View {
+        Button { Task { await pick() } } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    }
+                }
+                Spacer()
+                if held { Image(systemName: "checkmark").foregroundStyle(Theme.brandText).accessibilityHidden(true) }
             }
         }
         .disabled(busy || noSignal)
-        .accessibilityIdentifier("member-role-preset-\(preset.id)")
+        .accessibilityAddTraits(held ? .isSelected : [])
+    }
+
+    private func presetRow(_ preset: RoleBuilderCatalog.Preset) -> some View {
+        roleRow(preset.label, detail: preset.description, held: false) { await choose(preset) }
+            .accessibilityIdentifier("member-role-preset-\(preset.id)")
+    }
+
+    /// Picking the role they already have changes nothing, so the sheet just closes.
+    private func choose(_ role: MemberAdministrationRules.BuiltInRole) async {
+        guard MemberAdministrationRules.currentBuiltInRole(current) != role.id else { return dismiss() }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await api.changeBuiltInRole(current, to: role.id)
+            await onChanged()
+            dismiss()
+        } catch is CancellationError {
+        } catch { await refused(error) }
     }
 
     /// Makes the company's own copy of a ready-made role, then moves the person onto it. If the
@@ -790,7 +910,7 @@ struct MemberRoleSheet: View {
         } catch is CancellationError {
         } catch {
             presetKey.settle(after: error)
-            self.error = error.isConnectivityFailure ? "Changing a role needs a connection." : error.localizedDescription
+            self.error = MemberAdministrationRules.message(for: error)
         }
     }
 
@@ -798,14 +918,21 @@ struct MemberRoleSheet: View {
         busy = true
         defer { busy = false }
         do {
-            try await api.changeMemberRole(member, to: role, idempotencyKey: key.key(for: role.role.id))
+            try await api.changeMemberRole(current, to: role, idempotencyKey: key.key(for: role.role.id))
             key.settle(after: nil)
             await onChanged()
             dismiss()
         } catch is CancellationError {
         } catch {
             key.settle(after: error)
-            self.error = error.isConnectivityFailure ? "Changing a role needs a connection." : error.localizedDescription
+            await refused(error)
         }
+    }
+
+    /// Says why, and reads their role again when it was changed somewhere else.
+    private func refused(_ error: Error) async {
+        self.error = MemberAdministrationRules.message(for: error)
+        guard (error as? Problem)?.status == 409, let fresh = try? await api.memberAccess(member.member.memberId) else { return }
+        reading = fresh
     }
 }

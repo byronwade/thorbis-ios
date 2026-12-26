@@ -7,6 +7,7 @@ import UIKit
 // the app. The phone holds no deletion rules of its own. It first proves it is still the account's
 // owner (POST /v1/account-lifecycle/reauthentications with the password, which is sent once and
 // never kept), then sends the request with that proof (POST /v1/account-lifecycle/deletion-requests).
+// What stays, what stops it and how it stands are the server's words (AccountDeletion.swift).
 
 /// GET /v1/account-lifecycle/deletion-requests/current. Only the fields the screen shows.
 struct AccountDeletionStatus: Decodable, Equatable {
@@ -110,15 +111,13 @@ enum AccountDeletionOutcome: Equatable {
     }
 }
 
-/// 67 · Account and data: the person, their data, and the danger zone at the foot.
+/// 67 · Account and data: the person, their data, leaving the open company, and the danger zone at
+/// the foot. It also opens from the screen for people with no company, who can still leave Thorbis.
 struct AccountAndDataView: View {
-    @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.openURL) private var openURL
-    @State private var confirming = false
     @State private var editingProfile = false
     @State private var changingPassword = false
-    @State private var status: AccountDeletionStatus?
 
     private var name: String { session.user?.name ?? session.user?.email ?? "Account" }
 
@@ -167,32 +166,10 @@ struct AccountAndDataView: View {
                 }
                 .padding(.top, 22)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    label("Danger zone")
-                    if let request = status?.request {
-                        Text(pendingWords(request))
-                            .font(Theme.font(14)).foregroundStyle(Theme.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4).padding(.bottom, 14)
-                            .accessibilityIdentifier("account-deletion-pending")
-                    } else {
-                        Text("Deleting your account removes your login and personal details. Job and invoice records belong to your company and stay with it.")
-                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4).padding(.bottom, 14)
-                        Button { confirming = true } label: {
-                            HStack(spacing: 8) {
-                                PaperIcon(.acctTrash, size: 15, color: Theme.destructive)
-                                Text("Delete my account")
-                            }
-                            .paperButton(.card, tone: .dangerQuiet, fills: true)
-                        }
-                        .buttonStyle(PressStyle())
-                        .accessibilityHint("Asks you to confirm before anything is deleted")
-                        .accessibilityIdentifier("account-delete")
-                    }
-                }
-                .padding(.top, 22)
+                if session.activeOrganization != nil { LeaveCompanySection() }
+
+                AccountDeletionSection(name: name)
+                    .padding(.top, 22)
             }
             .padding(.horizontal, 16).padding(.bottom, 32)
         }
@@ -200,26 +177,12 @@ struct AccountAndDataView: View {
         .foregroundStyle(Theme.foreground)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .task { status = await api.currentAccountDeletion() }
         .sheet(isPresented: $editingProfile) {
             EditProfileSheet(name: session.user?.name ?? "", onSaved: { saved in session.applySavedName(saved) })
         }
         .sheet(isPresented: $changingPassword) {
             ChangePasswordSheet(onChanged: {})
         }
-        .sheet(isPresented: $confirming) {
-            DeleteAccountSheet(name: name, company: session.activeOrganization?.name ?? "your company") { request in
-                status = AccountDeletionStatus(request: request)
-            }
-        }
-    }
-
-    private func pendingWords(_ request: AccountDeletionStatus.Request) -> String {
-        "You asked to delete this account. The request is being processed."
-    }
-
-    private func label(_ text: String) -> some View {
-        PaperSectionLabel(title: text)
     }
 }
 
@@ -228,8 +191,13 @@ struct AccountAndDataView: View {
 struct DeleteAccountSheet: View {
     let name: String
     let company: String
+    /// What the server said stays and goes back to the office; nil from a server that doesn't say.
+    var overview: AccountDeletionOverview? = nil
     let onRequested: (AccountDeletionStatus.Request) -> Void
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
+    @EnvironmentObject private var media: PendingMediaStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.noSignal) private var noSignal
     @State private var typed = ""
@@ -238,6 +206,8 @@ struct DeleteAccountSheet: View {
     @State private var busy = false
     @State private var outcome: AccountDeletionOutcome?
     @State private var missingWord = false
+    /// Everything this person has waiting here, for every company they are in: the account ends in all of them.
+    @State private var unsent = 0
     @FocusState private var fieldFocused: Bool
     @FocusState private var passwordFocused: Bool
 
@@ -254,6 +224,13 @@ struct DeleteAccountSheet: View {
                 // Said before DELETE and the password are typed, not after.
                 NeedsSignalNote(words: "Deleting your account needs a connection.")
                     .padding(.top, noSignal ? 10 : 0)
+                if let overview {
+                    Text(AccountDeletionWords.unfinished(waitingVisits: overview.waitingVisits, unsent: unsent))
+                        .font(Theme.font(15, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("account-delete-loses")
+                }
 
                 Text("Deleted").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                     .padding(.top, 18).padding(.bottom, 6)
@@ -266,16 +243,17 @@ struct DeleteAccountSheet: View {
                     .frame(minHeight: 34)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Kept by the business").font(Theme.font(15, weight: .semibold))
-                    Text("Jobs, invoices, payments, notes and photos belong to \(company) and stay with it.")
-                        .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    if let kept = overview?.kept, !kept.isEmpty {
+                        ForEach(kept) { line in keptLine(line.title, line.explanation) }
+                    } else {
+                        keptLine("Kept by the business",
+                                 "Jobs, invoices, payments, notes and photos belong to \(company) and stay with it.")
+                    }
                 }
                 .padding(.vertical, 14).padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .accessibilityElement(children: .combine)
                 .padding(.top, 14)
 
                 Text("Type DELETE to confirm").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
@@ -301,7 +279,11 @@ struct DeleteAccountSheet: View {
                     .textContentType(.password)
                     .submitLabel(.done)
                     .focused($passwordFocused)
-                    .onChange(of: password) { _, _ in missingPassword = false; outcome = nil }
+                    // Emptied after a wrong one, the box must not take the reason away with it.
+                    .onChange(of: password) { _, now in
+                        guard !now.isEmpty else { return }
+                        missingPassword = false; outcome = nil
+                    }
                     .padding(.horizontal, 16)
                     .frame(minHeight: 50)
                     .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -344,6 +326,12 @@ struct DeleteAccountSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
         .thorbisSheetPresentation([.large])
+        // Counted from what the phone holds, and again when something is sent meanwhile.
+        .task(id: outbox.entries.count + media.items.count) {
+            guard let actorID = session.user?.id else { return }
+            unsent = UnsentWork.waiting(actorID: actorID, organizationIDs: session.organizations.map(\.id),
+                                        origin: api.normalizedOrigin, outbox: outbox, media: media).total
+        }
         .onDisappear { password = "" }
     }
 
@@ -367,19 +355,41 @@ struct DeleteAccountSheet: View {
             outcome = .failed(AccountDeletionOutcome.noConnection)
             return
         }
+        password = ""
         do {
-            let request = try await api.requestAccountDeletion(reauthenticationID: proof.reauthenticationId)
-            password = ""
-            outcome = .requested
-            onRequested(request)
-            dismiss()
-        } catch let problem as Problem {
-            outcome = AccountDeletionOutcome(status: problem.status, detail: problem.detail, code: problem.code)
-            password = ""
+            finish(try await api.requestAccountDeletion(reauthenticationID: proof.reauthenticationId))
         } catch is CancellationError {
             return
         } catch {
-            outcome = .failed("Your account wasn't deleted. Check your connection and try again.")
+            // The answer may be lost while the request was taken, and a refusal means something
+            // changed. A server that can say how it stands is asked before anything is said.
+            if overview != nil, let now = try? await api.accountDeletionOverview(), AccountDeletionStanding(now) == .underWay {
+                finish(AccountDeletionStatus.Request(id: "", status: "requested", requestedAt: nil))
+                return
+            }
+            if error.isConnectivityFailure {
+                outcome = .failed(AccountDeletionWords.noAnswer)
+            } else {
+                let problem = error as? Problem
+                outcome = AccountDeletionOutcome(status: problem?.status, detail: problem?.detail, code: problem?.code)
+            }
         }
+    }
+
+    private func finish(_ request: AccountDeletionStatus.Request) {
+        outcome = .requested
+        onRequested(request)
+        dismiss()
+    }
+
+    private func keptLine(_ title: String, _ explanation: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(Theme.font(15, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(explanation)
+                .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

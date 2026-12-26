@@ -95,7 +95,7 @@ extension NextStopDay {
     /// the tech is, for the Today subtitle. The date alone when there are no visits; "all 6 visits
     /// done" once every visit is finished.
     static func subtitle(day: Date = .now, jobs: [Job], lead: Job?) -> String {
-        let date = day.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        let date = day.formatted(.companyTime.weekday(.wide).month(.wide).day())
         let visits = jobs.filter { $0.status != "canceled" }.sorted {
             (JobFiltering.date($0.scheduledFor) ?? .distantFuture) < (JobFiltering.date($1.scheduledFor) ?? .distantFuture)
         }

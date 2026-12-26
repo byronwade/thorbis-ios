@@ -16,6 +16,8 @@ struct ThorbisApp: App {
     @StateObject private var menuLayout = MenuLayout()
     @StateObject private var whatsNew: WhatsNew
     @StateObject private var appUpdate: AppUpdateGate
+    /// The company's time zone, which every visit and day is shown in.
+    @StateObject private var clock: CompanyClock
     @State private var publicEstimateToken: String?
     /// Paper 05A–05C: an invitation being accepted, from a link or the login screen's paste.
     @ObservedObject private var pendingInvitation = PendingInvitation.shared
@@ -45,6 +47,12 @@ struct ThorbisApp: App {
         let api = APIClient()
         let session = SessionController(api: api)
         #endif
+        #if DEBUG
+        let clock = PaperPreview.enabled ? PaperPreview.companyClock() : CompanyClock()
+        #else
+        let clock = CompanyClock()
+        #endif
+        api.onCompanyTimeZone = { [weak clock] organizationID, name in clock?.heard(name, for: organizationID) }
         let inboxBoard = InboxLocalDrafts()
         #if DEBUG
         let outbox = PaperPreview.enabled ? PaperPreview.outbox() : FieldOutbox()
@@ -72,7 +80,8 @@ struct ThorbisApp: App {
             JobLiveActivity.retire()
         }
         session.onJobAuthorityRevoked = { JobLiveActivity.retire(); TodaySnapshot.clear() }
-        session.onSignedOut = { [weak store, weak outbox, weak pendingMedia, weak api] in
+        session.onSignedOut = { [weak store, weak outbox, weak pendingMedia, weak api, weak clock] in
+            clock?.forgetAll()
             DayPrefetch.shared.cancel()
             api?.savedCopyScope = nil
             SavedCopyStore.shared.clearAll()
@@ -94,7 +103,26 @@ struct ThorbisApp: App {
             ReviewRequestsCache.clear()
             Task { @MainActor in RecentItems.shared.clear(); SpotlightIndex.shared.clear() }
         }
-        session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api] actorID, organizationID in
+        session.onLeftCompany = { [weak store, weak outbox, weak pendingMedia, weak api] actorID, organizationID in
+            // Only this company's own copies and queue; another company's unsent work stays.
+            DayPrefetch.shared.cancel()
+            api?.savedCopyScope = nil
+            SavedCopyStore.shared.clear(scope: SavedCopies.scope(actorID: actorID, organizationID: organizationID))
+            CommsLocalStore.clear(actorID: actorID, organizationID: organizationID)
+            store?.cache.clear(actorID: actorID, organizationID: organizationID)
+            outbox?.clearWorkspace()
+            pendingMedia?.clearWorkspace()
+            UnsentWork.forget(actorID: actorID, organizationID: organizationID)
+            // These hold server answers only, for whichever company was open last.
+            JobDetailCache.clearAll()
+            JobInvoiceMemory.clear()
+            TeamGoalsCache.clear()
+            ReviewRequestsCache.clear()
+            Task { @MainActor in SpotlightIndex.shared.clear() }
+        }
+        session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak clock] actorID, organizationID in
+            // First: everything below, and every screen, counts days in the company's time.
+            clock?.open(actorID == nil ? nil : organizationID)
             if let actorID, let organizationID {
                 inboxBoard?.bind(actorID: actorID, organizationID: organizationID)
             } else {
@@ -125,7 +153,7 @@ struct ThorbisApp: App {
             guard let session, session.phase == .ready else { return }
             // An emptied list replaces the widgets' old rows; the writer skips an empty store so a
             // cold launch does not flash "No more jobs today".
-            if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.save(TodaySnapshot(items: [], writtenAt: Date())) }
+            if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.save(TodaySnapshot(items: [], writtenAt: Date(), timeZone: CompanyTime.known?.identifier)) }
             if let api { DayPrefetch.shared.start(jobs: jobs, api: api, session: session) }
             SpotlightIndex.shared.replace(jobs: jobs, customers: customers,
                                           includeJobs: session.can("job.view", feature: "jobs"),
@@ -164,6 +192,7 @@ struct ThorbisApp: App {
         #endif
         api.onMinimumBuild = { [weak appUpdate] in appUpdate?.heard($0) }
         _appUpdate = StateObject(wrappedValue: appUpdate)
+        _clock = StateObject(wrappedValue: clock)
         _api = StateObject(wrappedValue: api)
         _store = StateObject(wrappedValue: store)
         _session = StateObject(wrappedValue: session)
@@ -203,9 +232,11 @@ struct ThorbisApp: App {
                 LoginView()
                     .onAppear { whatsNew.signedInThisLaunch = true }
             case .choosingWorkspace, .noWorkspace:
-                WorkspaceSelectionView()
+                WorkspaceSelectionView().leftCompanyNotice()
             case .ready:
-                RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter()
+                // Made again when the company's zone changes its times, never while something is open.
+                RootView().id("\(session.generation)|\(clock.redraws)").modifier(CompanyTimeRedraw(clock: clock))
+                    .businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter().leftCompanyNotice().reopenedCompanyNotice()
             }
         }
     }
@@ -254,6 +285,9 @@ struct ThorbisApp: App {
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)
             .environmentObject(appUpdate)
+            // Date pickers follow the company's clock too, so the time picked is the time booked.
+            .environment(\.timeZone, clock.zone ?? .autoupdatingCurrent)
+            .environment(\.calendar, clock.zone == nil ? .autoupdatingCurrent : .company)
             .font(Theme.font(15))
             .foregroundStyle(Theme.foreground)
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
@@ -298,6 +332,13 @@ struct ThorbisApp: App {
                     delay = min(delay * 2, 120)
                 }
             }
+            .onChange(of: session.reopenedCompany?.id) { _, reopened in
+                // The company on screen was opened again: send what waited and read its lists again.
+                guard reopened != nil else { return }
+                Task { await resync() }
+            }
+            .task(id: session.verificationRevision) { await clock.refresh(api: api, session: session) }
+            .task(id: session.verificationRevision) { await AccountDeletionWatch.check(api: api, userID: session.user?.id) }
             .task(id: outbox.nextRetry) {
                 // Work the server failed on is tried again when its wait is over, while the app is
                 // open. The sync runs on its own: it changes the time this waits on. A sync that

@@ -38,7 +38,7 @@ enum SavedSignatureInk {
     }
 
     /// "Saved Jun 3", with the year once it is not this one.
-    static func savedLabel(_ raw: String, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func savedLabel(_ raw: String, now: Date = .now, calendar: Calendar = .company, locale: Locale = .current) -> String {
         guard let date = JobFiltering.date(raw) else { return "Saved" }
         let formatter = DateFormatter()
         formatter.calendar = calendar

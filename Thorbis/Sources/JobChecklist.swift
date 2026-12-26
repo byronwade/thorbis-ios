@@ -18,6 +18,9 @@ struct ChecklistRun: Codable, Equatable {
         (readings[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Something was ticked or written, not only opened.
+    var hasWork: Bool { !done.isEmpty || readings.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+
     func doneCount(_ template: ChecklistTemplate) -> Int { template.items.filter { done.contains($0.id) }.count }
 
     /// The job note a finished run posts.
@@ -55,6 +58,18 @@ enum JobChecklistStore {
         var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
         all[slot] = run.flatMap { try? JSONEncoder().encode($0) }
         UserDefaults.standard.set(all, forKey: key)
+    }
+
+    /// Checklists with anything on them, for "organization|person". A finished one became a note.
+    static func unsentCount(owner: String, defaults: UserDefaults = .standard) -> Int {
+        (defaults.dictionary(forKey: key) ?? [:]).filter { $0.key.hasPrefix(owner + "|") }.values
+            .compactMap { ($0 as? Data).flatMap { try? JSONDecoder().decode(ChecklistRun.self, from: $0) } }
+            .filter(\.hasWork).count
+    }
+
+    static func clear(owner: String, defaults: UserDefaults = .standard) {
+        guard let all = defaults.dictionary(forKey: key) else { return }
+        defaults.set(all.filter { !$0.key.hasPrefix(owner + "|") }, forKey: key)
     }
 
     static func clearAll() { UserDefaults.standard.removeObject(forKey: key) }

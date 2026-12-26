@@ -164,8 +164,8 @@ enum OfficeSlotRules {
         noActionReasons.first { $0.code == code }?.title ?? code.replacingOccurrences(of: "_", with: " ").capitalizedFirst
     }
 
-    /// "Wed, Nov 18, 1:00 PM – 2:00 PM", in the phone's time zone; nil when a time cannot be read.
-    static func windowLabel(_ window: OfficeSlotWindow?, calendar: Calendar = .current, locale: Locale = .current) -> String? {
+    /// "Wed, Nov 18, 1:00 PM – 2:00 PM", in the company's time zone; nil when a time cannot be read.
+    static func windowLabel(_ window: OfficeSlotWindow?, calendar: Calendar = .company, locale: Locale = .current) -> String? {
         guard let window, let start = JobFiltering.date(window.startsAt), let end = JobFiltering.date(window.endsAt) else { return nil }
         var day = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
         day = day.weekday(.abbreviated).month(.abbreviated).day()
@@ -176,7 +176,7 @@ enum OfficeSlotRules {
 
     /// Where the Schedule sheet opens: the time the field asked for when it is still ahead,
     /// otherwise the next full hour; the length asked for, between half an hour and a day.
-    static func defaultPlan(for review: OfficeSlotReview, now: Date = Date(), calendar: Calendar = .current) -> (start: Date, minutes: Int) {
+    static func defaultPlan(for review: OfficeSlotReview, now: Date = Date(), calendar: Calendar = .company) -> (start: Date, minutes: Int) {
         let asked = review.requestedWindow.flatMap { JobFiltering.date($0.startsAt) }
         let askedEnd = review.requestedWindow.flatMap { JobFiltering.date($0.endsAt) }
         var minutes = 120
@@ -426,17 +426,17 @@ final class OfficeSlotQueue: ObservableObject {
 /// Design-preview samples only (`--paper-preview`), tied to the preview's own job and customer.
 enum OfficeSlotPreview {
     static var reviews: [OfficeSlotReview] {
-        let start = Calendar.current.date(byAdding: .day, value: 2, to: Calendar.current.startOfDay(for: Date()))?.addingTimeInterval(10 * 3600) ?? Date()
+        let start = Calendar.company.date(byAdding: .day, value: 2, to: Calendar.company.startOfDay(for: Date()))?.addingTimeInterval(10 * 3600) ?? Date()
         return [
             OfficeSlotReview(id: "00000000-0000-4000-8000-00000000b001", sourceJobId: PaperPreview.jobID,
                              customerId: PaperPreview.customerID,
                              requestedWindow: OfficeSlotRules.plannedWindow(start: start, minutes: 120),
-                             timeZone: TimeZone.current.identifier, serviceNeed: "Capacitor check",
+                             timeZone: TimeZone.company.identifier, serviceNeed: "Capacitor check",
                              technicianId: PaperPreview.actorID, reasonCode: "capacity_conflict"),
             OfficeSlotReview(id: "00000000-0000-4000-8000-00000000b002", sourceJobId: PaperPreview.jobID,
                              customerId: PaperPreview.customerID,
                              requestedWindow: OfficeSlotRules.plannedWindow(start: start.addingTimeInterval(86_400), minutes: 60),
-                             timeZone: TimeZone.current.identifier, serviceNeed: "Install the replacement part",
+                             timeZone: TimeZone.company.identifier, serviceNeed: "Install the replacement part",
                              technicianId: PaperPreview.actorID, reasonCode: "capacity_unavailable")
         ]
     }

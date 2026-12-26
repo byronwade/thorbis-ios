@@ -102,7 +102,7 @@ struct OfficeSlotBookingAttempt: Equatable {
     /// Where the Schedule sheet opens. After a try with no answer: that try's own start and length,
     /// so "Book visit again to check" sends the same id with the same window, as the web dialog
     /// does (officeReviewDialogPlan). Otherwise where the follow-up asks (`defaultPlan`).
-    func openingPlan(for review: OfficeSlotReview, now: Date = Date(), calendar: Calendar = .current) -> (start: Date, minutes: Int) {
+    func openingPlan(for review: OfficeSlotReview, now: Date = Date(), calendar: Calendar = .company) -> (start: Date, minutes: Int) {
         if case let .unconfirmed(first) = phase,
            let start = JobFiltering.date(first.startsAt), let end = JobFiltering.date(first.endsAt), end > start {
             return (start, Int((end.timeIntervalSince(start) / 60).rounded()))

@@ -29,15 +29,24 @@ struct NoticeDelivery: Decodable, Identifiable, Hashable {
         return channel.statusLabel
     }
 
-    /// Why a notice stopped because its channel is switched off; nil for every other notice.
-    var channelOffNote: String? {
-        guard reason == "preference_off" else { return nil }
-        return status == "unresolved" ? "Delivery unconfirmed; channel is now off" : "Stopped because this channel is off"
+    /// Why a notice was held back on purpose, in the web log's words: its channel is switched off,
+    /// or the news was no longer true. Nil for every other notice.
+    var heldBackNote: String? {
+        if reason == "preference_off" {
+            return status == "unresolved" ? "Delivery unconfirmed; channel is now off" : "Stopped because this channel is off"
+        }
+        guard status == "canceled" else { return nil }
+        switch reason {
+        case "booking_changed": return "Not sent; the visit changed first"
+        case "already_told": return "Not sent; they already know this time"
+        case "visit_under_way": return "Not sent; the visit had already started"
+        default: return nil
+        }
     }
 
     /// "Owner · Email · Sent", in the web log's words.
     var summary: String {
-        "\(roleWord) · \(channelWord) · \(channelOffNote ?? status.statusLabel)"
+        "\(roleWord) · \(channelWord) · \(heldBackNote ?? status.statusLabel)"
     }
 
     /// The colour of the row's status pill. Only the look: the word is always the server's status.
@@ -212,7 +221,7 @@ struct NoticeDeliveryLogView: View {
     /// The subject in 15 Semibold, who and how under it in 14, the status pill trailing.
     private func row(_ item: NoticeDelivery, first: Bool) -> some View {
         // The day only when there is one: today's notices end at the channel, not at a dot.
-        let parts = [item.roleWord, item.channelWord, item.channelOffNote ?? "", relativeDay(item.updatedAt)]
+        let parts = [item.roleWord, item.channelWord, item.heldBackNote ?? "", relativeDay(item.updatedAt)]
         return VStack(alignment: .leading, spacing: 0) {
             if !first { WellDivider() }
             HStack(spacing: 12) {

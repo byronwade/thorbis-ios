@@ -309,6 +309,13 @@ struct OutboxOutcome: Decodable {
         guard status == "rejected", category == "validation", let detail else { return false }
         return detail.hasPrefix("unknown command") || detail.contains("may not be queued offline")
     }
+
+    /// The server's two answers for work made under another company or by another person than this
+    /// sign-in has open (packages/sync SESSION_MISMATCH_DETAILS). They say nothing about the work.
+    var isForAnotherSession: Bool {
+        status == "rejected" && category == "authorization"
+            && ["command was composed for a different organization", "command was composed by a different user than the session"].contains(detail)
+    }
 }
 
 @MainActor
@@ -397,8 +404,11 @@ final class FieldOutbox: ObservableObject {
     }
 
     private var file: URL? {
-        guard let identity else { return nil }
-        let safe = "\(identity.actorID)_\(identity.organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        identity.map { queueFile(actorID: $0.actorID, organizationID: $0.organizationID) }
+    }
+
+    private func queueFile(actorID: String, organizationID: String) -> URL {
+        let safe = "\(actorID)_\(organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         return directory.appendingPathComponent("\(safe).json")
     }
 
@@ -441,6 +451,13 @@ final class FieldOutbox: ObservableObject {
             .compactMap { try? Data(contentsOf: $0) }
             .compactMap { try? JSONDecoder().decode([OutboxEntry].self, from: $0) }
             .reduce(0) { $0 + $1.count }
+    }
+
+    /// Changes one person has waiting for one company, refused ones too, whether it is open or not.
+    func unsentCount(actorID: String, organizationID: String) -> Int {
+        if identity?.actorID == actorID, identity?.organizationID == organizationID { return entries.count }
+        guard let data = try? Data(contentsOf: queueFile(actorID: actorID, organizationID: organizationID)) else { return 0 }
+        return (try? JSONDecoder().decode([OutboxEntry].self, from: data))?.count ?? 0
     }
 
     /// Bound to the verified actor and workspace; another identity never sees these changes.
@@ -514,6 +531,14 @@ final class FieldOutbox: ObservableObject {
         waitingPhotos = 0
         photosToSend = [:]
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// The person left the open company: its queue can never be sent, so it goes. Changes waiting
+    /// for another company stay.
+    func clearWorkspace() {
+        let files = [file, recordedFile].compactMap { $0 }
+        bind(actorID: nil, organizationID: nil)
+        for file in files { try? FileManager.default.removeItem(at: file) }
     }
 
     @discardableResult
@@ -628,6 +653,14 @@ final class FieldOutbox: ObservableObject {
             return nil
         }
         return entries[index]
+    }
+
+    /// The value of a company detail that is still waiting here to be sent; nil when none is.
+    func waitingFact(_ factKey: String) -> String? {
+        for entry in entries.reversed() where entry.state == .pending {
+            if case .organizationFact(let fact) = entry.action, fact.factKey == factKey { return fact.value }
+        }
+        return nil
     }
 
     /// A company detail saved online wins over an older value still waiting here.
@@ -756,7 +789,10 @@ final class FieldOutbox: ObservableObject {
         case .payment(let payload):
             applied = (try? await api.fieldPayments(payload.invoiceId))?.contains { $0.idempotencyKey == payload.idempotencyKey } == true
         case .organizationFact(let payload):
-            applied = (try? await api.organizationProfile())?.value(payload.factKey) == payload.value
+            // Always the server's own answer, never the copy kept for offline. A detail taken away
+            // is left out of the profile, which is what an empty value asked for.
+            guard let profile = try? await api.organizationProfile(requireFresh: true) else { return false }
+            applied = (profile.value(payload.factKey) ?? "") == payload.value
         case .schedule(let payload):
             guard let job = try? await api.fieldJob(payload.jobId) else { return false }
             applied = JobFiltering.date(job.scheduledFor) == JobFiltering.date(payload.scheduledFor)
@@ -1061,6 +1097,12 @@ final class FieldOutbox: ObservableObject {
             guard current() else { return .stop }
             let result: Result = try await api.send("POST", "/v1/commands", body: Batch(commands: envelopes))
             guard current() else { return .stop }
+            if result.outcomes.contains(where: \.isForAnotherSession) {
+                // This sign-in has another company open. Nothing was judged, so all of it stays, and
+                // the next sync sends it once this company is open again.
+                _ = await api.reopenOrganization()
+                return .stop
+            }
             let outcomes = Dictionary(result.outcomes.map { ($0.commandId, $0) }, uniquingKeysWith: { first, _ in first })
             var waiting: [OutboxEntry] = [], waitingJobs = Set<String>()
             func keep(_ entry: OutboxEntry) { waiting.append(entry); waitingJobs.insert(entry.jobID) }

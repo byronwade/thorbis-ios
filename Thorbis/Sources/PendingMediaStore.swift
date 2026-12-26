@@ -441,6 +441,23 @@ final class PendingMediaStore: ObservableObject {
         return outboxWarning + " " + media + " Signing out deletes all of them, including media in other workspaces and older saved photos."
     }
 
+    /// Photos and documents one person has waiting for one company, whether it is open or not.
+    func unsentCount(_ requested: PendingMediaScope) -> Int {
+        if requested == scope { return items.count }
+        guard let folder = try? scopeDirectory(requested),
+              let saved = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return 0 }
+        return saved.filter { UUID(uuidString: $0.lastPathComponent) != nil }.count
+    }
+
+    /// The person left the open company: its photos and documents can never be sent, so they go.
+    /// Media waiting for another company stays.
+    func clearWorkspace() {
+        guard let scope, let folder = try? scopeDirectory(scope) else { return }
+        bind(nil)
+        try? FileManager.default.removeItem(at: folder)
+        recount()
+    }
+
     func clearAll() {
         binding = UUID(); scope = nil; items = []; errors = [:]; validated = []; unverifiedIDs = []; waitingForConnection = []
         waitingForStorage = []; setAside = []; progress = [:]; fallbackNotice = nil

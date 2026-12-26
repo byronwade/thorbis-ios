@@ -51,7 +51,7 @@ struct MembershipPlanBody: View {
                 .background(Theme.successSurface, in: Capsule())
                 if let price = Self.price(sold) { chip(price) }
                 if let renews = membership.renewsOn.flatMap(EquipmentRecord.day) {
-                    chip("Renews \(renews.formatted(.dateTime.month(.abbreviated).year()))", clock: true)
+                    chip("Renews \(renews.formatted(.companyTime.month(.abbreviated).year()))", clock: true)
                 }
             }
             .padding(.top, 12)
@@ -130,10 +130,10 @@ struct MembershipPlanBody: View {
         var rows: [(label: String, value: String)] = []
         if let price = price(sold) { rows.append(("Price", price)) }
         if let renews = membership.renewsOn.flatMap(EquipmentRecord.day) {
-            rows.append(("Renews", renews.formatted(.dateTime.month(.abbreviated).day().year())))
+            rows.append(("Renews", renews.formatted(.companyTime.month(.abbreviated).day().year())))
         }
         if let since = membership.startsOn.flatMap(EquipmentRecord.day) {
-            rows.append(("Member since", since.formatted(.dateTime.month(.abbreviated).year())))
+            rows.append(("Member since", since.formatted(.companyTime.month(.abbreviated).year())))
         }
         return rows
     }

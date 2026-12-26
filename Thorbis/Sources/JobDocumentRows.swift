@@ -244,9 +244,9 @@ extension JobDocumentRow {
         }
         // Paper 23: "Approved · Signed 9:24 AM" (the day instead once it isn't today).
         if estimate.status == "approved", let signed = JobFiltering.date(estimate.approvalSignature?.signedAt) {
-            let when = Calendar.current.isDateInToday(signed)
-                ? signed.formatted(date: .omitted, time: .shortened)
-                : signed.formatted(.dateTime.month(.abbreviated).day())
+            let when = Calendar.company.isDateInToday(signed)
+                ? signed.companyFormatted(date: .omitted, time: .shortened)
+                : signed.formatted(.companyTime.month(.abbreviated).day())
             statusNote = "Signed \(when)"
         }
         self.fresh = fresh

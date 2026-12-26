@@ -76,6 +76,8 @@ struct CustomerDisplaySettingsView: View {
                         PaperCard { rows }
                         note("Each row opens the screen where it is changed.")
                     }
+                    // Job notices holds this switch; without that page it stands here.
+                    if !hasNotices { VisitEmailsSection() }
                     VStack(alignment: .leading, spacing: 8) {
                         PaperSection("Preview") { preview }
                         note("Your company as it is saved now. This is the name, logo and contact customers get with estimates, invoices and messages.")

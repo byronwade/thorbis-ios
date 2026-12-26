@@ -158,6 +158,13 @@ struct PendingTeamGoalEdits {
         store(all)
     }
 
+    /// This person left the company, so they can never be sent.
+    func clear(actorID: String, organizationID: String) {
+        var all = load()
+        guard all.removeValue(forKey: scope(actorID, organizationID)) != nil else { return }
+        store(all)
+    }
+
     func clearAll() { defaults.removeObject(forKey: storageKey) }
 }
 
@@ -311,10 +318,10 @@ struct TeamGoalsView: View {
     /// Paper 91: "This week · Jul 20 – 26".
     private var weekLine: String {
         let start = ScorecardPeriod.week.range(now: .now).from
-        guard let end = Calendar.current.date(byAdding: .day, value: 6, to: start) else { return "This week" }
-        let sameMonth = Calendar.current.component(.month, from: start) == Calendar.current.component(.month, from: end)
-        let last = sameMonth ? end.formatted(.dateTime.day()) : end.formatted(.dateTime.month(.abbreviated).day())
-        return "This week \u{00B7} \(start.formatted(.dateTime.month(.abbreviated).day())) \u{2013} \(last)"
+        guard let end = Calendar.company.date(byAdding: .day, value: 6, to: start) else { return "This week" }
+        let sameMonth = Calendar.company.component(.month, from: start) == Calendar.company.component(.month, from: end)
+        let last = sameMonth ? end.formatted(.companyTime.day()) : end.formatted(.companyTime.month(.abbreviated).day())
+        return "This week \u{00B7} \(start.formatted(.companyTime.month(.abbreviated).day())) \u{2013} \(last)"
     }
 
     /// A person on the leaderboard: their goal settings with this week's numbers when known.
@@ -401,7 +408,7 @@ struct TeamGoalsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         footnote("Weekly sold goal. A month's goal is the weekly goal times the weeks in it.")
                         if let asOf = model.asOf {
-                            footnote("As of \(asOf.formatted(date: .omitted, time: .shortened)). Changes send when you're back online.")
+                            footnote("As of \(asOf.phoneTime). Changes send when you're back online.")
                         }
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 6)

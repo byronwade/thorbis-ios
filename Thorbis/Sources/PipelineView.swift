@@ -197,7 +197,7 @@ struct PipelineView: View {
     /// likely value. A new lead carries its two next steps as pills.
     private func leadRow(_ lead: LeadRecord, steps: Bool) -> some View {
         let showsSteps = steps && lead.stage == .new
-        let today = Calendar.current.isDateInToday(lead.updatedAt)
+        let today = Calendar.company.isDateInToday(lead.updatedAt)
         return VStack(alignment: .leading, spacing: 0) {
             Button { route = LeadRoute(id: lead.id) } label: {
                 VStack(alignment: .leading, spacing: 3) {
@@ -404,7 +404,7 @@ struct LeadDetailView: View {
                     .padding(.horizontal, PaperCardMetrics.inset).frame(minHeight: 52)
                     .accessibilityIdentifier("pipeline-stage-select")
                 WellDivider()
-                fact("Added", lead.createdAt.formatted(date: .abbreviated, time: .omitted))
+                fact("Added", lead.createdAt.companyFormatted(date: .abbreviated, time: .omitted))
             }
         }
         // Paper 82B: "Notes" with its action in the brand ink on the right, the words under them.

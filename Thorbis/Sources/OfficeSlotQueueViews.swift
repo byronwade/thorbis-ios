@@ -202,8 +202,9 @@ struct OfficeSlotBookSheet: View {
                     .padding(.horizontal, 16).frame(minHeight: 56)
                     .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityIdentifier("slotqueue-start")
+                CompanyTimeNote(top: 6)
             }
-            ThorbisSheetField(label: "Length", help: "Ends \(end.formatted(date: .omitted, time: .shortened)). The technician\u{2019}s time is held for this long.") {
+            ThorbisSheetField(label: "Length", help: "Ends \(end.companyFormatted(date: .omitted, time: .shortened)). The technician\u{2019}s time is held for this long.") {
                 FlowRow(spacing: 8, lineSpacing: 8) {
                     ForEach(lengths, id: \.self) { length in
                         let on = length == minutes

@@ -196,6 +196,11 @@ struct Problem: Codable, Error, LocalizedError {
     /// Plain words for a person (`ServerWords`). Code that reads the server's own text uses `detail`.
     var errorDescription: String? { ServerWords.plain(self) }
 
+    /// True when this server does not have the route at all: the answer has no words, or says the
+    /// route is not there. A missing record always says which record. Screens use it to leave out
+    /// what a server can't do yet.
+    var isMissingRoute: Bool { status == 404 && (detail ?? "route not found").hasPrefix("route not found") }
+
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
     func names(_ path: String) -> Bool {
         errors?.contains { $0.path == path || $0.path?.hasPrefix(path + ".") == true } ?? false
@@ -286,6 +291,13 @@ final class APIClient: ObservableObject {
     /// Reads this sign-in was refused, so a job screen does not ask again on every open.
     private var refusedReads = RefusedReads()
     var onUnauthorized: (() -> Void)?
+    /// The company on screen, named on every change (`CompanyMismatch`). Nil while none is open.
+    var openOrganization: (id: String, name: String)?
+    /// Opens the company on screen again after the server said this sign-in has another one open.
+    var onOrganizationChanged: (() async -> CompanyReopening)?
+    /// The time zone a company's settings name, or nil when it has none, on every read and save of
+    /// them (`CompanyClock`).
+    var onCompanyTimeZone: ((_ organizationID: String, _ name: String?) -> Void)?
     /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
     var onMinimumBuild: ((String) -> Void)?
 
@@ -326,6 +338,27 @@ final class APIClient: ObservableObject {
     /// Records made on this phone that are still on their way (`FieldOutbox.waitingRecords`): reads
     /// answer with them, and nothing about them is asked of a server that has never seen them.
     var waiting = WaitingRecords()
+
+    /// How many company details this phone has saved. A read of the profile that began before the
+    /// last one may still hold the old value, so it is not kept, nor told to the company's clock.
+    private(set) var organizationFactSaves = 0
+    private var profileRenewal: Task<Void, Never>?
+
+    /// A company detail reached the server, so the profile kept on this phone is out of date. It goes
+    /// at once, and is read again for the next time there is no signal. Without an answer there is
+    /// no copy, and those screens say they need a connection.
+    func organizationFactSaved() {
+        organizationFactSaves += 1
+        mutationEpoch += 1
+        recentReads = [:]
+        guard let scope = savedCopyScope, let origin = normalizedOrigin else { return }
+        SavedCopyStore.shared.remove(scope: scope, key: SavedCopies.key(origin: origin, path: SavedCopies.organizationProfile, query: []))
+        profileRenewal?.cancel()
+        profileRenewal = Task { _ = try? await organizationProfile() }
+    }
+
+    /// Lets a test wait for that read.
+    func waitForProfileRenewal() async { await profileRenewal?.value }
 
     /// The last few requests that failed for the person signed in, newest first: what a support
     /// report carries. Kept in memory only, and dropped when the person or the company changes.
@@ -754,6 +787,7 @@ final class APIClient: ObservableObject {
         let isJSONRead = isGET && authed && body == nil && accept == "application/json" && !requireFresh
         let readKey = isJSONRead ? SavedCopies.key(origin: requestOrigin, path: path, query: requestQueryItems) : nil
         let epoch = mutationEpoch
+        let factSaves = organizationFactSaves
         let copyScope = savedCopyScope
         let copyScopeRevision = savedCopyScopeRevision
         func provenance(_ source: APIReadProvenance.Source) -> APIReadProvenance {
@@ -802,6 +836,10 @@ final class APIClient: ObservableObject {
         // URLSession does not supply the browser Origin required for cookie-backed mutations.
         if !["GET", "HEAD", "OPTIONS"].contains(method.uppercased()) {
             req.setValue(requestOrigin, forHTTPHeaderField: "Origin")
+            // Queued work names its company in each command, and public pages belong to no company.
+            if authed, path.hasPrefix("/v1/"), path != "/v1/commands", !path.hasPrefix("/v1/public/"), let openOrganization {
+                req.setValue(openOrganization.id, forHTTPHeaderField: CompanyMismatch.header)
+            }
         }
         if let idempotencyKey { req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
         if let raw {
@@ -819,7 +857,7 @@ final class APIClient: ObservableObject {
         }
         #endif
         PerfProbe.request(method, path)
-        let (data, resp): (Data, URLResponse)
+        var (data, resp): (Data, URLResponse)
         do { (data, resp) = try await session.data(for: req) }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
@@ -841,6 +879,18 @@ final class APIClient: ObservableObject {
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
+        if req.value(forHTTPHeaderField: CompanyMismatch.header) != nil,
+           CompanyMismatch.isRefusal(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0) {
+            // The server looks at that before it reads or writes anything, so once the company on
+            // screen is open again the very same change is sent once more.
+            try await openCompanyAgain(generation: generation)
+            do { (data, resp) = try await session.data(for: req) }
+            catch let error as URLError where error.code != .cancelled {
+                throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
+                              neverSent: error.code.neverLeavesThePhone, transportFailure: true)
+            } catch { throw CancellationError() }
+            guard generation == requestGeneration else { throw CancellationError() }
+        }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
             onMinimumBuild?(minimum)
@@ -850,6 +900,7 @@ final class APIClient: ObservableObject {
             noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
+                if decoded.code == CompanyMismatch.code { throw CompanyMismatch.problem(company: openOrganization?.name) }
                 throw Problem(title: decoded.title, status: code, detail: decoded.detail, code: decoded.code, category: decoded.category, errors: decoded.errors)
             }
             if let decoded = try? JSONDecoder().decode(AuthError.self, from: data),
@@ -872,10 +923,31 @@ final class APIClient: ObservableObject {
         }
         if savedCopyScopeRevision == copyScopeRevision, saveIfCurrent(), savedCopyPaths[path] != nil { savedCopyPaths[path] = nil }
         if let copyScope, let keptKey, savedCopyScope == copyScope, savedCopyScopeRevision == copyScopeRevision, saveIfCurrent(), code == 200,
+           path != SavedCopies.organizationProfile || factSaves == organizationFactSaves,
            response.contentType?.lowercased().hasPrefix("application/json") != false {
             SavedCopyStore.shared.write(data, scope: copyScope, key: keptKey)
         }
         return shown(response)
+    }
+
+    /// The server refused a change because this sign-in has another company open. Returns once the
+    /// company on screen is open again, and throws what to say when it could not be.
+    private func openCompanyAgain(generation: UUID) async throws {
+        let outcome = await reopenOrganization()
+        guard generation == requestGeneration else { throw CancellationError() }
+        switch outcome {
+        case .opened: return
+        case .moved: throw CancellationError()
+        case .unanswered(let company): throw CompanyMismatch.problem(company: company)
+        case .noSignal:
+            throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
+                          neverSent: true, transportFailure: true)
+        }
+    }
+
+    /// Queued work asks for this too: the command route answers a wrong company one command at a time.
+    func reopenOrganization() async -> CompanyReopening {
+        await onOrganizationChanged?() ?? .unanswered(company: openOrganization?.name ?? "your company")
     }
 }
 

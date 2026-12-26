@@ -35,7 +35,11 @@ enum OwnershipTransferRules {
         if error.isConnectivityFailure { return "Handing over ownership needs a connection." }
         switch (error as? Problem)?.status {
         case 403: return "Only the owner can hand over ownership."
-        case 409: return "\(name) already owns this company."
+        case 409:
+            // The server says which rule stopped it (their role can't run a company, they already own
+            // it); older ones send a sentence for developers, which starts in lower case.
+            if let reason = (error as? Problem)?.detail, reason.first?.isUppercase == true { return reason }
+            return "\(name) already owns this company."
         case 404: return "\(name) is no longer on the team."
         default: return error.localizedDescription
         }

@@ -593,10 +593,10 @@ struct EquipmentUnitRow: View {
 
     var body: some View {
         let end = unit.warrantyEnd
-        let expired = end.map { $0 < Calendar.current.startOfDay(for: .now) } ?? false
-        let year: String? = end.map { String(Calendar.current.component(.year, from: $0)) }
+        let expired = end.map { $0 < Calendar.company.startOfDay(for: .now) } ?? false
+        let year: String? = end.map { String(Calendar.company.component(.year, from: $0)) }
         let installed: String? = unit.installedOn.flatMap(EquipmentRecord.day)
-            .map { "installed \(Calendar.current.component(.year, from: $0))" }
+            .map { "installed \(Calendar.company.component(.year, from: $0))" }
         let made = [unit.brand ?? "", unit.model ?? "", installed ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         let placed = [place ?? "", installed ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         let subtitle = place == nil ? made : placed
@@ -669,11 +669,11 @@ struct EquipmentDetailView: View {
         add("Model", shown.model)
         add("Serial number", shown.serialNumber)
         if let installed = shown.installedOn.flatMap(EquipmentRecord.day) {
-            add("Installed", installed.formatted(date: .abbreviated, time: .omitted))
+            add("Installed", installed.companyFormatted(date: .abbreviated, time: .omitted))
         }
         if let end = shown.warrantyEnd {
-            let expired = end < Calendar.current.startOfDay(for: .now)
-            rows.append(EquipmentFact(label: "Warranty until", value: end.formatted(date: .abbreviated, time: .omitted),
+            let expired = end < Calendar.company.startOfDay(for: .now)
+            rows.append(EquipmentFact(label: "Warranty until", value: end.companyFormatted(date: .abbreviated, time: .omitted),
                                       tint: expired ? Theme.muted : Theme.success))
         }
         return rows
@@ -804,7 +804,7 @@ struct CompanyEquipmentBook: View {
 
     private func underWarranty(_ unit: EquipmentRecord) -> Bool {
         guard let end = unit.warrantyEnd else { return false }
-        return end >= Calendar.current.startOfDay(for: .now)
+        return end >= Calendar.company.startOfDay(for: .now)
     }
 
     private var shown: [EquipmentRecord] {
@@ -900,7 +900,7 @@ extension MembershipRecord {
         var parts: [String] = []
         if discountPercent > 0 { parts.append("\(discountPercent)% off") }
         if let cadence, !cadence.isEmpty { parts.append(cadence) }
-        if let renews = renewsOn.flatMap(EquipmentRecord.day) { parts.append("Renews \(renews.formatted(date: .abbreviated, time: .omitted))") }
+        if let renews = renewsOn.flatMap(EquipmentRecord.day) { parts.append("Renews \(renews.companyFormatted(date: .abbreviated, time: .omitted))") }
         return parts.isEmpty ? kind.capitalized : parts.joined(separator: " \u{00B7} ")
     }
 }

@@ -48,7 +48,7 @@ enum SpotlightCatalog {
     /// street first, with the problem kept in the detail and keywords so it still matches.
     static func entries(jobs: [Job], customers: [Customer], scope: String?,
                         includeJobs: Bool, includeCustomers: Bool, streets: [String: String] = [:],
-                        timeZone: TimeZone = .current, locale: Locale = .current) -> [Entry] {
+                        timeZone: TimeZone = .company, locale: Locale = .current) -> [Entry] {
         guard let scope else { return [] }
         var entries: [Entry] = []
         if includeJobs {

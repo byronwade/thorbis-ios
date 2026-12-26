@@ -48,7 +48,7 @@ enum LeadSourcePeriod: String, CaseIterable, Identifiable {
     }
 
     /// The first moment that counts; nil counts everyone.
-    func start(now: Date, calendar: Calendar = .current) -> Date? {
+    func start(now: Date, calendar: Calendar = .company) -> Date? {
         let today = calendar.startOfDay(for: now)
         switch self {
         case .days30: return calendar.date(byAdding: .day, value: -30, to: today)
@@ -179,7 +179,7 @@ enum MarketingCampaigns {
     }
 
     /// "Sep 1, 2026", "Sep 1, 2026 to Sep 30, 2026", or nil with no dates.
-    static func dates(_ note: MarketingCampaignNote, calendar: Calendar = .current, locale: Locale = .current) -> String? {
+    static func dates(_ note: MarketingCampaignNote, calendar: Calendar = .company, locale: Locale = .current) -> String? {
         let start = LearnDay.date(from: note.startsOn, calendar: calendar).map { LearnDay.label($0, calendar: calendar, locale: locale) }
         let end = LearnDay.date(from: note.endsOn, calendar: calendar).map { LearnDay.label($0, calendar: calendar, locale: locale) }
         switch (start, end) {

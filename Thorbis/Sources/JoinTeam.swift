@@ -14,8 +14,10 @@ import UserNotifications
 //
 // Every one needs a signed-in account whose email is the invited address, confirmed by email
 // (Thorbis invitation ids are not Better Auth's opaque ids). So a signed-out person makes or
-// opens their account first, and only then sees who invited them. No business rules here: the
-// server decides who may join; the phone shows its answer.
+// opens their account first, and only then sees who invited them. What anyone may know from the
+// link itself (is it still good, which company) is read first, so nobody makes an account for an
+// invitation that no longer works (InvitationStanding.swift). No business rules here: the server
+// decides who may join; the phone shows its answer.
 
 // MARK: - Invitation links
 
@@ -172,7 +174,7 @@ enum ConfirmationEmailWords {
         // Connection words only when no answer came; then the 429 and 403 words; else what the server said.
         if error.isConnectivityFailure { return InvitationRefusal.unreachable.message }
         if let failure = error as? Problem, failure.status == 429 {
-            return "Too many confirmation emails were requested. Wait a few minutes, then try again."
+            return "Too many confirmation emails were requested. Wait a minute, then try again."
         }
         if ProblemKind(error) == .forbidden {
             return "The confirmation email could not be sent for this account. Ask whoever invited you to check the email address on the invitation."
@@ -210,7 +212,7 @@ enum InvitationWords {
     /// "Jul 18 · expires in 4 days" for a recent invite.
     static func recentLine(created: String?, expires: String?, now: Date = Date()) -> String {
         var parts: [String] = []
-        if let made = date(created) { parts.append(made.formatted(.dateTime.month(.abbreviated).day())) }
+        if let made = date(created) { parts.append(made.formatted(.companyTime.month(.abbreviated).day())) }
         if let left = self.expires(expires, now: now) { parts.append("expires \(left.lowercased())") }
         return parts.joined(separator: " · ")
     }
@@ -280,6 +282,8 @@ struct JoinTeamFlow: View {
         case details(InvitationDetails)
         case confirmEmail
         case refused(InvitationRefusal)
+        /// Canceled, expired, declined, already used, or sent to somebody else.
+        case ended(InvitationEnding)
         case joined(String)
     }
 
@@ -294,6 +298,10 @@ struct JoinTeamFlow: View {
     @State private var password = ""
     @State private var showPassword = false
     @State private var verificationSent = false
+    /// What the link itself says, for the welcome words. Nil when this server can't read links.
+    @State private var link: InvitationLinkReading?
+    /// This server reads links, so it also emails the confirmation link by itself at sign-up.
+    @State private var confirmsAtSignUp = false
 
     var body: some View {
         ScrollView {
@@ -324,6 +332,7 @@ struct JoinTeamFlow: View {
         case .details(let invitation): details(invitation)
         case .confirmEmail: confirmEmail
         case .refused(let refusal): refused(refusal)
+        case .ended(let ending): ended(ending)
         case .joined(let organization): joined(organization)
         }
     }
@@ -332,9 +341,25 @@ struct JoinTeamFlow: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 0) {
             closeBar
-            JoinHeading(title: "You're invited",
-                        message: "Create your account with the email address the invitation was sent to.")
+            JoinHeading(title: "You're invited", message: welcomeLine)
                 .padding(.top, 40)
+        }
+    }
+
+    private var welcomeLine: String {
+        guard let link, !link.organizationName.isEmpty else {
+            return "Create your account with the email address the invitation was sent to."
+        }
+        let address = link.emailHint.map { " (\($0))" } ?? ""
+        return "\(link.organizationName) invited you. Create your account with the email address the invitation was sent to\(address)."
+    }
+
+    private func ended(_ ending: InvitationEnding) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            closeBar
+            JoinHeading(title: ending.title, message: ending.message(account: session.user?.email))
+                .padding(.top, 40)
+            if let problem { FieldProblem(message: problem).padding(.horizontal, 4).padding(.top, 8) }
         }
     }
 
@@ -430,7 +455,8 @@ struct JoinTeamFlow: View {
         VStack(alignment: .leading, spacing: 0) {
             closeBar
             JoinHeading(title: "Confirm your email",
-                        message: "Before you join, confirm that \(session.user?.email ?? "your email") is yours. We will email you a link.")
+                        message: verificationSent ? "Before you join, confirm that \(session.user?.email ?? "your email") is yours."
+                                                  : "Before you join, confirm that \(session.user?.email ?? "your email") is yours. We will email you a link.")
                 .padding(.top, 40)
             if verificationSent {
                 Text("We sent a confirmation link. Open it, then come back here and join.")
@@ -617,6 +643,17 @@ struct JoinTeamFlow: View {
                 case .teamFull:
                     EmptyView()
                 }
+            case .ended(let ending):
+                switch ending {
+                case .canceled, .expired, .declined:
+                    EmptyView()
+                case .onTeam(let company, let organizationID):
+                    commit("Open \(company)", id: "join-open-company") { Task { await open(organizationID) } }
+                case .used:
+                    commit("Sign in", id: "join-used-sign-in") { problem = nil; step = .signIn }
+                case .someoneElse:
+                    commit("Sign out", id: "join-sign-out") { Task { await signOutAndRestart() } }
+                }
             case .joined:
                 commit("See today's jobs", id: "join-done") { onFinished() }
             }
@@ -661,7 +698,9 @@ struct JoinTeamFlow: View {
         if session.phase == .restoring {
             step = .loading
         } else if session.user == nil {
-            step = .welcome
+            // Read before an account is asked for: nobody should make one for a link that ended.
+            step = .loading
+            if await !showEnding() { step = .welcome }
         } else {
             await lookUp()
         }
@@ -675,8 +714,40 @@ struct JoinTeamFlow: View {
             step = .details(invitation)
         } catch is CancellationError {
         } catch {
-            show(InvitationRefusal.from(error))
+            let refusal = InvitationRefusal.from(error)
+            // "No longer works" and "a different address" cover several things; the link says which.
+            if refusal == .gone || refusal == .wrongAccount, await showEnding() { return }
+            show(refusal)
         }
+    }
+
+    /// Reads the link and shows why it can't be answered. False when it can, or when the answer
+    /// did not come (no signal, a server that can't read links): the steps then go on as before.
+    private func showEnding() async -> Bool {
+        do {
+            guard let reading = try await api.invitationLink(id: invitationID) else { return false }
+            link = reading
+            confirmsAtSignUp = true
+            guard let ending = InvitationEnding.from(reading, signedIn: session.user != nil) else { return false }
+            step = .ended(ending)
+            return true
+        } catch let refused as Problem where refused.status == 404 || refused.status == 400 {
+            step = .refused(.gone)
+            return true
+        } catch { return false }
+    }
+
+    /// Opens the company the person is already on, then leaves this screen.
+    private func open(_ organizationID: String?) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        await session.restore()
+        if let organizationID, session.activeOrganization?.id != organizationID,
+           session.organizations.contains(where: { $0.id == organizationID }) {
+            await session.selectOrganization(id: organizationID)
+        }
+        onFinished()
     }
 
     private func show(_ refusal: InvitationRefusal) {
@@ -703,10 +774,19 @@ struct JoinTeamFlow: View {
         busy = true
         defer { busy = false }
         problem = nil
+        // An account with another address could never answer this invitation, so say so first.
+        if confirmsAtSignUp, let reading = try? await api.invitationLink(id: invitationID, email: address), reading.forThisEmail == false {
+            problem = reading.emailHint.map { "The invitation was sent to \($0). Use that address." }
+                ?? "The invitation was sent to a different address. Use that one."
+            return
+        }
         if let refused = await session.signUp(name: fullName, email: address, password: password) {
             // The server refused the name: say it under the name, not again under the password.
             nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
         }
+        // The server emails the confirmation link when the account is made. Asking for another right
+        // away would only send the same thing twice, so the next screen offers Send again.
+        verificationSent = confirmsAtSignUp && session.user != nil
         await afterAccount()
     }
 
@@ -743,7 +823,9 @@ struct JoinTeamFlow: View {
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)
-            if refusal == .unreachable || refusal.isOther { problem = refusal.message } else { show(refusal) }
+            if refusal == .unreachable || refusal.isOther { problem = refusal.message; return }
+            if refusal == .gone || refusal == .wrongAccount, await showEnding() { return }
+            show(refusal)
         }
     }
 
@@ -767,7 +849,7 @@ struct JoinTeamFlow: View {
         await session.signOut()
         busy = false
         verificationSent = false
-        step = .welcome
+        await start()
     }
 }
 
@@ -1004,8 +1086,16 @@ struct JoinWorkspaceView: View {
         } catch {
             let refusal = InvitationRefusal.from(error)
             if refusal == .verifyEmail { recentProblem = .verifyEmail }
-            linkProblem = refusal.message
+            linkProblem = await endingWords(id, after: refusal) ?? refusal.message
         }
+    }
+
+    /// Canceled, expired, used or somebody else's, where the server can say which.
+    private func endingWords(_ id: String, after refusal: InvitationRefusal) async -> String? {
+        guard refusal == .gone || refusal == .wrongAccount,
+              let reading = try? await api.invitationLink(id: id),
+              let ending = InvitationEnding.from(reading, signedIn: session.user != nil) else { return nil }
+        return "\(ending.title). \(ending.message(account: session.user?.email))"
     }
 
     private func join(id: String, organizationID: String) async {
@@ -1020,7 +1110,7 @@ struct JoinWorkspaceView: View {
         } catch {
             let refusal = InvitationRefusal.from(error)
             if refusal == .verifyEmail { recentProblem = .verifyEmail }
-            joinProblem = refusal.message
+            joinProblem = await endingWords(id, after: refusal) ?? refusal.message
         }
     }
 

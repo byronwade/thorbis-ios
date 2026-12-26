@@ -160,6 +160,15 @@ final class SessionController: ObservableObject {
     var onVerifiedIdentity: ((_ actorID: String?, _ organizationID: String?) -> Void)?
     /// Explicit sign-out only: device copies of work (cache, unsent changes) are deleted.
     var onSignedOut: (() -> Void)?
+    /// After this person left a company for good: its copies and unsent work on this phone go.
+    var onLeftCompany: ((_ actorID: String, _ organizationID: String) -> Void)?
+    /// Said once after leaving a company, over whichever screen opens next.
+    @Published var leftCompany: LeftCompanyNotice?
+    /// Said once after the company on screen had to be opened again (`CompanyMismatch`).
+    @Published var reopenedCompany: ReopenedCompanyNotice?
+    /// One reopening at a time: every change refused meanwhile waits for the same answer.
+    private var reopening: Task<CompanyReopening, Never>?
+    private var lastReopened: Date?
     /// Awaited before sign-out or a workspace switch, while the session still authorizes requests.
     var onWillUnbindDevice: (() async -> Void)?
 
@@ -174,6 +183,10 @@ final class SessionController: ObservableObject {
     private var sessionDeadline: Date?
     private var authorityDeadline: Date?
     private var expiryTask: Task<Void, Never>?
+    /// The sign-in ended while an account deletion was under way. The server doesn't say why it
+    /// ended, so the login screen says only that, and the phone's unsent work stays until the
+    /// person clears it or signs in (`AccountDeletionWatch`).
+    @Published private(set) var deletionMayBeDone = false
     /// True while sign-out runs, so the waiting screen says "Signing out" instead of "Opening".
     @Published private(set) var signingOut = false
     private var revalidation: UUID?
@@ -184,6 +197,7 @@ final class SessionController: ObservableObject {
         self.defaults = defaults
         self.snapshots = snapshots ?? (defaults == .standard ? KeychainSessionSnapshotStore.shared : MemorySessionSnapshotStore())
         api.onUnauthorized = { [weak self] in self?.invalidateUnauthorizedSession() }
+        api.onOrganizationChanged = { [weak self] in await self?.reopenCompany() ?? .moved }
     }
 
     func can(_ capability: String, feature: String? = nil) -> Bool {
@@ -212,6 +226,7 @@ final class SessionController: ObservableObject {
         let requestGeneration = invalidate(next: .restoring)
         if defaults.bool(forKey: Self.explicitSignOutKey) {
             api.clearSessionCookies()
+            deletionMayBeDone = AccountDeletionWatch.mayBeDone(defaults: defaults)
             phase = .signedOut
             onVerifiedIdentity?(nil, nil)
             return
@@ -316,6 +331,7 @@ final class SessionController: ObservableObject {
         authorityOrigin = authorityGeneration == nil ? nil : snapshot.authorityOrigin
         api.auth = .session
         api.displayName = snapshot.user.name ?? snapshot.user.email ?? ""
+        api.openOrganization = (snapshot.organization.id, snapshot.organization.name)
         error = nil
         isOffline = true
         phase = .ready
@@ -426,12 +442,72 @@ final class SessionController: ObservableObject {
         }
     }
 
+    /// The server said this sign-in has another company open than the one on screen. The person is
+    /// working in the one on screen, so it is opened again, access and lists are read again, and the
+    /// screens, drafts and queued work stay as they are.
+    private func reopenCompany() async -> CompanyReopening {
+        if let reopening { return await reopening.value }
+        let run = Task { await openShownCompanyAgain() }
+        reopening = run
+        defer { reopening = nil }
+        return await run.value
+    }
+
+    private func openShownCompanyAgain() async -> CompanyReopening {
+        guard !signingOut, phase == .ready, let company = activeOrganization else { return .moved }
+        if let lastReopened {
+            let since = Date().timeIntervalSince(lastReopened)
+            // Sent just before it was opened again: it only has to go once more.
+            if since < 5 { return .opened }
+            // Refused again after that: something else is wrong, so there is no second round.
+            if since < 60 { return .unanswered(company: company.name) }
+        }
+        let sessionGeneration = generation
+        do {
+            struct Selection: Encodable { let organizationId: String }
+            let _: APIClient.EmptyResponse = try await api.send(
+                "POST", "/api/auth/organization/set-active",
+                body: Selection(organizationId: company.id), authed: false
+            )
+        } catch {
+            guard generation == sessionGeneration else { return .moved }
+            if error.isConnectivityFailure { return .noSignal }
+            if error is CancellationError || error.isTransientServerFailure { return .unanswered(company: company.name) }
+            // No longer a member there: open what the server says this person has.
+            await restore()
+            return .moved
+        }
+        guard generation == sessionGeneration else { return .moved }
+        lastReopened = Date()
+        await revalidate()
+        guard generation == sessionGeneration, phase == .ready else { return .moved }
+        reopenedCompany = ReopenedCompanyNotice(company: company.name)
+        return .opened
+    }
+
+    /// Ends this person's place in the open company, then opens their other company, the picker, or
+    /// the screen for people with none. A refusal or a lost answer throws and changes nothing here.
+    func leaveCompany(_ organizationID: String) async throws {
+        guard !signingOut, phase == .ready, let actor = user, let company = activeOrganization, company.id == organizationID else {
+            throw Problem(title: nil, status: nil, detail: "You switched to another company. Open this page again.")
+        }
+        let left = try await api.leaveCompany(organizationID: company.id)
+        // The server has already let go of this company on every device, this one included.
+        snapshots.clear()
+        TodaySnapshot.clear()
+        onLeftCompany?(actor.id, company.id)
+        await restore()
+        leftCompany = LeftCompanyNotice(company: company.name, releasedVisits: left.releasedVisits)
+    }
+
     func signOut() async {
         guard !signingOut else { return }
         signingOut = true
         defer { signingOut = false }
         await onWillUnbindDevice?()
         defaults.set(true, forKey: Self.explicitSignOutKey)
+        AccountDeletionWatch.stop(defaults: defaults)
+        deletionMayBeDone = false
         snapshots.clear()
         PriceBookCatalog.shared.clear()
         onSignedOut?()
@@ -457,7 +533,19 @@ final class SessionController: ObservableObject {
         api.clearSessionCookies()
         // The Home and Lock Screen widgets stop showing customers once the session is gone.
         TodaySnapshot.clear()
-        error = "Your session expired. Sign in again."
+        deletionMayBeDone = AccountDeletionWatch.signInEnded(defaults: defaults)
+        error = deletionMayBeDone ? nil : "Your session expired. Sign in again."
+    }
+
+    /// The person whose account may be gone chose to clear this phone, as signing out would have.
+    func clearAfterDeletion() {
+        guard deletionMayBeDone, user == nil, !signingOut else { return }
+        defaults.set(true, forKey: Self.explicitSignOutKey)
+        AccountDeletionWatch.stop(defaults: defaults)
+        deletionMayBeDone = false
+        snapshots.clear()
+        PriceBookCatalog.shared.clear()
+        onSignedOut?()
     }
 
     @discardableResult
@@ -484,6 +572,9 @@ final class SessionController: ObservableObject {
         error = nil
         api.auth = .none
         api.displayName = ""
+        api.openOrganization = nil
+        lastReopened = nil
+        reopenedCompany = nil
         phase = next
         onInvalidate?()
         if next == .signedOut || next == .failed { onVerifiedIdentity?(nil, nil) }
@@ -503,8 +594,11 @@ final class SessionController: ObservableObject {
                 snapshots.clear()
                 phase = .signedOut
                 onVerifiedIdentity?(nil, nil)
+                deletionMayBeDone = AccountDeletionWatch.signInEnded(defaults: defaults)
                 return
             }
+            AccountDeletionWatch.signedIn(userID: payload.user.id, defaults: defaults)
+            deletionMayBeDone = false
             guard !payload.user.id.isEmpty,
                   payload.session.userId.map({ $0 == payload.user.id }) ?? true,
                   let sessionExpiry = Self.date(payload.session.expiresAt)
@@ -628,6 +722,7 @@ final class SessionController: ObservableObject {
             self.authorityDeadline = authorityExpiry
             self.api.auth = .session
             self.api.displayName = actor.name ?? actor.email ?? ""
+            self.api.openOrganization = (organization.id, organization.name)
             self.policyVersion = binding.policyVersion
             self.authorityGeneration = binding.generation
             self.authorityOrigin = api.normalizedOrigin

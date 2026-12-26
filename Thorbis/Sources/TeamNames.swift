@@ -26,6 +26,51 @@ struct TeamNames: Equatable {
     /// (technicians may not), so what was known before stays.
     @MainActor static func roster(_ api: APIClient, session: SessionController) async -> [String: String]? {
         guard session.can("job.assign", feature: "jobs"), let people = try? await api.fieldAssignees() else { return nil }
-        return Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        return names(people)
+    }
+
+    /// Who holds the jobs this person may see, and everyone they may give one to: the names a list
+    /// of jobs needs. Seeing a job is enough to know who is on it, so a technician gets coworkers'
+    /// names too. nil when neither list can be read (an older server has only the second).
+    @MainActor static func onJobs(_ api: APIClient) async -> [String: String]? {
+        merged(try? await api.fieldAssignees(), try? await api.peopleOnJobs())
+    }
+
+    static func merged(_ lists: [JobPerson]?...) -> [String: String]? {
+        let read = lists.compactMap { $0 }
+        return read.isEmpty ? nil : names(read.flatMap { $0 })
+    }
+
+    static func names(_ people: [JobPerson]) -> [String: String] {
+        Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
+/// A person named on a job: an id and a name, nothing else about them.
+typealias JobPerson = FieldAssignee
+
+extension APIClient {
+    /// `GET /v1/jobs/{id}/people`: one job's holder first, then whoever wrote a note or photo on it
+    /// or owns a follow-up. It is for naming them where they appear, and no list of who works the
+    /// job: a dispatcher who left one note is in it. Needs only the right to see the job. A server
+    /// without it refuses.
+    func peopleOnJob(_ jobID: String) async throws -> [JobPerson] {
+        struct Page: Decodable { let items: [JobPerson] }
+        let page: Page = try await send("GET", "/v1/jobs/\(try Self.pathSegment(jobID))/people")
+        return page.items
+    }
+
+    /// `GET /v1/jobs/people`: who holds the jobs this person may see.
+    func peopleOnJobs() async throws -> [JobPerson] {
+        struct Page: Decodable { let items: [JobPerson]; let nextCursor: String? }
+        var people: [JobPerson] = []
+        var cursor: String?
+        var seen: Set<String> = []
+        repeat {
+            let page: Page = try await send("GET", "/v1/jobs/people", queryItems: [URLQueryItem(name: "limit", value: "200")], cursor: cursor)
+            people += page.items
+            cursor = page.nextCursor.flatMap { !$0.isEmpty && seen.insert($0).inserted ? $0 : nil }
+        } while cursor != nil
+        return people
     }
 }

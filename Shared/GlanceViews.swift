@@ -145,7 +145,7 @@ struct JobLockScreenView: View {
                     .accessibilityLabel("On record for this site: \(access)")
             }
             HStack(alignment: .center, spacing: 12) {
-                TimerRow(state: state, scheduledFor: attributes.scheduledFor)
+                TimerRow(state: state, booked: attributes.bookedTime)
                 NextStepButton(jobID: attributes.jobID, state: state, compact: true)
             }
             .padding(.top, 4)
@@ -165,7 +165,7 @@ struct JobLockScreenView: View {
 /// there, or "Booked 10:30 AM" while driving.
 private struct TimerRow: View {
     let state: JobActivityAttributes.ContentState
-    let scheduledFor: Date?
+    let booked: String?
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -177,12 +177,12 @@ private struct TimerRow: View {
                 .accessibilityLabel("Time in this step")
             Spacer(minLength: 0)
             // While driving, when the visit is booked for; the step itself is the word on row one.
-            if state.status == "en_route", let scheduledFor {
-                Text(scheduledFor.formatted(date: .omitted, time: .shortened))
+            if state.status == "en_route", let booked {
+                Text(booked)
                     .font(WidgetInk.font(14, relativeTo: .subheadline))
                     .foregroundStyle(WidgetInk.body)
                     .lineLimit(1)
-                    .accessibilityLabel("Booked \(scheduledFor.formatted(date: .omitted, time: .shortened))")
+                    .accessibilityLabel("Booked \(booked)")
             }
         }
         .accessibilityElement(children: .combine)
@@ -286,7 +286,7 @@ struct TodayEntry: TimelineEntry {
 /// The time column: a booked time, or the live status word while under way.
 func glanceTime(_ item: TodaySnapshot.Item) -> String {
     if TodaySnapshot.liveStatuses.contains(item.status) { return WidgetInk.word(item.status) }
-    return item.at?.formatted(date: .omitted, time: .shortened) ?? "Today"
+    return item.at?.companyFormatted(date: .omitted, time: .shortened) ?? "Today"
 }
 
 struct TodayJobsView: View {

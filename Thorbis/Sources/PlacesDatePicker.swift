@@ -13,10 +13,10 @@ struct PlaceCalendarCard: View {
     @Binding var date: Date
     var lower: Date? = nil
     var upper: Date? = nil
-    var calendar: Calendar = .current
+    var calendar: Calendar = .company
     @State private var month: Date
 
-    init(date: Binding<Date>, lower: Date? = nil, upper: Date? = nil, calendar: Calendar = .current) {
+    init(date: Binding<Date>, lower: Date? = nil, upper: Date? = nil, calendar: Calendar = .company) {
         _date = date
         self.lower = lower
         self.upper = upper
@@ -60,7 +60,7 @@ struct PlaceCalendarCard: View {
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 4) {
-                Text(month.formatted(.dateTime.month(.wide).year())).font(Theme.font(17, weight: .semibold))
+                Text(month.formatted(.companyTime.month(.wide).year())).font(Theme.font(17, weight: .semibold))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -119,7 +119,7 @@ struct PlaceCalendarCard: View {
         }
         .buttonStyle(PressStyle())
         .disabled(!can)
-        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+        .accessibilityLabel(day.formatted(.companyTime.weekday(.wide).month(.wide).day()))
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
     }
 }

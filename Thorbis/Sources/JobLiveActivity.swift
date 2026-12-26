@@ -52,7 +52,8 @@ enum JobLiveActivity {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             let attributes = JobActivityAttributes(jobID: job.id, jobNumber: "JOB-\(RecordReference.tail(job.id))",
                                                    title: job.title, customer: customer, address: address,
-                                                   access: access, scheduledFor: JobFiltering.date(job.scheduledFor))
+                                                   access: access, scheduledFor: JobFiltering.date(job.scheduledFor),
+                                                   timeZone: CompanyTime.known?.identifier)
             _ = try? Activity.request(attributes: attributes, content: content)
         })
     }

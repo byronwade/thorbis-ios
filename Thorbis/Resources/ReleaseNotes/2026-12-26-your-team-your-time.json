@@ -1,0 +1,22 @@
+{
+  "id": "2026-12-26-your-team-your-time",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "clock",
+      "title": "Visits in your company’s time",
+      "detail": "On a phone set to another time zone, visits show and book in the company’s time, and the app says so."
+    },
+    {
+      "symbol": "bell",
+      "title": "Job notices you can read",
+      "detail": "A job says in a sentence what each person was told, and why a notice didn’t reach them."
+    },
+    {
+      "symbol": "building.2",
+      "title": "Company details without signal",
+      "detail": "Once opened, they open offline too, and a change you make there sends when you’re back online."
+    }
+  ],
+  "fixes": 4
+}

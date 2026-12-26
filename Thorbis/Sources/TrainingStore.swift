@@ -45,13 +45,13 @@ struct TrainingCourse: Codable, Identifiable, Equatable, Hashable {
 
 /// Calendar days written as "yyyy-MM-dd", read and written in the calendar they are shown in.
 enum LearnDay {
-    static func string(from date: Date, calendar: Calendar = .current) -> String {
+    static func string(from date: Date, calendar: Calendar = .company) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     /// The start of that day; nil for anything that is not a real "yyyy-MM-dd" day.
-    static func date(from text: String?, calendar: Calendar = .current) -> Date? {
+    static func date(from text: String?, calendar: Calendar = .company) -> Date? {
         guard let text else { return nil }
         let pieces = text.split(separator: "-", omittingEmptySubsequences: false)
         guard pieces.count == 3, pieces[0].count == 4, pieces[1].count == 2, pieces[2].count == 2,
@@ -64,7 +64,7 @@ enum LearnDay {
     }
 
     /// "Mar 1, 2027", in the calendar's own time zone.
-    static func label(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func label(_ date: Date, calendar: Calendar = .company, locale: Locale = .current) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
@@ -88,12 +88,12 @@ enum CredentialExpiry: Equatable {
     static let soonWindow = 30
 
     /// Whole days from today to the expiry day: 0 today, negative once it has passed.
-    static func daysLeft(expiresOn: String?, today: Date, calendar: Calendar = .current) -> Int? {
+    static func daysLeft(expiresOn: String?, today: Date, calendar: Calendar = .company) -> Int? {
         guard let expiry = LearnDay.date(from: expiresOn, calendar: calendar) else { return nil }
         return calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: expiry).day
     }
 
-    init(expiresOn: String?, today: Date, calendar: Calendar = .current) {
+    init(expiresOn: String?, today: Date, calendar: Calendar = .company) {
         guard let days = Self.daysLeft(expiresOn: expiresOn, today: today, calendar: calendar) else {
             self = .none
             return
@@ -113,7 +113,7 @@ enum CredentialExpiry: Equatable {
     }
 
     /// "Expired 3 days ago", "Expires today", "Expires in 14 days", "To Mar 1, 2027", "No expiry date".
-    static func label(expiresOn: String?, today: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func label(expiresOn: String?, today: Date, calendar: Calendar = .company, locale: Locale = .current) -> String {
         switch CredentialExpiry(expiresOn: expiresOn, today: today, calendar: calendar) {
         case .none: return "No expiry date"
         case .expired(let days): return days == 1 ? "Expired yesterday" : "Expired \(days) days ago"
@@ -126,7 +126,7 @@ enum CredentialExpiry: Equatable {
     }
 
     /// Soonest first: expired, then by days left, then cards with no date, each group by name.
-    static func sorted(_ credentials: [TrainingCredential], today: Date, calendar: Calendar = .current) -> [TrainingCredential] {
+    static func sorted(_ credentials: [TrainingCredential], today: Date, calendar: Calendar = .company) -> [TrainingCredential] {
         credentials.sorted { lhs, rhs in
             let left = daysLeft(expiresOn: lhs.expiresOn, today: today, calendar: calendar)
             let right = daysLeft(expiresOn: rhs.expiresOn, today: today, calendar: calendar)

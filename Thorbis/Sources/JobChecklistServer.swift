@@ -267,8 +267,9 @@ enum ChecklistDraftStore {
 
     static func owner(_ session: SessionController) -> String? {
         guard let actor = session.user?.id, let organization = session.activeOrganization?.id else { return nil }
-        return "\(organization)|\(actor)"
+        return owner(actorID: actor, organizationID: organization)
     }
+    static func owner(actorID: String, organizationID: String) -> String { "\(organizationID)|\(actorID)" }
 
     private static func read<Value: Decodable>(_ key: String, _ slot: String, _ defaults: UserDefaults) -> Value? {
         guard let data = defaults.dictionary(forKey: key)?[slot] as? Data else { return nil }
@@ -290,6 +291,10 @@ enum ChecklistDraftStore {
     static func jobsWithDrafts(owner: String, defaults: UserDefaults = .standard) -> [String] {
         (defaults.dictionary(forKey: draftsKey) ?? [:]).keys
             .filter { $0.hasPrefix(owner + "|") }.map { String($0.dropFirst(owner.count + 1)) }.sorted()
+    }
+    /// Checklists with work the server doesn't have; one that is all sent is no longer kept.
+    static func unsentCount(owner: String, defaults: UserDefaults = .standard) -> Int {
+        jobsWithDrafts(owner: owner, defaults: defaults).reduce(0) { $0 + drafts(owner: owner, jobID: $1, defaults: defaults).count }
     }
 
     static func runs(owner: String, jobID: String, defaults: UserDefaults = .standard) -> [ServerChecklistRun] {
@@ -314,6 +319,14 @@ enum ChecklistDraftStore {
     static func markStartersAdded(organization: String, defaults: UserDefaults = .standard) {
         let all = Set(defaults.array(forKey: startersKey) as? [String] ?? []).union([organization])
         defaults.set(all.sorted(), forKey: startersKey)
+    }
+
+    /// One person's checklists of one company; everybody else's stay.
+    static func clear(owner: String, defaults: UserDefaults = .standard) {
+        for key in [draftsKey, runsKey, templatesKey] {
+            guard let all = defaults.dictionary(forKey: key) else { continue }
+            defaults.set(all.filter { $0.key != owner && !$0.key.hasPrefix(owner + "|") }, forKey: key)
+        }
     }
 
     static func clearAll(defaults: UserDefaults = .standard) {
@@ -676,8 +689,9 @@ final class JobChecklistModel: ObservableObject {
             ChecklistDraftStore.save(runs: jobRuns, owner: owner, jobID: jobID, defaults: defaults)
             ChecklistDraftStore.save(templates: templates, owner: owner, defaults: defaults)
             loadError = nil; showingSaved = false; loaded = true
-            if people, names.isEmpty, let roster = try? await api.fieldAssignees(), generation == api.requestGeneration {
-                names = Dictionary(roster.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+            if people, names.isEmpty, generation == api.requestGeneration,
+               let known = TeamNames.merged(try? await api.fieldAssignees(), try? await api.peopleOnJob(jobID)), generation == api.requestGeneration {
+                names = known
             }
             await flush(api: api)
         } catch is CancellationError {

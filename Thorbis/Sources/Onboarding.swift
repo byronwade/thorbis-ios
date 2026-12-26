@@ -312,6 +312,16 @@ struct WorkspaceGateView: View {
                             }
                             .buttonStyle(RowPressStyle())
                             .accessibilityIdentifier("workspace-join")
+                            // In a company, Settings leads there; here there is no other way to
+                            // the person's own account (App Store rule 5.1.1(v)).
+                            if session.phase != .ready {
+                                WellDivider()
+                                NavigationLink { AccountAndDataView().thorbisBackButton() } label: {
+                                    WorkspaceActionRow(symbol: "person.crop.circle", title: "Account and data")
+                                }
+                                .buttonStyle(RowPressStyle())
+                                .accessibilityIdentifier("workspace-account")
+                            }
                             // Paper 29A: signing out is the menu's last row, signed in or choosing.
                             WellDivider()
                             Button { confirmSignOut = true } label: {
@@ -453,6 +463,12 @@ struct CreateCompanyForm: View {
                                 .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                                 .frame(minHeight: 44)
                         }
+                        // The person's own account, which can be deleted from here too.
+                        NavigationLink { AccountAndDataView().thorbisBackButton() } label: {
+                            Text("Account and data").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("create-company-account")
                     }
                     .padding(.horizontal, 4)
                     .padding(.top, 40)
@@ -555,7 +571,14 @@ struct OrganizationProfile: Decodable, Equatable {
 
 extension APIClient {
     func organizationProfile(requireFresh: Bool = false) async throws -> OrganizationProfile {
-        try await send("GET", "/v1/organization/profile", requireFresh: requireFresh)
+        let saves = organizationFactSaves
+        let profile: OrganizationProfile = try await send("GET", "/v1/organization/profile", requireFresh: requireFresh)
+        // The clock believes the server's own answer only: a copy saved on this phone, or an answer
+        // that crossed a save, may name the zone the company had before.
+        if savedCopyDate(SavedCopies.organizationProfile) == nil, saves == organizationFactSaves {
+            onCompanyTimeZone?(profile.organizationId, profile.value("timezone"))
+        }
+        return profile
     }
 
     func confirmOrganizationFact(_ key: String, value: String, actorID: String, organizationID: String) async throws {
@@ -564,6 +587,8 @@ extension APIClient {
         let _: EmptyResponse = try await send("POST", "/v1/organization/facts",
                                               body: Body(factKey: key, value: value,
                                                          expectedIdentity: Identity(actorId: actorID, organizationId: organizationID)))
+        if key == "timezone" { onCompanyTimeZone?(organizationID, value) }
+        organizationFactSaved()
     }
 }
 
@@ -637,7 +662,8 @@ enum CompanyFact {
     /// Group order: what setup needs, what customers see, then the legal paperwork. 3 is shown elsewhere.
     static func group(_ entry: OrganizationProfile.Entry) -> Int {
         // Review requests have their own screen (Settings › Review requests).
-        if ["review_link", "review_requests"].contains(entry.factKey) { return 3 }
+        // The visit emails switch and the texts on papers have their own controls too.
+        if ["review_link", "review_requests", "visit_emails"].contains(entry.factKey) || PaperText.isKey(entry.factKey) { return 3 }
         if entry.required { return 0 }
         if entry.tier >= 2 || ["dba_names", "mailing_address"].contains(entry.factKey) { return 2 }
         return 1
@@ -829,6 +855,7 @@ struct CompanyDetailsForm: View {
                     .environment(\.paperDrawer, nil)
                 VStack(alignment: .leading, spacing: 0) {
                     if let step { StepLabel(step: step.0, of: step.1).padding(.horizontal, 4).padding(.bottom, 6) }
+                    CompanyProfileCopyNote()
                     if !canEdit {
                         ErrorBanner(message: "Ask an owner for access to edit company details.", symbol: "lock", tint: Theme.muted)
                             .padding(.horizontal, -PaperCardMetrics.margin).padding(.bottom, 8)

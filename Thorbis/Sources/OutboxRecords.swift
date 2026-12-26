@@ -192,7 +192,7 @@ struct SchedulePayload: Codable, Equatable {
     /// "Visit Tue, Jan 6, 9:00 AM", or that the time comes off.
     var words: String {
         guard let time = JobFiltering.date(scheduledFor) else { return "Visit time taken off" }
-        return "Visit \(time.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))"
+        return "Visit \(time.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))"
     }
 
     var request: FieldScheduleRequest {

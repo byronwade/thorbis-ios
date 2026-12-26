@@ -203,7 +203,7 @@ enum DashboardPeriod: String, CaseIterable {
         switch self {
         case .month:
             let prior = month == 1 ? key(year - 1, 12) : key(year, month - 1)
-            let name = Calendar.current.shortStandaloneMonthSymbols[(month + 10) % 12]
+            let name = Calendar.company.shortStandaloneMonthSymbols[(month + 10) % 12]
             return ([latest], complete([prior]), "vs \(name)")
         case .quarter:
             let first = (month - 1) / 3 * 3 + 1
@@ -228,8 +228,8 @@ enum DashboardPeriod: String, CaseIterable {
         return (now, keys.before.map { $0.reduce(0) { $0 + (table[$1] ?? 0) } }, keys.versus)
     }
 
-    /// [start, now) in local time, and the whole period before it.
-    func range(now: Date = .now, calendar: Calendar = .current) -> (current: DateInterval, before: DateInterval?) {
+    /// [start, now) in company time, and the whole period before it.
+    func range(now: Date = .now, calendar: Calendar = .company) -> (current: DateInterval, before: DateInterval?) {
         let component: Calendar.Component = self == .month ? .month : self == .quarter ? .quarter : .year
         let start: Date
         if self == .quarter {
@@ -250,11 +250,11 @@ enum DashboardPeriod: String, CaseIterable {
     }
 }
 
-/// The office's periods (Paper 52: Today / Week / Month), in local time; weeks start Monday.
+/// The office's periods (Paper 52: Today / Week / Month), in company time; weeks start Monday.
 enum OfficePeriod: String, CaseIterable {
     case today = "Today", week = "Week", month = "Month"
 
-    func range(now: Date = .now, calendar base: Calendar = .current) -> (current: DateInterval, before: DateInterval?, versus: String) {
+    func range(now: Date = .now, calendar base: Calendar = .company) -> (current: DateInterval, before: DateInterval?, versus: String) {
         var calendar = base
         calendar.firstWeekday = 2
         switch self {
@@ -263,7 +263,7 @@ enum OfficePeriod: String, CaseIterable {
             let prior = calendar.date(byAdding: .day, value: -7, to: start) ?? start
             let end = calendar.date(byAdding: .day, value: 1, to: prior) ?? prior
             return (DateInterval(start: start, end: max(now, start)), DateInterval(start: prior, end: end),
-                    "vs last \(now.formatted(.dateTime.weekday(.abbreviated)))")
+                    "vs last \(now.formatted(.companyTime.weekday(.abbreviated)))")
         case .week:
             let start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? calendar.startOfDay(for: now)
             let prior = calendar.date(byAdding: .day, value: -7, to: start) ?? start
@@ -272,7 +272,7 @@ enum OfficePeriod: String, CaseIterable {
             let start = calendar.dateInterval(of: .month, for: now)?.start ?? calendar.startOfDay(for: now)
             let prior = calendar.date(byAdding: .month, value: -1, to: start) ?? start
             return (DateInterval(start: start, end: max(now, start)), DateInterval(start: prior, end: start),
-                    "vs \(prior.formatted(.dateTime.month(.abbreviated)))")
+                    "vs \(prior.formatted(.companyTime.month(.abbreviated)))")
         }
     }
 

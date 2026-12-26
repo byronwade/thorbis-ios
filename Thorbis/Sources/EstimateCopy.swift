@@ -73,13 +73,13 @@ enum EstimateCopy {
     }
 
     /// "Danielle Marlowe · $340.00 · Nov 3": who it was for, its total and when it was last changed.
-    static func detail(_ estimate: EstimateRecord, customerName: String?, timeZone: TimeZone = .current) -> String {
+    static func detail(_ estimate: EstimateRecord, customerName: String?, timeZone: TimeZone = .company) -> String {
         let total = paperLinesTotal(estimate.lines).map { money($0, currency: "USD") }
         var day: String?
         if let date = JobFiltering.date(estimate.updatedAt) {
             let formatter = DateFormatter()
             formatter.timeZone = timeZone
-            formatter.dateFormat = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
+            formatter.dateFormat = Calendar.company.isDate(date, equalTo: .now, toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
             day = formatter.string(from: date)
         }
         return [customerName, total, day].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")

@@ -4,8 +4,8 @@
   "ownerIssue": "BYR-1614",
   "nativeClient": {
     "repository": "byronwade/thorbis-ios",
-    "ref": "claude/amazing-heisenberg-o7xlr4",
-    "commit": "530b161c3bf873fc7c731fd0e7f8115001af0073"
+    "ref": "claude/project-thread-c2mmyz",
+    "commit": "a935966f3a06d0fd72258b2f40fdef98fc94ef42"
   },
   "endpoints": [
     {
@@ -221,6 +221,14 @@
       "path": "/v1/customers/{id}/memberships/{membershipId}/remove"
     },
     {
+      "method": "GET",
+      "path": "/v1/customers/{id}/notes"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customers/{id}/notes"
+    },
+    {
       "method": "POST",
       "path": "/v1/customers/{id}/restore"
     },
@@ -390,43 +398,23 @@
     },
     {
       "method": "GET",
-      "path": "/v1/jobs/checklist-templates",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/checklist-templates"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/checklist-templates",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/checklist-templates"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/checklist-templates/{templateId}",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/checklist-templates/{templateId}"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/checklist-templates/{templateId}/archive",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/checklist-templates/{templateId}/archive"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/checklist-templates/{templateId}/restore",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/checklist-templates/{templateId}/restore"
     },
     {
       "method": "GET",
@@ -438,6 +426,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/jobs/{id}"
+    },
+    {
+      "method": "POST",
       "path": "/v1/jobs/{id}"
     },
     {
@@ -454,35 +446,19 @@
     },
     {
       "method": "GET",
-      "path": "/v1/jobs/{id}/checklist-runs",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/{id}/checklist-runs"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/{id}/checklist-runs",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/{id}/checklist-runs"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/{id}/checklist-runs/{runId}/answers",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/{id}/checklist-runs/{runId}/answers"
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/{id}/checklist-runs/{runId}/complete",
-      "pending": {
-        "issue": "BYR-1599",
-        "pullRequest": 1617
-      }
+      "path": "/v1/jobs/{id}/checklist-runs/{runId}/complete"
     },
     {
       "method": "POST",
@@ -566,11 +542,7 @@
     },
     {
       "method": "POST",
-      "path": "/v1/jobs/{id}/reopen",
-      "pending": {
-        "issue": "BYR-1611",
-        "pullRequest": 1612
-      }
+      "path": "/v1/jobs/{id}/reopen"
     },
     {
       "method": "POST",
@@ -751,6 +723,14 @@
     {
       "method": "POST",
       "path": "/v1/organization/team-goals"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/payments/{id}/document"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/payments/{id}/email"
     },
     {
       "method": "POST",

@@ -65,12 +65,12 @@ enum ScorecardGoal {
     }
 }
 
-/// design.thorbis.com/team-goals TG-04: Today / Week / Month, weeks start Monday in local time.
+/// design.thorbis.com/team-goals TG-04: Today / Week / Month, weeks start Monday in company time.
 enum ScorecardPeriod: String, CaseIterable, Codable {
     case today = "Today", week = "Week", month = "Month"
 
     /// [start, now) for the period, in the given calendar's time zone.
-    func range(now: Date, calendar base: Calendar = .current) -> (from: Date, to: Date) {
+    func range(now: Date, calendar base: Calendar = .company) -> (from: Date, to: Date) {
         var calendar = base
         calendar.firstWeekday = 2
         let start: Date
@@ -83,7 +83,7 @@ enum ScorecardPeriod: String, CaseIterable, Codable {
     }
 
     /// Days the period's goal covers (TG-07): a week is 7, a month its own days. Today has no goal.
-    func goalDays(now: Date, calendar base: Calendar = .current) -> Int? {
+    func goalDays(now: Date, calendar base: Calendar = .company) -> Int? {
         switch self {
         case .today: return nil
         case .week: return 7
@@ -92,12 +92,12 @@ enum ScorecardPeriod: String, CaseIterable, Codable {
     }
 
     /// The period in words under the hero: "Mon Oct 26 – today".
-    func label(now: Date, calendar: Calendar = .current) -> String {
+    func label(now: Date, calendar: Calendar = .company) -> String {
         let (from, _) = range(now: now, calendar: calendar)
         switch self {
         case .today: return "Today"
-        case .week: return "\(from.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) – today"
-        case .month: return now.formatted(.dateTime.month(.wide).year())
+        case .week: return "\(from.formatted(.companyTime.weekday(.abbreviated).month(.abbreviated).day())) – today"
+        case .month: return now.formatted(.companyTime.month(.wide).year())
         }
     }
 }

@@ -419,9 +419,9 @@ struct CommsCallCard: View {
     }
 
     /// "Today · 8:42 AM", "Yesterday · 4:27 PM", "Nov 14 · 6:33 PM".
-    private static func stamp(_ date: Date, calendar: Calendar = .current) -> String {
+    private static func stamp(_ date: Date, calendar: Calendar = .company) -> String {
         let day = calendar.isDateInToday(date) ? "Today"
-            : calendar.isDateInYesterday(date) ? "Yesterday" : date.formatted(.dateTime.month(.abbreviated).day())
+            : calendar.isDateInYesterday(date) ? "Yesterday" : date.formatted(.companyTime.month(.abbreviated).day())
         return "\(day) \u{00B7} \(date.tradeTime)"
     }
 
@@ -649,17 +649,17 @@ struct CommsLocalThreadView: View {
 
     /// "Today", "Yesterday", "Jul 21", or with its year before this one.
     private func dayLabel(_ date: Date) -> String {
-        if Calendar.current.isDateInToday(date) { return "Today" }
-        if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-        return Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
-            ? date.formatted(.dateTime.month(.abbreviated).day())
-            : date.formatted(.dateTime.month(.abbreviated).day().year())
+        if Calendar.company.isDateInToday(date) { return "Today" }
+        if Calendar.company.isDateInYesterday(date) { return "Yesterday" }
+        return Calendar.company.isDate(date, equalTo: .now, toGranularity: .year)
+            ? date.formatted(.companyTime.month(.abbreviated).day())
+            : date.formatted(.companyTime.month(.abbreviated).day().year())
     }
 
     /// True when this message opens a new day in the conversation (Paper 49C's centred day label).
     private func startsDay(_ index: Int, in messages: [CommsLocalMessage]) -> Date? {
         guard let date = JobFiltering.date(messages[index].at) else { return nil }
-        if index > 0, let before = JobFiltering.date(messages[index - 1].at), Calendar.current.isDate(before, inSameDayAs: date) { return nil }
+        if index > 0, let before = JobFiltering.date(messages[index - 1].at), Calendar.company.isDate(before, inSameDayAs: date) { return nil }
         return date
     }
 

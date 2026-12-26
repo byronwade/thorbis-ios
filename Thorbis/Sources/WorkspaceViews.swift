@@ -162,7 +162,7 @@ struct WorkspaceRevenueView: View {
         let parts = raw.split(separator: "-")
         guard parts.count == 2, let year = Int(parts[0]), let month = Int(parts[1]),
               let date = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: .gmt, year: year, month: month, day: 15)) else { return raw }
-        return long ? date.formatted(.dateTime.month(.wide).year()) : date.formatted(.dateTime.month(.abbreviated))
+        return long ? date.formatted(.companyTime.month(.wide).year()) : date.formatted(.companyTime.month(.abbreviated))
     }
 
     private func load() async {

@@ -194,7 +194,7 @@ struct JobBoardChoices: Equatable {
         var copy = self
         copy.statuses = statuses.intersection(JobSavedViewMapping.serverStatuses)
         if let days {
-            let calendar = Calendar.current
+            let calendar = Calendar.company
             copy.days = Days(from: calendar.startOfDay(for: min(days.from, days.to)),
                              to: calendar.startOfDay(for: max(days.from, days.to)))
             copy.when = .any
@@ -203,7 +203,7 @@ struct JobBoardChoices: Equatable {
     }
 
     /// The jobs these choices show, the way the Jobs screen filters them.
-    func jobs(from all: [Job], now: Date = Date(), calendar: Calendar = .current) -> [Job] {
+    func jobs(from all: [Job], now: Date = Date(), calendar: Calendar = .company) -> [Job] {
         var assignedTo: String?
         var who = JobBoardFilter.Who.anyone
         switch assignee {
@@ -248,7 +248,7 @@ enum JobSavedViewMapping {
     ]
 
     /// Reads a view onto the phone's filters, or says why it cannot.
-    static func read(filter: SavedViewJSON, sort: [SavedViewSort], calendar: Calendar = .current) -> Reading {
+    static func read(filter: SavedViewJSON, sort: [SavedViewSort], calendar: Calendar = .company) -> Reading {
         do {
             guard let root = filter["root"] else { throw Unreadable(reason: "This view\u{2019}s filter could not be read.") }
             var choices = JobBoardChoices()
@@ -322,7 +322,7 @@ enum JobSavedViewMapping {
         }
     }
 
-    static func read(_ view: SavedJobView, calendar: Calendar = .current) -> Reading {
+    static func read(_ view: SavedJobView, calendar: Calendar = .company) -> Reading {
         guard view.resourceId == resourceID else { return .unsupported("This view is not for jobs.") }
         return read(filter: view.filter, sort: view.sort, calendar: calendar)
     }
@@ -423,7 +423,7 @@ enum JobSavedViewMapping {
     }
 
     /// The server's filter for the phone's current choices.
-    static func write(_ choices: JobBoardChoices, calendar: Calendar = .current) -> Result<Written, WriteProblem> {
+    static func write(_ choices: JobBoardChoices, calendar: Calendar = .company) -> Result<Written, WriteProblem> {
         if choices.when != .any && choices.days == nil { return .failure(.movingDate) }
         var nodes: [SavedViewJSON] = []
         switch choices.assignee {

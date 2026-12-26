@@ -187,17 +187,17 @@ struct ScorecardView: View {
     /// TG-14: a cached card names its own dates and when it was saved, so yesterday's
     /// Today never reads as today's.
     private func cachedLabel(_ card: Scorecard, savedAt: Date) -> String {
-        let day = Date.FormatStyle().weekday(.abbreviated).month(.abbreviated).day()
+        let day = Date.FormatStyle.companyTime.weekday(.abbreviated).month(.abbreviated).day()
         var range = ""
         if let from = JobFiltering.date(card.from), let to = JobFiltering.date(card.to) {
             let last = to.addingTimeInterval(-1)
-            range = Calendar.current.isDate(from, inSameDayAs: last)
+            range = Calendar.company.isDate(from, inSameDayAs: last)
                 ? from.formatted(day)
                 : "\(from.formatted(day)) – \(last.formatted(day))"
         }
-        let saved = Calendar.current.isDateInToday(savedAt)
-            ? savedAt.formatted(date: .omitted, time: .shortened)
-            : savedAt.formatted(day.hour().minute())
+        let saved = Calendar.current.isDateInToday(savedAt) // phone time
+            ? savedAt.phoneTime
+            : "\(savedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(savedAt.phoneTime)" // phone time
         return range.isEmpty ? "As of \(saved)" : "\(range) · As of \(saved)"
     }
 
