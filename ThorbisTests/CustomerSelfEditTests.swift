@@ -530,6 +530,47 @@ final class CustomerSelfEditTests: XCTestCase {
         XCTAssertNil(recovered.pending)
     }
 
+    /// Saves one new contact, with these answers waiting, and gives back what the form holds after it.
+    @MainActor
+    private func saveNewContact(_ replies: [URLProtocolFixture.Reply]) async -> (CustomerSelfEditModel, APIClient, MemoryCustomerSelfEditRecoveryStore) {
+        let api = APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com")
+        let store = MemoryCustomerSelfEditRecoveryStore()
+        let model = CustomerSelfEditModel(customerID: record().id, recoveryStore: store, recoveryScope: recoveryScope)
+        var draft = CustomerSelfEditDraft(record: record(), contacts: [], locations: [], smsConsent: nil)
+        draft.newContactName = "Sam"; draft.newContactPhone = "555-0101"
+        model.draft = draft
+        await model.save(api: api)
+        return (model, api, store)
+    }
+
+    @MainActor
+    func testANewContactThatNeverLeftThePhoneCanBeSavedAgain() async throws {
+        let created = CustomerContactRecord(id: "new-contact", organizationId: "org", customerId: record().id,
+            name: "Sam", role: nil, email: nil, phone: "555-0101", primary: false,
+            createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z")
+        let body = String(decoding: try JSONEncoder().encode(created), as: UTF8.self)
+        let (model, api, store) = await saveNewContact([URLProtocolFixture.offline, .init(200, body)])
+        XCTAssertFalse(model.saveNeedsReconciliation, "Nothing reached the server, so there is nothing to look for")
+        XCTAssertFalse(model.savedAll)
+        XCTAssertNotNil(model.saveError)
+        XCTAssertEqual(model.draft?.newContactName, "Sam")
+        let kept = try XCTUnwrap(store.load(scope: recoveryScope))
+        XCTAssertNil(kept.pending)
+        await model.save(api: api)
+        XCTAssertTrue(model.savedAll, model.saveError ?? "")
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST", "POST"])
+    }
+
+    @MainActor
+    func testANewContactThatGotNoAnswerInTimeIsStillCheckedFirst() async throws {
+        let (model, api, store) = await saveNewContact([URLProtocolFixture.timedOut])
+        XCTAssertTrue(model.saveNeedsReconciliation, "The server may have the contact")
+        let kept = try XCTUnwrap(store.load(scope: recoveryScope))
+        XCTAssertNotNil(kept.pending)
+        await model.save(api: api)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1, "It is not sent a second time before the check")
+    }
+
     @MainActor
     func testRecoveryStorageFailurePreventsTheCustomerWrite() async throws {
         let store = MemoryCustomerSelfEditRecoveryStore(); store.rejectWrites = true
