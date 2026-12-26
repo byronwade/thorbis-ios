@@ -267,7 +267,7 @@ struct JobCloseoutView: View {
         }
     }
     /// Photos of this job still on this phone (`PendingMediaStore`).
-    private var waitingPhotos: Int { pendingMedia.items.filter { $0.jobID == jobID && $0.isJobPhoto }.count }
+    private var waitingPhotos: Int { pendingMedia.items.filter { outbox.waitingRecords.same($0.jobID, jobID) && $0.isJobPhoto }.count }
     private var unassociatedPendingPayments: [OutboxEntry.PaymentPayload] {
         outbox.pending.compactMap { entry in
             guard case .payment(let payment) = entry.action, payment.jobId == nil else { return nil }
@@ -892,7 +892,7 @@ struct JobCloseoutView: View {
     }
     private func acknowledge(_ key: String) async {
         let label = closeout?.policy.requiredChecks.first { $0.key == key }?.label
-        if session.isOffline || !outbox.pending.filter({ $0.jobID == jobID }).isEmpty {
+        if session.isOffline || !outbox.pending.filter({ outbox.waitingRecords.same($0.jobID, jobID) }).isEmpty {
             queueOffline(.acknowledgeCheck(.init(jobId: jobID, checkKey: key)), label: label)
             if !session.isOffline { Task { await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync")) } }
             return
@@ -914,7 +914,7 @@ struct JobCloseoutView: View {
         // Anything already waiting for this job lands first, so the completion queues behind it and
         // the outbox holds it until its photos are sent. A document, a video or a file refused for
         // good is not waited for.
-        if session.isOffline || !outbox.pending.filter({ $0.jobID == jobID }).isEmpty
+        if session.isOffline || !outbox.pending.filter({ outbox.waitingRecords.same($0.jobID, jobID) }).isEmpty
             || pendingMedia.photosToSend(for: jobID) > 0 {
             queueOffline(queued)
             completed += 1

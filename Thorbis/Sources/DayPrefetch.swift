@@ -7,6 +7,8 @@ import Foundation
 /// screens make, so the saved copies (SavedCopies.swift) land under the same keys the screens
 /// ask for: the job, notes, past visits, follow-ups, its estimates and invoices with their
 /// lines, and the customer's record, contacts, addresses, equipment and recent history.
+/// Then what the forms need to be filled in without signal: the team, for who takes a visit, and
+/// the price book, for a new estimate.
 /// Nothing runs offline or in Low Data Mode; an unchanged job is read again at most hourly.
 /// Sign-out or a workspace change cancels it.
 @MainActor
@@ -17,6 +19,7 @@ final class DayPrefetch {
     private var task: Task<Void, Never>?
     /// When each job was last read ahead, and the `updatedAt` it had then.
     private var readAt: [String: (at: Date, updatedAt: String?)] = [:]
+    private var formListsReadAt: Date?
     private let maxJobs = 12
     /// An unchanged job is read again at most hourly; a job the server changed, after ten minutes.
     private let unchangedFor: TimeInterval = 3600
@@ -26,6 +29,7 @@ final class DayPrefetch {
         task?.cancel()
         task = nil
         readAt = [:]
+        formListsReadAt = nil
     }
 
     /// Lets a DEBUG preview wait for the read-ahead before it turns signal off.
@@ -47,7 +51,8 @@ final class DayPrefetch {
             let age = now.timeIntervalSince(last.at)
             return last.updatedAt == job.updatedAt ? age > unchangedFor : age > changedFor
         }
-        guard !due.isEmpty else { return }
+        let readsFormLists = formListsReadAt.map { now.timeIntervalSince($0) > unchangedFor } ?? true
+        guard !due.isEmpty || readsFormLists else { return }
         task?.cancel()
         let generation = session.generation
         task = Task(priority: .utility) { [weak self] in
@@ -58,8 +63,23 @@ final class DayPrefetch {
                     await self?.read(job: job, api: api, session: session, customersRead: &customersRead)
                     self?.readAt[job.id] = (Date(), job.updatedAt)
                 }
+                if readsFormLists { await self?.readFormLists(api: api, session: session) }
             }
         }
+    }
+
+    /// The lists New job and New estimate pick from. Each only for a role that uses it.
+    private func readFormLists(api: APIClient, session: SessionController) async {
+        let generation = session.generation
+        func current() -> Bool { !Task.isCancelled && session.generation == generation && !session.isOffline }
+        guard current() else { return }
+        if session.can("job.assign", feature: "jobs") { _ = try? await api.fieldAssignees() }
+        guard current() else { return }
+        if session.can("estimate.create", feature: "estimates"), let authority = session.priceBookAuthority {
+            await PriceBookCatalog.shared.refresh(api: api, organizationID: session.activeOrganization?.id, sessionGeneration: generation, authority: authority)
+        }
+        guard current() else { return }
+        formListsReadAt = Date()
     }
 
     private func read(job: Job, api: APIClient, session: SessionController, customersRead: inout Set<String>) async {

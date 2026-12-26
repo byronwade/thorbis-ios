@@ -833,14 +833,26 @@ struct WaitingToSyncLabel: View {
     }
 }
 
-/// The mark under a customer or job made on this phone that the server doesn't have yet
-/// (`WaitingRecords.note`): it is on its way, or it needs the person. Nothing for any other record.
+private struct WaitingRecordsKey: EnvironmentKey {
+    static let defaultValue = WaitingRecords()
+}
+extension EnvironmentValues {
+    /// What this phone still has to send (`FieldOutbox.waitingRecords`), so any row can say so.
+    var waitingRecords: WaitingRecords {
+        get { self[WaitingRecordsKey.self] }
+        set { self[WaitingRecordsKey.self] = newValue }
+    }
+}
+
+/// The mark on a customer or job the server doesn't have yet, or whose new time, tech or details it
+/// doesn't have (`WaitingRecords.note`): it is on its way, or it needs the person. Nothing for any
+/// other record.
 struct NotSentYetLabel: View {
     let id: String?
-    @EnvironmentObject private var outbox: FieldOutbox
+    @Environment(\.waitingRecords) private var waiting
 
     var body: some View {
-        if let words = outbox.waitingRecords.note(for: id) {
+        if let words = waiting.note(for: id) {
             Label(words, systemImage: words == WaitingRecords.reviewWords ? "exclamationmark.triangle" : "clock.arrow.circlepath")
                 .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                 .labelStyle(.titleAndIcon)

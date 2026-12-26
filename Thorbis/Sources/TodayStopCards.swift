@@ -308,6 +308,7 @@ private struct TodayStopCard<Commit: View>: View {
     @ViewBuilder var commit: () -> Commit
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.waitingRecords) private var waiting
 
     private var headline: String { place?.firstLine ?? street ?? job.title }
     private var hasStreet: Bool { place?.firstLine != nil || street != nil }
@@ -340,6 +341,7 @@ private struct TodayStopCard<Commit: View>: View {
         if let caveat { text += ", \(caveat)" }
         if let drive { text += ", \(drive)" }
         if let access { text += ", \(access)" }
+        if let mark = waiting.mark(for: job.id) { text += ", \(mark)" }
         return text
     }
 
@@ -440,6 +442,7 @@ private struct TodayStopCard<Commit: View>: View {
                     .multilineTextAlignment(.leading)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
+                NotSentYetLabel(id: job.id)
             }
             if etaMinutes != nil || access != nil {
                 VStack(alignment: .leading, spacing: 10) {

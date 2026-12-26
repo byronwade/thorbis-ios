@@ -866,6 +866,7 @@ struct TodayRow: View {
     /// The row's swipe actions, also offered to VoiceOver as custom actions on the row.
     var swipeActions: [RowSwipeAction] = []
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.waitingRecords) private var waiting
     @ScaledMetric(relativeTo: .subheadline) private var column: CGFloat = 68
     @ScaledMetric(relativeTo: .subheadline) private var weekColumn: CGFloat = 78
 
@@ -877,7 +878,9 @@ struct TodayRow: View {
     private var dimmed: Bool { job.status == "completed" }
     private var underWay: Bool { ScheduleLead.activeStatuses.contains(status) }
     /// A Week row says more than its one line only when there is something to say.
-    private var quiet: Bool { week && !underWay && pendingStatus == nil && !dimmed }
+    private var quiet: Bool { week && !underWay && pendingStatus == nil && !dimmed && mark == nil }
+    /// "Waiting to send" for a job, a time or a tech the server doesn't have yet.
+    private var mark: String? { pendingStatus == nil ? waiting.mark(for: job.id) : nil }
     private var titleLine: String { week ? "\(job.title) \u{2014} \(customer)" : job.title }
     private var tone: StatusTone { StatusTone(jobStatus: status, hasTime: job.scheduledFor != nil) }
 
@@ -902,6 +905,7 @@ struct TodayRow: View {
             parts.append(customer)
         }
         if let street { parts.append(street) }
+        if let mark { parts.insert(mark, at: 0) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -973,6 +977,7 @@ struct TodayRow: View {
         parts.append(customer)
         parts.append(time.spoken)
         parts.append(status.statusLabel + (pendingStatus != nil ? ", waiting to sync" : ""))
+        if let mark { parts.append(mark) }
         if let assignee { parts.append("Assigned to \(assignee)") }
         return parts.joined(separator: ", ")
     }
@@ -992,6 +997,7 @@ struct ScheduleCompactRow: View {
     /// Set on a row with no time for someone who may schedule: a trailing Schedule button.
     var schedule: (() -> Void)? = nil
     @Environment(\.paperRowInset) private var inset
+    @Environment(\.waitingRecords) private var waiting
 
     private var leading: PaperRowLeading {
         if timeStyle == .age, let created = JobFiltering.date(job.createdAt) {
@@ -1021,7 +1027,7 @@ struct ScheduleCompactRow: View {
             NavigationLink(value: job) {
                 PaperListRow(leading: leading, title: (street ?? job.title).dashKeptWithWordBefore,
                              subtitle: street != nil ? "\(job.title) · \(customer)".dashKeptWithWordBefore : customer,
-                             subtitleLines: 1, titleLines: 2, dimmed: job.status == "completed") {
+                             meta: waiting.mark(for: job.id), subtitleLines: 1, titleLines: 2, dimmed: job.status == "completed") {
                     if schedule == nil {
                         StatusWord(jobStatus: pendingStatus ?? job.status, pending: pendingStatus != nil)
                     }
@@ -1669,6 +1675,7 @@ private struct JobCardRow: View {
     var late = false
     var assignee: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.waitingRecords) private var waiting
 
     /// The status as a trailing word, for a list that is not already grouped by status (Recent).
     var showsStatus = false
@@ -1681,7 +1688,11 @@ private struct JobCardRow: View {
 
     private var subtitle: String {
         var parts = [customer]
-        if pendingStatus != nil { parts.append("\(status.statusLabel) · waiting to sync") }
+        if pendingStatus != nil {
+            parts.append("\(status.statusLabel) · waiting to sync")
+        } else if let mark = waiting.mark(for: job.id) {
+            parts.insert(mark, at: 0)
+        }
         if late { parts.append("Late") }
         parts.append(detail)
         // Owner 2026-11-21: the tech's name joins the one muted line (it was an initials circle).

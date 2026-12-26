@@ -128,6 +128,13 @@ final class WaitingRecordsTests: XCTestCase {
         XCTAssertEqual(jobs.map(\.id), [server], "A list nobody asked for by that id reads as the server sent it")
     }
 
+    func testWorkSavedForAJobIsFoundUnderTheIdItWasOpenedWith() {
+        let sent = WaitingRecords([], sentAs: [jobID: server])
+        XCTAssertTrue(sent.same(server, jobID))
+        XCTAssertTrue(sent.same(jobID, server))
+        XCTAssertFalse(sent.same(jobID, known))
+    }
+
     func testARequestNamesTheRecordTheWayTheServerDoes() async throws {
         let api = client([], sentAs: [customerID: server], [.init(201, jobRow(known, customer: server))])
         let made = try await api.createFieldJob(FieldJobCreate(customerId: customerID, title: "Water heater"), key: "k")
@@ -150,6 +157,23 @@ final class WaitingRecordsTests: XCTestCase {
         XCTAssertEqual(waiting.note(for: jobID), "Not sent. Open Saved work to see why.")
         XCTAssertNil(waiting.note(for: known))
         XCTAssertNil(waiting.note(for: nil))
+        XCTAssertEqual(waiting.mark(for: customerID), "Waiting to send")
+        XCTAssertEqual(waiting.mark(for: jobID), "Not sent", "A list row has room for two words")
+    }
+
+    func testATimeATechOrAnEditThatWaitsIsSaidOnTheRecordItChanges() {
+        let time = OutboxEntry.Action.schedule(SchedulePayload(jobId: server, request: FieldScheduleRequest(scheduledFor: "2026-12-27T17:00:00.000Z")))
+        let tech = OutboxEntry.Action.assign(AssignPayload(jobId: server, userId: "u2"))
+        XCTAssertEqual(WaitingRecords([entry("s1", time)]).note(for: server), "The new time is waiting to send")
+        XCTAssertEqual(WaitingRecords([entry("a1", tech)]).note(for: server), "The new tech is waiting to send")
+        let both = WaitingRecords([entry("s1", time), entry("a1", tech)])
+        XCTAssertEqual(both.note(for: server), "Your changes are waiting to send")
+        XCTAssertEqual(both.mark(for: server), "Waiting to send")
+        XCTAssertNil(both.note(for: jobID))
+        let edit = entry("e1", .customerEdit(.init(customerId: known, update: EditCustomerUpdate(phone: .clear))))
+        XCTAssertEqual(WaitingRecords([edit]).note(for: known), "Your changes are waiting to send")
+        XCTAssertNil(WaitingRecords([entry("s1", time, state: .rejected("Moved by the office."))]).note(for: server),
+                     "A refused time is not shown, so nothing about the job waits")
     }
 
     // MARK: The app's lists

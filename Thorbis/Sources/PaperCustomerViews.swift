@@ -56,6 +56,7 @@ struct CustomersView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The header's + (set by the phone shell). Without it (iPad) the floating New customer stays.
     @Environment(\.paperCreate) private var headerCreate
+    @Environment(\.waitingRecords) private var waiting
     /// The phone shell's Search; the field hands over to it ("Search or ask").
     @Environment(\.paperSearch) private var openSearch
 
@@ -195,7 +196,7 @@ struct CustomersView: View {
         PaperSplitLink(id: customer.id, value: listCustomer) {
             // Paper 47: initials, the name over the street, the open job's status mark trailing.
             // VoiceOver still hears the status, when the visit is, and how many jobs.
-            CustomerBookRow(name: customer.name, street: rowStreet(customer),
+            CustomerBookRow(name: customer.name, waiting: waiting.mark(for: customer.id), street: rowStreet(customer),
                             tone: summaryJob.map { job in
                                 late ? StatusTone.attention : StatusTone(jobStatus: job.status, hasTime: job.scheduledFor != nil)
                             },
@@ -343,6 +344,8 @@ struct CustomersView: View {
 /// and the open job's status mark (18) trailing; an empty 18pt slot keeps the column when there is none.
 private struct CustomerBookRow: View {
     let name: String
+    /// "Waiting to send" for a customer made on this phone, ahead of the street.
+    var waiting: String? = nil
     var street: String? = nil
     var tone: StatusTone? = nil
     /// What VoiceOver says for the mark: the status word and when the visit is.
@@ -356,7 +359,7 @@ private struct CustomerBookRow: View {
     var body: some View {
         // Owner 2026-11-21: the shared list row (name, the street, the open job's status as a
         // word). Paper 47's initials circle and trailing status ring are gone.
-        RecordListRow(title: name, detail: street ?? "", trailing: trailing, quiet: archived)
+        RecordListRow(title: name, detail: [waiting, street].compactMap { $0 }.joined(separator: " · "), trailing: trailing, quiet: archived)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityWords)
     }
@@ -369,7 +372,7 @@ private struct CustomerBookRow: View {
 
     private var accessibilityWords: String {
         let status = archived ? "Archived" : (tone != nil ? spoken : jobs)
-        return [name, street, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        return [name, waiting, street, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -625,6 +628,7 @@ struct CustomerDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 OfflineBanner().padding(.horizontal, -PaperCardMetrics.margin)
                 SavedCopyNote(savedAt: api.savedCopyDate("/v1/customers/\(customer.id)")).padding(.horizontal, -PaperCardMetrics.margin)
+                NotSentYetLabel(id: customer.id).padding(.vertical, 4)
                 customerIdentity
                 actionRow.padding(.top, 16)
                 if let error {

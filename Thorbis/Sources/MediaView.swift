@@ -118,6 +118,7 @@ struct JobMediaView: View {
     @State private var picked = Set<String>()
     @State private var confirmBulkArchive = false
     @State private var shareFiles: MediaShareFiles?
+    @Environment(\.waitingRecords) private var unsent
     @State private var contentWidth: CGFloat = 353
     #if DEBUG
     @State private var previewStateApplied = false
@@ -130,7 +131,7 @@ struct JobMediaView: View {
     }
     private var waiting: [PendingMedia] {
         guard currentPendingContext != nil else { return [] }
-        return pendingMedia.items.filter { $0.jobID == jobID && !$0.isSignature }
+        return pendingMedia.items.filter { unsent.same($0.jobID, jobID) && !$0.isSignature }
     }
     private var canShowSelection: Bool {
         guard let captureContext, let currentPendingContext else { return false }

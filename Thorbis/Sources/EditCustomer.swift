@@ -11,7 +11,7 @@ import SwiftUI
 
 /// `customers.update` body for this screen. Omitted leaves a field alone, null clears it
 /// (updateCustomerInputSchema is nullish). Only what changed is sent.
-struct EditCustomerUpdate: Encodable, Equatable {
+struct EditCustomerUpdate: Encodable, Equatable, Sendable {
     var name: String? = nil
     var email: FieldContactPatch<String> = .unchanged
     var phone: FieldContactPatch<String> = .unchanged

@@ -14,7 +14,7 @@ import Foundation
 ///   (`SavedCopyStore`, `WorkspaceCache`) stays the server's own answer.
 /// - A server that made a record under another id than this phone gave it: screens already open keep
 ///   the id they opened with, and `sentAs` turns it into the server's one on the way out and back.
-struct WaitingRecords: Equatable {
+struct WaitingRecords: Equatable, Sendable {
     private(set) var customers: [CustomerRecord] = []
     private(set) var properties: [ServiceLocationRecord] = []
     private(set) var contacts: [CustomerContactRecord] = []
@@ -33,7 +33,7 @@ struct WaitingRecords: Equatable {
     private(set) var sentAs: [String: String] = [:]
 
     /// What waits for one job: a new time, a new tech, new words.
-    struct Visit: Equatable {
+    struct Visit: Equatable, Sendable {
         var schedule: SchedulePayload?
         var assign: AssignPayload?
         var edits: [FieldJobUpdate] = []
@@ -116,6 +116,9 @@ struct WaitingRecords: Equatable {
     /// The id the server knows this record by.
     func current(_ id: String) -> String { sentAs[id] ?? id }
 
+    /// Both ids are the same record: a screen opened before it was sent, and what was saved for it since.
+    func same(_ left: String, _ right: String) -> Bool { left == right || current(left) == current(right) }
+
     /// Text on its way to the server (a path, a body) with every record named the way the server does.
     func asSent(_ text: String) -> String {
         sentAs.isEmpty ? text : sentAs.reduce(text) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
@@ -129,10 +132,24 @@ struct WaitingRecords: Equatable {
         return Data(named.reduce(text) { $0.replacingOccurrences(of: $1.value, with: $1.key) }.utf8)
     }
 
-    /// The words under a record that is only here: it is on its way, or it needs the person.
+    /// The words at the top of a record that is only here, or whose shown time, tech or details are:
+    /// it is on its way, or it needs the person.
     func note(for id: String?) -> String? {
-        guard let id, ids.contains(id) else { return nil }
-        return refused.contains(id) ? Self.reviewWords : Self.waitingWords
+        guard let id else { return nil }
+        guard !ids.contains(id) else { return refused.contains(id) ? Self.reviewWords : Self.waitingWords }
+        if customerEdits[current(id)] != nil { return "Your changes are waiting to send" }
+        guard let visit = visits[current(id)] else { return nil }
+        switch (visit.schedule, visit.assign, visit.edits.isEmpty) {
+        case (_?, nil, true): return "The new time is waiting to send"
+        case (nil, _?, true): return "The new tech is waiting to send"
+        case (nil, nil, true): return nil
+        default: return "Your changes are waiting to send"
+        }
+    }
+
+    /// The same for a list row, where there is room for two words.
+    func mark(for id: String?) -> String? {
+        note(for: id).map { $0 == Self.reviewWords ? "Not sent" : Self.waitingWords }
     }
 
     static let waitingWords = "Waiting to send"

@@ -308,6 +308,7 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             OfflineBanner().padding(.top, 4)
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
+            NotSentYetLabel(id: jobId).padding(.horizontal, Theme.gutter).padding(.vertical, 4)
             // Offline, a load with no saved copy clears `error` (the banner above says so); what is
             // left is an action that needs a connection, which must say so rather than fail silently.
             if let error { ErrorBanner(message: error) { await retry() }.padding(.top, 4) }
@@ -2845,7 +2846,7 @@ struct JobDetailView: View {
                         }
                     }
                     if liveMediaCountContext != nil, liveMediaCountContext == mediaCountContext, mediaCount != nil {
-                        let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
+                        let waiting = pendingMedia.items.filter { outbox.waitingRecords.same($0.jobID, jobId) && $0.kind == "photo" && !$0.isSignature }.count
                         fieldSummaryRow("Photos", value: "\(mediaPhotos.count + webPhotos.count + waiting)\(mediaHasMore ? "+" : "")")
                     }
                 }
@@ -3697,7 +3698,7 @@ struct JobDetailView: View {
         guard liveMediaCountContext != nil, liveMediaCountContext == mediaCountContext, mediaCount != nil else {
             return "Add to this job"
         }
-        let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
+        let waiting = pendingMedia.items.filter { outbox.waitingRecords.same($0.jobID, jobId) && $0.kind == "photo" && !$0.isSignature }.count
         let total = mediaPhotos.count + webPhotos.count + waiting
         if total == 0 { return "None yet" }
         return "\(total)\(mediaHasMore ? "+" : "") added"
@@ -3774,7 +3775,7 @@ struct JobDetailView: View {
     private func stagedPhotoCount(_ tag: String) -> Int? {
         guard mediaCount != nil else { return nil }
         let stored = mediaPhotos.filter { $0.tags.contains(tag) }.count
-        let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature && $0.tags.contains(tag) }.count
+        let waiting = pendingMedia.items.filter { outbox.waitingRecords.same($0.jobID, jobId) && $0.kind == "photo" && !$0.isSignature && $0.tags.contains(tag) }.count
         if stored + waiting == 0, mediaHasMore { return nil }
         return stored + waiting
     }

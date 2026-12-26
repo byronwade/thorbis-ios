@@ -64,6 +64,7 @@ struct JobRoomRow: View {
     /// The row's side padding: the gutter on the canvas, the panel's inset inside a record's section.
     var inset: CGFloat = ListRoom.gutter
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.waitingRecords) private var waiting
 
     private var status: String { pendingStatus ?? job.status }
     private var meta: String { [when, who].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
@@ -81,6 +82,7 @@ struct JobRoomRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 whatLine(stacked: stacked)
                 if !meta.isEmpty { metaLine(stacked: stacked) }
+                if let mark = waiting.mark(for: job.id) { metaText(mark) }
                 if let note, !note.isEmpty {
                     ExpandableNoteText(text: note, lines: 2, size: 13)
                         .padding(.top, 1)

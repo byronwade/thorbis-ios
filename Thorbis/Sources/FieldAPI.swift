@@ -264,6 +264,7 @@ enum FieldContactPatch<Value> {
     case clear
     case value(Value)
 }
+extension FieldContactPatch: Sendable where Value: Sendable {}
 
 extension FieldContactPatch: Equatable where Value: Equatable {}
 

@@ -247,6 +247,7 @@ struct ThorbisApp: App {
             .environmentObject(inboxBoard)
             .environmentObject(connectivity)
             .environmentObject(outbox)
+            .environment(\.waitingRecords, outbox.waitingRecords)
             .environmentObject(pendingMedia)
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)

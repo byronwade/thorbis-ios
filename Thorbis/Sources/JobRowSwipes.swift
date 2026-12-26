@@ -295,7 +295,7 @@ enum JobProgressRun {
     @MainActor
     static func run(jobID: String, request: FieldProgressRequest, api: APIClient, store: Store,
                     session: SessionController, outbox: FieldOutbox) async -> Outcome {
-        if session.isOffline || !outbox.pending.filter({ $0.jobID == jobID }).isEmpty {
+        if session.isOffline || !outbox.pending.filter({ outbox.waitingRecords.same($0.jobID, jobID) }).isEmpty {
             return queue(jobID: jobID, request: request, api: api, store: store, session: session, outbox: outbox)
         }
         do {
