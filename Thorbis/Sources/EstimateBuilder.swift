@@ -289,7 +289,8 @@ extension Array where Element == EstimateRevisionLineDraft {
     @discardableResult
     mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft], storesGroups: Bool = false,
                                          memberPricing: MemberPricing? = nil) -> Bool {
-        guard self != old, contains(where: { EstimateDiscount.parse($0.description) != nil }) else { return true }
+        guard self != old else { return !contains(where: \.needsDiscountCorrection) }
+        guard contains(where: { EstimateDiscount.parse($0.description) != nil }) else { return true }
         let previous = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
         // Two of a 10% credit are no longer 10% off. Leave a temporarily empty box alone.
         for index in indices {
@@ -320,7 +321,7 @@ extension Array where Element == EstimateRevisionLineDraft {
                 // The quantity box can be briefly empty while retyping 1. That did not change
                 // the rate or the saved dollar amount.
                 let priorRate = before.flatMap { EstimateDiscount.parse($0.description)?.percent }
-                let off = EstimateDiscount.cents(percent: percent, of: running)
+                let off = EstimateDiscount.cents(percent: percent, of: running).flatMap { $0 <= 100_000_000 ? $0 : nil }
                 let amount = EstimateRevisionEditorState.parsePrice(credit.unitPrice)
                 if let before, before.description == credit.description, before.unitPrice != credit.unitPrice,
                    amount != off.map({ -$0 }) {
@@ -328,7 +329,12 @@ extension Array where Element == EstimateRevisionLineDraft {
                     // once more, with exactly the calculated amount.
                     self[index].description = EstimateDiscount.withoutPercent(credit.description)
                 } else if previousBases[credit.id] != running || priorRate != percent {
-                    guard let off, off <= 100_000_000 else { return false }
+                    guard let off else {
+                        // Keep the credit sign so the next edit can reprice this line, but clear
+                        // the old amount. Neither the total nor a save can use a bare sign.
+                        self[index].unitPrice = "-"
+                        return false
+                    }
                     if amount != -off { self[index].unitPrice = EstimateRevisionEditorState.priceText(-off) }
                 }
             }
@@ -1229,7 +1235,9 @@ struct EstimateLineGroupsEditor: View {
         }
         items.append(ThorbisMenuItem("Remove line", icon: "trash", role: .destructive) { remove(line.id) })
         var note: String?
-        if line.isEditedPriceBookLine, let original = line.priceBookOriginal {
+        if line.needsDiscountCorrection {
+            note = "Check this discount"
+        } else if line.isEditedPriceBookLine, let original = line.priceBookOriginal {
             note = "Edited · price book \(EstimateRevisionEditorState.parsePrice(original.unitPrice).map { money($0, currency: "USD") } ?? original.unitPrice)"
         } else if (EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0) < 0 {
             note = "Credit"
@@ -1648,6 +1656,7 @@ enum EstimateDiscount {
     }
 
     private static let label = "Discount"
+    static let correction = "Change the items or remove this discount. It must take off at least $0.01 and at most $1,000,000."
 
     static func words(percent: String) -> String { "\(label) \u{00B7} \(percent)%" }
 
@@ -1685,6 +1694,8 @@ enum EstimateDiscount {
 extension EstimateRevisionLineDraft {
     /// Money off: the server takes a credit as a negative price.
     var isCredit: Bool { unitPrice.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") }
+
+    var needsDiscountCorrection: Bool { unitPrice == "-" && discountPercent != nil }
 
     /// The percent a single credit line names, or nil when it is a plain amount.
     var discountPercent: Decimal? {

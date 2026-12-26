@@ -231,6 +231,79 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertEqual(lines[1].unitPrice, "-15.00")
     }
 
+    func testAZeroCentPercentBlocksANewEstimateUntilTheChargeRecovers() throws {
+        var lines: [EstimateRevisionLineDraft] = [.init(description: "Repair", quantity: "1", unitPrice: "100")]
+        let label = EstimateDiscount.words(percent: "0.1") + " \u{2014} Loyalty"
+        change(&lines) { _ = $0.addCreditLine(label, cents: 10) }
+        change(&lines) { $0[0].unitPrice = "3" }
+        XCTAssertNil(lines.subtotal(), "The new estimate must not show or save $2.90")
+        XCTAssertNil(lines[1].lineTotal)
+        XCTAssertNil(EstimateRevisionEditorState.parsePrice(lines[1].unitPrice))
+        XCTAssertNil(lines.discountPreview("1", percent: false, storesGroups: false))
+        let invalid = lines
+        XCTAssertFalse(lines.settlePercentDiscounts(after: invalid))
+        change(&lines) { $0[0].description = "Replace washer" }
+        XCTAssertNil(lines.subtotal())
+        XCTAssertEqual(lines[1].description, label)
+        XCTAssertTrue(lines[1].needsDiscountCorrection)
+        change(&lines) { $0[0].unitPrice = "5" }
+        XCTAssertEqual(lines[1].unitPrice, "-0.01")
+        XCTAssertEqual(lines.subtotal(), 499)
+        XCTAssertFalse(lines[1].needsDiscountCorrection)
+
+        lines = invalid
+        change(&lines) { $0[1].unitPrice = "-0.25" }
+        XCTAssertEqual(lines[1].description, "Discount \u{2014} Loyalty")
+        XCTAssertEqual(lines.subtotal(), 275)
+    }
+
+    func testZeroCentPercentPreventsSavingARevisionOrAnOption() throws {
+        let estimate = try JSONDecoder().decode(EstimateRecord.self, from: Data(groupedEstimateJSON.utf8))
+        for inOption in [false, true] {
+            var state = EstimateRevisionEditorState(estimate: estimate)
+            state.lines = [.init(description: "Repair", quantity: "1", unitPrice: "100")]
+            state.lines.addCreditLine(EstimateDiscount.words(percent: "0.1"), cents: 10)
+            state.options = [.init(id: UUID().uuidString, title: "Repair", description: "", lines: state.lines.copiedForNewOption())]
+            let saved = state
+            if inOption { state.options[0].lines[0].unitPrice = "3" } else { state.lines[0].unitPrice = "3" }
+            state.settlePercentDiscounts(after: saved)
+            XCTAssertTrue(state.needsDiscountCorrection)
+            XCTAssertThrowsError(try state.makeRequest(optionsFeatureEnabled: true, canDiscount: true))
+            let invalid = state
+            if inOption { state.options[0].lines[0].unitPrice = "20" } else { state.lines[0].unitPrice = "20" }
+            state.settlePercentDiscounts(after: invalid)
+            XCTAssertFalse(state.needsDiscountCorrection)
+            let request = try state.makeRequest(optionsFeatureEnabled: true, canDiscount: true)
+            XCTAssertEqual(request.lines[1].unitPrice.amount, inOption ? -10 : -2)
+            XCTAssertEqual(request.options?[0].lines[1].unitPrice.amount, inOption ? -2 : -10)
+        }
+    }
+
+    func testHalfCentRoundsUpInTheDiscountPreviewAndAfterAPriceEdit() throws {
+        var lines: [EstimateRevisionLineDraft] = [.init(description: "Repair", quantity: "1", unitPrice: "15")]
+        XCTAssertEqual(lines.discountPreview("2.3", percent: true, storesGroups: true)?.cents, 35)
+        lines[0].unitPrice = "100"
+        lines.addCreditLine(EstimateDiscount.words(percent: "2.3"), cents: 230)
+        change(&lines) { $0[0].unitPrice = "15" }
+        XCTAssertEqual(lines[1].unitPrice, "-0.35")
+        XCTAssertEqual(lines.subtotal(), 1_465)
+    }
+
+    func testAnOverLimitPercentCannotLeaveTheLastValidAmountInPlace() {
+        var lines: [EstimateRevisionLineDraft] = [.init(description: "Repair", quantity: "1", unitPrice: "1000000")]
+        let label = EstimateDiscount.words(percent: "60")
+        lines.addCreditLine(label, cents: 60_000_000)
+        let valid = lines
+        lines[0].quantity = "2"
+        let edited = lines
+        lines.settlePercentDiscounts(after: valid)
+        lines.settlePercentDiscounts(after: edited)
+        XCTAssertNil(lines.subtotal())
+        XCTAssertEqual(lines[1].description, label)
+        change(&lines) { $0[0].unitPrice = "100" }
+        XCTAssertEqual(lines[1].unitPrice, "-120.00")
+    }
+
     func testASecondDiscountIsTakenOffWhatTheFirstLeft() throws {
         var lines: [EstimateRevisionLineDraft] = []
         lines.addPriceBookItem(item(1, "Capacitor", kind: "material", cents: 10_000), to: .material)
