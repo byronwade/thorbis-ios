@@ -25,7 +25,8 @@ struct WaitingRecords: Equatable, Sendable {
     private(set) var visits: [String: Visit] = [:]
     /// Edits that wait for a customer the server has, by customer, in the order they were made.
     private(set) var customerEdits: [String: [EditCustomerUpdate]] = [:]
-    /// Records the server refused, and those that wait behind one: they wait for the person.
+    /// Records and customer notes the server refused, and those that wait behind one: they wait for
+    /// the person.
     private(set) var refused: Set<String> = []
     /// Every record above that the server doesn't have.
     private(set) var ids: Set<String> = []
@@ -83,6 +84,7 @@ struct WaitingRecords: Equatable, Sendable {
                     pauseCycleAuditId: nil, lastResumeAuditId: nil, scheduleCycleAuditId: nil, completedAt: nil, canceledAt: nil,
                     allowedTransitions: steps ?? Self.newJobSteps))
             case .customerNote(let payload):
+                if entry.state != .pending { refused.insert(entry.id) }
                 customerNotes.append(CustomerNoteRecord(id: entry.id, customerId: payload.customerId, authorUserId: entry.actorId,
                                                         body: payload.body, createdAt: made))
             case .customerEdit(let payload) where !entry.isRefused:
@@ -136,7 +138,9 @@ struct WaitingRecords: Equatable, Sendable {
     /// it is on its way, or it needs the person.
     func note(for id: String?) -> String? {
         guard let id else { return nil }
-        guard !ids.contains(id) else { return refused.contains(id) ? Self.reviewWords : Self.waitingWords }
+        guard !ids.contains(id), !customerNotes.contains(where: { $0.id == id }) else {
+            return refused.contains(id) ? Self.reviewWords : Self.waitingWords
+        }
         if customerEdits[current(id)] != nil { return "Your changes are waiting to send" }
         guard let visit = visits[current(id)] else { return nil }
         switch (visit.schedule, visit.assign, visit.edits.isEmpty) {
@@ -150,6 +154,15 @@ struct WaitingRecords: Equatable, Sendable {
     /// The same for a list row, where there is room for two words.
     func mark(for id: String?) -> String? {
         note(for: id).map { $0 == Self.reviewWords ? "Not sent" : Self.waitingWords }
+    }
+
+    /// What waits here for one customer. When it changes the customer's screen reads them again: a
+    /// person just added shows, and what was sent becomes the server's own record.
+    func parts(of customer: String) -> [String] {
+        let id = current(customer)
+        return customers.filter { $0.id == id }.map(\.id) + properties.filter { $0.customerId == id }.map(\.id)
+            + contacts.filter { $0.customerId == id }.map(\.id) + customerNotes.filter { $0.customerId == id }.map(\.id)
+            + (customerEdits[id] ?? []).map { _ in "edit" }
     }
 
     static let waitingWords = "Waiting to send"

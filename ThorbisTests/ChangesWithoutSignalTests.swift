@@ -89,4 +89,60 @@ final class ChangesWithoutSignalTests: XCTestCase {
         await box.drain(api: api([.init(409, changed), .init(200, customer(name: "Marlowe LLC"))]), useCommandEndpoint: false)
         XCTAssertEqual(box.entries.first?.isRefused, true, "The office wrote something else")
     }
+
+    // MARK: Notes, contacts and properties
+
+    func testANoteIsKeptAndShowsAmongTheOthersUntilItIsSent() async throws {
+        let box = outbox(), notes = CustomerServerNotes()
+        try await notes.add("Dog in back yard", to: customerID, by: actor, api: api([]), outbox: box, policyVersion: 3, offline: true, isCurrent: { true })
+        XCTAssertTrue(calls.isEmpty)
+        let kept = try XCTUnwrap(box.waitingRecords.customerNotes.first)
+        XCTAssertEqual(kept.body, "Dog in back yard")
+        XCTAssertEqual(box.waitingRecords.note(for: kept.id), "Waiting to send")
+        XCTAssertEqual(box.waitingRecords.parts(of: customerID), [kept.id])
+        XCTAssertFalse(box.waitingRecords.holds(kept.id), "A note is no record a request could name")
+
+        box.markRejectedForTesting(kept.id, reason: "This customer is archived.")
+        XCTAssertEqual(box.waitingRecords.note(for: kept.id), WaitingRecords.reviewWords)
+    }
+
+    func testANoteWhoseSignalWentOnTheWayIsLookedForBeforeItIsSentAgain() async throws {
+        let box = outbox(), notes = CustomerServerNotes()
+        // The save goes out, its answer doesn't come back, and neither do the notes read after it.
+        try await notes.add("Gate sticks", to: customerID, by: actor, api: api([URLProtocolFixture.offline, URLProtocolFixture.offline]), outbox: box,
+                            policyVersion: 3, offline: false, isCurrent: { true })
+        XCTAssertEqual(box.entries.first?.attempted, true)
+        let landed = #"{"id":"n9","customerId":"\#(customerID)","authorUserId":"\#(actor)","body":"Gate sticks","createdAt":"2099-12-20T17:00:00.000Z"}"#
+        await box.drain(api: api([.init(200, #"{"items":[\#(landed)]}"#)]), useCommandEndpoint: false)
+        XCTAssertEqual(calls, ["GET /v1/customers/\(customerID)/notes"], "It is there: nothing is written twice")
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testARefusedNoteIsNotKept() async {
+        let box = outbox(), notes = CustomerServerNotes()
+        do {
+            try await notes.add("Gate sticks", to: customerID, by: actor, api: api([.init(403, #"{"title":"Forbidden","status":403}"#)]), outbox: box,
+                                policyVersion: 3, offline: false, isCurrent: { true })
+            XCTFail("A refusal is said at once")
+        } catch {}
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testAContactAddedWithoutSignalShowsInTheirListAndGoesLater() async throws {
+        let box = outbox()
+        let payload = NewContactPayload(customerId: customerID, contact: FieldContactCreate(name: "Danielle Marlowe", role: "Homeowner", phone: "916-555-0100"))
+        let sent: CustomerContactRecord? = try await box.sendOrKeep(.newContact(payload), policyVersion: 3, offline: true, isCurrent: { true }) {
+            throw Problem(title: "Nothing is asked without signal", status: nil, detail: nil)
+        }
+        XCTAssertNil(sent)
+        let kept = try XCTUnwrap(box.waitingRecords.contacts.last { payload.matches($0) })
+        XCTAssertEqual(box.waitingRecords.note(for: kept.id), "Waiting to send")
+        XCTAssertEqual(box.waitingRecords.parts(of: customerID), [kept.id])
+
+        let saved = #"{"id":"019f0000-0000-7000-8000-00000000d001","organizationId":"\#(org)","customerId":"\#(customerID)","name":"Danielle Marlowe","role":"Homeowner","phone":"916-555-0100","primary":true,"createdAt":"2026-12-26T12:00:00.000Z","updatedAt":"2026-12-26T12:00:00.000Z"}"#
+        await box.drain(api: api([.init(201, saved)]), useCommandEndpoint: true)
+        XCTAssertEqual(calls.last, "POST /v1/customers/\(customerID)/contacts")
+        XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertTrue(box.waitingRecords.contacts.isEmpty)
+    }
 }

@@ -8,6 +8,7 @@ struct ServiceLocationSheet: View {
 
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ServiceLocationDraft
     @State private var busy = false
@@ -37,7 +38,10 @@ struct ServiceLocationSheet: View {
     }
 
     private var isEditing: Bool { location != nil }
-    private var canAttemptSave: Bool { !busy && session.can("customer.edit", feature: "core_crm") }
+    private var mayEdit: Bool { session.can("customer.edit", feature: "core_crm") }
+    /// A new place waits on this phone; a change to one can't.
+    private var needsSignal: Bool { isEditing && session.isOffline }
+    private var canAttemptSave: Bool { !busy && mayEdit && !needsSignal }
 
     var body: some View {
         // Paper 87B: Cancel and Save in the title row, then the place as grouped cards on the canvas.
@@ -52,7 +56,12 @@ struct ServiceLocationSheet: View {
                             .padding(.horizontal, 4)
                             .accessibilityIdentifier("service-location-save-error")
                     }
-                    if !busy && !canAttemptSave {
+                    if isEditing {
+                        NeedsSignalNote(words: "Changing a property needs a connection.").padding(.horizontal, 4)
+                    } else {
+                        KeptWithoutSignalNote().padding(.horizontal, 4)
+                    }
+                    if !mayEdit {
                         // A disabled commit says why (design.thorbis.com "Disabled needs a reason").
                         Text("Your role can't change addresses. Ask your office.").font(Theme.font(13)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -97,7 +106,7 @@ struct ServiceLocationSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
-            .disabled(busy)
+            .disabled(busy || needsSignal)
         }
         .foregroundStyle(Theme.foreground)
         .background(Theme.background.ignoresSafeArea())
@@ -114,6 +123,7 @@ struct ServiceLocationSheet: View {
         PaperTaskBar(title: isEditing ? "Edit property" : "Add property", cancelDisabled: busy,
                      cancelAccessibilityLabel: "Cancel location changes",
                      commit: ThorbisSheetHeaderAction(title: "Save", busy: busy, enabled: canAttemptSave || busy,
+                                                      hint: needsSignal ? "Changing a property needs a connection." : nil,
                                                       accessibilityLabel: isEditing ? "Save changes" : "Add location") {
                          Task { await save() }
                      }) { dismiss() }
@@ -197,13 +207,18 @@ struct ServiceLocationSheet: View {
         error = nil
         defer { busy = false }
         do {
-            let saved: ServiceLocationRecord
+            let saved: ServiceLocationRecord?
             if let location {
                 saved = try await api.updateFieldLocation(customerID, location.id, request: draft.makeUpdateRequest())
             } else {
-                saved = try await api.createFieldLocation(customerID, request: draft.makeCreateRequest())
+                let request = try draft.makeCreateRequest()
+                let generation = session.generation, payload = NewPropertyPayload(customerId: customerID, location: request)
+                let sent = try await outbox.sendOrKeep(.newProperty(payload), api: api, session: session, isCurrent: { session.generation == generation }) {
+                    try await api.createFieldLocation(customerID, request: request)
+                }
+                saved = sent ?? outbox.waitingRecords.properties.last { payload.matches($0) }
             }
-            onSaved(saved)
+            if let saved { onSaved(saved) }
             dismiss()
         } catch is CancellationError {
         } catch {

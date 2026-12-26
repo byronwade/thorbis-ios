@@ -896,6 +896,17 @@ struct NeedsSignalNote: View {
     }
 }
 
+/// Reads a customer's screen again when what waits here for them changes (`WaitingRecords.parts`).
+struct WaitingPartsReload: ViewModifier {
+    let customerID: String
+    let reload: @MainActor () async -> Void
+    @Environment(\.waitingRecords) private var waiting
+
+    func body(content: Content) -> some View {
+        content.onChange(of: waiting.parts(of: customerID)) { _, _ in Task { await reload() } }
+    }
+}
+
 /// Lays chips out left to right and wraps to a new line when they run out of room.
 struct FlowRow: Layout {
     var spacing: CGFloat = 6

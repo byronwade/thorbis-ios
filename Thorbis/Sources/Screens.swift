@@ -220,6 +220,7 @@ struct CustomerContactSheet: View {
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var store: Store
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var role = ""
@@ -273,7 +274,9 @@ struct CustomerContactSheet: View {
 
     /// The one reason Save is truly off; a missing name is said under the field when it's pressed.
     private var saveBlockedReason: String? {
-        session.can("customer.edit", feature: "core_crm") ? nil : "Your role can't change contacts. Ask your office."
+        guard session.can("customer.edit", feature: "core_crm") else { return "Your role can't change contacts. Ask your office." }
+        // A new contact waits on this phone; a change to one can't.
+        return contact != nil && session.isOffline ? "Changing a contact needs a connection." : nil
     }
 
     private var canSave: Bool {
@@ -298,6 +301,7 @@ struct CustomerContactSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if contact == nil { KeptWithoutSignalNote().padding(.horizontal, 4) }
                     contactField("Name", placeholder: "Full name", text: $name, field: .name)
                     if let nameProblem { FieldProblem(message: nameProblem).padding(.top, -8) }
                     contactField("Phone", placeholder: "(555) 555-5555", text: $phone, field: .phone)
@@ -503,15 +507,19 @@ struct CustomerContactSheet: View {
         busy = true
         defer { busy = false }
         do {
-            let saved: CustomerContactRecord
+            let saved: CustomerContactRecord?
             if let contact {
                 guard let request = draft.makeUpdateRequest() else { return }
                 saved = try await api.updateFieldContact(customerID, contact.id, request: request)
             } else {
                 guard let request = draft.makeRequest() else { return }
-                saved = try await api.createFieldContact(customerID, request: request)
+                let generation = session.generation, payload = NewContactPayload(customerId: customerID, contact: request)
+                let sent = try await outbox.sendOrKeep(.newContact(payload), api: api, session: session, isCurrent: { session.generation == generation }) {
+                    try await api.createFieldContact(customerID, request: request)
+                }
+                saved = sent ?? outbox.waitingRecords.contacts.last { payload.matches($0) }
             }
-            onSaved(saved)
+            if let saved { onSaved(saved) }
             dismiss()
         } catch is CancellationError {} catch {
             self.error = error.localizedDescription

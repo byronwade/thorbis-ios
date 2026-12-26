@@ -486,6 +486,7 @@ struct CustomerRecordsScope: Equatable, Sendable {
 struct CustomerDetailView: View {
     @ObservedObject private var favorites = ScopedRecordFavorites.shared
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.waitingRecords) private var waiting
     let customer: Customer
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var store: Store
@@ -683,6 +684,7 @@ struct CustomerDetailView: View {
             }
         }
         .deviceHandoffs($handoff)
+        .modifier(WaitingPartsReload(customerID: customer.id) { await load(); await loadSharedNotes() })
         .task { await load() }
         .task { await loadSmsConsent() }
         .task { await loadJobEmails(); await loadSharedNotes() }
@@ -1375,16 +1377,23 @@ struct CustomerDetailView: View {
             handoff = .contact(ContactCardDraft.make(contact: contact, customerName: record?.name ?? customer.name, address: record?.address))
         })
         guard canEdit else { return items }
-        items.append(ThorbisMenuItem("Edit contact", icon: "pencil") { contactSheet = .edit(contact) })
+        let held = changeHeld(contact.id)
+        items.append(ThorbisMenuItem("Edit contact", icon: "pencil", subtitle: held, isDisabled: held != nil) { contactSheet = .edit(contact) })
         if !contact.primary {
-            items.append(ThorbisMenuItem("Make primary", icon: "star", isDisabled: isMutatingContact) {
+            items.append(ThorbisMenuItem("Make primary", icon: "star", subtitle: held, isDisabled: isMutatingContact || held != nil) {
                 Task { await makeContactPrimary(contact) }
             })
         }
-        items.append(ThorbisMenuItem("Remove contact", icon: "trash", isDisabled: isMutatingContact, role: .destructive) {
+        items.append(ThorbisMenuItem("Remove contact", icon: "trash", subtitle: held, isDisabled: isMutatingContact || held != nil, role: .destructive) {
             contactToRemove = contact
         })
         return items
+    }
+
+    /// Why a contact or a place can't be changed now, or nil when it can. A new one is kept without
+    /// signal; a change to one has nothing on the server that could take it later.
+    private func changeHeld(_ id: String) -> String? {
+        waiting.holds(id) ? WaitingRecords.waitingWords : session.isOffline ? "Needs a connection" : nil
     }
 
     private func contactDialable(_ contact: CustomerContactRecord) -> String? {
@@ -1393,8 +1402,11 @@ struct CustomerDetailView: View {
     }
 
     private func locationMenuItems(_ location: ServiceLocationRecord) -> [ThorbisMenuItem] {
-        [ThorbisMenuItem("Edit location", icon: "pencil") { locationSheet = .edit(location) },
-         ThorbisMenuItem("Remove location", icon: "trash", role: .destructive) { locationToRemove = location }]
+        let held = changeHeld(location.id)
+        return [ThorbisMenuItem("Edit location", icon: "pencil", subtitle: held, isDisabled: held != nil) { locationSheet = .edit(location) },
+                ThorbisMenuItem("Remove location", icon: "trash", subtitle: held, isDisabled: held != nil, role: .destructive) {
+                    locationToRemove = location
+                }]
     }
 
     /// Job texts: what the customer told staff about text messages for their jobs.
@@ -1569,6 +1581,7 @@ struct CustomerDetailView: View {
                         Text(subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    NotSentYetLabel(id: contact.id)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -1618,6 +1631,7 @@ struct CustomerDetailView: View {
                                         StatusWord(text: location.kind.statusLabel).fixedSize()
                                     }
                                     .accessibilityElement(children: .combine)
+                                    NotSentYetLabel(id: location.id)
                                     AddressLink(address: location.address, coordinates: location.coordinates)
                                         .labelStyle(.titleOnly).font(Theme.font(15)).tint(Theme.foreground)
                                     if let notes = location.notes { Text(notes).font(Theme.font(15)).foregroundStyle(Theme.muted) }

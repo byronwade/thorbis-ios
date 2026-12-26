@@ -275,6 +275,18 @@ final class CustomerServerNotes: ObservableObject {
         }
     }
 
+    /// The same, for a screen: without signal the note is kept on this phone and sent later, and
+    /// shows among the others meanwhile (`WaitingRecords.customerNotes`). The queue looks for a note
+    /// whose answer was lost before it sends it again, as `add` does.
+    func add(_ body: String, to customerID: String, by authorID: String?, api: APIClient, outbox: FieldOutbox, policyVersion: Int,
+             offline: Bool, isCurrent: @MainActor () -> Bool) async throws {
+        let sent: Void? = try await outbox.sendOrKeep(.customerNote(CustomerNotePayload(customerId: customerID, body: body)),
+                                                      policyVersion: policyVersion, offline: offline, isCurrent: isCurrent) {
+            try await add(body, to: customerID, by: authorID, api: api)
+        }
+        if sent == nil { unconfirmed = nil }
+    }
+
     /// Whether a save whose answer was lost is among the notes the server has now.
     private func landed(_ attempt: UnconfirmedNote, on customerID: String, by authorID: String?, api: APIClient) async throws -> Bool {
         let read = try await SavedCopies.$liveOnly.withValue(true) { try await api.customerNotes(customerID) }

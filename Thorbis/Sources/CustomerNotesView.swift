@@ -11,6 +11,8 @@ struct CustomerNotesSection: View {
     @ObservedObject var shared: CustomerServerNotes
     @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var outbox: FieldOutbox
+    @Environment(\.waitingRecords) private var waiting
     @State private var editing: CustomerNoteEditing?
     @State private var removing: CustomerPhoneNote?
     @State private var problem: String?
@@ -53,7 +55,11 @@ struct CustomerNotesSection: View {
                     if let note = item.note {
                         try model.edit(note.id, body: text)
                     } else if isShared {
-                        try await shared.add(text, to: customerID, by: session.user?.id, api: api)
+                        let generation = session.generation
+                        try await shared.add(text, to: customerID, by: session.user?.id, api: api, outbox: outbox,
+                                             policyVersion: session.policyVersion ?? 0, offline: session.isOffline,
+                                             isCurrent: { session.generation == generation })
+                        outbox.sendNow(api: api, session: session)
                     } else {
                         guard let author = session.user else {
                             throw Problem(title: "Sign in to add a note", status: nil, detail: nil)
@@ -78,10 +84,14 @@ struct CustomerNotesSection: View {
 
     /// What the company wrote. The server keeps each note as it was written, so there is no Edit or Delete.
     private var sharedSection: some View {
-        let notes = shared.notes ?? []
+        // A note written without signal shows at once, also where the others were never read here.
+        let customer = waiting.current(customerID)
+        let unsent = waiting.customerNotes.reversed().filter { $0.customerId == customer }
+        let unsentIDs = Set(unsent.map(\.id))
+        let notes = unsent + (shared.notes ?? []).filter { !unsentIDs.contains($0.id) }
         return VStack(alignment: .leading, spacing: 8) {
             PaperSection(title: "Notes", count: notes.count) {
-                if shared.notes == nil {
+                if shared.notes == nil && unsent.isEmpty {
                     if let message = shared.error {
                         ErrorBanner(message: message) { await shared.load(customerID, api: api) }
                             .padding(.bottom, 12)
@@ -107,6 +117,9 @@ struct CustomerNotesSection: View {
                     }
                     .padding(.vertical, -9)
                 }
+            }
+            if shared.notes == nil && !unsent.isEmpty {
+                LearnFootnote(text: "Older notes aren\u{2019}t saved on this phone. They show when you\u{2019}re back online.")
             }
             LearnFootnote(text: "Your team can read these. Notes stay as they were written.")
         }
@@ -148,6 +161,7 @@ struct CustomerNotesSection: View {
             Text(CustomerNoteRules.byline(note, me: session.user?.id))
                 .font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            NotSentYetLabel(id: note.id)
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
@@ -231,6 +245,7 @@ private struct CustomerNoteEditor: View {
                               onCancel: { dismiss() }, onSave: save)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if isShared { KeptWithoutSignalNote().padding(.horizontal, 4) }
                     LearnCard {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Note about \(customerName)").font(Theme.font(13)).foregroundStyle(Theme.muted)
