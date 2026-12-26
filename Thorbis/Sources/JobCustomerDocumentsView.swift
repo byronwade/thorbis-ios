@@ -335,6 +335,7 @@ struct JobCustomerDocumentsView: View {
                                        reference: facts.reference,
                                        word: fresh ? word : "Needs refresh",
                                        tint: fresh ? StatusWord.documentTint(invoice.status) : nil,
+                                       detail: fresh ? facts.dueWords : nil,
                                        amount: facts.amount)
     }
 

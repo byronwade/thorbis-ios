@@ -1036,6 +1036,10 @@ struct CustomerInvoicePresentation: View {
                 Text("Invoice for \(customerName)").font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                if let dueDay = invoice.dueDayWords() {
+                    Text(dueDay).font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("customer-invoice-due-date")
+                }
                 // CP-17: where the application stands, in words. Paper 38G: an approval is a success pill.
                 if let financingStatus {
                     if latestApplication?.status == "approved" {

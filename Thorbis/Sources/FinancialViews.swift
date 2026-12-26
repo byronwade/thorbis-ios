@@ -866,15 +866,6 @@ struct EstimateDetailView: View {
     }
 }
 
-/// How long an unpaid invoice has waited, by the rule behind the company's "overdue 30+ days" figure
-/// on the server: more than 30 days since it was issued.
-enum InvoiceAge {
-    static func isOver30Days(_ record: InvoiceRecord, now: Date = .now) -> Bool {
-        guard record.status == "issued", let issued = JobFiltering.date(record.issuedAt) else { return false }
-        return now.timeIntervalSince(issued) > 30 * 86_400
-    }
-}
-
 struct InvoicesView: View {
     /// Opened from the scorecard: only the invoices behind Sold (TG-19), until cleared.
     var filter: RecordFilter? = nil
@@ -920,15 +911,17 @@ struct InvoicesView: View {
         activeFilter == nil ? visible.filter { Self.bucket($0.status) == currentTab } : visible
     }
 
-    /// Paper 20F's late card: unpaid invoices issued more than 30 days ago sit on their own card
-    /// under a red "Over 30 days", the rest under "Unpaid". An invoice has no due date, so it never
-    /// says "Overdue". With none that old, the tab is one unlabelled card.
+    /// Paper 20F's late card: unpaid invoices past their due date sit on their own card under a red
+    /// "Late", the rest under "Unpaid". Those from before due dates were kept are late 30 days after
+    /// they were issued, and while they are the only late ones the card says that instead. With
+    /// none late, the tab is one unlabelled card.
     private var groups: [(label: String?, late: Bool, rows: [InvoiceRecord])] {
         let rows = shown
-        let late = rows.filter { InvoiceAge.isOver30Days($0) }
+        let late = rows.filter { $0.isLate() }
         guard activeFilter == nil, currentTab == "Unpaid", !late.isEmpty else { return rows.isEmpty ? [] : [(nil, false, rows)] }
-        let rest = rows.filter { !InvoiceAge.isOver30Days($0) }
-        return [("Over 30 days", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
+        let rest = rows.filter { !$0.isLate() }
+        let label = InvoiceAging.countsFromDueDate(late) ? "Late" : "Over 30 days"
+        return [(label, true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
     }
 
     /// "Unpaid · 5", "Paid", "Drafts": only the unpaid tab carries its count, as in Paper.
@@ -1013,7 +1006,8 @@ struct InvoicesView: View {
         return (record.status == "issued" ? due : total).map { money($0, currency: record.currency) }
     }
 
-    /// "INV-002188 · issued 21 days ago · balance due", "INV-002190 · paid Jul 3", "INV-002204 · not sent".
+    /// "INV-002188 · 3 days late", "INV-002191 · due Jan 24", "INV-002190 · paid Jul 3",
+    /// "INV-002204 · not sent"; one with no due date reads "issued 21 days ago · balance due".
     private func invoiceLine(_ record: InvoiceRecord) -> String {
         var parts = ["INV-\(RecordReference.tail(record.id))"]
         switch record.status {
@@ -1024,10 +1018,15 @@ struct InvoicesView: View {
         case "void", "voided":
             parts.append("void")
         default:
+            let word = DocumentStatus(invoice: record).word
+            if let due = record.dueWords(inLine: true) {
+                parts.append(due)
+                if word != "Unpaid" { parts.append(word.lowercased()) }
+                break
+            }
             if let issued = JobFiltering.date(record.issuedAt) {
                 parts.append(PaperAge.ago("issued", days: PaperAge.days(from: issued)))
             }
-            let word = DocumentStatus(invoice: record).word
             parts.append(word == "Unpaid" ? "balance due" : word.lowercased())
         }
         return parts.joined(separator: " \u{00B7} ")
@@ -1363,7 +1362,7 @@ struct InvoiceDetailView: View {
         .refreshable { await SavedCopies.$liveOnly.withValue(true) { await load() } }
     }
     /// Paper 40C: "INV-002188" with the status pill, the customer at 28 Bold (opens them), then the
-    /// job it bills. There is no due date on an invoice record, so no "due" or "late" is worked out.
+    /// job it bills. When it is due sits on the balance card, beside what is owed.
     @ViewBuilder private func invoiceHeader(_ record: InvoiceRecord) -> some View {
         let status = DocumentStatus(invoice: record)
         let job = record.jobId.flatMap { id in store.jobs.first(where: { $0.id == id }) }
@@ -1405,7 +1404,7 @@ struct InvoiceDetailView: View {
     }
 
     /// Paper 40C's balance card: what's owed now (or the total, or what was paid) in the 28 Bold
-    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided.
+    /// heading (Paper draws 30), and on the trailing side when it is due, or was issued, paid or voided.
     @ViewBuilder private func balanceCard(_ record: InvoiceRecord, total: Int?, due: Int?) -> some View {
         // A total that can't be worked out safely reads "Unavailable" instead of a wrong figure.
         let paidInFull = due == 0 && record.amountPaid > 0
@@ -1428,10 +1427,12 @@ struct InvoiceDetailView: View {
             .accessibilityAddTraits(.updatesFrequently)
             if let date {
                 VStack(alignment: .trailing, spacing: 0) {
-                    Text(date.0).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.foreground)
+                    Text(date.0).font(Theme.font(14, weight: .medium))
+                        .foregroundStyle((record.daysLate() ?? 0) > 0 ? StatusTone.attention.text : Theme.foreground)
                     Text(date.1).font(Theme.font(13)).foregroundStyle(Theme.muted)
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("invoice-date")
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
@@ -1439,16 +1440,38 @@ struct InvoiceDetailView: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
-    /// When it was paid, voided, issued or created, as ("Issued", "Jul 18").
+    /// When it is due or how late it is, as ("Due", "Jan 24") or ("3 days late", "Due Jan 24"); else
+    /// when it was paid, voided, issued or created, as ("Issued", "Jul 18").
     private func invoiceDate(_ record: InvoiceRecord) -> (String, String)? {
         if record.status == "paid" { return JobFiltering.date(record.paidAt).map { ("Paid", documentDate($0)) } }
         if record.status == "void" { return JobFiltering.date(record.voidedAt).map { ("Voided", documentDate($0)) } }
+        if let days = record.daysLate(), let day = InvoiceDue.label(record.dueDate) {
+            return days > 0 ? (InvoiceDue.lateWords(days), "Due \(day)") : ("Due", day)
+        }
         let verb = record.issuedAt == nil ? "Created" : "Issued"
         return JobFiltering.date(record.issuedAt ?? record.createdAt).map { (verb, documentDate($0)) }
     }
 
-    /// CP-17: the financing application in words (never a credit reason), as a card row.
+    /// The terms it was issued under, once a due date takes the issue date's place on the balance
+    /// card: "Issued Dec 25 · Net 30 days".
+    private func termsLine(_ record: InvoiceRecord) -> String? {
+        guard record.status != "void", InvoiceDue.day(record.dueDate) != nil else { return nil }
+        let issued = JobFiltering.date(record.issuedAt).map { "Issued \(documentDate($0))" }
+        // A paid invoice's card says when it was paid, so the day it was due is said here.
+        let due = record.dueWords() == nil ? InvoiceDue.label(record.dueDate).map { "Due \($0)" } : nil
+        let words = [issued, due, InvoiceDue.terms(record.paymentTerms)].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " \u{00B7} ")
+    }
+
+    /// The terms, then CP-17: the financing application in words (never a credit reason), as a card row.
     @ViewBuilder private func invoiceProperties(_ record: InvoiceRecord) -> some View {
+        if let terms = termsLine(record) {
+            Text(terms).font(Theme.font(14)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+                .accessibilityIdentifier("invoice-terms")
+        }
         if let application = financingApplications.first, let words = FinancingWords.status(application, forCustomer: false) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Financing").font(Theme.font(15)).foregroundStyle(Theme.foreground)
@@ -1823,12 +1846,13 @@ func estimatesSummary(_ estimates: [EstimateRecord]) -> String {
     return "\(count) · \(summaryMoney(total, currency: "USD")) waiting on customers"
 }
 
-/// The Invoices header's subtitle (Paper 20F): "$8,615 unpaid · 5 invoices". Invoices carry no due
-/// date yet, so the overdue figure Paper shows beside it is left out.
-func invoicesSummary(_ invoices: [InvoiceRecord]) -> String {
+/// The Invoices header's subtitle (Paper 20F): "$8,615 unpaid · 5 invoices", and "· 2 late" while
+/// any is past its due date. One with no due date is never counted late here.
+func invoicesSummary(_ invoices: [InvoiceRecord], now: Date = .now) -> String {
     let unpaid = invoices.filter { $0.status == "issued" }
     guard !unpaid.isEmpty else { return "Everything is paid" }
-    let count = "\(unpaid.count) invoice\(unpaid.count == 1 ? "" : "s")"
+    let late = unpaid.filter { ($0.daysLate(now: now) ?? 0) > 0 }.count
+    let count = "\(unpaid.count) invoice\(unpaid.count == 1 ? "" : "s")" + (late > 0 ? " · \(late) late" : "")
     var owed = 0
     for invoice in unpaid {
         guard invoice.currency == "USD",

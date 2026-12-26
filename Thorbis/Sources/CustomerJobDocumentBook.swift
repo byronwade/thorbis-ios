@@ -468,6 +468,10 @@ private struct CustomerInvoiceBookPage: View {
                                 .font(Theme.customerFont(type.total, weight: .bold)).monospacedDigit().tracking(-1)
                                 .minimumScaleFactor(0.6).lineLimit(1)
                         }
+                        if fresh, let dueDay = invoice.dueDayWords() {
+                            Text(dueDay).font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
+                                .accessibilityIdentifier("customer-invoice-due-date")
+                        }
                         CustomerIncludedLabel(type: type)
                     CustomerIncludedLines(lines: invoice.lines, type: type, rows: customerAmountRows(amounts, currency: invoice.currency, invoice: invoice.status != "void"), readingAccess: readingAccess,
                                           descriptionContext: "INV-\(RecordReference.tail(invoice.id))")

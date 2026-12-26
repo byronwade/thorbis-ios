@@ -747,6 +747,9 @@ struct JobInvoiceBalanceHeader: View {
     let amount: String
     /// What is already paid, so a part-paid invoice reads "Partly paid" (the shared money word table).
     var amountPaid = 0
+    /// "3 days late" or "Due Jan 24", under the amount; nil with no due date.
+    var dueWords: String? = nil
+    var isLate = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var statusWord: String {
@@ -783,11 +786,16 @@ struct JobInvoiceBalanceHeader: View {
                 .font(Theme.font(34, weight: .bold)).tracking(-0.85).monospacedDigit()
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.5)
+            if let dueWords {
+                Text(dueWords).font(Theme.font(14, weight: isLate ? .medium : .regular)).monospacedDigit()
+                    .foregroundStyle(isLate ? StatusTone.attention.text : Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(caption), \(statusWord), \(amount)")
+        .accessibilityLabel([caption, statusWord, amount, dueWords].compactMap { $0 }.joined(separator: ", "))
     }
 }
 

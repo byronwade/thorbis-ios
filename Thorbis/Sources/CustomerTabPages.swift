@@ -216,18 +216,21 @@ struct CustomerBillingInvoice: Identifiable {
     let currency: String
     let issuedAt: Date?
     let paidAt: Date?
+    /// "3 days late" or "due Jan 24"; nil with no due date.
+    var dueWords: String? = nil
 
     var isOpen: Bool { ["issued", "sent", "open", "overdue"].contains(status) }
     var isVoid: Bool { status == "void" || status == "voided" }
     var heading: String { [reference, title].compactMap { $0 }.joined(separator: " · ") }
 
-    /// "Unpaid · sent Jul 21", "Partly paid $100 · sent Jul 21", "Paid Mar 12", "Paid Nov 4, 2025",
-    /// "Draft", "Void".
+    /// "Unpaid · 3 days late", "Unpaid · due Jan 24", "Unpaid · sent Jul 21" with no due date,
+    /// "Partly paid $100 · sent Jul 21", "Paid Mar 12", "Paid Nov 4, 2025", "Draft", "Void".
     func line(now: Date = .now) -> String {
         if isVoid { return "Void" }
         if status == "paid" { return paidAt.map { "Paid \(CustomerTabDates.short($0, now: now))" } ?? "Paid" }
         if isOpen {
             let word = paid > 0 ? "Partly paid \(summaryMoney(paid, currency: currency))" : "Unpaid"
+            if let dueWords { return "\(word) · \(dueWords)" }
             return issuedAt.map { "\(word) · sent \(CustomerTabDates.sent($0, now: now))" } ?? word
         }
         return status.statusLabel

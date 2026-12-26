@@ -797,6 +797,10 @@ struct InvoiceRecord: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: String
     /// The customer's latest signed authorization; current when its linesRevision matches.
     var customerAuthorization: FieldSignatureRecord? = nil
+    /// The company's terms when the invoice was issued ("net_30"), and the day it is due by them
+    /// ("2027-01-24", the company's own day). Neither is on a draft, nor on an older invoice.
+    var paymentTerms: String? = nil
+    var dueDate: String? = nil
 }
 
 extension InvoiceRecord {

@@ -4322,7 +4322,8 @@ struct JobDetailView: View {
                     JobInvoiceBalanceHeader(reference: reference,
                                             kind: invoice.isDeposit ? "Deposit" : nil,
                                             status: invoice.status, amount: money(due, currency: invoice.currency),
-                                            amountPaid: invoice.amountPaid)
+                                            amountPaid: invoice.amountPaid,
+                                            dueWords: invoice.dueWords(), isLate: (invoice.daysLate() ?? 0) > 0)
                         .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 16)
                 } else {
                     JobDocumentRow(invoice: invoice, fresh: fresh, invoiceReference: reference).onWell()
