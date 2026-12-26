@@ -189,6 +189,10 @@ struct ThorbisApp: App {
                     .onAppear { whatsNew.signedInThisLaunch = true }
             case .choosingWorkspace, .noWorkspace:
                 WorkspaceSelectionView()
+            case .ready where session.signingOut:
+                // Sign-out first waits for this phone's alerts to stop. Anything saved in the app
+                // during that wait would be deleted unseen, so the app is closed already.
+                SessionLoadingView(message: String(localized: "Signing out…"))
             case .ready:
                 RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter()
             }
