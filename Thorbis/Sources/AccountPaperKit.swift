@@ -209,7 +209,9 @@ struct AccountPreview: View {
         case "acct-forgot": PasswordResetRequestView(initialEmail: "ramon@example.invalid")
         case "acct-forgot-sent": PasswordResetRequestView(initialEmail: "ramon@example.invalid", sent: true)
         case "acct-profile": EditProfileSheet(name: "Ramon Marlowe")
-        case "acct-delete": DeleteAccountSheet(name: "Ramon Marlowe", company: "Wade’s Plumbing") { _ in }
+        case "acct-delete":
+            AccountRequestCard(state: .confirmed(.init(id: "sample", status: "requested", requestedAt: nil), stale: false))
+                .padding(16)
         case "acct-primer-location": PermissionPrimerView(primer: .location, done: {})
         case "acct-primer-notifications": PermissionPrimerView(primer: .notifications, done: {})
         case "acct-password": ChangePasswordSheet()

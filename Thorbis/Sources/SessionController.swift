@@ -206,10 +206,6 @@ final class SessionController: ObservableObject {
     private var sessionDeadline: Date?
     private var authorityDeadline: Date?
     private var expiryTask: Task<Void, Never>?
-    /// The sign-in ended while an account deletion was under way. The server doesn't say why it
-    /// ended, so the login screen says only that, and the phone's unsent work stays until the
-    /// person clears it or signs in (`AccountDeletionWatch`).
-    @Published private(set) var deletionMayBeDone = false
     /// True while sign-out runs, so the waiting screen says "Signing out" instead of "Opening".
     @Published private(set) var signingOut = false
     private var revalidation: UUID?
@@ -249,7 +245,6 @@ final class SessionController: ObservableObject {
         let requestGeneration = invalidate(next: .restoring)
         if defaults.bool(forKey: Self.explicitSignOutKey) {
             api.clearSessionCookies()
-            deletionMayBeDone = AccountDeletionWatch.mayBeDone(defaults: defaults)
             phase = .signedOut
             onVerifiedIdentity?(nil, nil)
             return
@@ -687,8 +682,6 @@ final class SessionController: ObservableObject {
         defer { signingOut = false }
         await onWillUnbindDevice?()
         defaults.set(true, forKey: Self.explicitSignOutKey)
-        AccountDeletionWatch.stop(defaults: defaults)
-        deletionMayBeDone = false
         snapshots.clear()
         defaults.removeObject(forKey: Self.pendingSetupKey)
         PriceBookCatalog.shared.clear()
@@ -715,19 +708,7 @@ final class SessionController: ObservableObject {
         api.clearSessionCookies()
         // The Home and Lock Screen widgets stop showing customers once the session is gone.
         TodaySnapshot.clear()
-        deletionMayBeDone = AccountDeletionWatch.signInEnded(defaults: defaults)
-        error = deletionMayBeDone ? nil : "Your session expired. Sign in again."
-    }
-
-    /// The person whose account may be gone chose to clear this phone, as signing out would have.
-    func clearAfterDeletion() {
-        guard deletionMayBeDone, user == nil, !signingOut else { return }
-        defaults.set(true, forKey: Self.explicitSignOutKey)
-        AccountDeletionWatch.stop(defaults: defaults)
-        deletionMayBeDone = false
-        snapshots.clear()
-        PriceBookCatalog.shared.clear()
-        onSignedOut?()
+        error = "Your session expired. Sign in again."
     }
 
     @discardableResult
@@ -781,11 +762,8 @@ final class SessionController: ObservableObject {
                 snapshots.clear()
                 phase = .signedOut
                 onVerifiedIdentity?(nil, nil)
-                deletionMayBeDone = AccountDeletionWatch.signInEnded(defaults: defaults)
                 return
             }
-            AccountDeletionWatch.signedIn(userID: payload.user.id, defaults: defaults)
-            deletionMayBeDone = false
             guard !payload.user.id.isEmpty,
                   expectedUser.map({ $0 == payload.user.id }) ?? true,
                   payload.session.userId.map({ $0 == payload.user.id }) ?? true,

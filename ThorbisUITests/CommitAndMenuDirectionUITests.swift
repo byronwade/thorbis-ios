@@ -117,6 +117,28 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Sent to"].exists)
     }
 
+    func testAccountRequestShowsOnlyItsConfirmedStatusAndAnEmailOption() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "acct-delete", "--paper-preview-mail-handoff-test"]
+        app.launch()
+        let confirmed = app.staticTexts["account-deletion-pending"]
+        XCTAssertTrue(confirmed.waitForExistence(timeout: 15))
+        XCTAssertEqual(confirmed.label, "Thorbis received your request to delete this account.")
+        let support = app.buttons["account-delete-support"]
+        XCTAssertTrue(support.isHittable)
+        XCTAssertEqual(support.label, "Email Thorbis support")
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertFalse(app.buttons["account-delete-commit"].exists)
+        XCTAssertFalse(app.sheets.firstMatch.exists, "Opening the screen does not start an email")
+        support.tap()
+        XCTAssertTrue(app.staticTexts["mail-handoff-preview"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["mail-handoff-to"].label, "hello@thorbis.com")
+        XCTAssertEqual(app.staticTexts["mail-handoff-subject"].label, "Account deletion request")
+        app.buttons["Close Mail preview"].tap()
+        XCTAssertTrue(confirmed.waitForExistence(timeout: 5), "Dismissing the draft cannot change the account")
+    }
+
     func testSetupOpensAnExpiredInviteForResendingWithoutSharingTheExpiredLink() {
         continueAfterFailure = false
         let app = XCUIApplication()

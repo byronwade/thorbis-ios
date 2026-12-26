@@ -81,7 +81,6 @@ struct LoginView: View {
     @State private var showingSignUp = false
     @State private var showingInvite = false
     @State private var showPassword = false
-    @State private var confirmClear = false
     @FocusState private var focused: FocusField?
 
     private enum FocusField { case email, password }
@@ -137,12 +136,6 @@ struct LoginView: View {
                                     ? .init(title: String(localized: "Try again")) { await session.restore() } : nil)
                         .padding(.horizontal, -PaperCardMetrics.margin).padding(.top, 12)
                         .accessibilityIdentifier("login-error")
-                }
-                if session.deletionMayBeDone {
-                    ErrorBanner(message: AccountDeletionWords.mayBeDone, symbol: "person.crop.circle.badge.questionmark",
-                                action: .init(title: AccountDeletionWords.clearPhone) { confirmClear = true },
-                                actionIdentifier: "login-clear-phone")
-                        .padding(.horizontal, -PaperCardMetrics.margin).padding(.top, 12)
                 }
                 if let warning = pendingMedia.cleanupWarning {
                     ErrorBanner(message: warning).padding(.horizontal, -PaperCardMetrics.margin).padding(.top, 12)
@@ -268,9 +261,6 @@ struct LoginView: View {
             .background(Theme.canvas)
         }
         .accessibilityHidden(showingSignUp || showingReset || showingInvite)
-        .thorbisConfirm(AccountDeletionWords.clearPhoneTitle, message: AccountDeletionWords.clearPhoneDetail,
-                        isPresented: $confirmClear,
-                        actions: [ThorbisConfirmAction(AccountDeletionWords.clearPhone, role: .destructive) { session.clearAfterDeletion() }])
         .sheet(isPresented: $showingSignUp) { SheetSurface {
             SignUpView(initialEmail: email) { address in
                 email = address

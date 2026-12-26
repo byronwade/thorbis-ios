@@ -603,7 +603,7 @@ struct CreateCompanyForm: View {
                                 .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                                 .frame(minHeight: 44)
                         }
-                        // The person's own account, which can be deleted from here too.
+                        // Includes account support when no company is open.
                         NavigationLink { AccountAndDataView().thorbisBackButton() } label: {
                             Text("Account and data").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                                 .frame(minHeight: 44)

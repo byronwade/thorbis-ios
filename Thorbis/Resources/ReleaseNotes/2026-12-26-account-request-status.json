@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-26-account-request-status",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "envelope",
+      "title": "Check an account deletion request",
+      "detail": "See your request status or open an email draft to Thorbis support in Account and data."
+    }
+  ],
+  "fixes": 1
+}
