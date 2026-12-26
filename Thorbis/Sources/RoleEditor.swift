@@ -28,8 +28,33 @@ struct RoleBuilderCatalog: Decodable {
         let description: String
         let grants: [RoleGrant]
     }
+    /// Whether the company has locations and teams. "Their location" and "Their team" reach nobody
+    /// in a company without them.
+    struct Relationships: Decodable, Equatable { let locations: Bool; let teams: Bool }
     let capabilities: [Capability]
     let presets: [Preset]?
+    /// Left out by a server that does not say; then every scope is offered, as before.
+    var relationships: Relationships? = nil
+
+    /// The scopes worth offering for one permission: Location and Team only where the company has
+    /// them. A scope in `keeping` (the saved one, the one chosen now) always stays, so opening a
+    /// choice never changes it.
+    func scopes(for capability: Capability, keeping: [String?] = []) -> [Scope] {
+        guard let relationships else { return capability.allowedScopes }
+        return capability.allowedScopes.filter { scope in
+            if keeping.contains(scope.id) { return true }
+            return switch scope.id {
+            case "location": relationships.locations
+            case "team": relationships.teams
+            default: true
+            }
+        }
+    }
+
+    /// The scope a permission starts with when it is turned on.
+    func firstScope(for capability: Capability) -> String {
+        scopes(for: capability).first?.id ?? "organization"
+    }
 
     /// The ready-made roles to offer: not Owner, because handing over the company has its own page
     /// (Team, Ownership), and not one the company already made a role of.
@@ -296,11 +321,17 @@ struct RoleEditorView: View {
         if summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { summary = preset.description }
     }
 
+    /// Location and Team only where the company has them, plus what this role was saved with.
+    private func offeredScopes(_ capability: RoleBuilderCatalog.Capability) -> [RoleBuilderCatalog.Scope] {
+        let saved = detail?.revision.grants.first { $0.capability == capability.id }?.scope
+        return catalog?.scopes(for: capability, keeping: [saved, grants[capability.id]?.scope]) ?? capability.allowedScopes
+    }
+
     @ViewBuilder private func capabilityRow(_ capability: RoleBuilderCatalog.Capability) -> some View {
         let enabled = grants[capability.id] != nil
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding(get: { enabled }, set: { on in
-                if on { grants[capability.id] = RoleGrant(capability: capability.id, scope: capability.allowedScopes.first?.id ?? "organization") }
+                if on { grants[capability.id] = RoleGrant(capability: capability.id, scope: catalog?.firstScope(for: capability) ?? "organization") }
                 else { grants[capability.id] = nil }
             })) {
                 // Paper 63: one line per permission in 16 Medium; what it means is read to VoiceOver.
@@ -309,8 +340,9 @@ struct RoleEditorView: View {
             }
             .tint(Theme.brand)
             .accessibilityHint(capability.description)
-            if enabled, capability.allowedScopes.count > 1 {
-                ThorbisSelect(options: capability.allowedScopes.map { ($0.id, $0.label) },
+            let offered = offeredScopes(capability)
+            if enabled, offered.count > 1 {
+                ThorbisSelect(options: offered.map { ($0.id, $0.label) },
                               selection: Binding(get: { grants[capability.id]?.scope ?? "" },
                                                  set: { grants[capability.id]?.scope = $0 }),
                               label: "Whose")

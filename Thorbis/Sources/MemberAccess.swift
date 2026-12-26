@@ -63,7 +63,19 @@ struct MemberAccessView: View {
     @State private var editingAccess = false
     @State private var offboarding = false
     @State private var error: String?
+    /// Their role as it is now and what may be changed about it; nil until the server answers.
+    @State private var reading: MemberAccessReading?
+    @EnvironmentObject private var api: APIClient
 
+    private var administration: MemberAdministration? { reading?.administration }
+    /// The person as the server last gave them, so a role changed on this page shows on it.
+    private var current: RoleMember { reading?.current ?? member }
+
+    /// Why the role can't be changed, in the server's words; nil when it can.
+    private var roleLocked: String? {
+        MemberAdministrationRules.roleLockedReason(administration, member: current,
+                                                   isSelf: member.member.userId == session.user?.id)
+    }
     private var firstName: String { member.member.displayName.split(separator: " ").first.map(String.init) ?? "them" }
 
     /// Monday to Friday of this week, each with how many of this person's jobs are booked that day.
@@ -80,7 +92,7 @@ struct MemberAccessView: View {
     private var menuItems: [ThorbisMenuItem] {
         var items = [ThorbisMenuItem("Access just for \(firstName)", icon: "person.badge.key",
                                      subtitle: "Allow or block single permissions") { editingAccess = true }]
-        if OwnershipTransferRules.canOffer(member, session: session) {
+        if MemberAdministrationRules.offersOwnership(administration, otherwise: OwnershipTransferRules.canOffer(member, session: session)) {
             items.append(ThorbisMenuItem("Make \(firstName) the owner", icon: "crown") { transferring = member })
         }
         if MemberRemovalRules.canRemove(member, session: session) {
@@ -104,7 +116,7 @@ struct MemberAccessView: View {
                             .font(Theme.heading()).tracking(-0.56)
                             .lineLimit(2).minimumScaleFactor(0.6)
                             .accessibilityAddTraits(.isHeader)
-                        Text(member.roleLabel).font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        Text(current.roleLabel).font(Theme.font(15)).foregroundStyle(Theme.muted)
                     }
                 }
                 .padding(.horizontal, Theme.gutter).padding(.top, PaperHeaderMetrics.titleTopUnderBar)
@@ -148,20 +160,18 @@ struct MemberAccessView: View {
                         .padding(.vertical, 12).padding(.horizontal, 8)
                         WellDivider(leading: 0)
                     }
-                    Button { changingRole = true } label: {
-                        HStack(spacing: 6) {
-                            Text("Permissions").font(Theme.font(16)).foregroundStyle(Theme.foreground)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(member.roleLabel).font(Theme.font(16)).foregroundStyle(Theme.muted).lineLimit(1)
-                            PaperChevron()
-                        }
-                        .padding(.horizontal, PaperCardMetrics.inset)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                        .contentShape(Rectangle())
+                    if roleLocked == nil {
+                        Button { changingRole = true } label: { permissionsRow(opens: true) }
+                            .buttonStyle(RowPressStyle())
+                            .accessibilityLabel("Permissions, \(current.roleLabel)")
+                            .accessibilityHint("Change role")
+                    } else {
+                        permissionsRow(opens: false).accessibilityElement(children: .combine)
                     }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityLabel("Permissions, \(member.roleLabel)")
-                    .accessibilityHint("Change role")
+                }
+                if let roleLocked { TeamFootnote(roleLocked) }
+                if let reason = MemberAdministrationRules.ownershipReason(administration), reason != roleLocked {
+                    TeamFootnote(reason)
                 }
                 if let error { ErrorBanner(message: error).padding(.top, 12) }
             }
@@ -179,7 +189,10 @@ struct MemberAccessView: View {
                 .accessibilityIdentifier("member-more")
             }
         }
-        .sheet(isPresented: $changingRole) { SheetSurface { MemberRoleSheet(member: member) { await onChanged() } } }
+        .sheet(isPresented: $changingRole) { SheetSurface { MemberRoleSheet(member: current) {
+            await onChanged()
+            await read()
+        } } }
         .sheet(isPresented: $offboarding) {
             MemberOffboardSheet(member: member) {
                 await onChanged()
@@ -197,7 +210,25 @@ struct MemberAccessView: View {
             #if DEBUG
             if PaperPreview.enabled, PaperPreview.screen == "member-offboard" { offboarding = true }
             #endif
+            await read()
         }
+    }
+
+    /// Quiet when it fails: the page keeps the app's own checks, and the server has the last word.
+    private func read() async {
+        if let fresh = try? await api.memberAccess(member.member.memberId) { reading = fresh }
+    }
+
+    private func permissionsRow(opens: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text("Permissions").font(Theme.font(16)).foregroundStyle(Theme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(current.roleLabel).font(Theme.font(16)).foregroundStyle(Theme.muted).lineLimit(1)
+            if opens { PaperChevron() }
+        }
+        .padding(.horizontal, PaperCardMetrics.inset)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -418,10 +449,11 @@ struct MemberOverridesView: View {
             ThorbisSegmented(options: Choice.allCases.map { ($0, $0.rawValue) },
                              selection: Binding(get: { choices[capability.id] ?? .role }, set: { value in
                 choices[capability.id] = value
-                if value == .allow, scopes[capability.id] == nil { scopes[capability.id] = capability.allowedScopes.first?.id ?? "organization" }
+                if value == .allow, scopes[capability.id] == nil { scopes[capability.id] = catalog?.firstScope(for: capability) ?? "organization" }
             }))
-            if choices[capability.id] == .allow, capability.allowedScopes.count > 1 {
-                ThorbisSelect(options: capability.allowedScopes.map { ($0.id, $0.label) },
+            let offered = catalog?.scopes(for: capability, keeping: [loaded.scopes[capability.id], scopes[capability.id]]) ?? capability.allowedScopes
+            if choices[capability.id] == .allow, offered.count > 1 {
+                ThorbisSelect(options: offered.map { ($0.id, $0.label) },
                               selection: Binding(get: { scopes[capability.id] ?? "" }, set: { scopes[capability.id] = $0 }),
                               label: "Whose")
             }
