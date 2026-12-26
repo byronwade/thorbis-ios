@@ -244,6 +244,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     /// read, a payment being taken, or anything done here meanwhile leaves everything as it is.
     @discardableResult
     func refreshQuietly() async -> Bool {
+        await LiveRefresh.settled { isLoading }
         guard !isLoading, !isRecording, invoice != nil else { return false }
         let generation = api.requestGeneration
         let started = turn

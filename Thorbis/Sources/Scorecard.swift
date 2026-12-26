@@ -266,6 +266,12 @@ struct FilteredJobsView: View {
         .background(Theme.canvas)
         .task { await load() }
         .refreshable { await load() }
+        // The store keeps the rest up to date; these are the older ones read by id.
+        .onLiveChange(fetched.keys.map { LiveInterest.one(.job, $0) }) {
+            for id in fetched.keys where LiveRefresh.changed?.contains(id.lowercased()) != false {
+                if let job = try? await api.job(id), !Task.isCancelled { fetched[id] = job }
+            }
+        }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }

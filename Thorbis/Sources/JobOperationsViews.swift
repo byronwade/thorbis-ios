@@ -555,7 +555,7 @@ struct JobCloseoutView: View {
                 confirmCancel = true
             }
         }
-        .refreshable { await load() }
+        .liveRefreshable(liveInterests, paused: busy || confirmComplete || confirmCancel) { await load() }
         // Queued confirmations landed: show the server's checklist instead of the waiting marks.
         .onChange(of: outbox.syncGeneration) { _, _ in Task { await load() } }
         // Collecting from the checklist comes back here once it's paid, ready to complete.
@@ -841,18 +841,29 @@ struct JobCloseoutView: View {
             .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).stroke(Theme.border))
     }
 
+    /// The job, and the invoice the wrap up asks to collect.
+    private var liveInterests: [LiveInterest] {
+        var interests: [LiveInterest] = [.one(.job, jobID)]
+        if let bill { interests.append(.one(.invoice, bill.id)) }
+        return interests
+    }
+
     private func load() async {
+        // Read by itself, it never takes down what an action here had to say.
+        let quiet = LiveRefresh.quiet && job != nil && closeout != nil
         do {
             let loadedJob = try await api.fieldJob(jobID)
             let loadedCloseout = try await api.fieldCloseout(jobID)
+            if quiet, Task.isCancelled || busy { return }
             job = loadedJob
             closeout = loadedCloseout
             outbox.learn(loadedJob)
             JobDetailCache.save(loadedJob)
             JobDetailCache.save(closeout: loadedCloseout, jobID: jobID)
-            error = nil
+            if !quiet { error = nil }
             await loadBill()
         } catch is CancellationError {} catch {
+            if quiet { return }
             if error.isConnectivityFailure {
                 // OF-04: the last copy of this checklist, so it can still be worked without signal.
                 job = job ?? JobDetailCache.job(jobID)
@@ -874,7 +885,8 @@ struct JobCloseoutView: View {
             bill = nil
             return
         }
-        bill = cached
+        // By itself, the bill on screen stays until its newer copy is here.
+        if !LiveRefresh.quiet || bill?.id != cached.id { bill = cached }
         guard !session.isOffline, let fresh = try? await api.fieldInvoice(cached.id),
               fresh.id == cached.id, fresh.jobId == jobID else { return }
         bill = fresh
@@ -1939,7 +1951,7 @@ struct JobFollowUpsView: View {
             }
         }
         .task { await load() }
-        .refreshable { await load() }
+        .liveRefreshable([.one(.job, jobID)], paused: busy) { await load() }
     }
 
     /// The question stays above the field once typing starts (GR-26); the placeholder is only an example.
@@ -2028,10 +2040,16 @@ struct JobFollowUpsView: View {
     }
 
     private func load() async {
-        loading = true
-        defer { loading = false }
-        do { records = try await api.fieldFollowUps(jobID); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        // What is typed above the list is its own; only the rows are read again.
+        let quiet = LiveRefresh.quiet
+        if !quiet { loading = true }
+        defer { if !quiet { loading = false } }
+        do {
+            let loaded = try await api.fieldFollowUps(jobID)
+            if quiet, Task.isCancelled || busy { return }
+            records = loaded
+            if !quiet { error = nil }
+        } catch is CancellationError {} catch { if !quiet { self.error = error.localizedDescription } }
     }
     private func create() async {
         busy = true

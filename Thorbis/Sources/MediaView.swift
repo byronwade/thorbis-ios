@@ -301,6 +301,7 @@ struct JobMediaView: View {
         }
         .onChange(of: launch.wrappedValue) { _, _ in consumeLaunch() }
         .refreshable { thumbnailAttempt += 1; await load() }
+        .onLiveChange([.one(.job, jobID)], paused: working) { await loadQuietly() }
         .onChange(of: selection) { _, item in
             Task {
                 guard let item else { return }
@@ -1119,6 +1120,31 @@ struct JobMediaView: View {
         return file
     }
 
+    /// A photo is open, being picked, edited or sent: the grid under it stays as it is.
+    private var working: Bool {
+        busy || selecting || showCompare || viewer != nil || previewRecord != nil || captureMarkup != nil || confirmBulkArchive
+    }
+
+    /// Photos added somewhere else come in where they belong, as far as the list is shown. The rest of
+    /// the grid, its thumbnails and the place someone scrolled to stay as they are.
+    private func loadQuietly() async {
+        await LiveRefresh.settled { loading || loadingMore }
+        guard !Task.isCancelled, let scope = readScope, sourceScope == scope else { return }
+        let shown = records
+        await loadWebPhotos(scope)
+        var cursors = Set<String>()
+        guard let read = try? await LiveRefresh.pages(covering: shown.count, read: { cursor in
+            let page = try await api.fieldMediaPage(jobID, cursor: cursor)
+            try JobMediaPageIntegrity.validate(page, jobID: scope.job, organizationID: scope.organization, seen: cursors)
+            if let next = page.nextCursor { cursors.insert(next) }
+            return (page.items, page.nextCursor)
+        }), !Task.isCancelled, readScope == scope, sourceScope == scope, !loading, !loadingMore, records == shown else { return }
+        if read.items != shown { records = read.items }
+        nextCursor = read.next
+        seenCursors = cursors
+        pageError = nil; pageErrorScope = nil
+    }
+
     private func load() async {
         guard !Task.isCancelled else { return }
         let request = UUID()
@@ -1156,7 +1182,7 @@ struct JobMediaView: View {
             webPhotosFailed = false
         } catch is CancellationError {
         } catch {
-            guard readScope == scope else { return }
+            guard readScope == scope, !LiveRefresh.quiet else { return }
             webPhotosFailed = !JobWebPhotos.isQuiet(error)
         }
     }
