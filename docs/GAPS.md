@@ -41,7 +41,7 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 | `GET /v1/jobs/{id}/service-context` | #1608 (BYR-1599) | The job reads the customer, contacts and locations separately (`JobServiceContextLoader`). |
 | `POST /v1/invoices/{id}/approved-estimates`, `GET /v1/invoices/{id}/revisions` | #1614 (BYR-1611) | Changing an issued invoice is hidden: the `invoice_revisions` feature is off. |
 
-These came with the web's team, account and time changes and have no row on that list yet:
+These came with the web's team, account and time changes and have no row on that list yet. `python3 scripts/ios_routes.py --check` fails on each of them until the web's list names it and the copy here is read again (`--refresh <web checkout>`):
 
 | Route | On main | On a server without it |
 | --- | --- | --- |
@@ -53,6 +53,17 @@ These came with the web's team, account and time changes and have no row on that
 | `GET /v1/account-lifecycle/deletion` | no (#1621, #1623) | Delete account does what it did before. |
 | `GET /v1/jobs/people`, `GET /v1/jobs/{id}/people` | no | A technician sees "Another tech" where a name would be. |
 
+`GET /v1/jobs/{id}/people` also names whoever wrote a note or photo, or once had a follow-up. A job has one technician and no list of helpers, so the app names those people beside what they wrote and never as people on the job.
+
+What's New says nothing about these yet, because people would look for things that are not there. Once the server is live, the next note can take these lines, word for word:
+
+```json
+{ "symbol": "person.2", "title": "Names on your coworkers’ work", "detail": "Technicians now see who holds a job and who wrote its notes." },
+{ "symbol": "person.badge.key", "title": "Change what someone can do", "detail": "Give a teammate another role from their page, and send an invitation again with one tap." },
+{ "symbol": "doc.text", "title": "Your license and terms on papers", "detail": "Add your license line and your terms in company settings, and choose if customers get visit emails." },
+{ "symbol": "rectangle.portrait.and.arrow.right", "title": "Leave a company or delete your account", "detail": "Settings says what stays with the business before you decide." }
+```
+
 Routes that are there but wait for a switch: checklists (`job_checklists`, after database update 0153), customer notes (`customer_notes`, after 0152) and reopening a job (`job_reopen`). The app hides each one while its feature is off.
 
 ## Which company a change is for
@@ -63,7 +74,10 @@ One sign-in has one company open on the server. The app sends `Thorbis-Expected-
 
 Visits, days and months follow the company's zone (`CompanyTime`). The zone is a company fact, and only people who may change company settings can read those (`GET /v1/organization/profile`). For everyone else the app reads `timeZone` from `GET /v1/reports/schedule`, at most once a day, because no smaller route names it. That report reads every job the person can see, so a field on `GET /v1/features` or the sign-in answer would be better.
 
+The answer can come after the first screen, when the first launch had no signal. If the company's zone then shows other times than the phone's, the change waits until no page, sheet or typed text is open, because the main screen is made again (`CompanyTimeRedraw`). Only the server's own answer counts, never the copy of the profile saved on the phone.
+
 ## Deleting an account
 
 - A request cannot be taken back: the server has no route for it and no waiting time, so the app says so before it is sent.
+- No answer ever says that an account was deleted: the sign-in just ends, as it also does when a password changes or an owner takes someone off the team. So the app does not claim it. The login screen says what is known, keeps the work on the phone, and offers to clear it (`AccountDeletionWatch`). A 401 with a code for a deleted account, or a public route that answers for the request's id, would let it say so.
 - The routes need an open company. Someone who is in no company is pointed to support.
