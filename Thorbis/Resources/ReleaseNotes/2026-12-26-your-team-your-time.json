@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-26-your-team-your-time",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "clock",
+      "title": "Visits in your company’s time",
+      "detail": "On a phone set to another time zone, visits show and book in the company’s time, and the app says so."
+    },
+    {
+      "symbol": "person.2",
+      "title": "See who else is on the job",
+      "detail": "Technicians now see the names of the people they share a job with."
+    },
+    {
+      "symbol": "person.badge.key",
+      "title": "Change what someone can do",
+      "detail": "Give a teammate another role from their page, and send an invitation again with one tap."
+    },
+    {
+      "symbol": "doc.text",
+      "title": "Your license and terms on papers",
+      "detail": "Add your license line and your terms in company settings, and choose if customers get visit emails."
+    },
+    {
+      "symbol": "rectangle.portrait.and.arrow.right",
+      "title": "Leave a company or delete your account",
+      "detail": "Settings says what stays with the business before you decide."
+    }
+  ],
+  "fixes": 6
+}

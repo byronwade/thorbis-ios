@@ -47,4 +47,29 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 | `POST /v1/jobs/{id}/reopen` | #1612 (BYR-1611) | Reopen is hidden: the `job_reopen` feature is off. |
 | `POST /v1/invoices/{id}/approved-estimates`, `GET /v1/invoices/{id}/revisions` | #1614 (BYR-1611) | Changing an issued invoice is hidden: the `invoice_revisions` feature is off. |
 
+These came with the web's team, account and time changes and have no row on that list yet:
+
+| Route | On main | On a server without it |
+| --- | --- | --- |
+| `GET /v1/organization/role-members/{id}/access` | yes | Without its `administration` field a member's page offers no built-in roles, and handing over the company follows the app's own check. |
+| `POST /v1/organization/role-members/{id}/built-in-role` | no | Same as above. |
+| `POST /v1/organization/invitations/{id}/resend` | no | Send again is not shown. |
+| `POST /v1/public/invitation-links/read` | no | An invitation opens to the sign-in as before, and one that is over says so after it. |
+| `GET`/`POST /v1/organization/leave` | no | Leave company is not shown. |
+| `GET /v1/account-lifecycle/deletion` | no (#1621, #1623) | Delete account does what it did before. |
+| `GET /v1/jobs/people`, `GET /v1/jobs/{id}/people` | no | A technician sees "Another tech" where a name would be. |
+
 Draft line edits (#1615) use a route that exists on main with an older contract, as described above. Offer options on a new estimate saves the draft first and then edits it, so it needs #1615 too.
+
+## Which company a change is for
+
+One sign-in has one company open on the server. The app sends `Thorbis-Expected-Organization` with every change, except `/v1/commands`, where each command names its own company. A server that knows the header answers 409 `organization_changed` when another company is open; the app opens its own again and sends the change once more (`CompanyMismatch`). A server that doesn't know the header ignores it.
+
+## The company's time zone
+
+Visits, days and months follow the company's zone (`CompanyTime`). The zone is a company fact, and only people who may change company settings can read those (`GET /v1/organization/profile`). For everyone else the app reads `timeZone` from `GET /v1/reports/schedule`, at most once a day, because no smaller route names it. That report reads every job the person can see, so a field on `GET /v1/features` or the sign-in answer would be better.
+
+## Deleting an account
+
+- A request cannot be taken back: the server has no route for it and no waiting time, so the app says so before it is sent.
+- The routes need an open company. Someone who is in no company is pointed to support.
