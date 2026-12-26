@@ -327,6 +327,15 @@ struct FieldPaymentRecord: Codable, Identifiable {
     /// Some of it went back to the customer, and some was kept.
     var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
 
+    /// What is still here after refunds. The list says it (`netAmount`); the answer to a refund may
+    /// say only how much went back.
+    var kept: FieldMoney {
+        netAmount ?? FieldMoney(
+            amount: status == .refunded ? 0 : max(0, amount.amount - (refundedAmount ?? 0)),
+            currency: amount.currency
+        )
+    }
+
     /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
     func statusWord(kept: String) -> String {
         status == .refunded ? "Refunded" : isPartlyRefunded ? "Partly refunded" : kept
@@ -554,8 +563,19 @@ extension APIClient {
         return try await send("POST", financialPath("/v1/invoices", id: invoiceID, suffix: "/payments"), body: request)
     }
 
-    func refundFieldPayment(_ paymentID: String, reason: String) async throws -> FieldPaymentRefundResponse {
-        struct Body: Encodable { let reason: String }
+    /// Gives a payment back. Without an amount it is everything that is left of it. Part of a
+    /// payment goes with its amount and a key that stays the same for every try of that amount.
+    func refundFieldPayment(
+        _ paymentID: String,
+        reason: String,
+        amount: FieldMoney? = nil,
+        idempotencyKey: String? = nil
+    ) async throws -> FieldPaymentRefundResponse {
+        struct Body: Encodable {
+            let reason: String
+            let amount: FieldMoney?
+            let idempotencyKey: String?
+        }
 
         let normalizedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard FieldRefundReason.fits(normalizedReason) else {
@@ -564,14 +584,15 @@ extension APIClient {
         }
         let path = try financialPath("/v1/payments", id: paymentID, suffix: "/refund")
         let (response, status) = try await sendWithStatus(
-            "POST", path, body: Body(reason: normalizedReason)
+            "POST", path, body: Body(reason: normalizedReason, amount: amount, idempotencyKey: idempotencyKey)
         ) as (value: FieldPaymentRefundResponse, status: Int)
 
         switch status {
         case 200:
+            // Part of a payment leaves it recorded, with what went back written on it.
             guard case let .completed(payment) = response,
                   payment.id == paymentID,
-                  case .refunded = payment.status else {
+                  payment.status == .refunded || (amount != nil && payment.isPartlyRefunded) else {
                 throw Problem(title: "Invalid refund response", status: status,
                               detail: "The server did not return the refunded payment.")
             }

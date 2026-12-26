@@ -13,6 +13,18 @@ final class InvoicePaymentRefundModel: ObservableObject {
     /// fresh read of the invoice's payments showed it still recorded and not refunded. A card
     /// refund can be under way at the card company while the payment still reads as recorded.
     @Published private(set) var canDiscardUnconfirmed = false
+    /// How much to give back, as typed. Starts at everything that is left of the payment.
+    @Published private(set) var amountDraft: String
+    /// What the refund just confirmed gave back, for the screen that says so.
+    @Published private(set) var completedAmount: FieldMoney?
+    /// The server said it can no longer repeat this refund, so the saved one may be put aside
+    /// once the person has looked for it in Stripe.
+    @Published private(set) var needsStripeCheck = false
+
+    /// The connected server takes an amount (SessionController.serverVoidsInvoices says how that is
+    /// known). One that doesn't would ignore the amount and give the whole payment back, so without
+    /// this only a whole untouched payment is offered, as before.
+    let offersAmount: Bool
 
     private let api: APIClient
     private let actorID: String?
@@ -26,12 +38,14 @@ final class InvoicePaymentRefundModel: ObservableObject {
         api: APIClient,
         actorID: String?,
         payment: FieldPaymentRecord,
-        intentStore: PaymentRefundIntentStoring = KeychainPaymentRefundIntentStore.shared
+        intentStore: PaymentRefundIntentStoring = KeychainPaymentRefundIntentStore.shared,
+        offersAmount: Bool = false
     ) {
         self.api = api
         self.actorID = actorID
         self.payment = payment
         self.intentStore = intentStore
+        self.offersAmount = offersAmount
 
         var restoredIntent: FieldPaymentRefundIntent?
         var storageError: Error?
@@ -49,7 +63,8 @@ final class InvoicePaymentRefundModel: ObservableObject {
             storageError = RefundIntentUnavailableError.missingIdentity
         }
 
-        if Self.isCanonicallyRefunded(payment), restoredIntent != nil, let actorID {
+        let sentRefundLanded = restoredIntent.map { $0.state != .draft && RefundPaymentRead.landed($0, in: payment) } ?? false
+        if Self.isCanonicallyRefunded(payment) || sentRefundLanded, restoredIntent != nil, let actorID {
             do {
                 try intentStore.remove(
                     actorID: actorID,
@@ -64,18 +79,37 @@ final class InvoicePaymentRefundModel: ObservableObject {
 
         self.intent = restoredIntent
         self.reasonDraft = restoredIntent?.reason ?? ""
+        self.amountDraft = paymentAmountText(restoredIntent?.amountCents ?? payment.kept.amount)
         self.storageReady = actorID != nil && storageError == nil
         self.errorMessage = storageError?.localizedDescription
     }
 
     var canOfferRefund: Bool {
-        actorID != nil && Self.isRefundEligible(payment)
+        guard actorID != nil else { return false }
+        return offersAmount ? RefundPaymentRead.hasMoneyLeft(payment) : Self.isRefundEligible(payment)
     }
 
     var canSubmitRefund: Bool {
-        guard canOfferRefund, storageReady, !isSubmitting,
+        guard canOfferRefund, storageReady, !isSubmitting, amountProblem == nil,
               let intent, intent.state == .draft, intent.reason == reasonDraft else { return false }
         return FieldRefundReason.fits(Self.normalizedReason(reasonDraft))
+    }
+
+    /// What this refund gives back: the typed amount, or the whole payment where no amount can be
+    /// chosen. nil while what is typed is not an amount.
+    var refundCents: Int? {
+        guard offersAmount else { return payment.amount.amount }
+        return MoneyInput.cents(amountDraft, maximumCents: 1_000_000_000_000)
+    }
+
+    /// Why the typed amount can't be refunded, in the words under the field; nil when it can.
+    var amountProblem: String? {
+        guard offersAmount else { return nil }
+        guard let cents = refundCents, cents > 0 else { return "Enter how much to give back, like 45.00." }
+        guard cents <= payment.kept.amount else {
+            return "Only \(money(payment.kept.amount, currency: payment.kept.currency)) of this payment is left to refund."
+        }
+        return nil
     }
 
     var canCheckRefundStatus: Bool {
@@ -90,6 +124,25 @@ final class InvoicePaymentRefundModel: ObservableObject {
     }
 
     var isIntentStoreReady: Bool { storageReady }
+
+    /// Opens the refund screen on a new refund after an earlier one was confirmed here: what is
+    /// left of the payment can still go back.
+    func startAnother() {
+        guard didComplete, !isSubmitting, intent == nil else { return }
+        didComplete = false
+        completedAmount = nil
+        errorMessage = nil
+        amountDraft = paymentAmountText(payment.kept.amount)
+    }
+
+    /// Takes the amount as it is typed. It is checked when they press the commit, not on every key.
+    func updateAmountDraft(_ value: String) {
+        guard offersAmount, storageReady, !isSubmitting,
+              intent == nil || intent?.state == .draft else { return }
+        amountDraft = value
+        // Saved with the reason, so a resumed refund comes back whole.
+        if intent != nil { updateReasonDraft(reasonDraft) }
+    }
 
     func updateReasonDraft(_ value: String) {
         guard storageReady, !isSubmitting,
@@ -107,7 +160,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
                 )
                 intent = nil
             } else {
-                let draft = FieldPaymentRefundIntent(reason: value, state: .draft)
+                let draft = draftIntent(reason: value)
                 try intentStore.save(
                     draft,
                     actorID: actorID,
@@ -130,7 +183,13 @@ final class InvoicePaymentRefundModel: ObservableObject {
             return false
         }
         guard canOfferRefund else {
-            errorMessage = "This payment is no longer eligible for a full refund. Refresh payment history."
+            errorMessage = offersAmount
+                ? "Nothing of this payment is left to refund."
+                : "This payment is no longer eligible for a full refund. Refresh payment history."
+            return false
+        }
+        if let amountProblem {
+            errorMessage = amountProblem
             return false
         }
 
@@ -144,7 +203,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
             return false
         }
 
-        let inFlight = FieldPaymentRefundIntent(reason: normalizedReason, state: .uncertain)
+        let inFlight = sentIntent(from: draft, reason: normalizedReason)
         do {
             try intentStore.save(
                 inFlight,
@@ -191,8 +250,10 @@ final class InvoicePaymentRefundModel: ObservableObject {
             )
             intent = nil
             reasonDraft = ""
+            amountDraft = paymentAmountText(payment.kept.amount)
             errorMessage = nil
             canDiscardUnconfirmed = false
+            needsStripeCheck = false
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -214,16 +275,19 @@ final class InvoicePaymentRefundModel: ObservableObject {
         } catch {
             return false
         }
-        guard generation == sendGeneration, !isSubmitting, intent?.state == .uncertain,
+        guard generation == sendGeneration, !isSubmitting, let request = intent, request.state == .uncertain,
               read.pages.allSatisfy({ $0.source == .urlSession(cacheBypassed: true) }) else { return false }
 
-        switch RefundPaymentRead.verdict(read.payments, for: payment) {
+        switch RefundPaymentRead.verdict(read.payments, for: payment, request: request) {
         case let .notRefunded(record):
             payment = record
-            canDiscardUnconfirmed = RefundPaymentRead.refundsInOneStep(record)
+            canDiscardUnconfirmed = needsStripeCheck || RefundPaymentRead.refundsInOneStep(record)
             return false
         case let .refunded(record):
+            completedAmount = refundedMoney(by: request)
             payment = record
+            amountDraft = paymentAmountText(record.kept.amount)
+            needsStripeCheck = false
             intent = nil
             reasonDraft = ""
             canDiscardUnconfirmed = false
@@ -250,22 +314,36 @@ final class InvoicePaymentRefundModel: ObservableObject {
     ///   nothing about an earlier request never moves it to a weaker state (RefundSendFailure).
     private func send(_ request: FieldPaymentRefundIntent, from prior: FieldPaymentRefundIntentState) async -> Bool {
         guard !isSubmitting else { return false }
+        // Saved while the server took amounts, and now one is connected that isn't known to: it
+        // would give the whole payment back.
+        guard request.amountCents == nil || offersAmount else {
+            errorMessage = Self.amountNotTakenMessage
+            return false
+        }
         isSubmitting = true
         didComplete = false
         errorMessage = nil
         canDiscardUnconfirmed = false
+        needsStripeCheck = false
         sendGeneration += 1
         defer { isSubmitting = false }
 
         do {
-            switch try await api.refundFieldPayment(payment.id, reason: request.reason) {
+            switch try await api.refundFieldPayment(
+                payment.id,
+                reason: request.reason,
+                amount: request.amountCents.map { FieldMoney(amount: $0, currency: payment.amount.currency) },
+                idempotencyKey: request.idempotencyKey
+            ) {
             case let .completed(updatedPayment):
                 guard updatedPayment.id == payment.id,
                       updatedPayment.organizationId == payment.organizationId else {
                     throw Problem(title: "Invalid refund response", status: nil,
                                   detail: "The server returned a different payment.")
                 }
+                completedAmount = refundedMoney(by: request)
                 payment = updatedPayment
+                amountDraft = paymentAmountText(updatedPayment.kept.amount)
                 intent = nil
                 reasonDraft = ""
                 didComplete = true
@@ -291,7 +369,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
                 case .pending: .pending
                 case .reconciliationRequired: .reconciliationRequired
                 }
-                let acceptedIntent = FieldPaymentRefundIntent(reason: request.reason, state: nextState)
+                let acceptedIntent = request.moved(to: nextState)
                 intent = acceptedIntent
                 do {
                     if let actorID {
@@ -309,28 +387,79 @@ final class InvoicePaymentRefundModel: ObservableObject {
             }
         } catch {
             let failure = RefundSendFailure.of(error)
-            let next = failure.state(sentFrom: prior, inOneStep: RefundPaymentRead.refundsInOneStep(payment))
+            // Another refund of the same payment is possible once part of it can go back, so a
+            // request that may have arrived is never taken for one that wasn't sent.
+            let inOneStep = RefundPaymentRead.refundsInOneStep(payment)
+                && (request.amountCents == nil || failure.wasRefused)
+            let next = failure.state(sentFrom: prior, inOneStep: inOneStep)
             let message = failure.message(for: error, sentFrom: prior, next: next)
             switch next {
             case .draft:
                 returnToDraft(request, message: message)
+                // Someone else may have refunded part of it since this screen opened: the amount
+                // field has to say what is left now.
+                if request.amountCents != nil, failure.wasRefused { await readWhatIsLeft() }
             case .uncertain:
                 errorMessage = message
+                needsStripeCheck = prior == .uncertain && RefundSendFailure.cannotBeRepeated(error)
+                canDiscardUnconfirmed = needsStripeCheck
                 retainUncertainIntent(request)
             case let accepted:
                 // Pending or reconciling stays as it was saved before this request.
                 errorMessage = message
-                intent = FieldPaymentRefundIntent(reason: request.reason, state: accepted)
+                intent = request.moved(to: accepted)
             }
             return false
         }
     }
 
+    /// A draft as it is typed. The amount is saved when it is less than all that is left, and the
+    /// key of an earlier try stays with it for as long as the amount does.
+    private func draftIntent(reason: String) -> FieldPaymentRefundIntent {
+        guard offersAmount else { return FieldPaymentRefundIntent(reason: reason, state: .draft) }
+        let cents = refundCents
+        let sameAmount = cents != nil && cents == intent?.amountCents
+        return FieldPaymentRefundIntent(
+            reason: reason, state: .draft,
+            amountCents: cents == payment.amount.amount ? nil : cents,
+            idempotencyKey: sameAmount ? intent?.idempotencyKey : nil
+        )
+    }
+
+    /// The refund as it goes out. All of a payment nothing was refunded from goes without an amount:
+    /// the server answers a repeat of that one from the payment itself. Anything else carries its
+    /// amount and a key, made here once for that amount.
+    private func sentIntent(from draft: FieldPaymentRefundIntent, reason: String) -> FieldPaymentRefundIntent {
+        let before = payment.refundedAmount ?? 0
+        guard offersAmount, let cents = refundCents, before > 0 || cents < payment.amount.amount else {
+            return FieldPaymentRefundIntent(reason: reason, state: .uncertain)
+        }
+        let key = draft.amountCents == cents ? draft.idempotencyKey : nil
+        return FieldPaymentRefundIntent(reason: reason, state: .uncertain, amountCents: cents,
+                                        idempotencyKey: key ?? UUID().uuidString, refundedBefore: before)
+    }
+
+    /// What a confirmed refund gave back: its own amount, else everything that was left.
+    private func refundedMoney(by request: FieldPaymentRefundIntent) -> FieldMoney {
+        let left = payment.kept.amount
+        return FieldMoney(amount: request.amountCents ?? (left > 0 ? left : payment.amount.amount),
+                          currency: payment.amount.currency)
+    }
+
+    private func readWhatIsLeft() async {
+        guard let read = try? await api.fieldPaymentsWithProvenance(payment.invoiceId, requireFresh: true),
+              let record = read.payments.first(where: { $0.id == payment.id }),
+              record.organizationId == payment.organizationId else { return }
+        payment = record
+    }
+
+    static let amountNotTakenMessage = "This phone can\u{2019}t confirm yet that Thorbis can refund part of a payment. Close this payment, open it again and try once more."
+
     /// The failure proves no refund was made (RefundSendFailure.state): it goes back to a draft with
     /// the exact reason it was sent with. For a card payment the server ties the first reason it
     /// prepares to the refund and refuses a different one, so keeping it keeps the retry the same refund.
     private func returnToDraft(_ request: FieldPaymentRefundIntent, message: String) {
-        let draft = FieldPaymentRefundIntent(reason: request.reason, state: .draft)
+        let draft = request.moved(to: .draft)
         guard let actorID else {
             errorMessage = message
             retainUncertainIntent(request)
@@ -345,17 +474,18 @@ final class InvoicePaymentRefundModel: ObservableObject {
             )
         } catch {
             // The store still holds the unconfirmed request saved before sending; say the same here.
-            intent = FieldPaymentRefundIntent(reason: request.reason, state: .uncertain)
+            intent = request.moved(to: .uncertain)
             errorMessage = "\(message) The saved refund could not be updated, so it still shows as unconfirmed."
             return
         }
         intent = draft
         reasonDraft = request.reason
+        if let cents = request.amountCents { amountDraft = paymentAmountText(cents) }
         errorMessage = message
     }
 
     private func retainUncertainIntent(_ request: FieldPaymentRefundIntent) {
-        let uncertain = FieldPaymentRefundIntent(reason: request.reason, state: .uncertain)
+        let uncertain = request.moved(to: .uncertain)
         intent = uncertain
         guard let actorID else { return }
         do {
@@ -395,8 +525,9 @@ private enum RefundIntentUnavailableError: LocalizedError {
 /// full refund per payment, and for a card payment the first reason it prepares is the refund's
 /// idempotency key. So the saved reason is the retry key, and every state below keeps it.
 enum RefundSendFailure: Equatable {
-    /// Refused before the server could move any money: a validation refusal, or a refund over the
-    /// role's limit. The server checks both before it asks the card company.
+    /// Refused without any money moving: a validation refusal, a refund over the role's limit, or a
+    /// refusal whose own sentence says so (`nothingMovedWords`). The server checks the first two
+    /// before it asks the card company.
     case refusedUpFront(String)
     /// Any other 4xx answer except 408 and 429. For a card payment the server can give one after
     /// the card company has refunded (a role changed mid-request, a record that no longer matches),
@@ -421,6 +552,36 @@ enum RefundSendFailure: Equatable {
     static let stillUnconfirmedNote = "Thorbis may already have made this refund, so it stays unconfirmed."
     static let interruptedMessage = "The refund request was interrupted. Try again to confirm it."
 
+    /// The server's own sentences for a refund it turned down with no money moved: nothing left of
+    /// the payment, another refund or a dispute in the way, or Stripe's refusal
+    /// (domains/payments/src/commands.ts, `requireRefundableAmount`, `partialRefundStateRefusal`
+    /// and `REFUND_REFUSAL_MESSAGES`). Without these a card refund that was turned down would read
+    /// as unconfirmed for good, and its amount could never be corrected.
+    static let nothingMovedWords = [
+        "No money was moved.",
+        "of this payment is left to refund.",
+        "This payment is already refunded in full.",
+        "Another refund of this payment is still on its way.",
+        "is disputing this payment, so it cannot be refunded.",
+        "This is more than Stripe has left to refund on this payment.",
+        "This company's Stripe account is no longer connected to Thorbis.",
+    ]
+
+    /// A repeat the server will never take: sent over a day ago and never confirmed, or for more
+    /// than is left now. Only Stripe can say what became of the first try.
+    static func cannotBeRepeated(_ error: Error) -> Bool {
+        guard let problem = error as? Problem, problem.status == 409, let detail = problem.detail else { return false }
+        return detail.hasPrefix("This refund was sent more than a day ago")
+            || detail.hasSuffix("of this payment is left to refund.")
+    }
+
+    var wasRefused: Bool {
+        switch self {
+        case .refusedUpFront, .refused: true
+        case .notSent, .unconfirmed: false
+        }
+    }
+
     static func of(_ error: Error) -> RefundSendFailure {
         if error is CancellationError { return .unconfirmed }
         if let problem = error as? Problem, let status = problem.status {
@@ -429,7 +590,8 @@ enum RefundSendFailure: Equatable {
                 return problem.detail == overLimitDetail ? .refusedUpFront(overLimitMessage) : .refused(roleRefusedMessage)
             }
             let words = "Thorbis refused this refund: \(problem.localizedDescription)"
-            return problem.category == "validation" ? .refusedUpFront(words) : .refused(words)
+            let nothingMoved = status == 409 && nothingMovedWords.contains { problem.detail?.contains($0) == true }
+            return problem.category == "validation" || nothingMoved ? .refusedUpFront(words) : .refused(words)
         }
         // Never a helper that counts a timeout as no connection: a timed-out request may have arrived.
         if error.neverReachedServer { return .notSent(notSentMessage) }
@@ -474,17 +636,37 @@ enum RefundSendFailure: Equatable {
 enum RefundPaymentRead {
     case notRefunded(FieldPaymentRecord)
     case refunded(FieldPaymentRecord)
-    /// Missing, another workspace's or invoice's, or partly refunded.
+    /// Missing, another workspace's or invoice's, or partly refunded by something else.
     case unknown
 
-    static func verdict(_ payments: [FieldPaymentRecord], for payment: FieldPaymentRecord) -> RefundPaymentRead {
+    /// - Parameter request: the refund being checked. One for part of the payment is compared with
+    ///   what had gone back before it was sent.
+    static func verdict(_ payments: [FieldPaymentRecord], for payment: FieldPaymentRecord,
+                        request: FieldPaymentRefundIntent? = nil) -> RefundPaymentRead {
         let matches = payments.filter { $0.id == payment.id }
         guard matches.count == 1, let record = matches.first,
               record.organizationId == payment.organizationId,
               record.invoiceId == payment.invoiceId else { return .unknown }
         if isCanonicallyRefunded(record) { return .refunded(record) }
+        if let request, request.amountCents != nil {
+            if landed(request, in: record) { return .refunded(record) }
+            return (record.refundedAmount ?? 0) == (request.refundedBefore ?? 0) ? .notRefunded(record) : .unknown
+        }
         if isRefundEligible(record) { return .notRefunded(record) }
         return .unknown
+    }
+
+    /// The payment already shows at least what this refund was for on top of what went back before
+    /// it. If someone else's refund is what it shows, the person sees that and can start another:
+    /// never the other way round, which would give the money back twice.
+    static func landed(_ request: FieldPaymentRefundIntent, in payment: FieldPaymentRecord) -> Bool {
+        guard let cents = request.amountCents, cents > 0 else { return false }
+        return (payment.refundedAmount ?? 0) >= (request.refundedBefore ?? 0) + cents
+    }
+
+    /// Still recorded, with something of it left to give back.
+    static func hasMoneyLeft(_ payment: FieldPaymentRecord) -> Bool {
+        payment.status == .recorded && payment.kept.amount > 0
     }
 
     /// Cash and check payments are refunded in one step on the server, with no card company, so a

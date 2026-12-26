@@ -11,6 +11,21 @@ enum FieldPaymentRefundIntentState: String, Codable, Equatable {
 struct FieldPaymentRefundIntent: Codable, Equatable {
     let reason: String
     let state: FieldPaymentRefundIntentState
+    /// How much to give back. Left out for the whole of a payment nothing was refunded from, which
+    /// is also what a refund saved by an earlier version of the app means.
+    var amountCents: Int? = nil
+    /// Names this refund to the server. The same one goes with every try of the same amount, so an
+    /// answer lost on the way never gives the money back twice.
+    var idempotencyKey: String? = nil
+    /// What had already gone back when this refund was sent, to tell from the payment's own figures
+    /// whether it was made.
+    var refundedBefore: Int? = nil
+
+    /// The same refund in another state, optionally with the reason as it was sent.
+    func moved(to state: FieldPaymentRefundIntentState, reason: String? = nil) -> FieldPaymentRefundIntent {
+        FieldPaymentRefundIntent(reason: reason ?? self.reason, state: state, amountCents: amountCents,
+                                 idempotencyKey: idempotencyKey, refundedBefore: refundedBefore)
+    }
 }
 
 @MainActor

@@ -522,6 +522,7 @@ struct InvoicePaymentsSection: View {
                 canRefund: session.can("invoice.refund", feature: "payments"),
                 canEmailReceipt: session.can("invoice.payment.create", feature: "payment_receipt_email"),
                 intentStore: paymentRefundIntentStore(for: payment),
+                offersRefundAmount: session.serverVoidsInvoices,
                 onRefundCompleted: { await model.load() }
             )
                 .presentationDetents([.medium, .large])
@@ -655,6 +656,7 @@ private struct InvoicePaymentDetailSheet: View {
         canRefund: Bool,
         canEmailReceipt: Bool,
         intentStore: PaymentRefundIntentStoring,
+        offersRefundAmount: Bool,
         onRefundCompleted: @escaping () async -> Void
     ) {
         self.invoiceReference = invoiceReference
@@ -666,7 +668,8 @@ private struct InvoicePaymentDetailSheet: View {
             api: api,
             actorID: actorID,
             payment: payment,
-            intentStore: intentStore
+            intentStore: intentStore,
+            offersAmount: offersRefundAmount
         ))
     }
 
@@ -834,7 +837,7 @@ private struct InvoicePaymentDetailSheet: View {
 
     /// What was received after any refund: 16 Semibold against 16 Bold, green while money was kept.
     private var netRow: some View {
-        let net = refundModel.payment.netAmount ?? refundModel.payment.amount
+        let net = refundModel.payment.kept
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("Net").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
             Spacer(minLength: 8)
@@ -854,6 +857,12 @@ private struct InvoicePaymentDetailSheet: View {
     }
 
     private var refundNote: String {
+        if refundModel.offersAmount {
+            let left = money(refundModel.payment.kept.amount, currency: refundModel.payment.kept.currency)
+            return refundModel.payment.method == "card"
+                ? "You can refund up to \(left). It goes back to the card in 5 to 10 days."
+                : "You can refund up to \(left) to the customer."
+        }
         let amount = money(refundModel.payment.amount.amount, currency: refundModel.payment.amount.currency)
         return refundModel.payment.method == "card"
             ? "A refund returns the full \(amount). It goes back to the card in 5 to 10 days."
@@ -869,7 +878,9 @@ private struct InvoicePaymentDetailSheet: View {
             Text(title).paperButton(.commit, tone: .dangerQuiet, fills: true)
         }
         .buttonStyle(PressStyle())
-        .accessibilityHint("Refunds the entire recorded payment after you review and confirm it")
+        .accessibilityHint(refundModel.offersAmount
+                           ? "Choose how much to give back, then review and confirm it"
+                           : "Refunds the entire recorded payment after you review and confirm it")
         .paperActionBarGround()
     }
 
@@ -904,13 +915,40 @@ private struct InvoicePaymentRefundForm: View {
     let onRefundCompleted: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @FocusState private var reasonFocused: Bool
+    @FocusState private var amountFocused: Bool
     @State private var confirmRefund = false
     @State private var confirmDiscard = false
     @State private var reasonError: String?
+    @State private var amountError: String?
 
-    private var amountText: String {
+    /// What was paid, before any refund.
+    private var paidText: String {
         money(model.payment.amount.amount, currency: model.payment.amount.currency)
     }
+
+    /// What is left to give back.
+    private var leftText: String {
+        money(model.payment.kept.amount, currency: model.payment.kept.currency)
+    }
+
+    /// What this refund gives back: the amount typed, else everything that is left.
+    private var amountText: String {
+        money(model.refundCents ?? 0, currency: model.payment.amount.currency)
+    }
+
+    /// The commit's words: the amount once there is one to name.
+    private var refundTitle: String {
+        (model.refundCents ?? 0) > 0 ? "Refund \(amountText)" : "Refund"
+    }
+
+    /// What the refund just confirmed gave back.
+    private var completedText: String {
+        guard let completed = model.completedAmount else { return paidText }
+        return money(completed.amount, currency: completed.currency)
+    }
+
+    /// Everything that is left, in one go.
+    private var refundsAllThatIsLeft: Bool { model.refundCents == model.payment.kept.amount }
 
     private var showsReasonForm: Bool {
         guard let intent = model.intent else { return !model.didComplete }
@@ -952,10 +990,14 @@ private struct InvoicePaymentRefundForm: View {
                     }
                     Button {
                         reasonFocused = false
+                        amountFocused = false
+                        amountError = model.amountProblem
                         if model.canSubmitRefund { reasonError = nil; confirmRefund = true }
-                        else { reasonError = refundBlockedReason }
+                        else if amountError == nil || InvoicePaymentRefundReasonWords.lengthProblem(model.reasonDraft) != nil {
+                            reasonError = refundBlockedReason
+                        }
                     } label: {
-                        Text("Refund \(amountText)").monospacedDigit().inkCommit()
+                        Text(refundTitle).monospacedDigit().inkCommit()
                     }
                     .buttonStyle(PressStyle())
                     .disabled(model.isSubmitting)
@@ -989,6 +1031,8 @@ private struct InvoicePaymentRefundForm: View {
             }
         }
         .interactiveDismissDisabled(model.isSubmitting)
+        // Opened again after a refund was confirmed: what is left can still go back.
+        .task { model.startAnother() }
         #if DEBUG
         .task {
             if PaperPreview.enabled, PaperPreview.screen == "invoice-payment-refund-confirmation" {
@@ -996,8 +1040,8 @@ private struct InvoicePaymentRefundForm: View {
             }
         }
         #endif
-        .thorbisConfirm("Refund the full payment of \(amountText)?",
-                        message: "This returns the entire recorded payment. Partial refunds are not available here, and this action cannot be undone.",
+        .thorbisConfirm(model.offersAmount ? "Refund \(amountText)?" : "Refund the full payment of \(amountText)?",
+                        message: confirmMessage,
                         isPresented: $confirmRefund,
                         actions: [ThorbisConfirmAction("Refund \(amountText)", role: .destructive) {
                             Task {
@@ -1015,6 +1059,18 @@ private struct InvoicePaymentRefundForm: View {
                         actions: [ThorbisConfirmAction("Discard", role: .destructive) { model.discardSavedIntent() }])
     }
 
+    private var confirmMessage: String {
+        guard model.offersAmount else {
+            return "This returns the entire recorded payment. Partial refunds are not available here, and this action cannot be undone."
+        }
+        if refundsAllThatIsLeft {
+            return model.payment.isPartlyRefunded
+                ? "This gives back all that is left of the payment. It can\u{2019}t be undone."
+                : "This gives back the whole payment. It can\u{2019}t be undone."
+        }
+        return "The customer gets \(amountText) of the \(paidText) back. It can\u{2019}t be undone."
+    }
+
     /// Why the refund can't be reviewed yet, said under the reason after they press.
     private var refundBlockedReason: String {
         InvoicePaymentRefundReasonWords.lengthProblem(model.reasonDraft) ?? "This refund can't be started right now. Check your connection and your role, then try again."
@@ -1023,7 +1079,7 @@ private struct InvoicePaymentRefundForm: View {
     /// "INV-008790 · Card · paid $210.00": Paper 39I's line under the title.
     private var paidLine: String {
         let method = FieldPaymentMethod(rawValue: model.payment.method)?.displayName ?? model.payment.method.statusLabel
-        let paid = "\(method) \u{00B7} paid \(amountText)"
+        let paid = "\(method) \u{00B7} paid \(paidText)"
         guard let invoiceReference else { return paid }
         return "\(invoiceReference) \u{00B7} \(paid)"
     }
@@ -1031,25 +1087,29 @@ private struct InvoicePaymentRefundForm: View {
     private var reasonEntry: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Paper 39I: the invoice, how it was paid and what was paid in 15 muted under the title,
-            // then the refund amount centred in the largest Bold. Paper's Full / Custom choice is left
-            // out: only full refunds are available.
+            // then the refund amount: a field where the server takes part of a payment back, else
+            // the whole payment centred in the largest Bold.
             Text(paidLine)
                 .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
-            VStack(spacing: 8) {
-                Text(amountText)
-                    .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                Text("Returns the entire recorded payment to the customer. Partial refunds aren't available here, and a refund can't be undone.")
-                    .font(Theme.font(14))
-                    .foregroundStyle(Theme.subtle)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            if model.offersAmount {
+                amountEntry
+            } else {
+                VStack(spacing: 8) {
+                    Text(amountText)
+                        .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                    Text("Returns the entire recorded payment to the customer. Partial refunds aren't available here, and a refund can't be undone.")
+                        .font(Theme.font(14))
+                        .foregroundStyle(Theme.subtle)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 16).padding(.bottom, 12)
+                .accessibilityElement(children: .combine)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 16).padding(.bottom, 12)
-            .accessibilityElement(children: .combine)
 
             FormField(label: "Reason", help: "\(FieldRefundReason.typedCodePointCount(model.reasonDraft)) of 2,000 characters. Saved on this phone until the refund is confirmed.",
                       error: reasonError) {
@@ -1080,7 +1140,15 @@ private struct InvoicePaymentRefundForm: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("Paid").foregroundStyle(Theme.muted)
                     Spacer(minLength: 8)
-                    Text(amountText).monospacedDigit().foregroundStyle(Theme.foreground)
+                    Text(paidText).monospacedDigit().foregroundStyle(Theme.foreground)
+                }
+                if model.payment.isPartlyRefunded {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("Refunded before").foregroundStyle(Theme.muted)
+                        Spacer(minLength: 8)
+                        Text(money(model.payment.refundedAmount ?? 0, currency: model.payment.amount.currency))
+                            .monospacedDigit().foregroundStyle(Theme.foreground)
+                    }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("Refund").foregroundStyle(Theme.muted)
@@ -1106,6 +1174,45 @@ private struct InvoicePaymentRefundForm: View {
         }
     }
 
+    /// How much goes back (Paper 39I's Full / Custom choice): a sunk well with the $ inside, filled
+    /// with everything that is left, and one tap to put that back. Checked when they press the commit.
+    private var amountEntry: some View {
+        let left = model.payment.kept.amount
+        let takesAll = model.refundCents == left
+        return VStack(alignment: .leading, spacing: 12) {
+            FormField(label: "Amount to refund",
+                      help: "Up to \(leftText). A refund can\u{2019}t be undone.",
+                      error: amountError) {
+                MoneyFieldWell {
+                    TextField(paymentAmountText(left), text: Binding(
+                        get: { model.amountDraft },
+                        set: { model.updateAmountDraft($0); amountError = nil }
+                    ), prompt: .placeholder(paymentAmountText(left)))
+                        .keyboardType(.decimalPad)
+                        .focused($amountFocused)
+                        .font(Theme.monoFont(16))
+                        .accessibilityLabel("Amount to refund in dollars")
+                        .accessibilityIdentifier("payment-refund-amount")
+                }
+            }
+            Button {
+                model.updateAmountDraft(paymentAmountText(left))
+                amountError = nil
+            } label: {
+                Text("\(model.payment.isPartlyRefunded ? "All that is left" : "Full") \(leftText)")
+                    .font(Theme.font(15, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(takesAll ? Theme.brandText : Theme.foreground)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(takesAll ? Theme.brandTint : Theme.quietFill, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityAddTraits(takesAll ? .isSelected : [])
+        }
+    }
+
     /// Paper 39S Refund issued: the green check, the amount in the largest Bold, "Refund issued" and
     /// where the money goes back to, then one card of what was paid and what was refunded.
     private var refundIssued: some View {
@@ -1114,14 +1221,15 @@ private struct InvoicePaymentRefundForm: View {
                 PaperIcon(.check, size: 30, color: Theme.success)
                     .frame(width: 72, height: 72)
                     .background(Theme.successSurface, in: Circle())
-                Text(amountText)
+                Text(completedText)
                     .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 14)
                 Text("Refund issued")
                     .font(Theme.font(22, weight: .bold)).tracking(-0.44)
                     .accessibilityAddTraits(.isHeader)
-                Text(model.payment.method == "card" ? "Back to the card in 5 to 10 days" : "Thorbis confirmed the full refund.")
+                Text(model.payment.method == "card" ? "Back to the card in 5 to 10 days"
+                     : model.payment.status == .refunded ? "Thorbis confirmed the full refund." : "Thorbis confirmed the refund.")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1134,14 +1242,22 @@ private struct InvoicePaymentRefundForm: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(invoiceReference.map { "\($0) paid" } ?? "Paid").foregroundStyle(Theme.subtle)
                     Spacer(minLength: 8)
-                    Text(amountText).font(Theme.font(15, weight: .medium)).monospacedDigit()
+                    Text(paidText).font(Theme.font(15, weight: .medium)).monospacedDigit()
                         .foregroundStyle(Theme.foreground)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("Refunded").foregroundStyle(Theme.subtle)
                     Spacer(minLength: 8)
-                    Text("\u{2212}\(amountText)").font(Theme.font(15, weight: .medium)).monospacedDigit()
+                    Text("\u{2212}\(completedText)").font(Theme.font(15, weight: .medium)).monospacedDigit()
                         .foregroundStyle(Theme.destructive)
+                }
+                if model.payment.kept.amount > 0 {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("Kept").foregroundStyle(Theme.subtle)
+                        Spacer(minLength: 8)
+                        Text(leftText).font(Theme.font(15, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(Theme.foreground)
+                    }
                 }
             }
             .font(Theme.font(15))
@@ -1168,7 +1284,7 @@ private struct InvoicePaymentRefundStatusPanel: View {
         if let intent = model.intent {
             VStack(alignment: .leading, spacing: 12) {
                 StateNote(tone: intent.state == .draft ? .scheduled : .inProgress,
-                          word: title(for: intent.state), message: message(for: intent.state))
+                          word: title(for: intent.state), message: message(for: intent))
 
                 if let error = model.errorMessage {
                     ErrorBanner(message: error)
@@ -1202,7 +1318,9 @@ private struct InvoicePaymentRefundStatusPanel: View {
                 }
             }
             .thorbisConfirm("Discard this refund?",
-                            message: "Payments shows this payment as not refunded. This removes the saved reason from this phone.",
+                            message: model.needsStripeCheck
+                                ? "Look for this refund in Stripe first. It may have gone through. This only removes the saved refund from this phone."
+                                : "Payments shows this payment as not refunded. This removes the saved reason from this phone.",
                             isPresented: $confirmDiscard,
                             actions: [ThorbisConfirmAction("Discard", role: .destructive) { model.discardSavedIntent() }])
         }
@@ -1226,12 +1344,14 @@ private struct InvoicePaymentRefundStatusPanel: View {
         }
     }
 
-    private func message(for state: FieldPaymentRefundIntentState) -> String {
-        switch state {
+    private func message(for intent: FieldPaymentRefundIntent) -> String {
+        // Part of a payment is named: the payment above shows only the whole of it.
+        let refund = intent.amountCents.map { "refund of \(money($0, currency: model.payment.amount.currency))" } ?? "refund"
+        return switch intent.state {
         case .draft: "The reason is saved securely on this device."
-        case .pending: "The refund has been accepted and is still processing. Check again to refresh its status."
-        case .reconciliationRequired: "Thorbis needs to reconcile the refund before it can be confirmed. Check again to refresh its status."
-        case .uncertain: "The last request didn\u{2019}t confirm whether the refund went through. Sending again uses the same reason, so Thorbis treats it as the same refund."
+        case .pending: "The \(refund) has been accepted and is still processing. Check again to refresh its status."
+        case .reconciliationRequired: "Thorbis needs to reconcile the \(refund) before it can be confirmed. Check again to refresh its status."
+        case .uncertain: "The last request didn\u{2019}t confirm whether the \(refund) went through. Sending again uses the same \(intent.amountCents == nil ? "reason" : "amount"), so Thorbis treats it as the same refund."
         }
     }
 }
