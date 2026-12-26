@@ -288,6 +288,10 @@ struct JoinTeamFlow: View {
     @State private var password = ""
     @State private var showPassword = false
     @State private var verificationSent = false
+    /// Signing out asks first only when it would delete work this phone hasn't sent.
+    @EnvironmentObject private var outbox: FieldOutbox
+    @EnvironmentObject private var pendingMedia: PendingMediaStore
+    @State private var confirmSignOut = false
 
     var body: some View {
         ScrollView {
@@ -300,6 +304,7 @@ struct JoinTeamFlow: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(Theme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .signOutConfirm(isPresented: $confirmSignOut) { Task { await signOutAndRestart() } }
         // Waits out a cold launch's session restore; never resets a step the person is on.
         .task(id: session.phase) {
             if step == .loading || step == .welcome { await start() }
@@ -598,7 +603,7 @@ struct JoinTeamFlow: View {
                 case .unreachable, .other:
                     commit("Try again", id: "join-retry") { Task { await start() } }
                 case .wrongAccount, .signedOut:
-                    commit("Sign out", id: "join-sign-out") { Task { await signOutAndRestart() } }
+                    commit("Sign out", id: "join-sign-out") { askToSignOut() }
                 case .verifyEmail:
                     commit("Send confirmation email", id: "join-confirm-email") { Task { await sendVerification() } }
                 case .gone:
@@ -753,6 +758,14 @@ struct JoinTeamFlow: View {
         } catch is CancellationError {
         } catch {
             problem = ConfirmationEmailWords.notSent(error)
+        }
+    }
+
+    private func askToSignOut() {
+        if SignOutLoss.warning(media: pendingMedia, outbox: outbox) == nil {
+            Task { await signOutAndRestart() }
+        } else {
+            confirmSignOut = true
         }
     }
 

@@ -338,8 +338,7 @@ struct WorkspaceGateView: View {
                         ThorbisToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                     }
                 }
-                .thorbisConfirm("Sign out of Thorbis?", isPresented: $confirmSignOut,
-                                actions: [ThorbisConfirmAction("Sign out", role: .destructive) { Task { await session.signOut() } }])
+                .signOutConfirm(isPresented: $confirmSignOut) { Task { await session.signOut() } }
             }
         }
     }
@@ -483,8 +482,7 @@ struct CreateCompanyForm: View {
         .toolbar(firstCompany ? .hidden : .automatic, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = true }
-        .thorbisConfirm("Sign out of Thorbis?", isPresented: $confirmSignOut,
-                        actions: [ThorbisConfirmAction("Sign out", role: .destructive) { Task { await session.signOut() } }])
+        .signOutConfirm(isPresented: $confirmSignOut) { Task { await session.signOut() } }
     }
 
     private var greeting: String {

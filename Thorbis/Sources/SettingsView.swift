@@ -226,7 +226,7 @@ struct SignOutSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 320
 
-    private var unsynced: Bool { warning.contains("Signing out deletes") }
+    private var unsynced: Bool { SignOutLoss.isNamed(in: warning) }
 
     var body: some View {
         // The sheet is as tall as its words. A long warning at the largest text sizes is taller than
