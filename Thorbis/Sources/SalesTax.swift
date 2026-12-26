@@ -47,21 +47,35 @@ enum SalesTax {
         return large + (rest * milli * 2 + 100_000) / 200_000
     }
 
-    /// What the rate is applied to: every taxable line with discounts taken off, never below zero.
-    /// Nil when the lines are too large to add up.
+    /// Whole-job discounts reduce taxable and exempt work in proportion. An explicitly
+    /// exempt credit goes against the exempt work alone. Nil if a sum cannot fit.
     static func taxableAmount(_ lines: [FieldLine]) -> Int? {
         taxableAmount(lines.charges.map { (cents: $0.unitPrice.amount, quantity: $0.quantity, taxable: $0.taxable != false) })
     }
 
     static func taxableAmount(_ lines: [(cents: Int, quantity: Int, taxable: Bool)]) -> Int? {
-        var sum = 0
-        for line in lines where line.taxable {
+        var taxed = 0, exempt = 0, discount = 0
+        for line in lines {
             let (amount, overflow) = line.cents.multipliedReportingOverflow(by: line.quantity)
-            let (next, overflowSum) = sum.addingReportingOverflow(amount)
-            guard !overflow, !overflowSum else { return nil }
-            sum = next
+            guard !overflow else { return nil }
+            let overflowSum: Bool
+            if !line.taxable {
+                (exempt, overflowSum) = exempt.addingReportingOverflow(amount)
+            } else if amount < 0 {
+                (discount, overflowSum) = discount.subtractingReportingOverflow(amount)
+            } else {
+                (taxed, overflowSum) = taxed.addingReportingOverflow(amount)
+            }
+            guard !overflowSum else { return nil }
         }
-        return Swift.max(0, sum)
+        let (work, overflow) = taxed.addingReportingOverflow(Swift.max(0, exempt))
+        guard !overflow else { return nil }
+        guard taxed > 0, discount < work else { return 0 }
+        guard discount > 0 else { return taxed }
+        // Calculate discount × taxed / work exactly, rounding the share up at half a cent.
+        // The quotient fits because both factors are nonnegative and discount < work.
+        let share = work.dividingFullWidth(discount.multipliedFullWidth(by: taxed))
+        return taxed - share.quotient - (share.remainder >= work / 2 + work % 2 ? 1 : 0)
     }
 
     /// The rate the server will most likely use again: the one behind the largest saved tax line.

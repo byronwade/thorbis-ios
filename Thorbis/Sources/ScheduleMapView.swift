@@ -37,9 +37,16 @@ struct ScheduleMapView: View {
         var id: String { job.id }
     }
 
+    private var placeKey: [String] {
+        [session.generation.uuidString, session.authorityRevision.uuidString, session.activeOrganization?.id ?? ""] +
+            jobs.map { "\($0.id)|\($0.customerId ?? "")|\($0.locationId ?? "")" }
+    }
+
     private var stops: [Stop] {
-        jobs.enumerated().compactMap { index, job in
-            guard let place = places[job.id], let point = place.coordinates else { return nil }
+        guard session.can("customer.view", feature: "core_crm"), let organizationID = session.activeOrganization?.id else { return [] }
+        return jobs.enumerated().compactMap { index, job in
+            guard let place = places[job.id], place.customerId == job.customerId, place.organizationId == organizationID,
+                  job.locationId == nil || job.locationId == place.id, let point = place.coordinates else { return nil }
             return Stop(number: index + 1, job: job, place: place,
                         coordinate: CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
         }
@@ -92,7 +99,7 @@ struct ScheduleMapView: View {
                     .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 10)
             }
         }
-        .task(id: jobs.map(\.id)) { await loadPlaces() }
+        .task(id: placeKey) { await loadPlaces() }
         .task(id: shownCustomerID) { await loadPhone(shownCustomerID) }
         .sheet(item: $newJobAt) { target in
             SheetSurface { NewJobSheet(preselected: target.customer, locationID: target.locationID) }
@@ -243,16 +250,26 @@ struct ScheduleMapView: View {
         }
     }
 
-    /// One locations request per customer; the job's own location wins, else the customer's first.
+    /// One locations request per customer. Do not pin another site for a missing assignment.
     private func loadPlaces() async {
+        places = [:]
+        loaded = false
+        guard session.can("customer.view", feature: "core_crm"), let organizationID = session.activeOrganization?.id else {
+            loaded = true
+            return
+        }
+        let request = placeKey
         var byCustomer: [String: [ServiceLocationRecord]] = [:]
         for customerID in Set(jobs.compactMap(\.customerId)) where !Task.isCancelled {
-            byCustomer[customerID] = (try? await api.fieldLocations(customerID)) ?? []
+            let locations = (try? await api.fieldLocations(customerID)) ?? []
+            guard !Task.isCancelled, request == placeKey else { return }
+            byCustomer[customerID] = JobLocationPolicy.accountLocations(locations, customerID: customerID, organizationID: organizationID)
         }
+        guard !Task.isCancelled, request == placeKey else { return }
         var found: [String: ServiceLocationRecord] = [:]
         for job in jobs {
             let options = job.customerId.flatMap { byCustomer[$0] } ?? []
-            if let place = options.first(where: { $0.id == job.locationId }) ?? options.first { found[job.id] = place }
+            if let place = JobLocationPolicy.serviceSite(for: job.locationId, in: options) { found[job.id] = place }
         }
         places = found
         loaded = true

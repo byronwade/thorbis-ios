@@ -82,9 +82,43 @@ final class SalesTaxTests: XCTestCase {
 
     func testDiscountsComeOffFirstAndUntaxedLinesDoNotCount() throws {
         let read = try lines([line(1, "Repair", 10_000, quantity: 2), line(2, "Permit", 5_000, extra: #","taxable":false"#),
-                              line(3, "Discount", -2_000), taxLine(taxable: 18_000, amount: 1_485)])
-        XCTAssertEqual(SalesTax.taxableAmount(read), 18_000)
+                              line(3, "Discount", -2_000), taxLine(taxable: 18_400, amount: 1_518)])
+        XCTAssertEqual(SalesTax.taxableAmount(read), 18_400)
+        XCTAssertEqual(SalesTax.taxableAmount(try lines([line(1, "Repair", 20_000), line(2, "Discount", -2_000)])), 18_000)
         XCTAssertEqual(SalesTax.taxableAmount(try lines([line(1, "Credit", -2_000)])), 0)
+    }
+
+    func testAWholeJobCreditReducesTaxableWorkInProportionAndRoundsAHalfCentUp() {
+        XCTAssertEqual(SalesTax.taxableAmount([(10_000, 1, true), (10_000, 1, false), (-2_000, 1, true)]), 9_000)
+        XCTAssertEqual(SalesTax.taxableAmount([(1, 1, true), (1, 1, false), (-1, 1, true)]), 0)
+        XCTAssertEqual(SalesTax.taxableAmount([(1, 1, true), (2, 1, false), (-1, 1, true)]), 1)
+        XCTAssertEqual(SalesTax.taxableAmount([(100, 1, true), (100, 1, false), (-40, 1, false), (-16, 1, true)]), 90)
+        XCTAssertEqual(SalesTax.taxableAmount([(100, 1, true), (-20, 1, false)]), 100)
+        XCTAssertEqual(SalesTax.taxableAmount([(Int.max - 1, 1, true), (1, 1, false), (-Int.max + 1, 1, true)]), 1)
+        XCTAssertNil(SalesTax.taxableAmount([(Int.max, 1, true), (1, 1, false)]))
+        XCTAssertNil(SalesTax.taxableAmount([(Int.min, 1, true)]))
+    }
+
+    func testAChangedTitleKeepsTheIssuedTaxAndAnOptionDiscountExcludesIt() throws {
+        let repair = line(1, "Repair", 10_000)
+        let held = taxLine(rate: "10", taxable: 10_000, amount: 999)
+        let option = #"{"id":"00000000-0000-4000-8000-000000000041","title":"Repair","description":"","lines":[\#(repair),\#(held)],"totalAmount":10999,"currency":"USD"}"#
+        let option2 = #"{"id":"00000000-0000-4000-8000-000000000042","title":"Replace","description":"","lines":[\#(line(2, "Replace", 22_000))],"totalAmount":22000,"currency":"USD"}"#
+        var state = EstimateRevisionEditorState(estimate: try estimate([repair, held], options: "[\(option),\(option2)]"))
+        state.title = "Renamed repair"
+        let id = try XCTUnwrap(state.options.first?.id)
+        XCTAssertEqual(state.total(), 10_999)
+        XCTAssertEqual(state.salesTax(optionID: id).map(\.cents), [999])
+        let old = state
+        let preview = try XCTUnwrap(state.options[0].lines.discountPreview("10", percent: true, storesGroups: false))
+        XCTAssertEqual(preview.cents, 1_000)
+        _ = state.options[0].lines.addCreditLine(EstimateDiscount.words(percent: "10"), cents: preview.cents)
+        state.settlePercentDiscounts(after: old)
+        XCTAssertEqual(state.total(), 10_999)
+        XCTAssertEqual(state.total(optionID: id), 9_900)
+        let request = try state.makeRequest(optionsFeatureEnabled: true, canDiscount: true)
+        XCTAssertEqual(request.lines.map(\.unitPrice.amount), [10_000])
+        XCTAssertEqual(request.options?.first?.lines.map(\.unitPrice.amount), [10_000, -1_000])
     }
 
     func testTheRateReadsAsTheServerWritesIt() {

@@ -1,0 +1,17 @@
+{
+  "id": "2026-12-26-invites-and-price-book",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "envelope",
+      "title": "Check team invites during setup",
+      "detail": "See expired links and failed emails, with each replacement invitation counted only once."
+    },
+    {
+      "symbol": "book",
+      "title": "Keep your place in the price book",
+      "detail": "You stay on the same page of search results when Thorbis checks your access and nothing has changed."
+    }
+  ],
+  "fixes": 2
+}

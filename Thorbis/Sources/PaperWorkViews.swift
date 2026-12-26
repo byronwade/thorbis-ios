@@ -441,7 +441,7 @@ struct ScheduleView: View {
             section("Needs a time", jobs, leading: .age)
         } else if let first = leadJob, open.contains(where: { $0.id == first.id }) {
             let isActive = ScheduleLead.activeStatuses.contains(first.status)
-            let place = stop.flatMap { $0.jobID == first.id ? $0 : nil }
+            let place = stop.flatMap { $0.matches(first, organizationID: session.activeOrganization?.id) ? $0 : nil }
             let driving = ["scheduled", "dispatched", "en_route"].contains(outbox.pendingStatus(for: first.id) ?? first.status)
             let rest = open.filter { $0.id != first.id }
             VStack(alignment: .leading, spacing: 0) {
@@ -630,9 +630,9 @@ struct ScheduleView: View {
         }
         let generation = session.generation
         let cached = JobDetailCache.stop(job.id).flatMap {
-            $0.organizationID == organizationID && $0.customerID == customerID && $0.locationID == job.locationId ? $0 : nil
+            $0.matches(job, organizationID: organizationID) ? $0 : nil
         }
-        if stop?.jobID != job.id { stop = cached }
+        if stop?.matches(job, organizationID: organizationID) != true { stop = cached }
         var next = cached ?? NextStopPlace(jobID: job.id, organizationID: organizationID, customerID: customerID, locationID: job.locationId)
         var reached = false
         // One read for the lead job, with or without a site; the customer's own address is the

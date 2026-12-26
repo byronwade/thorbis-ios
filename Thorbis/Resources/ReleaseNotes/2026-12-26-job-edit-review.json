@@ -21,6 +21,11 @@
       "symbol": "arrow.up.to.line",
       "title": "Return to the top of a job section",
       "detail": "Switch quickly from Money back to Overview and the job opens at the top of the section."
+    },
+    {
+      "symbol": "location",
+      "title": "Check the address before driving",
+      "detail": "If the job site is missing, choose a service address before Maps opens."
     }
   ]
 }

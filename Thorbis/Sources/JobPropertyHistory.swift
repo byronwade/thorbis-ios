@@ -103,7 +103,7 @@ struct JobPropertyHistory: Codable, Hashable {
     static func accessPlace(job: JobRecord, locations: [ServiceLocationRecord]) -> ServiceLocationRecord? {
         let ownLocations = locations.filter { $0.customerId == job.customerId && $0.organizationId == job.organizationId }
         if let locationID = job.locationId {
-            return ownLocations.first { $0.id == locationID }
+            return ownLocations.first { $0.id == locationID && $0.kind != "billing" }
         }
         // Without a job site, access facts are shown only when the account has one service address.
         let service = ownLocations.filter { $0.kind != "billing" }
@@ -115,7 +115,9 @@ struct JobPropertyHistory: Codable, Hashable {
     /// (`JobFallbackAddress`), with its caveat, never as if it were the job's own site.
     static func street(job: JobRecord, locations: [ServiceLocationRecord]) -> String? {
         guard let locationID = job.locationId,
-              let place = locations.first(where: { $0.id == locationID && $0.customerId == job.customerId && $0.organizationId == job.organizationId })
+              let place = locations.first(where: {
+                  $0.id == locationID && $0.customerId == job.customerId && $0.organizationId == job.organizationId && $0.kind != "billing"
+              })
         else { return nil }
         let first = place.address.split(separator: ",", maxSplits: 1).first.map(String.init) ?? place.address
         let street = first.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -182,9 +184,9 @@ struct JobFallbackAddress: Equatable {
         guard locationID == nil, let customerID, let organizationID, let locations else { return nil }
         let address = customerAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !address.isEmpty else { return nil }
-        let service = locations.filter {
-            $0.customerId == customerID && $0.organizationId == organizationID && $0.kind != "billing"
-        }
+        let own = locations.filter { $0.customerId == customerID && $0.organizationId == organizationID }
+        let service = own.filter { $0.kind != "billing" }
+        if service.isEmpty, own.contains(where: { sameAddress($0.address, address) }) { return nil }
         // A property somewhere else means the account's address is not the only one on file.
         guard service.allSatisfy({ sameAddress($0.address, address) }) else { return nil }
         return JobFallbackAddress(address: address, coordinates: service.lazy.compactMap(\.coordinates).first)

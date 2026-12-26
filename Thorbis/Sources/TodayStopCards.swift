@@ -98,7 +98,10 @@ final class StopCardPlaces: ObservableObject {
     private var loaded: Set<String> = []
     private var identity = ""
 
-    func place(_ job: Job) -> NextStopPlace? { places[job.id] }
+    func place(_ job: Job) -> NextStopPlace? {
+        guard let place = places[job.id], place.customerID == job.customerId, place.locationID == job.locationId else { return nil }
+        return place
+    }
 
     /// - Parameter customerAddresses: each customer's own address (`Store.customerAddresses`), for a
     ///   job that records no site of its own (JobFallbackAddress).
@@ -106,8 +109,13 @@ final class StopCardPlaces: ObservableObject {
               customerAddresses: [String: String] = [:]) async {
         if identity != self.identity { self.identity = identity; places = [:]; access = [:]; loaded = [] }
         guard canView, let organizationID else { return }
-        for job in jobs where !loaded.contains(job.id) {
+        for job in jobs where !loaded.contains(job.id) || place(job) == nil {
             guard !Task.isCancelled else { return }
+            if place(job) == nil {
+                places[job.id] = nil
+                access[job.id] = nil
+                loaded.remove(job.id)
+            }
             await load(job, api: api, organizationID: organizationID, identity: identity,
                        customerAddress: job.customerId.flatMap { customerAddresses[$0] })
         }
@@ -116,7 +124,7 @@ final class StopCardPlaces: ObservableObject {
     private func load(_ job: Job, api: APIClient, organizationID: String, identity: String, customerAddress: String?) async {
         guard let customerID = job.customerId else { loaded.insert(job.id); return }
         let cached = JobDetailCache.stop(job.id).flatMap {
-            $0.organizationID == organizationID && $0.customerID == customerID && $0.locationID == job.locationId ? $0 : nil
+            $0.matches(job, organizationID: organizationID) ? $0 : nil
         }
         if places[job.id] == nil, let cached { places[job.id] = cached }
         var next = cached ?? NextStopPlace(jobID: job.id, organizationID: organizationID, customerID: customerID, locationID: job.locationId)
@@ -128,7 +136,7 @@ final class StopCardPlaces: ObservableObject {
             next.setPlace(from: records, customerAddress: customerAddress)
             // Access facts only for the job's own site; the job screen's banner says the rest with its caveat.
             let record = job.locationId.flatMap { locationID in
-                records.first { $0.id == locationID && $0.customerId == customerID && $0.organizationId == organizationID }
+                records.first { $0.id == locationID && $0.customerId == customerID && $0.organizationId == organizationID && $0.kind != "billing" }
             }
             accessLine = record.flatMap(TodayStopAccess.line)
         }
@@ -144,7 +152,7 @@ final class StopCardPlaces: ObservableObject {
         }
         guard identity == self.identity, !Task.isCancelled else { return }
         places[job.id] = next
-        if let accessLine { access[job.id] = accessLine }
+        access[job.id] = accessLine
         if reached {
             loaded.insert(job.id)
             JobDetailCache.save(stop: next)

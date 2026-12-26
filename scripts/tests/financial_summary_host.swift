@@ -3,7 +3,16 @@ struct FieldMoney { let amount: Int; let currency: String }
 struct FieldLineTax { let ratePercent: Double; let taxableAmount: Int }
 struct FieldLine { var description = "Line"; let quantity: Int; let unitPrice: FieldMoney; var tax: FieldLineTax? = nil }
 struct EstimateRecord { let status: String; let lines: [FieldLine] }
-struct InvoiceRecord { let status: String; let lines: [FieldLine]; let amountPaid: Int; let currency: String }
+struct InvoiceRecord {
+    let status: String
+    let lines: [FieldLine]
+    let amountPaid: Int
+    let currency: String
+    var dueDate: String? = nil
+}
+extension TimeZone {
+    static var company: TimeZone { TimeZone(secondsFromGMT: 0)! }
+}
 // FINANCIAL_SOURCE
 func line(_ amount: Int, quantity: Int = 1, currency: String = "USD") -> FieldLine {
     FieldLine(quantity: quantity, unitPrice: FieldMoney(amount: amount, currency: currency))
@@ -14,6 +23,13 @@ func line(_ amount: Int, quantity: Int = 1, currency: String = "USD") -> FieldLi
         let goodInvoice = InvoiceRecord(status: "issued", lines: [line(12000)], amountPaid: 2000, currency: "USD")
         precondition(estimatesSummary([goodEstimate]) == "1 open \u{00B7} $120 waiting on customers")
         precondition(invoicesSummary([goodInvoice]) == "$100\u{00A0}unpaid \u{00B7} 1 invoice")
+        let now = Date(timeIntervalSince1970: 0)
+        var late = goodInvoice
+        late.dueDate = "1969-12-31"
+        var today = goodInvoice
+        today.dueDate = "1970-01-01"
+        let settled = InvoiceRecord(status: "issued", lines: [line(100)], amountPaid: 100, currency: "USD", dueDate: late.dueDate)
+        precondition(invoicesSummary([late, today, settled], now: now) == "$200\u{00A0}unpaid \u{00B7} 3 invoices \u{00B7} 1 late")
         precondition(estimatesSummary([EstimateRecord(status: "sent", lines: [line(12001)])]) == "1 open \u{00B7} $120.01 waiting on customers")
         precondition(estimatesSummary([]) == "Nothing open")
         precondition(invoicesSummary([]) == "Everything is paid")
