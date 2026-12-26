@@ -30,24 +30,52 @@ struct TeamInvitation: Codable, Identifiable, Hashable {
         if status == "expired" { return true }
         return JobFiltering.date(expiresAt).map { $0 <= now } ?? false
     }
+
+    var emailFailed: Bool { delivery == "not_sent" || delivery == "not_configured" }
 }
 
 /// What the invited list shows, and what it says after an email was asked for.
 enum TeamInvitationRules {
     /// An invitation that ran out is left out once the same address has a newer one that works.
     static func shown(_ invitations: [TeamInvitation], now: Date = Date()) -> [TeamInvitation] {
-        let open = Set(invitations.filter { !$0.isExpired(now: now) }.map { $0.email.lowercased() })
-        return invitations.filter { !$0.isExpired(now: now) || !open.contains($0.email.lowercased()) }
+        let visible = invitations.filter { $0.status == "pending" || $0.status == "expired" }
+        let open = Set(visible.filter { !$0.isExpired(now: now) }.map { $0.email.lowercased() })
+        return visible.filter { !$0.isExpired(now: now) || !open.contains($0.email.lowercased()) }
+    }
+
+    /// The list can omit the email result returned by Create or Send again. Keep that
+    /// result only for the same invitation. The current list decides which links exist.
+    static func refreshed(_ fresh: [TeamInvitation], previous: [TeamInvitation]) -> [TeamInvitation] {
+        let receipts = Dictionary(previous.filter { $0.delivery != nil }.map { ($0.id, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        return fresh.map { item in
+            guard item.delivery == nil || item.delivery == "already_open",
+                  let receipt = receipts[item.id], receipt.email == item.email,
+                  receipt.role == item.role else { return item }
+            var updated = item
+            updated.delivery = receipt.delivery
+            return updated
+        }
     }
 
     /// A listed invitation can be expired or have no delivery receipt.
     static func setupStatus(_ invitation: TeamInvitation, now: Date = Date()) -> String {
         if invitation.isExpired(now: now) { return "Invite expired" }
-        switch invitation.delivery {
-        case "sent": return "Invite sent"
-        case "not_sent", "not_configured": return "Email not sent"
-        default: return "Invite pending"
+        if invitation.emailFailed { return "Email not sent" }
+        return invitation.delivery == "sent" ? "Invite sent" : "Invite pending"
+    }
+
+    static func nextStep(_ invitation: TeamInvitation, canResend: Bool, canShare: Bool, now: Date = Date()) -> String? {
+        if invitation.isExpired(now: now) {
+            return canResend ? "Choose Send again to give them a new link." : "Ask an admin to invite this person again."
         }
+        guard invitation.emailFailed else { return nil }
+        if invitation.delivery == "not_configured" {
+            return canShare ? "Email isn’t set up. Share the link directly." : "Ask an admin to set up email and send a new invite."
+        }
+        if canShare && canResend { return "Share the link directly or choose Send again to retry the email." }
+        if canShare { return "Share the link directly so they can join." }
+        return canResend ? "Choose Send again to retry the email." : "Ask an admin to send a new invite."
     }
 
     /// The list after Send again: the old invitation ended, so its row becomes the one that came back.
@@ -63,17 +91,19 @@ enum TeamInvitationRules {
         switch invitation.delivery {
         case "sent": "Invite sent to \(invitation.email)."
         case "not_configured": "Invite created for \(invitation.email). Email isn\u{2019}t set up, so no email went out. Open it below to share the link."
-        default: "Invite created for \(invitation.email), but the email didn\u{2019}t go out. Open it below to send it again or share the link."
+        case "not_sent": "Invite created for \(invitation.email), but the email didn\u{2019}t go out. Open it below to send it again or share the link."
+        default: "Invite created for \(invitation.email). Email delivery was not confirmed. Open the invite to share the link."
         }
     }
 
     /// Said after Send again. `wentOut` is false when no email is on its way.
-    static func resentWords(_ invitation: TeamInvitation) -> (text: String, wentOut: Bool) {
+    static func resentWords(_ invitation: TeamInvitation) -> (text: String, wentOut: Bool?) {
         switch invitation.delivery {
         case "sent": ("New email sent to \(invitation.email). The old link no longer works.", true)
-        case "already_open": ("\(invitation.email) already has a new email from a moment ago.", true)
+        case "already_open": ("This invitation already has a new link. No second email was sent.", nil)
         case "not_configured": ("Email isn\u{2019}t set up, so no email went out. Share the link instead.", false)
-        default: ("The new email to \(invitation.email) didn\u{2019}t go out. Send it again, or share the link.", false)
+        case "not_sent": ("The new email to \(invitation.email) didn\u{2019}t go out. Send it again, or share the link.", false)
+        default: ("Your new link is ready. Email delivery was not confirmed.", nil)
         }
     }
 
@@ -109,7 +139,7 @@ extension APIClient {
                 throw CancellationError()
             }
             pages += 1
-            items += requireComplete ? page.items.filter { $0.status == "pending" } : page.items
+            items += requireComplete ? page.items.filter { $0.status == "pending" && !$0.isExpired() } : page.items
             if requireComplete && !items.isEmpty { return (items, page.nextCursor != nil) }
             if let next = page.nextCursor, requireComplete {
                 guard pages < 500, seen.insert(next).inserted, items.count < 500 else {

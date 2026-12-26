@@ -5,7 +5,7 @@
     {
       "symbol": "envelope",
       "title": "Check team invites during setup",
-      "detail": "See expired links and failed emails, with each replacement invitation counted only once."
+      "detail": "Open an invite during setup to resend an expired link or share a working link if the email failed."
     },
     {
       "symbol": "book",

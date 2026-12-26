@@ -276,11 +276,15 @@ struct TeamView: View {
         .thorbisDestination(item: $openingInvite) { invitation in
             TeamInviteDetailView(invitation: invitation, onResent: { old, sent in
                 allInvitations = TeamInvitationRules.replacing(old.id, with: sent, in: allInvitations)
-            }) { await load() }
+            }) { revokedID in
+                allInvitations.removeAll { $0.id == revokedID }
+                await load()
+            }
         }
         .sheet(isPresented: $inviting) {
             InviteMemberSheet { sent in
                 notice = TeamInvitationRules.createdWords(sent)
+                allInvitations = TeamInvitationRules.replacing(sent.id, with: sent, in: allInvitations)
                 await load()
             }
             // Paper 62C draws the invite as a full page on the app's ground.
@@ -356,7 +360,8 @@ struct TeamView: View {
             members = loaded
             if canManage { customRoles = (try? await api.organizationRoles()) ?? customRoles }
             if canInvite, let open = try? await api.openInvitations() {
-                allInvitations = open.items
+                guard session.generation == generation, canInvite else { return }
+                allInvitations = TeamInvitationRules.refreshed(open.items, previous: allInvitations)
                 invitationsMore = open.more
             }
             error = nil
@@ -410,21 +415,22 @@ extension TeamView {
         return items
     }
 
-    /// Paper 62 Invited: a dashed initial, the email, when it was sent, and "Pending" in the warning
-    /// tone. Tapping opens the invite (62D).
+    /// The email's delivery and the link's expiry are separate. Tapping opens the invite (62D).
     @ViewBuilder fileprivate func invitationRow(_ invitation: TeamInvitation) -> some View {
+        let expired = invitation.isExpired()
         HStack(alignment: .center, spacing: 0) {
             Button { openingInvite = invitation } label: {
                 TeamRoomRow(title: invitation.email, detail: TeamInviteCopy.sentLine(invitation),
                             avatar: TeamRosterAvatar(text: String(invitation.email.prefix(1)).uppercased(), style: .invited),
                             trailingInset: PaperCardMetrics.inset) {
-                    StatusWord(text: invitation.isExpired() ? "Expired" : "Pending", tint: invitation.isExpired() ? Theme.muted : Theme.warning)
+                    StatusWord(text: expired ? "Expired" : invitation.emailFailed ? "Email not sent" : "Pending",
+                               tint: expired ? Theme.muted : Theme.warning)
                 }
             }
             .buttonStyle(RowPressStyle())
             .accessibilityElement(children: .combine)
             // Paper 62: the row is the control; cancelling is on the invite it opens (62D).
-            .accessibilityHint("Opens the invite, where it can be cancelled")
+            .accessibilityHint("Opens the invitation and its available actions")
         }
     }
 
@@ -504,16 +510,18 @@ private struct TeamRosterAvatar: View {
     }
 }
 
-/// "Invite sent 2 days ago", from when the invitation was created.
+/// Creation time alone does not tell us that an email went out.
 private enum TeamInviteCopy {
     static func sentLine(_ invitation: TeamInvitation) -> String {
         guard let sent = JobFiltering.date(invitation.createdAt) else { return invitation.roleLabel }
-        return "Invite sent \(sent.formatted(.relative(presentation: .named)))"
+        let verb = invitation.delivery == "sent" ? "sent" : "created"
+        return "Invite \(verb) \(sent.formatted(.relative(presentation: .named)))"
     }
 
     /// Paper 62D: "Sent yesterday". Who sent it is not on the invitation, so the name is left out.
     static func sentShort(_ invitation: TeamInvitation) -> String? {
-        JobFiltering.date(invitation.createdAt).map { "Sent \($0.formatted(.relative(presentation: .named)))" }
+        let verb = invitation.delivery == "sent" ? "Sent" : "Created"
+        return JobFiltering.date(invitation.createdAt).map { "\(verb) \($0.formatted(.relative(presentation: .named)))" }
     }
 
     static func day(_ raw: String) -> String? {
@@ -575,9 +583,9 @@ private extension View {
 /// (where the server can) and Revoke. Send again ends this link and makes a new one, so the page
 /// then shows the invitation that came back. An invite's role has no route of its own: revoke it
 /// and invite them again.
-private struct TeamInviteDetailView: View {
+struct TeamInviteDetailView: View {
     let onResent: (TeamInvitation, TeamInvitation) -> Void
-    let onChanged: () async -> Void
+    let onChanged: (String) async -> Void
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
@@ -592,7 +600,7 @@ private struct TeamInviteDetailView: View {
     @State private var sentAgain: String?
 
     init(invitation: TeamInvitation, onResent: @escaping (TeamInvitation, TeamInvitation) -> Void,
-         onChanged: @escaping () async -> Void) {
+         onChanged: @escaping (String) async -> Void) {
         _invitation = State(initialValue: invitation)
         self.onResent = onResent
         self.onChanged = onChanged
@@ -603,12 +611,25 @@ private struct TeamInviteDetailView: View {
     }
 
     var body: some View {
-        let expired = invitation.isExpired()
-        ScrollView {
+        // A link can expire while this page stays open. Remove Share at that instant.
+        let now = Date()
+        let expiry = JobFiltering.date(invitation.expiresAt)
+        TimelineView(.explicit([now] + [expiry].compactMap { $0 }.filter { $0 > now })) { context in
+            details(at: context.date)
+        }
+        .task { canResend = await api.canResendInvitations() }
+    }
+
+    private func details(at now: Date) -> some View {
+        let expired = invitation.isExpired(now: now)
+        let link = expired ? nil : InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin)
+        let next = TeamInvitationRules.nextStep(invitation, canResend: offersResend, canShare: link != nil, now: now)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 TeamDetailTitle(title: invitation.email) {
                     HStack(spacing: 8) {
-                        StatusWord(text: expired ? "Invite expired" : "Invite pending", tint: expired ? Theme.muted : Theme.warning)
+                        StatusWord(text: expired ? "Invite expired" : invitation.emailFailed ? "Email not sent" : "Invite pending",
+                                   tint: expired ? Theme.muted : Theme.warning)
                         if let sent = TeamInviteCopy.sentShort(invitation) {
                             Text(sent).font(Theme.font(15)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -625,7 +646,7 @@ private struct TeamInviteDetailView: View {
                             .dynamicTypeSize(...DynamicTypeSize.large)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text("Not accepted yet").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                            Text(expired ? "A new link is needed" : "Not accepted yet").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                             if let expires = TeamInviteCopy.day(invitation.expiresAt) {
                                 Text(expired ? "The link stopped working on \(expires)" : "Link works until \(expires)").font(Theme.font(14)).foregroundStyle(Theme.muted)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -639,7 +660,12 @@ private struct TeamInviteDetailView: View {
                     TeamCard {
                         detailRow("Role", RolePickerSheet.name(for: invitation.role) ?? invitation.roleLabel)
                         WellDivider(leading: 0)
-                        detailRow("Sent to", invitation.email)
+                        detailRow("Email", invitation.email)
+                    }
+                    if let next {
+                        Text(next).font(Theme.font(14)).foregroundStyle(Theme.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
                     }
                     if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
                     if let sentAgain {
@@ -661,12 +687,12 @@ private struct TeamInviteDetailView: View {
                         .accessibilityHint("Emails a new link. The old link stops working.")
                         .accessibilityIdentifier("resend-team-invite")
                     }
-                    if !expired, let link = InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin) {
+                    if let link {
                         ShareLink(item: link) {
                             Text("Share the link").paperButton(.commit, tone: .quiet, fills: true)
                         }
                         .buttonStyle(PressStyle())
-                        .accessibilityHint("Sends the same link as the email")
+                        .accessibilityHint("Shares the current invitation link")
                         .accessibilityIdentifier("share-team-invite")
                     }
                     Button { confirmRevoke = true } label: {
@@ -696,7 +722,6 @@ private struct TeamInviteDetailView: View {
         .thorbisConfirm("Revoke this invite?", message: "\(invitation.email) won't be able to join with this link.",
                         isPresented: $confirmRevoke,
                         actions: [ThorbisConfirmAction("Revoke", role: .destructive) { Task { await revoke() } }])
-        .task { canResend = await api.canResendInvitations() }
     }
 
     private func resend() async {
@@ -706,11 +731,12 @@ private struct TeamInviteDetailView: View {
         error = nil
         sentAgain = nil
         do {
-            let sent = try await api.resendInvitation(invitation.id)
-            let words = TeamInvitationRules.resentWords(sent)
+            let reply = try await api.resendInvitation(invitation.id)
+            let words = TeamInvitationRules.resentWords(reply)
+            let sent = TeamInvitationRules.refreshed([reply], previous: [invitation]).first ?? reply
             onResent(invitation, sent)
             invitation = sent
-            if words.wentOut { sentAgain = words.text } else { error = words.text }
+            if words.wentOut == false { error = words.text } else { sentAgain = words.text }
             AccessibilityNotification.Announcement(words.text).post()
         } catch is CancellationError {
         } catch {
@@ -737,7 +763,7 @@ private struct TeamInviteDetailView: View {
         defer { busy = false }
         do {
             _ = try await api.cancelInvitation(invitation.id)
-            await onChanged()
+            await onChanged(invitation.id)
             dismiss()
         } catch is CancellationError {
         } catch {

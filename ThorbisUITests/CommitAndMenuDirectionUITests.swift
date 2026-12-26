@@ -97,6 +97,46 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
         attach(app, "Role menu open")
     }
 
+    func testTeamKeepsFailedEmailAvailableToShareWithoutClaimingItWasSent() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "team", "--paper-preview-invite-recovery"]
+        app.launch()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "repair@example.invalid"))
+        let row = rows.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertEqual(rows.count, 1, "Only the replacement invitation should remain")
+        XCTAssertTrue(row.label.contains("Email not sent"))
+        XCTAssertFalse(row.label.contains("Invite sent"))
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.thorbisWaitToReach(row, timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Email not sent"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["share-team-invite"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["resend-team-invite"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Sent to"].exists)
+    }
+
+    func testSetupOpensAnExpiredInviteForResendingWithoutSharingTheExpiredLink() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "onboard-wizard",
+                               "--paper-preview-setup-step", "team", "--paper-preview-invite-recovery"]
+        app.launch()
+        let expired = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "tech@example.invalid")).firstMatch
+        XCTAssertTrue(expired.waitForExistence(timeout: 20))
+        XCTAssertTrue(expired.label.contains("Invite expired"))
+        let failed = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "repair@example.invalid"))
+        XCTAssertEqual(failed.count, 1)
+        XCTAssertTrue(failed.firstMatch.label.contains("Email not sent"))
+        XCTAssertTrue(app.thorbisWaitToReach(expired, timeout: 5))
+        expired.tap()
+        XCTAssertTrue(app.staticTexts["Invite expired"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["resend-team-invite"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["share-team-invite"].exists)
+        XCTAssertTrue(app.buttons["Done"].isHittable)
+    }
+
     /// A location row's ••• low on the customer page opens its menu upward.
     func testLowerRowOverflowMenuOpensUpward() {
         continueAfterFailure = false

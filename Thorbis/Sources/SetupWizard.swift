@@ -45,7 +45,7 @@ enum SetupStep: String, CaseIterable, Identifiable {
         case .messages: "Estimates and invoices are emailed in your company’s name, and replies come back to you."
         case .customers: "Bring your customers over now, or skip and add them as you go."
         case .services: "Add the services and parts you sell with prices. These become line items on estimates and invoices."
-        case .team: "We’ll email each person an invite to join with their role. They can accept anytime; setup goes on."
+        case .team: "Choose each person’s role and invite them by email. You can finish setup before they join."
         case .payments: "Accept customer payments by card. Stripe handles sensitive details; Thorbis never stores them."
         case .hours: "Set your hours, time zone, sales tax and payment terms. Tweak what matters."
         case .done: "Your workspace is live. Pick a first action. Anything you skipped stays in Settings until you finish it."
@@ -176,6 +176,7 @@ struct SetupWizardView: View {
     /// The price book has rows past the first page the wizard read.
     @State private var priceMore = false
     @State private var invites: [TeamInvitation] = []
+    @State private var openingInvite: TeamInvitation?
     /// The server had more open invitations than the wizard read.
     @State private var invitesMore = false
     @State private var addingItem = false
@@ -249,6 +250,22 @@ struct SetupWizardView: View {
                 invites.insert(invitation, at: 0)
             }.paperPageGround()
         }
+        .sheet(item: $openingInvite) { invitation in
+            NavigationStack {
+                TeamInviteDetailView(invitation: invitation, onResent: { old, sent in
+                    invites = TeamInvitationRules.replacing(old.id, with: sent, in: invites)
+                }) { revokedID in
+                    invites.removeAll { $0.id == revokedID }
+                    await loadInvitations()
+                }
+                .toolbar {
+                    ThorbisToolbarItem(placement: .confirmationAction, prominent: true) {
+                        Button("Done") { openingInvite = nil }
+                    }
+                }
+            }
+            .paperPageGround()
+        }
         .sheet(isPresented: $startingJob) { SheetSurface { NewJobSheet() } }
         .sheet(isPresented: $startingCustomer) { SheetSurface { NewCustomerSheet() } }
         .sheet(isPresented: $showStripe, onDismiss: { Task { await loadPayments() } }) {
@@ -274,11 +291,7 @@ struct SetupWizardView: View {
             SetupProgress.save(next, organizationID: session.activeOrganization?.id)
             Task {
                 if next == .services { await loadItems() }
-                if next == .team {
-                    let open = try? await api.openInvitations()
-                    invites = open?.items ?? []
-                    invitesMore = open?.more ?? false
-                }
+                if next == .team { await loadInvitations() }
             }
         }
     }
@@ -527,11 +540,18 @@ struct SetupWizardView: View {
             let visible = TeamInvitationRules.shown(invites, now: now)
             VStack(alignment: .leading, spacing: 0) {
                 if !visible.isEmpty {
-                    groupLabel("Invited", trailing: SetupPriceBookCount.total(visible.count, more: invitesMore)).padding(.top, -24)
+                    groupLabel("Invitations", trailing: SetupPriceBookCount.total(visible.count, more: invitesMore)).padding(.top, -24)
                     PaperCard {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, invite in
                             if index > 0 { WellDivider() }
-                            PaperListRow(title: invite.email, subtitle: "\(invite.roleLabel) · \(TeamInvitationRules.setupStatus(invite, now: now))")
+                            Button { openingInvite = invite } label: {
+                                PaperListRow(title: invite.email,
+                                             subtitle: "\(invite.roleLabel) · \(TeamInvitationRules.setupStatus(invite, now: now))",
+                                             subtitleLines: 2)
+                            }
+                            .buttonStyle(RowPressStyle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint("Opens the invitation and its available actions")
                         }
                     }
                     .padding(.bottom, 10)
@@ -543,7 +563,7 @@ struct SetupWizardView: View {
                 }
                 addRow(visible.isEmpty ? "Invite a teammate" : "Add another teammate") { inviting = true }
                 note(visible.isEmpty ? "You choose each person’s role when you invite them. Change roles and permissions anytime from Business settings."
-                                     : "You can finish setup now. Open Team to send an invitation again or share a link.")
+                                     : "Tap an invitation to check the link or send it again.")
             }
         case .payments:
             // Paper 15/15A: "Customer payments" with its state, what it does, then the way into Stripe.
@@ -834,6 +854,16 @@ struct SetupWizardView: View {
     private func moveOn() {
         let next = steps.indices.contains(index + 1) ? steps[index + 1] : .done
         withAnimation(.easeOut(duration: 0.2)) { step = next }
+    }
+
+    private func loadInvitations() async {
+        let generation = session.generation
+        let previous = invites
+        guard let open = try? await api.openInvitations(),
+              session.generation == generation, step == .team, SetupStep.team.permitted(session),
+              invites == previous else { return }
+        invites = TeamInvitationRules.refreshed(open.items, previous: previous)
+        invitesMore = open.more
     }
 
     private func loadItems() async {

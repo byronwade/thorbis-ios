@@ -24,6 +24,55 @@ final class InvitationStandingTests: XCTestCase {
         XCTAssertEqual(TeamInvitationRules.setupStatus(invitation("pending"), now: now), "Invite pending")
     }
 
+    func testAnAcceptedCanceledOrRejectedLinkNeverReopensInTeamOrSetup() {
+        let closed = ["accepted", "canceled", "rejected"].map { invitation($0, status: $0) }
+        let expired = invitation("expired", status: "expired")
+        let failed = invitation("failed", "ben@example.com", delivery: "not_sent")
+        XCTAssertEqual(TeamInvitationRules.shown(closed + [expired, failed]).map(\.id), ["expired", "failed"])
+    }
+
+    func testAnOldServerPendingLinkPastItsExpiryDoesNotFinishSetup() async throws {
+        let expired = #"{"id":"old","email":"old@example.invalid","role":"technician","status":"pending","createdAt":"2000-01-01T00:00:00Z","expiresAt":"2000-01-08T00:00:00Z"}"#
+        let current = #"{"id":"new","email":"new@example.invalid","role":"technician","status":"pending","createdAt":"2026-01-01T00:00:00Z","expiresAt":"2099-01-08T00:00:00Z"}"#
+        let api = client([
+            .init(200, #"{"items":[\#(expired)],"nextCursor":"next"}"#),
+            .init(200, #"{"items":[\#(current)],"nextCursor":null}"#),
+        ])
+        let pending = try await api.pendingInvitations(requireComplete: true)
+        XCTAssertEqual(pending.map(\.id), ["new"])
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+    }
+
+    func testOnlyTheSameLinkKeepsItsReceiptWhenTheServerOmitsDelivery() {
+        let failed = invitation("same", delivery: "not_sent")
+        let old = [failed, invitation("closed", delivery: "sent")]
+        let fresh = [invitation("same"), invitation("replacement")]
+        let list = TeamInvitationRules.refreshed(fresh, previous: old)
+        XCTAssertEqual(list.map(\.id), ["same", "replacement"])
+        XCTAssertEqual(list.map(\.delivery), ["not_sent", nil])
+        let updated = [invitation("same", delivery: "sent"), invitation("same", "other@example.com"),
+                       invitation("same", role: "admin"), invitation("same", delivery: "already_open")]
+        XCTAssertEqual(TeamInvitationRules.refreshed(updated, previous: old).map(\.delivery),
+                       ["sent", nil, nil, "not_sent"])
+    }
+
+    func testInviteRecoveryOnlyOffersAvailableActions() {
+        let expired = invitation("old", status: "expired", delivery: "not_sent")
+        let failed = invitation("live", delivery: "not_sent")
+        let unconfigured = invitation("none", delivery: "not_configured")
+        XCTAssertEqual(TeamInvitationRules.nextStep(expired, canResend: false, canShare: true),
+                       "Ask an admin to invite this person again.")
+        XCTAssertEqual(TeamInvitationRules.nextStep(expired, canResend: true, canShare: true),
+                       "Choose Send again to give them a new link.")
+        XCTAssertEqual(TeamInvitationRules.nextStep(failed, canResend: false, canShare: true),
+                       "Share the link directly so they can join.")
+        XCTAssertEqual(TeamInvitationRules.nextStep(failed, canResend: true, canShare: false),
+                       "Choose Send again to retry the email.")
+        XCTAssertEqual(TeamInvitationRules.nextStep(unconfigured, canResend: true, canShare: true),
+                       "Email isn’t set up. Share the link directly.")
+        XCTAssertNil(TeamInvitationRules.nextStep(invitation("pending"), canResend: true, canShare: true))
+    }
+
     private func client(_ replies: [URLProtocolFixture.Reply], origin: String = "https://app.thorbis.com") -> APIClient {
         APIClient(session: URLProtocolFixture.session(replies), baseURL: origin)
     }
@@ -49,9 +98,12 @@ final class InvitationStandingTests: XCTestCase {
     func testEachDeliveryIsSaidPlainly() {
         XCTAssertEqual(TeamInvitationRules.resentWords(invitation("n", delivery: "sent")).text,
                        "New email sent to ana@example.com. The old link no longer works.")
-        XCTAssertEqual(TeamInvitationRules.resentWords(invitation("n", delivery: "already_open")).text,
-                       "ana@example.com already has a new email from a moment ago.")
-        for (delivery, wentOut) in [("sent", true), ("already_open", true), ("not_sent", false), ("not_configured", false)] {
+        let duplicate = TeamInvitationRules.resentWords(invitation("n", delivery: "already_open"))
+        XCTAssertEqual(duplicate.text, "This invitation already has a new link. No second email was sent.")
+        XCTAssertNil(duplicate.wentOut, "Finding a recent link does not confirm the previous email arrived")
+        XCTAssertNil(TeamInvitationRules.resentWords(invitation("unknown")).wentOut)
+        XCTAssertTrue(TeamInvitationRules.createdWords(invitation("unknown")).contains("Email delivery was not confirmed"))
+        for (delivery, wentOut) in [("sent", true), ("not_sent", false), ("not_configured", false)] {
             let words = TeamInvitationRules.resentWords(invitation("n", delivery: delivery))
             XCTAssertEqual(words.wentOut, wentOut, delivery)
             XCTAssertFalse(words.text.contains("_"), delivery)

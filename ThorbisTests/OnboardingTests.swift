@@ -511,7 +511,7 @@ final class SetupPaginationTests: XCTestCase {
 
     func testPositiveEvidenceDoesNotNeedRemainingPages() async throws {
         let api = APIClient(session: URLProtocolFixture.session([
-            .init(200, #"{"items":[{"id":"i1","email":"tech@example.invalid","role":"technician","status":"pending","createdAt":"2026-10-30","expiresAt":"2026-11-30"}],"nextCursor":"more"}"#),
+            .init(200, #"{"items":[{"id":"i1","email":"tech@example.invalid","role":"technician","status":"pending","createdAt":"2026-10-30","expiresAt":"2099-11-30T00:00:00Z"}],"nextCursor":"more"}"#),
             .init(200, #"{"items":[{"member":{"memberId":"m1","userId":"u1","displayName":"Dana","email":"d@example.invalid","isLegalOwner":true,"legalMembershipRoles":[]},"authority":{"kind":"legacy_fallback","currentAssignmentVersion":0,"reason":"never_assigned","roles":[]}},{"member":{"memberId":"m2","userId":"u2","displayName":"Alex","email":"a@example.invalid","isLegalOwner":false,"legalMembershipRoles":[]},"authority":{"kind":"legacy_fallback","currentAssignmentVersion":0,"reason":"never_assigned","roles":[]}}],"nextCursor":"more"}"#),
         ]), baseURL: "https://app.thorbis.com")
         let invitations = try await api.pendingInvitations(requireComplete: true)

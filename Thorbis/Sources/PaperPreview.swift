@@ -1116,6 +1116,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             Self.scenario.lock.withLock { Self.scenario.estimateOnInvoice = "00000000-0000-4000-8000-000000002238" }
             status = 200
             payload = Self.jsonObject(PaperPreview.issuedInvoice) ?? [:]
+        } else if ProcessInfo.processInfo.arguments.contains("--paper-preview-invite-recovery"),
+                  url.path == "/v1/organization/invitations/none/resend", request.httpMethod == "POST" {
+            // This fixture supports resending. Like the service, it rejects an invalid ID.
+            status = 400
+            payload = ["status": 400, "title": "Invalid invitation ID"]
         } else if request.httpMethod != nil && request.httpMethod != "GET" {
             status = 405
             payload = ["status": 405, "title": "Design preview is read-only", "detail": "Sample data cannot be changed. No request was sent to a server."]
@@ -1498,6 +1503,16 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                 return ["presets": presets, "capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
                                                     "allowedScopes": [["id": "organization", "label": "Everything"]], "supportedConditions": [Any]()] as [String: Any] }]
             }
+        }
+        if path == "/v1/organization/invitations", ProcessInfo.processInfo.arguments.contains("--paper-preview-invite-recovery") {
+            func invite(_ id: String, _ name: String, expired: Bool, delivery: String) -> [String: String] {
+                ["id": id, "email": "\(name)@example.invalid", "role": "technician",
+                 "createdAt": "2026-01-01T00:00:00Z", "expiresAt": expired ? "2026-01-08T00:00:00Z" : "2099-01-08T00:00:00Z",
+                 "status": expired ? "expired" : "pending", "delivery": delivery]
+            }
+            return ["items": [invite("preview-older", "repair", expired: true, delivery: "sent"),
+                              invite("preview-current", "repair", expired: false, delivery: "not_sent"),
+                              invite("preview-expired", "tech", expired: true, delivery: "sent")]]
         }
         if path == "/v1/organization/role-members" {
             let people: [(String, String, Bool, String)] = [("Byron Wade", "byron@acmehvac.com", true, "owner"), ("Maria Chen", "maria@acmehvac.com", false, "Office"),
