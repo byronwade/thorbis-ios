@@ -320,6 +320,14 @@ struct FieldPaymentRecord: Codable, Identifiable {
     let refundedAmount: Int?
     let netAmount: FieldMoney?
     let refundedAt: String?
+
+    /// Some of it went back to the customer, and some was kept.
+    var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
+
+    /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
+    func statusWord(kept: String) -> String {
+        status == .refunded ? "Refunded" : isPartlyRefunded ? "Partly refunded" : kept
+    }
 }
 
 struct FieldRecordPaymentRequest: Codable {
@@ -332,6 +340,29 @@ struct FieldRecordPaymentRequest: Codable {
 private struct FinancialItems<T: Decodable>: Decodable {
     let items: [T]
     let nextCursor: String?
+}
+
+/// A refund reason is 3 to 2,000 code points after trimming, the way the server counts it
+/// (domains/payments/src/schemas.ts counts `Array.from(text).length`), so an emoji counts once.
+/// The refund request, the refund model (InvoicePaymentRefundModel) and the refund screen's
+/// words and counter (InvoicePaymentCollection) all count from here.
+enum FieldRefundReason {
+    static let codePoints = 3...2_000
+
+    /// The reason's length the way the server counts it: code points after trimming.
+    static func codePointCount(_ reason: String) -> Int {
+        reason.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+    }
+
+    static func fits(_ reason: String) -> Bool {
+        codePoints.contains(codePointCount(reason))
+    }
+
+    /// The number the refund screen shows under the reason: the draft as typed (not trimmed),
+    /// in code points, so an emoji counts once.
+    static func typedCodePointCount(_ draft: String) -> Int {
+        draft.unicodeScalars.count
+    }
 }
 
 /// The key one "Email to customer" send keeps until the server confirms it. After a timeout or a dropped
@@ -371,10 +402,12 @@ extension APIClient {
         return "\(base)/\(id)\(suffix)"
     }
 
-    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int) async throws -> EstimateRecord {
-        struct Body: Encodable { let expectedRevisionNumber: Int }
+    /// `expectedUpdatedAt` is the draft as this phone shows it: a draft someone changed since then is
+    /// refused (409 `stale_draft`) instead of issued unseen.
+    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int, expectedUpdatedAt: String? = nil) async throws -> EstimateRecord {
+        struct Body: Encodable { let expectedRevisionNumber: Int; let expectedUpdatedAt: String? }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/send"),
-                              body: Body(expectedRevisionNumber: expectedRevisionNumber))
+                              body: Body(expectedRevisionNumber: expectedRevisionNumber, expectedUpdatedAt: expectedUpdatedAt))
     }
 
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }
@@ -505,7 +538,7 @@ extension APIClient {
         struct Body: Encodable { let reason: String }
 
         let normalizedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (3...2_000).contains(normalizedReason.utf16.count) else {
+        guard FieldRefundReason.fits(normalizedReason) else {
             throw Problem(title: "Invalid refund reason", status: nil,
                           detail: "Enter a reason between 3 and 2,000 characters.")
         }

@@ -20,7 +20,23 @@ struct RoleBuilderCatalog: Decodable {
         let allowedScopes: [Scope]
         let supportedConditions: [Condition]
     }
+    /// A ready-made role: a versioned set of grants to copy into one of the company's own roles.
+    struct Preset: Decodable, Identifiable {
+        let id: String
+        let version: Int
+        let label: String
+        let description: String
+        let grants: [RoleGrant]
+    }
     let capabilities: [Capability]
+    let presets: [Preset]?
+
+    /// The ready-made roles to offer: not Owner, because handing over the company has its own page
+    /// (Team, Ownership), and not one the company already made a role of.
+    static func offered(_ presets: [Preset]?, besides names: [String]) -> [Preset] {
+        let taken = Set(names.map { $0.lowercased() })
+        return (presets ?? []).filter { $0.id != "owner" && !taken.contains($0.label.lowercased()) }
+    }
 }
 
 struct RoleGrant: Codable, Hashable {
@@ -61,6 +77,17 @@ extension APIClient {
                                          reason: "Created in the Thorbis iPhone app"))
     }
 
+    /// A ready-made role becomes one of the company's own roles. The server copies the grants of
+    /// that version, so the phone never sends a list of its own.
+    func createOrganizationRole(from preset: RoleBuilderCatalog.Preset, idempotencyKey: String) async throws -> OrganizationRoleIdentity {
+        struct Source: Encodable { let id: String; let version: Int }
+        struct Body: Encodable { let idempotencyKey: String; let name: String; let description: String; let sourcePreset: Source; let reason: String }
+        return try await send("POST", "/v1/organization/roles",
+                              body: Body(idempotencyKey: idempotencyKey, name: preset.label, description: preset.description,
+                                         sourcePreset: Source(id: preset.id, version: preset.version),
+                                         reason: "Created in the Thorbis iPhone app"))
+    }
+
     /// The role id comes from the route only.
     func reviseOrganizationRole(_ id: String, expectedRevision: Int, name: String, description: String,
                                 grants: [RoleGrant]) async throws -> OrganizationRoleIdentity {
@@ -70,6 +97,34 @@ extension APIClient {
                               body: Body(expectedRevision: expectedRevision, name: name, description: description, grants: grants,
                                          reason: "Changed in the Thorbis iPhone app"))
     }
+}
+
+/// The server's length rules for a role (domains/access-control/src/schemas.ts): it trims, then
+/// allows 80 code points in a name and 400 in a description. Checked before sending so a long
+/// name or description is said in plain words and nothing is sent. An empty name is not judged
+/// here; the callers keep their own words for that.
+enum RoleTextRules {
+    static let nameLimit = 80
+    static let descriptionLimit = 400
+
+    static func nameProblem(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ServerTextLength.fitsCodePoints(trimmed, limit: nameLimit) ? nil : "Keep the role name to 80 characters."
+    }
+
+    static func descriptionProblem(_ description: String) -> String? {
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ServerTextLength.fitsCodePoints(trimmed, limit: descriptionLimit) ? nil : descriptionWords
+    }
+
+    /// The editor's error line after the Rename card is confirmed: the description words go once
+    /// the description fits and stay while it is still too long; any other words are left alone.
+    static func errorAfterRename(_ current: String?, description: String) -> String? {
+        guard current == descriptionWords else { return current }
+        return descriptionProblem(description)
+    }
+
+    private static let descriptionWords = "Keep the description to 400 characters."
 }
 
 /// Everything a role can do, in plain words, grouped by what it touches. Each switch turns a
@@ -111,6 +166,17 @@ struct RoleEditorView: View {
 
                 if catalog == nil && error == nil {
                     SkeletonRows(count: 6, leading: false).padding(.top, 16)
+                }
+                // A role with nothing turned on can start from a ready-made one. It only fills in the
+                // switches below; nothing is saved until Save changes.
+                if grants.isEmpty, !startingPoints.isEmpty {
+                    PaperSection("Start from", count: nil) {
+                        ForEach(startingPoints) { preset in
+                            if preset.id != startingPoints.first?.id { WellDivider() }
+                            startingPointRow(preset)
+                        }
+                    }
+                    .paperCardMargin().padding(.top, 16)
                 }
                 // One card per thing a permission touches, a switch on each row.
                 ForEach(groups, id: \.0) { resource, capabilities in
@@ -166,7 +232,10 @@ struct RoleEditorView: View {
         }
         .thorbisConfirm("Rename role", message: "Save changes to keep the new name.", isPresented: $renaming,
                         fields: [ThorbisConfirmField(label: "Role name", text: $name),
-                                 ThorbisConfirmField(label: "What this role is for", text: $summary)]) { nameProblem = nil }
+                                 ThorbisConfirmField(label: "What this role is for", text: $summary)]) {
+            nameProblem = nil
+            error = RoleTextRules.errorAfterRename(error, description: summary)
+        }
         .task { await load() }
     }
 
@@ -182,13 +251,49 @@ struct RoleEditorView: View {
     }
 
     /// Pressing Save with a blank name says what's missing under the title and opens Rename.
+    /// A name or description longer than the server allows is said the same way (the
+    /// description on the error line, as it has no line of its own) and nothing is sent.
     private func attemptSave() {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             nameProblem = "Name the role, like \u{201C}Lead technician.\u{201D}"
             renaming = true
+        } else if let problem = RoleTextRules.nameProblem(name) {
+            nameProblem = problem
+            renaming = true
+        } else if let problem = RoleTextRules.descriptionProblem(summary) {
+            error = problem
+            renaming = true
         } else {
             Task { await save() }
         }
+    }
+
+    /// Read before any switch is on, so a loaded role that already has permissions never shows them.
+    private var startingPoints: [RoleBuilderCatalog.Preset] {
+        guard detail != nil else { return [] }
+        return RoleBuilderCatalog.offered(catalog?.presets, besides: [])
+    }
+
+    private func startingPointRow(_ preset: RoleBuilderCatalog.Preset) -> some View {
+        Button { start(from: preset) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preset.label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(preset.description).font(Theme.font(14)).foregroundStyle(Theme.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Turns on the permissions this role usually has")
+        .accessibilityIdentifier("role-start-\(preset.id)")
+    }
+
+    private func start(from preset: RoleBuilderCatalog.Preset) {
+        grants = Dictionary(preset.grants.map { ($0.capability, $0) }, uniquingKeysWith: { first, _ in first })
+        if summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { summary = preset.description }
     }
 
     @ViewBuilder private func capabilityRow(_ capability: RoleBuilderCatalog.Capability) -> some View {

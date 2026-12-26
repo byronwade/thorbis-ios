@@ -15,6 +15,7 @@ struct ThorbisApp: App {
     @StateObject private var outbox: FieldOutbox
     @StateObject private var menuLayout = MenuLayout()
     @StateObject private var whatsNew: WhatsNew
+    @StateObject private var appUpdate: AppUpdateGate
     @State private var publicEstimateToken: String?
     /// Paper 05A–05C: an invitation being accepted, from a link or the login screen's paste.
     @ObservedObject private var pendingInvitation = PendingInvitation.shared
@@ -58,6 +59,10 @@ struct ThorbisApp: App {
         let store = Store { [weak session] api in
             guard let session else { throw CancellationError() }
             return try await Store.fetchAuthorized(api: api, session: session)
+        }
+        store.lookUpNames = { [weak session] api, ids in
+            guard let session, session.phase == .ready, session.can("customer.view", feature: "core_crm") else { return [:] }
+            return await api.customerNames(ids)
         }
         session.onInvalidate = { [weak store, weak pendingMedia] in
             CommsLocalStore.invalidateCached()
@@ -131,6 +136,11 @@ struct ThorbisApp: App {
             case .customer(let id): store?.requestedRecord = .customer(id)
             }
         }
+        outbox.follow(pendingMedia) { [weak session, weak api, weak outbox, weak store] in
+            guard let session, let api, let outbox, session.phase == .ready, !session.isOffline, !outbox.syncing else { return }
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
+            if outbox.lastSyncSent > 0 { await store?.refresh(api) }
+        }
         // Lock Screen and Dynamic Island step buttons run here, through the same session and outbox.
         JobStepIntentRunner.configure(api: api, session: session, outbox: outbox, store: store)
         PushNotifications.shared.start(api: api, store: store, pushOn: { [weak session] in session?.isOn(.staffPush) ?? false })
@@ -140,9 +150,13 @@ struct ThorbisApp: App {
         #if DEBUG
         PerfProbe.runDateBenchmark()
         _whatsNew = StateObject(wrappedValue: PaperPreview.enabled ? WhatsNew(defaults: PaperPreview.defaults()) : WhatsNew())
+        let appUpdate = PaperPreview.enabled ? PaperPreview.updateGate() : AppUpdateGate()
         #else
         _whatsNew = StateObject(wrappedValue: WhatsNew())
+        let appUpdate = AppUpdateGate()
         #endif
+        api.onMinimumBuild = { [weak appUpdate] in appUpdate?.heard($0) }
+        _appUpdate = StateObject(wrappedValue: appUpdate)
         _api = StateObject(wrappedValue: api)
         _store = StateObject(wrappedValue: store)
         _session = StateObject(wrappedValue: session)
@@ -228,10 +242,9 @@ struct ThorbisApp: App {
             .environmentObject(connectivity)
             .environmentObject(outbox)
             .environmentObject(pendingMedia)
-            // OF-03: media waiting on the phone counts in the sync line and holds a queued Complete.
-            .onReceive(pendingMedia.$items) { outbox.notePendingMedia($0) }
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)
+            .environmentObject(appUpdate)
             .font(Theme.font(15))
             .foregroundStyle(Theme.foreground)
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
@@ -276,6 +289,19 @@ struct ThorbisApp: App {
                     delay = min(delay * 2, 120)
                 }
             }
+            .task(id: outbox.nextRetry) {
+                // Work the server failed on is tried again when its wait is over, while the app is
+                // open. The sync runs on its own: it changes the time this waits on. A sync that
+                // stops before it reaches that work leaves the time as it was, so this keeps going.
+                guard let due = outbox.nextRetry else { return }
+                var wait = OutboxRetry.sleep(until: due, from: .now)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard !Task.isCancelled else { return }
+                    if session.phase == .ready, !session.isOffline { Task { await resync() } }
+                    wait = OutboxRetry.longestWait
+                }
+            }
             .onChange(of: scenePhase) { _, phase in
                 // Re-check without tearing down the session, the loaded work or navigation.
                 guard phase == .active, session.phase == .ready else { return }
@@ -314,11 +340,8 @@ extension ThorbisApp {
         await session.revalidate()
         guard session.phase == .ready, !session.isOffline else { return }
         // Photos first: a queued Complete job may depend on them meeting the photo requirement.
-        await pendingMedia.drain(api: api, canUpload: { session.can("job.edit", feature: "jobs") })
-        outbox.notePendingMedia(pendingMedia.items)
-        if !outbox.pending.isEmpty {
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
-        }
+        await outbox.drain(after: pendingMedia, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                           canUpload: { session.can("job.edit", feature: "jobs") })
         await store.refresh(api)
         // Checklist answers kept on this phone while there was no signal.
         await ChecklistSync.flushAll(api: api, session: session)
@@ -342,6 +365,7 @@ final class Store: ObservableObject {
     }
     /// Latched when a link, notification or Live Activity asked for a record this launch, since
     /// RootView clears the request as soon as it opens it. What's new waits for the next launch.
+    /// `AppUpdatePrompt` clears it in the background, so each return to the app is judged afresh.
     var openedForRecord = false
     /// Bumped by the "Show my schedule" shortcut; RootView switches to Schedule.
     @Published var requestedSchedule = 0 {
@@ -432,11 +456,11 @@ final class Store: ObservableObject {
         var customers = session.can("customer.view", feature: "core_crm") ? try await api.customers() : []
         guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
         // Technicians get an empty customer list by design and read each customer through their
-        // assigned job, so fill in the names their jobs need one by one.
+        // assigned job, so read the names today's, upcoming and open jobs need, in that order. The
+        // first ones come with the jobs; every other one follows once they show (`fillNames`).
         if session.can("customer.view", feature: "core_crm") {
             let known = Set(customers.map(\.id))
-            let missing = Array(Array(Set(jobs.compactMap(\.customerId)).subtracting(known)).sorted().prefix(40))
-            // Six at a time instead of one after another: up to 40 round trips on every refresh.
+            let missing = Array(CustomerNameLookup.order(jobs).open.filter { !known.contains($0) }.prefix(nameBatch))
             let found = await api.customerNames(missing)
             customers += missing.compactMap { found[$0] }
             guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
@@ -444,7 +468,43 @@ final class Store: ObservableObject {
         return (jobs, customers)
     }
 
+    /// Reads customers by id for `fillNames`, when this person may see customers.
+    var lookUpNames: (@MainActor (APIClient, [String]) async -> [String: Customer])?
+    private var nameFill: Task<Void, Never>?
+    /// How many names are read before the jobs show, and then between two updates of the lists.
+    private static let nameBatch = 30
+
+    /// Reads the names this refresh did not bring, soonest needed first: every open job's, so a
+    /// corrected name arrives, and a finished job's while it is unknown. A newer refresh takes
+    /// over; the names found so far are kept, so it carries on where this one stopped.
+    private func fillNames(_ api: APIClient, fresh: Set<String>) {
+        nameFill?.cancel()
+        nameFill = nil
+        let known = Set(customers.map(\.id))
+        let order = CustomerNameLookup.order(jobs)
+        let missing = order.open.filter { !fresh.contains($0) } + order.finished.filter { !known.contains($0) }
+        guard !missing.isEmpty, let lookUpNames else { return }
+        let currentGeneration = generation
+        nameFill = Task { [weak self] in
+            for start in stride(from: 0, to: missing.count, by: Self.nameBatch) {
+                let ids = Array(missing[start..<min(start + Self.nameBatch, missing.count)])
+                let found = await lookUpNames(api, ids)
+                guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
+                let updated = CustomerNameLookup.keepingRead(self.customers, read: ids.compactMap { found[$0] })
+                if updated != self.customers { self.customers = updated }
+            }
+            guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
+            self.cache.save(.init(savedAt: Date(), jobs: self.jobs, customers: self.customers),
+                            actorID: identity.actorID, organizationID: identity.organizationID)
+        }
+    }
+
+    /// Lets a test wait for the names that are read after the jobs show.
+    func waitForNames() async { await nameFill?.value }
+
     func invalidate() {
+        nameFill?.cancel()
+        nameFill = nil
         generation = UUID()
         refreshID = UUID()
         jobs = []
@@ -483,16 +543,18 @@ final class Store: ObservableObject {
                 try await SavedCopies.$liveOnly.withValue(true) { try await fetch(api) }
             }
             guard generation == currentGeneration, refreshID == requestID else { return .superseded }
+            let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: customers)
             jobs = newJobs
-            customers = newCustomers
+            customers = named
             error = nil
             cachedAt = nil
             onServerReached?()
             if let identity = cacheIdentity {
-                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: newCustomers),
+                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named),
                            actorID: identity.actorID, organizationID: identity.organizationID)
-                onRefreshed?(newJobs, newCustomers)
+                onRefreshed?(newJobs, named)
             }
+            fillNames(api, fresh: Set(newCustomers.map(\.id)))
             return .applied
         } catch is CancellationError {
             return .superseded

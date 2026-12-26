@@ -91,11 +91,17 @@ struct ScheduleView: View {
     @State private var roster: [String: String] = [:]
     /// The rows' swipes: what each row has read (allowed moves, a number to call) and the moves sent.
     @StateObject private var swipes = JobRowSwipeBook()
+    /// The day chosen with "Pick a day", shown while `tab` is `otherDayTab`.
+    @State private var pickedDay = Date.now
+    @State private var pickingDay: PlaceDatePick?
     /// The day a Week tile was tapped for; the list scrolls to that day's group, then this clears.
     @State private var weekJump: Date?
     /// Paper 53: the board's "Job reassigned to Mike Tran · Undo" at the foot of the screen.
     @State private var boardToast: DispatchBoardView.BoardToast?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A chosen day is no segment of its own: like Unscheduled, it sits in the search field as a chip.
+    private static let otherDayTab = "Day"
 
     private var range: ScheduleRange {
         switch tab {
@@ -117,6 +123,7 @@ struct ScheduleView: View {
     /// Finding a job is the bar's Search; this screen narrows by range and whose jobs only.
     private var jobs: [Job] {
         let assignee = scope.assignee(session.user?.id, range: range)
+        if showsOtherDay { return JobFiltering.booked(store.jobs, on: shownDay, assignedTo: assignee) }
         // Paper 79: the Week strip starts today and runs seven days, so the list does too.
         if range == .week, let span = Self.rollingWeek() {
             return store.jobs.filter { job in
@@ -138,10 +145,44 @@ struct ScheduleView: View {
     /// Paper 53: roles that assign get Today | Tomorrow | Week, each day drawn by technician; the map
     /// moves behind the filter circle. Paper 18: a technician gets Today | Week | Map.
     private var tabOptions: [String] { canSchedule ? ["Today", "Tomorrow", "Week"] : ["Today", "Week", "Map"] }
-    /// The dispatcher's day by technician (Paper 53): everyone's jobs, today or tomorrow.
-    private var showsBoard: Bool { canSchedule && scope == .everyone && (tab == "Today" || tab == "Tomorrow") }
-    private var boardDay: Date {
-        tab == "Tomorrow" ? (Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now) : .now
+    /// The dispatcher's day by technician (Paper 53): everyone's jobs, today, tomorrow or a chosen day.
+    private var showsBoard: Bool {
+        canSchedule && scope == .everyone && (tab == "Today" || tab == "Tomorrow" || tab == Self.otherDayTab)
+    }
+    /// The day on screen when the screen shows one day.
+    private var shownDay: Date {
+        switch tab {
+        case "Tomorrow": Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
+        case Self.otherDayTab: pickedDay
+        default: .now
+        }
+    }
+    /// One day that isn't today, as a plain list: no next stop, no drive time, nothing "left today".
+    private var showsOtherDay: Bool {
+        (tab == "Tomorrow" || tab == Self.otherDayTab) && !Calendar.current.isDateInToday(shownDay)
+    }
+
+    /// Shows `day`, on its own segment when it has one.
+    private func show(_ day: Date) {
+        if Calendar.current.isDateInToday(day) {
+            tab = "Today"
+        } else if tabOptions.contains("Tomorrow"), Calendar.current.isDateInTomorrow(day) {
+            tab = "Tomorrow"
+        } else {
+            pickedDay = day
+            tab = Self.otherDayTab
+        }
+    }
+
+    private func pickDay() {
+        pickingDay = PlaceDatePick(id: "schedule-day", title: "Pick a day", date: shownDay) { show($0) }
+    }
+
+    /// "Fri, Jan 8", with the year when it isn't this one.
+    private static func dayWords(_ day: Date) -> String {
+        let thisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day()
+        return day.formatted(thisYear ? style : style.year())
     }
 
     /// The filter circle reads as on while it narrows the screen past the role's usual view.
@@ -152,6 +193,9 @@ struct ScheduleView: View {
     /// Paper 18: what narrows the schedule sits in the search field as chips; × takes it off.
     private var scheduleChips: [PaperFilterChip] {
         var chips: [PaperFilterChip] = []
+        if tab == Self.otherDayTab {
+            chips.append(PaperFilterChip(id: "day", title: Self.dayWords(pickedDay)) { tab = "Today" })
+        }
         if tab == "Unscheduled" {
             chips.append(PaperFilterChip(id: "unscheduled", title: "Unscheduled") { tab = "Today" })
         } else if showsScope && scope == .mine && scope != startingScope {
@@ -177,6 +221,9 @@ struct ScheduleView: View {
         }
         if range == .week {
             return "\(weekSpan) · \(jobs.count) job\(jobs.count == 1 ? "" : "s")"
+        }
+        if showsOtherDay {
+            return "\(Self.dayWords(shownDay)) \u{00B7} \(jobs.count) job\(jobs.count == 1 ? "" : "s")"
         }
         // Paper 19: an empty board greets the person, "Tue, Jul 21 · Welcome, Byron".
         if store.jobs.isEmpty && !store.loading {
@@ -219,6 +266,8 @@ struct ScheduleView: View {
                 tab = tab == "Map" ? "Today" : "Map"
             })
         }
+        items.append(ThorbisMenuItem("Pick a day", icon: "calendar", subtitle: "Any day, past or coming",
+                                     isSelected: tab == Self.otherDayTab) { pickDay() })
         items.append(ThorbisMenuItem("Unscheduled", icon: "calendar.badge.exclamationmark",
                                      subtitle: "Jobs that still need a time", isSelected: tab == "Unscheduled") {
             tab = tab == "Unscheduled" ? "Today" : "Unscheduled"
@@ -251,11 +300,21 @@ struct ScheduleView: View {
                 // Paper 57F: follow-ups the field asked for that the office has to book. A different
                 // queue from the jobs below (those have no time; these are the server's office reviews).
                 if tab == "Unscheduled" { OfficeSlotQueueSection(roster: roster) }
+                if tab == Self.otherDayTab {
+                    ScheduleStepBar(title: Self.dayWords(pickedDay), back: "Day before", forward: "Day after",
+                                    step: { days in
+                                        if let next = Calendar.current.date(byAdding: .day, value: days, to: pickedDay) { show(next) }
+                                    },
+                                    pick: { pickDay() })
+                        .paperCardMargin().padding(.top, 12)
+                }
                 if store.loading && store.jobs.isEmpty {
                     SkeletonList(count: 4, leading: true).paperCardMargin()
                 } else if showsBoard {
-                    DispatchBoardView(toast: $boardToast, day: boardDay)
+                    DispatchBoardView(toast: $boardToast, day: shownDay)
                         .padding(.top, 16)
+                } else if showsOtherDay {
+                    otherDayContent
                 } else if jobs.isEmpty {
                     emptyState
                     if range == .today { doneToday }
@@ -297,6 +356,7 @@ struct ScheduleView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showNew) { SheetSurface { NewJobSheet() } }
         .sheet(item: $scheduling) { value in SheetSurface { QuickScheduleSheet(jobID: value.id) } }
+        .placeDatePicker($pickingDay)
         // A swiped move: success once the server took it; a lighter tap when it is only saved here.
         .sensoryFeedback(.success, trigger: swipes.confirmed)
         .sensoryFeedback(.impact(weight: .light), trigger: swipes.queued)
@@ -339,13 +399,13 @@ struct ScheduleView: View {
 
     /// Paper 53: "Tue, Jul 21 · 7 techs out · 1 unassigned".
     private var boardSubtitle: String {
-        let day = boardDay
+        let day = shownDay
         let booked = store.jobs.filter { job in
             job.status != "canceled" && (JobFiltering.date(job.scheduledFor).map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false)
         }
         let out = Set(booked.filter { $0.status != "completed" }.compactMap(\.assignedToUserId)).count
         let unassigned = booked.filter { $0.assignedToUserId == nil && $0.status != "completed" }.count
-        var parts = [day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()),
+        var parts = [Self.dayWords(day),
                      "\(out) tech\(out == 1 ? "" : "s") out"]
         if unassigned > 0 { parts.append("\(unassigned) unassigned") }
         return parts.joined(separator: " \u{00B7} ")
@@ -409,6 +469,21 @@ struct ScheduleView: View {
         } else {
             emptyState
             doneToday
+        }
+    }
+
+    /// A day that isn't today: what is booked in time order, then what was finished that day.
+    @ViewBuilder private var otherDayContent: some View {
+        let open = jobs.filter { $0.status != "completed" }
+        let done = jobs.filter { $0.status == "completed" }
+        if jobs.isEmpty {
+            let mine = showsScope && scope == .mine
+            ScheduleEmptyState(title: "No jobs \(mine ? "for you " : "")on \(Self.dayWords(shownDay))",
+                               message: mine ? "Show Everyone from the filter to see the whole team\u{2019}s jobs." : nil,
+                               actionTitle: session.can("job.create", feature: "jobs") ? "Create a job" : nil) { showNew = true }
+        } else {
+            if !open.isEmpty { section("Booked", open, leading: .time) }
+            if !done.isEmpty { section("Done", done, leading: .time) }
         }
     }
 
@@ -1501,6 +1576,42 @@ struct JobsView: View {
 }
 
 // MARK: - Paper v2 work lists (Schedule, Jobs)
+
+/// Steps through days or weeks: an arrow each way and, between them, the words for what is on
+/// screen, which open the calendar.
+struct ScheduleStepBar: View {
+    let title: String
+    let back: String
+    let forward: String
+    let step: (Int) -> Void
+    let pick: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            arrow(.placeMonthBack, by: -1, label: back)
+            Button(action: pick) {
+                Text(title).font(Theme.font(15, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(Theme.foreground)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityHint("Opens the calendar")
+            .accessibilityIdentifier("schedule-step-title")
+            arrow(.placeMonthForward, by: 1, label: forward)
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func arrow(_ glyph: PaperGlyph, by amount: Int, label: String) -> some View {
+        Button { step(amount) } label: {
+            PaperIcon(glyph, size: 18, color: Theme.brandText)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+    }
+}
 
 /// Paper 79: the week as seven tiles (64 tall, radius 16): the weekday's letter in 13 Semibold, the
 /// date in 17, and a 4pt dot when the day has jobs. Today sits on the brand surface in brand text.

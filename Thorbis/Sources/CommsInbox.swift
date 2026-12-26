@@ -533,15 +533,16 @@ struct CommsInboxView: View {
         }
     }
 
-    /// A notice opens the job it is about; swipe right offers the same. As in the notice feed,
+    /// A notice opens the job or the estimate it is about; on a job, swipe right offers the same. As in the notice feed,
     /// there is no Read/Unread swipe: the notices API only marks the whole feed read.
     private func noticeRow(_ notice: StaffNotice) -> some View {
         let open = RowSwipeAction(id: "row-swipe-open-\(notice.id)", title: "Open job",
                                   symbol: "arrow.up.right", tone: .ink, spokenName: "Open job") {
             openingJob = notice.jobId
         }
-        return RowSwipeContainer(id: notice.id, leading: [open], state: swipes) {
-            NavigationLink(value: PaperRoute.job(notice.jobId)) {
+        let actions = notice.estimateId == nil ? [open] : []
+        return RowSwipeContainer(id: notice.id, leading: actions, state: swipes) {
+            NavigationLink(value: notice.route) {
                 CommsNoticeRow(notice: notice)
             }
             .buttonStyle(RowPressStyle())
@@ -549,9 +550,9 @@ struct CommsInboxView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel([notice.title, notice.meta, spokenTime(notice.at), notice.read ? "Read" : "Unread"]
                 .filter { !$0.isEmpty }.joined(separator: ", "))
-            .accessibilityHint("Opens the job")
+            .accessibilityHint(notice.opens)
             .accessibilityIdentifier("inbox-row-\(notice.id)")
-            .rowSwipeAccessibility([open])
+            .rowSwipeAccessibility(actions)
         }
     }
 

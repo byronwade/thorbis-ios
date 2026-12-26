@@ -18,6 +18,7 @@ struct RootView: View {
     @EnvironmentObject private var pendingMedia: PendingMediaStore
     @EnvironmentObject private var layout: MenuLayout
     @EnvironmentObject private var whatsNew: WhatsNew
+    @EnvironmentObject private var appUpdate: AppUpdateGate
     /// The place showing on the phone: a MenuItem id, or "local-<section>" for a record kept on this phone.
     @State private var selectedTab = PrimaryTab.initial.rawValue
     /// Paths for every place other than Schedule, Jobs and Customers, keyed by place id.
@@ -125,6 +126,8 @@ struct RootView: View {
         .sheet(item: $whatsNew.showing, onDismiss: { whatsNew.dismissed() }) { content in SheetSurface {
             WhatsNewSheet(content: content) { whatsNew.dismissed() }
         } }
+        // MA-23: the office needs a newer build. Asked once a day, never over anything else.
+        .modifier(AppUpdatePrompt())
     }
 
     private func applyRoleDefaults() {
@@ -474,7 +477,7 @@ struct RootView: View {
     /// A sheet the shell itself presents is up.
     private var shellSheetUp: Bool {
         showSettings || search || newCustomer || newEstimate || reviewScope != nil || workspace || createJob
-            || createMenuOpen || whatsNew.showing != nil
+            || createMenuOpen || whatsNew.showing != nil || appUpdate.asking
     }
 
     /// The bar shows on a place's root only: never over a pushed page, Search, a shell sheet, or
@@ -1425,6 +1428,8 @@ enum PaperRoute: Hashable {
     case note(jobID: String, noteID: String)
     case contact(customerID: String, contactID: String)
     case location(customerID: String, locationID: String)
+    /// A property known only by its own id (a search result).
+    case property(String)
 }
 
 private struct PaperDestinations: ViewModifier {
@@ -1501,6 +1506,7 @@ struct PaperRouteView: View {
         case .note(let jobID, let noteID): JobNoteDetailView(jobID: jobID, noteID: noteID)
         case .contact(let customerID, let contactID): CustomerContactDetailView(customerID: customerID, contactID: contactID)
         case .location(let customerID, let locationID): ServiceLocationDetailView(customerID: customerID, locationID: locationID)
+        case .property(let id): PropertyPage(locationID: id)
         case .local(let section):
             if let actor = session.user?.id, let org = session.activeOrganization?.id {
                 LocalWorkspaceView(section: section, actorID: actor, organizationID: org)

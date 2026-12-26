@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tell a UI test that failed on its own from one whose tap or key chord the simulator lost.
+"""Tell a UI test that failed on its own from one the simulator failed: a lost tap, a lost key chord, or a launch it never registered in time.
 
 XCTest sends each tap through a virtual touchscreen it attaches for that one gesture. On a busy
 runner the simulator's input server (backboardd) now and then registers that touchscreen twice.
@@ -27,7 +27,8 @@ as far as XCTest's own record of the test shows it:
     that record cannot show that the test failed on the wait right after its tap. Such a failure
     stands;
   - that first failure does not speak of a crash, a launch, a termination, a lost connection,
-    an exception or anything unexpected, and xcodebuild counted no unexpected failure.
+    an exception, a background assertion or anything unexpected, and xcodebuild counted no
+    unexpected failure.
 
 The same input server loses a hardware-keyboard chord in a second way (BYR-1843; CI runs
 45133610900 and 45148171838, the iPad ⌘K test). XCTest attaches a virtual keyboard for each
@@ -97,6 +98,43 @@ failure counts as that, and as nothing else, only when ALL of these hold:
     registration after it, during the test, lists the key under exactly the modifiers pressed:
     the app does declare the chord, and the chord came before it had said so.
 
+XCTest can fail a test before it does anything. When it launches the app, it asks the test daemon
+(testmanagerd) to ask runningboardd to keep the app running, and it waits 10 s for the answer. In
+CI run 47971579115, shard 5, runningboardd saw none of testmanagerd's requests for about two
+minutes. Four tests in a row failed in Set Up with "Failed to get background assertion for target
+app with pid N: Timed out while acquiring background assertion." Each app was alive and ready the
+whole time, and the four requests reached runningboardd together, after all four tests had ended
+(BYR-1945). A failure counts as that, and as nothing else, only when ALL of these hold, on the
+simulator's own clock:
+
+  - its only failure is that text, and its own steps before it are "Set Up" and "Open <app>",
+    with a "Tear Down" step after it (the time XCTest gave up is no later than that step);
+  - the simulator's log shows one request from testmanagerd for pid N while the test ran, no later
+    than XCTest gave up, and runningboardd starting to track pid N as that app no earlier than
+    1.0 s before the test began and no later than the request;
+  - runningboardd logged that request, and only after the test had ended;
+  - runningboardd had the app's process ready no later than 10 s after the request (that is only
+    its handshake with the process; it does not show the app drew anything);
+  - runningboardd logged no end of the app before XCTest gave up, and every exit it logged for
+    the app says SIGTERM: it did not crash, exit or get killed by the system before;
+  - every such test in the shard belongs to one hold: runningboardd saw their requests within a
+    second of each other and took no other request from testmanagerd while they waited;
+    testmanagerd made no other request, and runningboardd tracked no other launch of the app and
+    logged no other app process as ready or ended, while they waited (a held app's own lines run
+    from its tracked line to its end: a ready line before that end, one Removing line and one exit
+    line; any other ready or end line of its pid is another process). They waited from
+    runningboardd's tracked line of the first of their apps up to and including the instant it
+    first logged one of their requests: a line at that very instant cannot be put before or after
+    it, so it counts. The last request that went through before them came before runningboardd
+    tracked the first of their apps, and no other copy of the app was running after it. So only a
+    hold that covers the session's first launch of the app can qualify: a later hold always finds
+    the previous test's app still running, because XCTest ends it only at the next launch;
+  - there are at most six of them.
+
+After such a failure XCTest leaves its steps open, and every later test in the session writes its
+steps further in. A test's own steps are those at the level of the line right after its "Set Up";
+"Set Up", "Tear Down" and "Added attachment" stay at the left at any level.
+
 What the log cannot show, and what the rule assumes. First, that a late first registration is the
 simulator's doing (it follows XCTest's keyboard), not the app being slow to set up its commands;
 the log cannot tell the two apart. Second, for the second route only, that the app was the one
@@ -105,27 +143,39 @@ and a SpringBoard alert over the app would most likely log the same lines. The r
 on these grounds: the app registering the pressed chord within a second of the last press shows
 it became the keyboard's target then, which it would not under an alert that stayed; a test that
 is run again must pass on its own, and a second failure fails the step. What the log cannot show
-is why the simulator had not yet made the app the keyboard's target.
+is why the simulator had not yet made the app the keyboard's target. For a held launch, it cannot
+show why the requests were held, or exactly when the hold began, or which process sent the SIGTERM,
+and it cannot tell an app that hangs at launch from a healthy one while they are held. Crash
+reports are not collected in the job, and where the simulator writes them is not known;
+runningboardd's exit lines stand in for them. A test run again must pass on its own.
 
-Three commands, all used by scripts/ci-run-ui-tests.sh:
+Four commands, all used by scripts/ci-run-ui-tests.sh:
 
   ci_cancelled_taps.py stamp <times.tsv>
       Copy standard input to standard output unchanged. For every line in which xcodebuild says
       a test case started, passed, failed or was skipped, a test began on XCTest's clock, a test
-      took a step, a test failed an assertion, a test session started, or a session was summed
+      took a step of its own, a test failed an assertion, a test session started, or a session was summed
       up ("Executed N tests, with F failures"), append the time and the fact to <times.tsv>.
       Nothing it cannot write stops the copying.
 
   ci_cancelled_taps.py decide <times.tsv> <simulator-log> [--limit N]
       Print the failed tests that may be run once more, one "Target/Class/test" per line, and
       exit 0. That is only when the run is fully accounted for and EVERY failed test failed on
-      the wait right after a tap the simulator cancelled, or right after a key chord it did not
-      deliver in either of the two ways above. Otherwise print nothing, say why on standard error, and exit 1. A
-      failure without that evidence is a failure. The simulator log holds both kinds of line.
+      the wait right after a tap the simulator cancelled, right after a key chord it did not
+      deliver in either of the two ways above, or on a launch it never registered in time. At
+      most N taps and chords together (3 unless --limit says), and at most six launches, all
+      from one hold. Otherwise print nothing, say why on standard error, and exit 1. A failure
+      without that evidence is a failure. The simulator log holds every kind of line.
 
   ci_cancelled_taps.py confirm <times.tsv> <Target/Class/test>
       Exit 0 only when <times.tsv> shows one session in which exactly that one test ran and
       passed, with no failure and no skip. Otherwise say why on standard error and exit 1.
+
+  ci_cancelled_taps.py census <simulator-log>
+      Print one "SETTING launch-hold: read yes|no (...)" line: how many launches of the app had
+      both testmanagerd's request and runningboardd's line for it, the longest time between
+      them, and how many of the app's processes runningboardd logged as tracked, ready and
+      ended by SIGTERM; or why the log could not show that. Always exit 0.
 """
 from __future__ import annotations
 
@@ -137,10 +187,15 @@ CASE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (started|passed|failed|s
                   r"(?: \((\d+(?:\.\d+)?) seconds\))?")
 SESSION = re.compile(r"Test Suite 'Selected tests' started\b")
 EXECUTED = re.compile(r"Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures? \((\d+) unexpected\)")
-# XCTest's activity log. A step of the test itself follows "t = N.NNs " directly; the parts of a
-# step are indented further and are not noted.
+# XCTest's activity log: "t = N.NNs ", then the step. The parts of a step are indented four more
+# spaces for each level. A test's own steps are at its own level, and the line right after its
+# "Set Up" is at that level. That is one space after "t = N.NNs" in a test that follows no failure.
+# After a failure inside a step (a launch that timed out, run 47971579115 shard 5), XCTest leaves
+# that step open, and every later test in the session writes its steps further in, while "Set Up",
+# "Tear Down" and "Added attachment named ..." stay one space in. Those three are steps at any level.
 BEGIN = re.compile(r"\bt =\s+\d+(?:\.\d+)?s Start Test at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)")
-STEP = re.compile(r"^\s*t =\s+(\d+(?:\.\d+)?)s (\S[^\t\r\n]*)")
+STEP = re.compile(r"^\s*t =\s+(\d+(?:\.\d+)?)s( +)(\S[^\t\r\n]*)")
+LEFT = ("Set Up", "Tear Down", "Added attachment named ")
 ERROR = re.compile(r": error: -\[(\w+)\.(\w+) (\w+)\] : ([^\t\r\n]*)")
 # A log line from `log stream --style compact`: local time, then the process. The stream's own
 # header quotes the filter and names both words, but it does not start with a time.
@@ -154,9 +209,11 @@ AFTER_NEXT = 0.5
 # How soon after a chord the system's own table took the app's first registration must follow. Observed:
 # 0.33 s and 0.47 s in run 45573322329; after a bare key 0.2 to 0.7 s.
 REGISTERED_WITHIN = 1.0
-# A first failure that says any of these is the app's or the runner's, never a lost tap.
+# A first failure that says any of these is the app's or the runner's, never a lost tap. A launch that
+# timed out ("Failed to get background assertion ...") is never a lost tap or chord either: only the
+# held-launch rule may run it again, on its own proof.
 NOT_A_LOST_TAP = ("crash", "launch", "terminate", "lost connection", "not running", "exception",
-                  "unexpected", "signal")
+                  "unexpected", "signal", "background assertion")
 # Lines XCTest writes among a test's steps that are its own notices, not steps the test took. The
 # second is what it says after waiting 60 s for the app's animations to finish, which can happen
 # inside a tap: the tap is still the step, and the wait after it is still the next one.
@@ -185,6 +242,20 @@ MODIFIERS = {0x02: "shft", 0x04: "ctrl", 0x08: "opt", 0x10: "cmd"}
 OVERLAY_ANY = re.compile(r"^new key command registrations for pid:(\d+) environment: systemKeyCommandOverlay\b")
 # How long XCTest's own "Waiting 4.0s for ..." step may wait.
 WAIT_TIME = re.compile(r"^Waiting (\d+(?:\.\d+)?)s ")
+# XCTest's error when testmanagerd's request for the app it launched got no answer in time.
+LAUNCH_TIMEOUT = re.compile(r"^Failed to get background assertion for target app with pid (\d+): "
+                            r"Timed out while acquiring background assertion\.?$")
+OPEN = re.compile(r"^Open (\S+)$")
+# How long XCTest waits for that answer: "Creating future for 'acquiring background assertion' with
+# timeout 10.00" in the runner's log of run 47971579115.
+ASSERTION_WAIT = 10.0
+# The held requests of one hold reach runningboardd together: within 15 ms of each other in run
+# 47971579115 (four requests, 03:31:22.525 to .540).
+TOGETHER = 1.0
+# At most this many tests of one shard may be run again for one hold. Run 47971579115 had four.
+LAUNCH_LIMIT = 6
+# The app whose launches the census counts. The stream's filter names the same bundle.
+APP_BUNDLE = "com.thorbis.field"
 
 
 def stamp(times_path: str) -> int:
@@ -205,6 +276,10 @@ def stamp(times_path: str) -> int:
             times = None
 
     out = sys.stdout.buffer
+    # The current test's own level, as the number of spaces after "t = N.NNs": one, unless the line
+    # right after its "Set Up" says otherwise. A line after its "Tear Down" never changes it.
+    level = 1
+    after_set_up = False
     for raw in sys.stdin.buffer:
         try:
             out.write(raw)
@@ -216,6 +291,7 @@ def stamp(times_path: str) -> int:
         if match:
             module, klass, name, what, took = match.groups()
             note(what, f"{module}/{klass}/{name}" + (f" {took}" if took and what != "started" else ""))
+            level, after_set_up = 1, False
             continue
         match = BEGIN.search(line)
         if match:
@@ -223,7 +299,14 @@ def stamp(times_path: str) -> int:
             continue
         match = STEP.search(line)
         if match:
-            note("step", f"{match.group(1)} {match.group(2)[:120]}")
+            offset, spaces, text = match.group(1), len(match.group(2)), match.group(3)
+            if spaces == 1 and text.startswith(LEFT):
+                if text == "Set Up" or text == "Tear Down":
+                    after_set_up = text == "Set Up"
+                note("step", f"{offset} {text[:120]}")
+            elif after_set_up or spaces == level:
+                level, after_set_up = spaces, False
+                note("step", f"{offset} {text[:120]}")
             continue
         match = ERROR.search(line)
         if match:
@@ -578,7 +661,282 @@ def lost_chord(test, keys):
                   "came next.")
 
 
-def decide(rows, events, limit: int = DEFAULT_LIMIT, keys=()):
+# A line from testmanagerd or runningboardd in the stream (compact style). The subsystem bracket is
+# optional; the message rules below search the rest of the line, so an unexpected bracket costs nothing.
+DAEMON_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(\.\d+)?\S*\s+\S+\s+(testmanagerd|runningboardd)"
+                         r"\[\d+:[0-9a-fA-F]+\]\s+(.*)$")
+ASKED = re.compile(r"\bCreated process assertion for pid (\d+): .*\bwaiting for response from assertiond\b")
+GRANTED = re.compile(r"\bAcquiring assertion targeting (?:(\d+)|\[[^\]\s]*:(\d+)\]) from originator "
+                     r"\[osservice<com\.apple\.testmanagerd>:\d+\]")
+APP = r"\[app<([^<>\s]+?)\(\(null\)\)>:(\d+)\]"
+TRACKED = re.compile(r"\bNow tracking process: " + APP)
+READY = re.compile(r"\bSetting client for " + APP + r" as ready\b")
+REMOVED = re.compile(r"\bRemoving process: " + APP)
+EXITED = re.compile(r"\bthat process " + APP + r" exited with context ")
+SIGTERM = "code:SIGTERM(15)"
+APP_IN_TARGET = re.compile(APP)
+
+
+def read_launches(path: str):
+    """What testmanagerd and runningboardd said about app launches, as one dict of lists of
+    (seconds, ...) records. A message's later lines are joined to its first."""
+    records = []
+    current = None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.rstrip("\r\n")
+            if STAMPED.match(line):
+                current = None
+                match = DAEMON_LINE.match(line)
+                if match:
+                    whole = time.mktime(time.strptime(match.group(1), "%Y-%m-%d %H:%M:%S"))
+                    current = [whole + float(match.group(2) or 0), match.group(3), match.group(4)]
+                    records.append(current)
+            elif current is not None:
+                current[2] += "\n" + line
+    facts = {"asked": [], "granted": [], "tracked": [], "ready": [], "ended": []}
+    for at, process, text in sorted(records, key=lambda record: record[0]):
+        first = text.split("\n", 1)[0]
+        if process == "testmanagerd":
+            match = ASKED.search(first)
+            if match:
+                facts["asked"].append((at, int(match.group(1))))
+            continue
+        match = GRANTED.search(first)
+        if match:
+            target = int(match.group(1) or match.group(2))
+            app = APP_IN_TARGET.search(first.split(" from originator ", 1)[0])
+            facts["granted"].append((at, target, app.group(1) if app else None))
+            continue
+        for kind, rule in (("tracked", TRACKED), ("ready", READY)):
+            match = rule.search(first)
+            if match:
+                facts[kind].append((at, int(match.group(2)), match.group(1)))
+                break
+        else:
+            match = REMOVED.search(first)
+            if match:
+                facts["ended"].append((at, int(match.group(2)), match.group(1), "removed", None))
+                continue
+            match = EXITED.search(first)
+            if match:
+                facts["ended"].append((at, int(match.group(2)), match.group(1), "exited", SIGTERM in text))
+    return facts
+
+
+def launch_shaped(test):
+    match = LAUNCH_TIMEOUT.match(test["first_error"] or "")
+    return int(match.group(1)) if match else None
+
+
+def held_launch(test, facts):
+    name = test["name"]
+    pid = launch_shaped(test)
+    if len(test["began"]) != 1 or test["took"] is None:
+        return None, f"{name}: XCTest's own start time or duration is missing. This failure stands."
+    if test["errors"] != 1:
+        return None, (f"{name}: it failed {test['errors']} times, so the launch is not all that went wrong. "
+                      "This failure stands.")
+    steps = [text for _, text in test["steps_before_error"] if not text.startswith(NOT_A_STEP)]
+    if len(steps) != 2 or steps[0] != "Set Up" or not OPEN.match(steps[1]):
+        return None, (f"{name}: its steps before the failure were not just Set Up and opening the app "
+                      f"({', '.join(repr(step[:60]) for step in steps[:4])}). This failure stands.")
+    app = OPEN.match(steps[1]).group(1)
+    began = local_seconds(test["began"][0])
+    ended = began + test["took"]
+    after = test["steps"][len(test["steps_before_error"]):]
+    tear = [offset for offset, text in after if text == "Tear Down"]
+    if not tear:
+        return None, (f"{name}: XCTest's record shows no Tear Down step after the failure, so when it gave up "
+                      "is not known. This failure stands.")
+    gave_up = began + tear[0]
+    if not any(facts[kind] for kind in facts):
+        return None, (f"{name}: the simulator's log holds no launch lines from testmanagerd or runningboardd, so "
+                      "nothing shows the launch was held. This failure stands.")
+    asked = [at for at, who in facts["asked"] if who == pid and began - 1.0 <= at <= ended]
+    if len(asked) != 1:
+        return None, (f"{name}: the simulator's log shows {len(asked)} requests from testmanagerd for the app "
+                      f"(pid {pid}) while the test ran, not one. This failure stands.")
+    asked = asked[0]
+    if asked > gave_up:
+        return None, (f"{name}: testmanagerd's request for the app (pid {pid}) came at {clock(asked)}, after XCTest "
+                      f"gave up at {clock(gave_up)}, so it is not the request the test waited on. This failure stands.")
+    tracked = [at for at, who, bundle in facts["tracked"]
+               if who == pid and bundle == app and began - 1.0 <= at <= asked]
+    if not tracked:
+        return None, (f"{name}: the simulator's log does not show runningboardd starting to track pid {pid} as "
+                      f"{app} after the test began and before the request. This failure stands.")
+    start = tracked[-1]
+    # Only this process's lines count: from its own tracked line up to the next process with the same pid.
+    until = min((at for at, who, _ in facts["tracked"] if who == pid and at > start), default=float("inf"))
+
+    def mine(at):
+        return start <= at < until
+
+    seen = sorted(at for at, target, _ in facts["granted"] if target == pid and mine(at))
+    if not seen:
+        return None, (f"{name}: runningboardd never logged testmanagerd's request for the app (pid {pid}), so "
+                      "the log cannot show that it was held and not lost. This failure stands.")
+    if seen[0] <= ended:
+        return None, (f"{name}: runningboardd logged testmanagerd's request for the app (pid {pid}) at "
+                      f"{clock(seen[0])}, before the test ended at {clock(ended)}. This failure stands.")
+    ready = [at for at, who, bundle in facts["ready"] if who == pid and bundle == app and mine(at)]
+    if not ready or ready[0] > asked + ASSERTION_WAIT:
+        return None, (f"{name}: runningboardd did not mark the app (pid {pid}) ready before XCTest stopped "
+                      f"waiting at {clock(asked + ASSERTION_WAIT)}. This failure stands.")
+    endings = [(at, kind, sigterm) for at, who, _, kind, sigterm in facts["ended"] if who == pid and mine(at)]
+    early = [at for at, _, _ in endings if at < gave_up]
+    if early:
+        return None, (f"{name}: runningboardd logged the end of the app (pid {pid}) at {clock(early[0])}, before "
+                      f"XCTest gave up at {clock(gave_up)}. This failure stands.")
+    exits = [sigterm for _, kind, sigterm in endings if kind == "exited"]
+    if not exits or not all(exits):
+        return None, (f"{name}: runningboardd did not log the app (pid {pid}) ending only by SIGTERM after XCTest "
+                      "gave up, so it may have crashed, exited or been killed by the system. This failure stands.")
+    finish = min(at for at, kind, _ in endings if kind == "exited")
+    return (seen[0], asked, start), (f"{name}: the launch was never registered in time: testmanagerd asked for the app "
+                     f"(pid {pid}) at {clock(asked)}, and runningboardd first logged that request at "
+                     f"{clock(seen[0])}, after the test had ended at {clock(ended)}. runningboardd had the app's "
+                     f"process ready at {clock(ready[0])}, and it ran until runningboardd logged its end at "
+                     f"{clock(finish)} with SIGTERM, after XCTest gave up at {clock(gave_up)}.")
+
+
+def one_hold(held, facts):
+    seen = [at for _, _, at, _, _ in held]
+    if max(seen) - min(seen) > TOGETHER:
+        return (f"The held launch requests reached runningboardd at {clock(min(seen))} and {clock(max(seen))}, "
+                f"more than {TOGETHER:.1f} s apart, so they were not held together.")
+    pids = {pid for _, pid, _, _, _ in held}
+    first_ask = min(asked for _, _, _, asked, _ in held)
+    # The held requests waited up to and including the instant runningboardd first logged one of them. A line
+    # of another process at that very instant cannot be put before or after it, so it counts as while they waited.
+    through = [(at, target) for at, target, _ in facts["granted"]
+               if first_ask <= at <= min(seen) and target not in pids]
+    if through:
+        return (f"runningboardd took a request from testmanagerd for pid {through[0][1]} at {clock(through[0][0])}, "
+                "while the held requests waited, so it was not one hold of every request.")
+    # A request or a launch of the app that the log shows while the held requests waited, with no line of
+    # runningboardd taking it, may be one whose line was lost; then the log cannot show one hold of every request.
+    # Both are read from runningboardd's tracked line of the first held app on.
+    first_tracked = min(tracked for _, _, _, _, tracked in held)
+    own_asks = {(asked, pid) for _, pid, _, asked, _ in held}
+    waited = [(at, who) for at, who in facts["asked"] if first_tracked <= at <= min(seen) and (at, who) not in own_asks]
+    if waited:
+        return (f"testmanagerd asked for pid {waited[0][1]} at {clock(waited[0][0])}, while the held requests waited, "
+                "and that request was not held with them, so it was not one hold of every request.")
+    own_tracked = {(tracked, pid) for _, pid, _, _, tracked in held}
+    launched = [(at, who) for at, who, _ in facts["tracked"]
+                if first_tracked <= at <= min(seen) and (at, who) not in own_tracked]
+    if launched:
+        return (f"runningboardd started tracking pid {launched[0][1]} at {clock(launched[0][0])}, while the held "
+                "requests waited, and that launch was not held with them, so it was not one hold of every request.")
+    # A ready or end line of a process that is not one of the held ones (another pid, or a held pid before its own
+    # tracked line) while they waited: that process's other lines may have been lost.
+    own = {pid: tracked for _, pid, _, _, tracked in held}
+    unknown = sorted((record[0], record[1]) for kind in ("ready", "ended") for record in facts[kind]
+                     if first_tracked <= record[0] <= min(seen) and (record[1] not in own or record[0] < own[record[1]]))
+    # A held app ends with one Removing line and one exit line. A ready line of its pid after its first end line,
+    # or a second Removing or exit line, belongs to a later process with that pid.
+    for pid, tracked in own.items():
+        ends = set()
+        its = [(record[0], "ready") for record in facts["ready"] if record[1] == pid]
+        its += [(record[0], record[3]) for record in facts["ended"] if record[1] == pid]
+        for at, what in sorted(line for line in its if tracked <= line[0] <= min(seen)):
+            if (what == "ready" and ends) or what in ends:
+                unknown.append((at, pid))
+            elif what != "ready":
+                ends.add(what)
+    unknown.sort()
+    if unknown:
+        return (f"runningboardd logged pid {unknown[0][1]} at {clock(unknown[0][0])}, while the held requests waited, "
+                "and that process was not one of theirs, so it was not one hold of every request.")
+    before = [at for at, _, _ in facts["granted"] if at < first_ask]
+    if not before:
+        return ("The log shows no request from testmanagerd that went through before the hold, so when it began "
+                "is not known.")
+    start = max(before)
+    first_spawn = min(tracked for _, _, _, _, tracked in held)
+    if start >= first_spawn:
+        return (f"The last request from testmanagerd that went through came at {clock(start)}, after runningboardd "
+                f"started tracking the first held app at {clock(first_spawn)}, so the app may have held the requests.")
+    bundles = {bundle for at, who, bundle in facts["tracked"] if who in pids}
+
+    def other(who, at):
+        # A held pid's lines before its own tracked line belong to an earlier process with that pid.
+        return who not in own or at < own[who]
+
+    lines = {}
+    for kind in ("tracked", "ready", "ended"):
+        for record in facts[kind]:
+            at, who, bundle = record[0], record[1], record[2]
+            if bundle in bundles and other(who, at):
+                lines.setdefault(who, []).append((at, kind))
+    for target_at, target, bundle in facts["granted"]:
+        if bundle in bundles and other(target, target_at):
+            lines.setdefault(target, []).append((target_at, "granted"))
+    for who, seen_lines in sorted(lines.items()):
+        first = min(at for at, _ in seen_lines)
+        gone = min((at for at, kind in seen_lines if kind == "ended"), default=None)
+        if first < first_spawn and (gone is None or gone > start):
+            return (f"A copy of the app (pid {who}) was running after {clock(start)}, the last time a request from "
+                    "testmanagerd went through, so the app may have held the requests.")
+    return None
+
+
+def census(path: str) -> str:
+    head = "SETTING launch-hold: read"
+    try:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                empty = not handle.read(1)
+        except OSError:
+            empty = True
+        if empty:
+            return f"{head} no (the log stream wrote nothing)"
+        facts = read_launches(path)
+        if not facts["asked"]:
+            return f"{head} no (the log stream holds no request from testmanagerd)"
+        apps = ({who for _, who, bundle in facts["tracked"] + facts["ready"] if bundle == APP_BUNDLE}
+                | {who for _, who, bundle, _, _ in facts["ended"] if bundle == APP_BUNDLE}
+                | {target for _, target, bundle in facts["granted"] if bundle == APP_BUNDLE})
+        launches = [(at, who) for at, who in facts["asked"] if who in apps]
+        if not facts["granted"]:
+            return f"{head} no (testmanagerd asked {len(facts['asked'])} times and runningboardd logged none of them)"
+        if not launches:
+            return (f"{head} no (runningboardd named no launch of the app, so no request from testmanagerd can be "
+                    "tied to one)")
+        used = set()
+        waits = []
+        for at, who in launches:
+            match = next((index for index, (when, target, _) in enumerate(facts["granted"])
+                          if index not in used and target == who and when >= at - 1.0), None)
+            if match is not None:
+                used.add(match)
+                waits.append((facts["granted"][match][0] - at, who))
+        if not waits:
+            return f"{head} no (testmanagerd asked {len(launches)} times and runningboardd logged none of them)"
+        named = ({who for _, who, bundle in facts["tracked"] + facts["ready"] if bundle == APP_BUNDLE}
+                 | {who for _, who, bundle, _, _ in facts["ended"] if bundle == APP_BUNDLE})
+        tracked = {who for _, who, bundle in facts["tracked"] if bundle == APP_BUNDLE and who in named}
+        ready = {who for _, who, bundle in facts["ready"] if bundle == APP_BUNDLE and who in named}
+        exited = {who for _, who, bundle, kind, _ in facts["ended"]
+                  if bundle == APP_BUNDLE and kind == "exited" and who in named}
+        by_sigterm = {who for _, who, bundle, kind, sigterm in facts["ended"]
+                      if bundle == APP_BUNDLE and kind == "exited" and sigterm and who in named}
+        for word, found in (("tracked", tracked), ("ready", ready), ("exit", exited)):
+            if not found:
+                return (f"{head} no (runningboardd named launches of the app but logged no {word} line for them, so "
+                        "a held launch could not qualify)")
+        longest, pid = max(waits)
+        over = sum(1 for wait, _ in waits if wait > ASSERTION_WAIT)
+        return (f"{head} yes (app launches {len(launches)}, both lines {len(waits)}, longest {longest:.1f} s for pid "
+                f"{pid}, over 10 s {over}, never logged {len(launches) - len(waits)}; of the app's pids "
+                f"{len(named)}: tracked {len(tracked)}, ready {len(ready)}, ended by SIGTERM {len(by_sigterm)})")
+    except Exception as problem:  # the census never fails a job
+        return f"{head} no (the census could not run: {type(problem).__name__})"
+
+
+def decide(rows, events, limit: int = DEFAULT_LIMIT, keys=(), launches=None, launch_limit: int = LAUNCH_LIMIT):
     """Return (tests to run once more, the reasons to print).
 
     The list is empty unless every failed test may be run again.
@@ -596,21 +954,40 @@ def decide(rows, events, limit: int = DEFAULT_LIMIT, keys=()):
 
     reasons = []
     without = 0
+    held = []
     for test in failed:
         at, reason = lost_tap(test, events)
         if at is None and chord_steps(test)[1]:
             at, reason = lost_chord(test, keys)
+        elif at is None and launch_shaped(test) is not None:
+            if launches is None:
+                reason = f"{test['name']}: the simulator's log was not read for launches. This failure stands."
+            else:
+                found, reason = held_launch(test, launches)
+                at = found
+                if found is not None:
+                    held.append((test["name"], launch_shaped(test)) + found)
         reasons.append(reason)
         if at is None:
             without += 1
     if without:
-        reasons.append("Not every failed test failed on a tap the simulator cancelled or a key chord it did "
-                       "not deliver. Nothing is run again.")
+        reasons.append("Not every failed test failed on a tap the simulator cancelled, a key chord it did not "
+                       "deliver, or a launch that was never registered in time. Nothing is run again.")
         return [], reasons
-    if len(failed) > limit:
-        reasons.append(f"{len(failed)} tests had a cancelled tap or a lost key chord, more than the {limit} this "
+    others = len(failed) - len(held)
+    if others > limit:
+        reasons.append(f"{others} tests had a cancelled tap or a lost key chord, more than the {limit} this "
                        "would run again. Nothing is run again.")
         return [], reasons
+    if len(held) > launch_limit:
+        reasons.append(f"{len(held)} tests failed on a launch that was never registered in time, more than the "
+                       f"{launch_limit} this would run again. Nothing is run again.")
+        return [], reasons
+    if held:
+        problem = one_hold(held, launches)
+        if problem:
+            reasons.append(f"{problem} Nothing is run again.")
+            return [], reasons
     return names, reasons
 
 
@@ -629,6 +1006,9 @@ def confirm(rows, name: str):
 
 
 def main(argv) -> int:
+    if len(argv) == 3 and argv[1] == "census":
+        print(census(argv[2]))
+        return 0
     if len(argv) == 3 and argv[1] == "stamp":
         return stamp(argv[2])
     if len(argv) == 4 and argv[1] == "confirm":
@@ -653,12 +1033,13 @@ def main(argv) -> int:
             rows = read_times(argv[2])
             events = read_events(argv[3])
             keys = read_keys(argv[3])
+            launches = read_launches(argv[3])
         except (OSError, ValueError) as problem:
             print(f"The run's times or the simulator's log could not be read ({problem}). "
                   "Nothing is run again.", file=sys.stderr)
             return 1
         try:
-            again, reasons = decide(rows, events, limit, keys)
+            again, reasons = decide(rows, events, limit, keys, launches)
         except (ValueError, OverflowError) as problem:
             print(f"The run's times could not be read ({problem}). Nothing is run again.", file=sys.stderr)
             return 1

@@ -5,3 +5,8 @@ DerivedData/
 .codegraph/
 .superpowers/
 __pycache__/
+outputs/
+*.xcresult
+*.xcarchive
+*.ipa
+.DS_Store

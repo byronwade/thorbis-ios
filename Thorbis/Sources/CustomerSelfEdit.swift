@@ -205,7 +205,8 @@ struct CustomerSelfEditDraft: Codable, Equatable {
     var nameError: String? {
         let value = Self.clean(name)
         if value.isEmpty { return "Enter your name." }
-        if value.count > 200 { return "Use 200 characters or fewer." }
+        // customers.update: nameSchema trims, then counts UTF-16 units (valibot maxLength 200).
+        if !ServerTextLength.fitsUTF16(value, limit: 200) { return "Use 200 characters or fewer." }
         return nil
     }
 
@@ -214,6 +215,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
     var newContactError: String? {
         guard hasNewContact else { return nil }
         if Self.clean(newContactName).isEmpty { return "Add a name for the new contact." }
+        if let problem = Self.contactLengthProblem(name: newContactName, phone: newContactPhone) { return problem }
         return Self.emailProblem(newContactEmail)
     }
 
@@ -221,6 +223,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
         var errors: [String: String] = [:]
         for contact in contacts {
             if Self.clean(contact.name).isEmpty { errors[contact.id] = "Add a name." }
+            else if let problem = Self.contactLengthProblem(name: contact.name, phone: contact.phone) { errors[contact.id] = problem }
             else if let problem = Self.emailProblem(contact.email) { errors[contact.id] = problem }
         }
         return errors
@@ -234,7 +237,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
 
     var isValid: Bool {
         nameError == nil && emailError == nil && newContactError == nil && contactErrors.isEmpty && locationErrors.isEmpty &&
-        Self.clean(phone).count <= 30 && Self.clean(address).count <= 500
+        ServerTextLength.fitsUTF16(Self.clean(phone), limit: 30) && ServerTextLength.fitsUTF16(Self.clean(address), limit: 500)
     }
 
     private var hasNewContact: Bool {
@@ -337,6 +340,16 @@ struct CustomerSelfEditDraft: Codable, Equatable {
         }
     }
 
+    /// customers.addContact and updateContact trim, then count UTF-16 units: name 200, phone 30. The
+    /// limits live on CustomerContactDraft; this screen has no role field.
+    private static func contactLengthProblem(name: String, phone: String) -> String? {
+        switch CustomerContactDraft(name: name, role: nil, email: nil, phone: phone).tooLongField {
+        case .name?: "Use 200 characters or fewer."
+        case .phone?: "Keep the phone number to 30 characters."
+        case .role?, nil: nil
+        }
+    }
+
     private static func emailProblem(_ value: String) -> String? {
         let cleaned = clean(value)
         guard !cleaned.isEmpty else { return nil }
@@ -429,9 +442,6 @@ struct CustomerModeOwnerUnlockButton: View {
     @Environment(\.customerModeUnlock) private var unlock
     @State private var busy = false
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.unlock) { Self._printChanges() }
-        #endif
         Button {
             guard !busy, let unlock else { return }
             busy = true
@@ -484,9 +494,6 @@ struct CustomerModeContainer<Content: View>: View {
     @State private var unlocking = false
 
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.container)
-        #endif
         NavigationStack {
             Group {
                 if handingBack { handBackScreen } else { content({ handingBack = true }) }

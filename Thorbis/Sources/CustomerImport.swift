@@ -168,11 +168,11 @@ struct CustomerImportRow: Encodable, Equatable {
         let stateZip = [cell(mapping.state), cell(mapping.zip)].filter { !$0.isEmpty }.joined(separator: " ")
         let address = [street, cell(mapping.city), stateZip].filter { !$0.isEmpty }.joined(separator: ", ")
         let notes = cell(mapping.notes)
-        return CustomerImportRow(name: String(name.prefix(200)),
+        return CustomerImportRow(name: ServerTextLength.cutUTF16(name, limit: 200),
                                  phones: phones.isEmpty ? nil : phones,
                                  emails: emails.isEmpty ? nil : emails,
-                                 addresses: street.isEmpty ? nil : [String(address.prefix(500))],
-                                 notes: notes.isEmpty ? nil : String(notes.prefix(2000)))
+                                 addresses: street.isEmpty ? nil : [ServerTextLength.cutUTF16(address, limit: 500)],
+                                 notes: notes.isEmpty ? nil : ServerTextLength.cutUTF16(notes, limit: 2000))
     }
 }
 

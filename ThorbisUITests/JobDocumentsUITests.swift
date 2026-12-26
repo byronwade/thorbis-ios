@@ -105,8 +105,8 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         revealJobItem(row, in: app)
         row.tap()
-        XCTAssertTrue(app.staticTexts["invoice-detail-title"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Document unavailable"].waitForExistence(timeout: 20))
+        // Only an opened document says this. On a slow Mac the check can finish before its title is seen.
+        XCTAssertTrue(app.staticTexts["Document unavailable"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists)
     }
 
@@ -223,7 +223,9 @@ final class JobDocumentsUITests: XCTestCase {
             let once = NSPredicate(format: "label == %@", "Create requests: 1")
             expectation(for: once, evaluatedWith: count)
             waitForExpectations(timeout: 10)
-            let message = flag.contains("foreign") ? "Invoice could not be verified for this job" : "Sample invoice could not be created"
+            // An outage reads the same everywhere, whatever the server wrote.
+            let message = flag.contains("foreign") ? "Invoice could not be verified for this job"
+                : "Thorbis couldn\u{2019}t answer just now. Try again in a minute."
             XCTAssertTrue(app.staticTexts[message].waitForExistence(timeout: 10))
             XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists)
             XCTAssertTrue(create.exists)
@@ -809,14 +811,14 @@ final class JobDocumentsSafetyUITests: XCTestCase {
         // after revalidation, independently of the sheet navigation-bar query.
         // The job's own controls (its More circle) are back in reach.
         let handoff = app.buttons["Job actions"]
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: handoff)], timeout: 20)
-        if result != .completed {
+        let reachable = app.thorbisWaitToReach(handoff, timeout: 20)
+        if !reachable {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name = "Payment revocation accessibility hierarchy"
             hierarchy.lifetime = .keepAlways
             add(hierarchy)
         }
-        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(reachable, "The job's own controls are back once the payment sheet closes")
         XCTAssertFalse(app.buttons["Create payment link"].isHittable)
         // Paper 24: with the permission gone, no invoice card offers Collect payment.
         XCTAssertFalse(app.buttons["job-invoice-collect-\(invoice)"].exists)

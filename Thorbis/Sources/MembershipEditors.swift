@@ -13,6 +13,8 @@ enum ServerFlag: String, CaseIterable {
     case jobTexts = "job_sms_notices"
     /// `POST /v1/jobs/{id}/reschedule/undo`.
     case rescheduleUndo = "job_schedule_cycle_undo"
+    /// `GET` and `POST /v1/customers/{id}/notes`.
+    case customerNotes = "customer_notes"
 }
 
 extension SessionController {

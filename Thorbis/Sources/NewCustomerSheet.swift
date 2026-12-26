@@ -21,14 +21,35 @@ struct NewCustomerSheet: View {
     @State private var phone = ""
     @State private var email = ""
     @State private var address = ""
-    /// "How they found us": free words, up to 120 characters (customers.create referralSource).
+    /// "How they found us": free words, up to 120 UTF-16 units once trimmed (customers.create referralSource).
     @State private var referral = ""
     @State private var editingReferral = false
+    /// The way in at the service address, kept on the property it becomes.
+    @State private var gateCode = ""
+    @State private var accessNotes = ""
+    /// A business's own details, sent only for a commercial account.
+    @State private var industry = ""
+    @State private var billingTerms = ""
+    @State private var taxExempt = false
+    @State private var taxExemptId = ""
+    /// Someone else to reach: who is on site at a home, or who pays the bills at a business.
+    @State private var personName = ""
+    @State private var personPhone = ""
+    @State private var personEmail = ""
+    /// Said when the customer is saved but that person isn't: the sheet then only closes.
+    @State private var missedPerson: String?
+    @State private var savedCustomer: Customer?
     /// The saved customer whose new job is open ("Save and book a job").
     @State private var bookFor: Customer?
     /// Set once the customer is saved while their address is not a property yet: Save then tries
     /// only the property again and never makes a second customer.
     @State private var owed: NewCustomerSave.Owed?
+    /// The one key of this form's customer, the same on every try (`NewRecordKey`).
+    @State private var key = NewRecordKey<NewCustomerRequest>()
+    /// The customer an earlier try had already saved, when their record says something else than
+    /// the form does now. Nothing more is sent; the person is shown that record.
+    @State private var savedEarlier: Customer?
+    @State private var seeing: Customer?
     @State private var busy = false
     @State private var error: String?
     @State private var lookup: CustomerPhoneLookup = .notApplicable
@@ -38,14 +59,26 @@ struct NewCustomerSheet: View {
     /// The email is checked once they leave the field or press Save.
     @State private var emailChecked = false
 
-    private enum Field { case name, phone, email, address }
+    private enum Field { case name, phone, email, address, gate, access, industry, exempt, person, personPhone, personEmail }
 
     private var trimmedName: String { request.name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var emailValid: Bool {
-        let value = email.trimmingCharacters(in: .whitespaces)
+    private var emailValid: Bool { Self.looksLikeEmail(email) }
+    private static func looksLikeEmail(_ text: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespaces)
         return value.isEmpty || (value.contains("@") && value.contains(".") && !value.contains(" "))
     }
-    private var valid: Bool { !trimmedName.isEmpty && trimmedName.count <= 200 && emailValid && phone.count <= 30 && address.count <= 500 }
+    private var valid: Bool {
+        guard !trimmedName.isEmpty, NewCustomerSave.nameFits(trimmedName), emailValid, NewCustomerSave.phoneFits(phone),
+              NewCustomerSave.addressFits(address) else { return false }
+        return [gateProblem, accessProblem, industryProblem, exemptProblem, personProblem, personReachProblem].allSatisfy { $0 == nil }
+    }
+
+    private var commercial: Bool { request.accountType == "commercial" }
+    /// A property and a contact are added to the saved customer, which takes the right to edit them.
+    private var canAddDetails: Bool { session.can("customer.edit", feature: "core_crm") }
+    private var hasAddress: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Saved, with nothing left that Try again could help.
+    private var finished: Bool { missedPerson != nil && owed == nil }
 
     var body: some View {
         let canCreate = session.can("customer.create", feature: "core_crm")
@@ -61,7 +94,13 @@ struct NewCustomerSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if let error { ErrorBanner(message: error, tint: Theme.destructive, outer: 0) }
+                    if let savedEarlier {
+                        ErrorBanner(message: NewCustomerSave.savedEarlierNotice(savedEarlier), symbol: "person.crop.circle.badge.checkmark",
+                                    tint: Theme.muted,
+                                    action: session.can("customer.view", feature: "core_crm")
+                                        ? ErrorBanner.Action(title: "Open their record") { seeing = savedEarlier } : nil,
+                                    actionIdentifier: "new-customer-saved-earlier", outer: 0)
+                    } else if let error { ErrorBanner(message: error, tint: Theme.destructive, outer: 0) }
                     Group {
                         card {
                             field("Name", text: $request.name, prompt: "Danielle Marlowe", focus: .name, error: nameProblem)
@@ -81,18 +120,23 @@ struct NewCustomerSheet: View {
                             HStack(alignment: .center, spacing: 12) {
                                 field("Service address", text: $address, prompt: "412 Birchwood Ln, Sacramento", focus: .address,
                                       error: addressProblem, padded: false)
-                                    .textContentType(.fullStreetAddress).submitLabel(.done)
-                                    .onSubmit { Task { await commit() } }
+                                    .textContentType(.fullStreetAddress).submitLabel(canAddDetails ? .next : .done)
+                                    .onSubmit {
+                                        if canAddDetails { focused = hasAddress ? .gate : nil } else { Task { await commit() } }
+                                    }
                                 PaperIcon(.formPin, size: 20, color: Theme.muted)
                                     .frame(width: 20, height: 20).accessibilityHidden(true)
                             }
                             .padding(.horizontal, 16).padding(.vertical, 12)
+                            if hasAddress && canAddDetails { accessFields }
                             WellDivider(leading: 16)
                             choice("Account type") {
                                 ThorbisSegmented(options: [("residential", "Residential"), ("commercial", "Commercial")],
                                                  selection: Binding(get: { request.accountType ?? "residential" }, set: { request.accountType = $0 }))
                             }
                         }
+                        if commercial { businessCard }
+                        if canAddDetails { personCard }
                         // Paper 47A: how they found us, then how they like to be reached, on one card.
                         card {
                             referralRow
@@ -107,7 +151,7 @@ struct NewCustomerSheet: View {
                         }
                     }
                     // Saved: what they typed is on the record now; only the property is left to add.
-                    .disabled(owed != nil)
+                    .disabled(owed != nil || savedEarlier != nil || missedPerson != nil)
                     if offersBooking && canCreate && session.can("job.create", feature: "jobs") { bookingAction }
                 }
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 32)
@@ -143,6 +187,15 @@ struct NewCustomerSheet: View {
             .sheet(item: $bookFor, onDismiss: { dismiss() }) { customer in
                 SheetSurface { NewJobSheet(preselected: customer, justCreated: true, owedProperty: owed) }
             }
+            // The record an earlier try saved, where its details can be changed.
+            .sheet(item: $seeing) { customer in
+                SheetSurface {
+                    NavigationStack {
+                        CustomerDetailView(customer: customer).paperDestinations()
+                            .toolbar { ThorbisToolbarItem(placement: .topBarLeading) { Button("Done") { seeing = nil } } }
+                    }
+                }
+            }
             .onAppear {
                 if request.name.isEmpty { request.name = initialName.trimmingCharacters(in: .whitespacesAndNewlines) }
                 if phone.isEmpty { phone = initialPhone.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -172,8 +225,8 @@ struct NewCustomerSheet: View {
     private func header(canCreate: Bool) -> some View {
         // Once the customer is saved without their property, the way out keeps them ("Close") and
         // the commit tries only the property again, or is gone when trying again can't help.
-        PaperTaskBar(title: "New customer", cancelTitle: owed == nil ? "Cancel" : "Close", cancelDisabled: busy,
-                     commit: owed?.retryable == false ? nil : commitAction(canCreate: canCreate),
+        PaperTaskBar(title: "New customer", cancelTitle: owed == nil && savedEarlier == nil && missedPerson == nil ? "Cancel" : "Close", cancelDisabled: busy,
+                     commit: savedEarlier != nil || owed?.retryable == false || finished ? nil : commitAction(canCreate: canCreate),
                      onCancel: { dismiss() })
         // A title row is a bar: it stops growing at xLarge so the pills never break mid-word and
         // the title keeps its room. The form under it follows the reader's text size in full.
@@ -190,6 +243,65 @@ struct NewCustomerSheet: View {
         return ThorbisSheetHeaderAction(title: "Save customer", busy: busy, enabled: canCreate, identifier: "sheet-commit",
                                         hint: canCreate ? nil : "Your role can't add customers. Ask your office.",
                                         action: { Task { await commit() } })
+    }
+
+    /// Under the address once there is one: the gate code and what to know on the way in.
+    @ViewBuilder private var accessFields: some View {
+        WellDivider(leading: 16)
+        field("Gate code", text: $gateCode, prompt: "4482#", focus: .gate, error: commitPressed ? gateProblem : nil)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+        WellDivider(leading: 16)
+        field("Access notes", text: $accessNotes, prompt: "Side gate, dog in the yard", focus: .access,
+              error: commitPressed ? accessProblem : nil)
+    }
+
+    /// What the office agrees with a business: its trade, when it pays and whether it pays tax.
+    private var businessCard: some View {
+        card {
+            field("Industry", text: $industry, prompt: "Property management", focus: .industry,
+                  error: commitPressed ? industryProblem : nil)
+            WellDivider(leading: 16)
+            CustomerTermsRow(terms: $billingTerms)
+            WellDivider(leading: 16)
+            CustomerTaxExemptRow(isOn: $taxExempt)
+            if taxExempt {
+                WellDivider(leading: 16)
+                field("Tax exemption certificate", text: $taxExemptId, prompt: "Certificate ID", focus: .exempt,
+                      error: commitPressed ? exemptProblem : nil)
+            }
+        }
+    }
+
+    /// Who is on site at a home, or who the invoices go to at a business. How to reach them shows
+    /// once they have a name.
+    private var personCard: some View {
+        card {
+            field(commercial ? "Billing contact" : "Person on site", text: $personName, prompt: commercial ? "Dana Ortiz" : "Mike Reyes",
+                  focus: .person, error: commitPressed ? personProblem : nil)
+                .textContentType(.name)
+            if !personName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                WellDivider(leading: 16)
+                if commercial {
+                    field("Billing email", text: $personEmail, prompt: "ap@example.com", focus: .personEmail,
+                          error: commitPressed ? personReachProblem : nil)
+                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } else {
+                    field("Their mobile", text: $personPhone, prompt: "(916) 555-0142", focus: .personPhone,
+                          error: commitPressed ? personReachProblem : nil)
+                        .keyboardType(.phonePad)
+                }
+            }
+        }
+    }
+
+    /// The person as a contact on the customer, with the role the web intake gives them.
+    private var person: FieldContactCreate? {
+        let name = personName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, canAddDetails else { return nil }
+        let reach = (commercial ? personEmail : personPhone).trimmingCharacters(in: .whitespacesAndNewlines)
+        let known: String? = reach.isEmpty ? nil : reach
+        return commercial ? FieldContactCreate(name: name, role: "Billing", email: known)
+                          : FieldContactCreate(name: name, role: "On site", phone: known)
     }
 
     /// "How they found us" with the answer trailing in the muted ink and a quiet chevron, 56 tall.
@@ -272,18 +384,43 @@ struct NewCustomerSheet: View {
     private var nameProblem: String? {
         guard commitPressed else { return nil }
         if trimmedName.isEmpty { return "Add a name, like Danielle Marlowe." }
-        if trimmedName.count > 200 { return "Keep the name to 200 characters." }
+        if !NewCustomerSave.nameFits(trimmedName) { return "Keep the name to 200 characters." }
         return nil
     }
 
     /// Phone and address limits, said under their fields after Save is pressed.
-    private var phoneProblem: String? { commitPressed && phone.count > 30 ? "Keep the phone number to 30 characters." : nil }
-    private var addressProblem: String? { commitPressed && address.count > 500 ? "Keep the address to 500 characters." : nil }
+    private var phoneProblem: String? { commitPressed && !NewCustomerSave.phoneFits(phone) ? "Keep the phone number to 30 characters." : nil }
+    private var addressProblem: String? { commitPressed && !NewCustomerSave.addressFits(address) ? "Keep the address to 500 characters." : nil }
+
+    /// Limits the server keeps, said under the field after Save is pressed.
+    private static func tooLong(_ value: String, _ limit: Int) -> String? {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).count > limit ? "Keep this to \(limit.formatted()) characters." : nil
+    }
+    private var gateProblem: String? { Self.tooLong(gateCode, 40) }
+    private var accessProblem: String? { Self.tooLong(accessNotes, 2000) }
+    private var industryProblem: String? { commercial ? Self.tooLong(industry, 120) : nil }
+    private var exemptProblem: String? { commercial && taxExempt ? Self.tooLong(taxExemptId, 120) : nil }
+    private var personProblem: String? { Self.tooLong(personName, 200) }
+    private var personReachProblem: String? {
+        guard person != nil else { return nil }
+        if commercial { return Self.looksLikeEmail(personEmail) ? nil : "Check the email address, like ap@example.com." }
+        return Self.tooLong(personPhone, 30)
+    }
 
     private func commit(thenBook: Bool = false) async {
+        // Saved, and only a person is missing, who is added on the customer's page.
+        if finished, let savedCustomer {
+            if thenBook { focused = nil; bookFor = savedCustomer } else { dismiss() }
+            return
+        }
         // Saved, with a property that trying again can't add: nothing is sent again.
         if let owed, !owed.retryable {
             if thenBook { focused = nil; bookFor = owed.customer } else { dismiss() }
+            return
+        }
+        // An earlier try saved them: the booking opens for that customer, and nothing is sent again.
+        if let savedEarlier {
+            if thenBook { focused = nil; bookFor = savedEarlier } else { dismiss() }
             return
         }
         commitPressed = true
@@ -345,6 +482,15 @@ struct NewCustomerSheet: View {
         body.phone = clean(phone)
         body.email = clean(email)
         body.address = clean(address)
+        if commercial {
+            body.industry = clean(industry)
+            body.billingTerms = billingTerms.isEmpty ? nil : billingTerms
+            if taxExempt {
+                body.taxExempt = true
+                body.taxExemptId = clean(taxExemptId)
+            }
+        }
+        let person = self.person
         let session = self.session
         let access = NewCustomerSave.Access(session: session)
         let generation = session.generation
@@ -358,22 +504,46 @@ struct NewCustomerSheet: View {
                 // The customer is saved; only their address is left to add as a property.
                 outcome = try await NewCustomerSave.add(owed, api: api, access: access, currentAuthority: current)
             } else {
-                outcome = try await NewCustomerSave.run(body, referralSource: clean(String(referral.prefix(120))), api: api,
-                                                        access: access, currentAuthority: current)
+                key.sending(body)
+                do {
+                    outcome = try await NewCustomerSave.run(body, referralSource: NewCustomerSave.cleanReferral(referral),
+                                                            gateCode: clean(gateCode), accessNotes: clean(accessNotes), key: key, api: api,
+                                                            access: access, currentAuthority: current)
+                } catch {
+                    key.failed(with: error)
+                    throw error
+                }
+                savedCustomer = outcome.customer
+                // A record that says something else than the form is shown first; nothing is added to it.
+                if let person, !outcome.savedEarlier {
+                    missedPerson = await NewCustomerSave.addPerson(person, to: outcome.customer, api: api, access: access)
+                }
                 await store.refresh(api)
                 onCreated(outcome.customer)
+                if outcome.savedEarlier {
+                    // Their record says something else than the form: show it before anything else.
+                    error = nil
+                    focused = nil
+                    savedEarlier = outcome.customer
+                    return
+                }
             }
             owed = outcome.owed
             // The customer is kept either way; a property that didn't save is said in the error line.
-            error = outcome.owed?.notice
+            let notices = [outcome.owed?.notice, missedPerson].compactMap { $0 }
+            error = notices.isEmpty ? nil : notices.joined(separator: " ")
             if thenBook {
                 // The booking still opens: Book job tries an owed property again and says how it went.
                 focused = nil
                 bookFor = outcome.customer
-            } else if outcome.owed == nil {
+            } else if notices.isEmpty {
                 dismiss()
             }
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch {
+            // The server's words for the name, as the web shows them under the field; a refusal of the
+            // form never shows "validation failed:", and any other refusal keeps its own words.
+            self.error = NewCustomerSave.refusalMessage(error, field: "name")
+        }
     }
 }
 
@@ -442,33 +612,97 @@ enum NewCustomerSave {
         let customer: Customer
         /// Set while the customer is saved but their address is not a property yet.
         let owed: Owed?
+        /// An earlier try, whose answer never came, saved this customer with other details than the
+        /// form has now (`NewRecordKey`). Nothing was added to their record since.
+        var savedEarlier = false
+    }
+
+    static func savedEarlierNotice(_ customer: Customer) -> String {
+        "\(customer.name) was already saved from your first try. What you changed after that isn\u{2019}t on their record."
+    }
+
+    /// The saved customer, with the details the form can be compared with.
+    private struct Saved: Decodable {
+        let id: String
+        let name: String
+        let archived: Bool?
+        let createdAt: String?
+        let phone: String?
+        let email: String?
+        let address: String?
+        let accountType: String?
+        let preferredContact: String?
+        let industry: String?
+        let billingTerms: String?
+        let taxExempt: Bool?
+        let taxExemptId: String?
+
+        var customer: Customer { Customer(id: id, name: name, archived: archived, createdAt: createdAt, address: address) }
+
+        /// Whether the record says what the form says. The server may write a phone or an email its
+        /// own way, so those are compared by what they reach.
+        func matches(_ request: NewCustomerRequest) -> Bool {
+            func text(_ value: String?) -> String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            func number(_ value: String?) -> String { String(CustomerPhoneLookup.digits(value ?? "").suffix(10)) }
+            return text(name) == text(request.name) && number(phone) == number(request.phone) && text(email) == text(request.email)
+                && JobFallbackAddress.sameAddress(address ?? "", request.address ?? "")
+                && (accountType == nil || accountType == request.accountType)
+                && (preferredContact ?? request.preferredContact) == request.preferredContact
+                && text(industry) == text(request.industry) && text(billingTerms) == text(request.billingTerms)
+                && (taxExempt ?? false) == (request.taxExempt ?? false) && text(taxExemptId) == text(request.taxExemptId)
+        }
     }
 
     /// `customers.addLocation`'s body for the typed address: "Home" for a residential account and
     /// "Site" for a commercial one, as the web intake names them. Nil without an address.
-    static func property(address: String?, accountType: String?) -> FieldLocationCreate? {
+    /// The gate code and access notes typed beside the address go with it.
+    static func property(address: String?, accountType: String?, gateCode: String? = nil, accessNotes: String? = nil) -> FieldLocationCreate? {
         guard let address = address?.trimmingCharacters(in: .whitespacesAndNewlines), !address.isEmpty else { return nil }
-        return FieldLocationCreate(label: accountType == "commercial" ? "Site" : "Home", kind: "service", address: address)
+        return FieldLocationCreate(label: accountType == "commercial" ? "Site" : "Home", kind: "service", address: address,
+                                   notes: accessNotes, gateCode: gateCode)
     }
 
     /// `POST /v1/customers`, then `POST /v1/customers/{id}/locations` when the request carries an
     /// address. Throws only while the customer is not saved, or when the work was cancelled.
-    /// - Parameter currentAuthority: still the same session and workspace that started the save.
+    /// - Parameters:
+    ///   - key: the open form's key, the same on every try, with this try noted on it. When an
+    ///     earlier try had saved the customer with other details, they come back `savedEarlier` and
+    ///     no property is added.
+    ///   - currentAuthority: still the same session and workspace that started the save.
     @MainActor
-    static func run(_ request: NewCustomerRequest, referralSource: String? = nil, api: APIClient, access: Access,
-                    currentAuthority: @escaping @MainActor () -> Bool) async throws -> Outcome {
-        let customer: Customer
+    static func run(_ request: NewCustomerRequest, referralSource: String? = nil, gateCode: String? = nil,
+                    accessNotes: String? = nil, key: NewRecordKey<NewCustomerRequest>? = nil,
+                    api: APIClient, access: Access, currentAuthority: @escaping @MainActor () -> Bool) async throws -> Outcome {
+        let saved: Saved
         if let referralSource {
             // The same create, with "How they found us" beside the request's own fields.
-            customer = try await api.send("POST", "/v1/customers", body: NewCustomerIntake(request: request, referralSource: referralSource))
+            saved = try await api.send("POST", "/v1/customers", body: NewCustomerIntake(request: request, referralSource: referralSource),
+                                       idempotencyKey: key?.value)
         } else {
-            customer = try await api.createCustomer(request)
+            saved = try await api.send("POST", "/v1/customers", body: request, idempotencyKey: key?.value)
         }
-        guard let property = property(address: request.address, accountType: request.accountType) else {
+        let customer = saved.customer
+        if let key, key.mayHoldEarlierFacts(than: request), !saved.matches(request) {
+            return Outcome(customer: customer, owed: nil, savedEarlier: true)
+        }
+        guard let property = property(address: request.address, accountType: request.accountType, gateCode: gateCode,
+                                      accessNotes: accessNotes) else {
             return Outcome(customer: customer, owed: nil)
         }
         return try await add(Owed(customer: customer, property: property, uncertain: false), api: api, access: access,
                              currentAuthority: currentAuthority)
+    }
+
+    /// Adds the person on site or the billing contact to a saved customer. Tried once: the route
+    /// takes no idempotency key, so a second try after a lost answer could leave two. Nil once they
+    /// are added; otherwise what the sheet says.
+    @MainActor
+    static func addPerson(_ person: FieldContactCreate, to customer: Customer, api: APIClient, access: Access) async -> String? {
+        if access.canAdd {
+            let added = try? await api.createFieldContact(customer.id, request: person)
+            if added != nil { return nil }
+        }
+        return "\(customer.name) is saved, but \(person.name) wasn\u{2019}t added as a contact. Check the customer\u{2019}s page and add them there."
     }
 
     /// Adds an owed property. After a try that got no answer it reads the customer's locations
@@ -517,8 +751,41 @@ enum NewCustomerSave {
     }
 }
 
+/// The limits New customer and Book a job's new caller check before sending, counted the way the
+/// server counts them: customers.create trims each field, then valibot's maxLength counts UTF-16
+/// units (name 200, phone 30, address 500, "How they found us" 120). Swift's count is whole
+/// characters, and an emoji is one character but two units.
+extension NewCustomerSave {
+    static func nameFits(_ name: String) -> Bool { ServerTextLength.fitsUTF16(trimmed(name), limit: 200) }
+    static func phoneFits(_ phone: String) -> Bool { ServerTextLength.fitsUTF16(trimmed(phone), limit: 30) }
+    static func addressFits(_ address: String) -> Bool { ServerTextLength.fitsUTF16(trimmed(address), limit: 500) }
+
+    /// "How they found us" as sent: trimmed first, so leading spaces don't use up the limit, cut on
+    /// whole characters to 120 UTF-16 units, trimmed again, and nil when nothing is left.
+    static func cleanReferral(_ typed: String) -> String? {
+        let cut = trimmed(ServerTextLength.cutUTF16(trimmed(typed), limit: 120))
+        return cut.isEmpty ? nil : cut
+    }
+
+    /// The words for a refused save, for the sheet's one error line. The server's words for `field`
+    /// win. A validation refusal (its category, or a detail that starts "validation failed:") shows
+    /// the first words it has for any field, else "Check each field above.", so the server's
+    /// "validation failed: path: message" never shows. Any other refusal keeps its own words.
+    static func refusalMessage(_ error: Error, field: String) -> String {
+        guard let problem = error as? Problem else { return error.localizedDescription }
+        if let words = problem.message(for: field) { return words }
+        guard problem.category == "validation" || problem.detail?.hasPrefix("validation failed:") == true else {
+            return error.localizedDescription
+        }
+        let said = (problem.errors ?? []).first { $0.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        return said?.message ?? "Check each field above."
+    }
+
+    private static func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 /// `customers.create` with "How they found us": the request's own fields, then `referralSource`
-/// (createCustomerInputSchema accepts it; up to 120 characters).
+/// (createCustomerInputSchema accepts it; up to 120 UTF-16 units once trimmed).
 struct NewCustomerIntake: Encodable {
     let request: NewCustomerRequest
     let referralSource: String

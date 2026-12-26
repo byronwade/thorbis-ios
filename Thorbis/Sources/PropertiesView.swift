@@ -258,6 +258,57 @@ struct PropertiesView: View {
     }
 }
 
+/// A property opened by its own id (a search result): whose it is comes first, then the same page
+/// the Properties list opens.
+struct PropertyPage: View {
+    let locationID: String
+    @EnvironmentObject private var api: APIClient
+    @State private var row: PropertyRow?
+    @State private var error: String?
+
+    var body: some View {
+        if let row {
+            PropertyDetailView(row: row)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let error {
+                        ErrorBanner(message: error) { await load() }
+                    } else {
+                        SkeletonRows(count: 4, leading: false)
+                    }
+                }
+                .padding(.top, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Theme.canvas)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            guard let customerID = try await api.customerID(ofLocation: locationID) else {
+                error = "This property is no longer on a customer."
+                return
+            }
+            let record = try await api.fieldCustomer(customerID)
+            let place = try await api.fieldLocations(customerID).first { $0.id == locationID }
+            guard let place else {
+                error = "This property is no longer on a customer."
+                return
+            }
+            row = PropertyRow(location: place, customer: Customer(id: record.id, name: record.name, archived: record.archived,
+                                                                  createdAt: record.createdAt))
+        } catch is CancellationError {
+        } catch {
+            self.error = error.plainMessage(subject: "this property")
+        }
+    }
+}
 
 /// One "Access" fact on a property page.
 private struct PropertyFact: Identifiable {

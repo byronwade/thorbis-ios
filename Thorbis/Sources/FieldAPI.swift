@@ -35,7 +35,7 @@ struct JobRecord: Codable, Identifiable, Hashable, Sendable {
     let allowedTransitions: [String]?
 }
 
-struct FieldJobCreate: Encodable {
+struct FieldJobCreate: Encodable, Equatable {
     let customerId: String
     let title: String
     let locationId: String?
@@ -226,6 +226,8 @@ struct JobNoteRecord: Codable, Identifiable, Hashable, Sendable {
     let authorUserId: String
     let body: String
     let createdAt: String
+    /// Who wrote it, from servers that send the name with the note (a technician can't read the roster).
+    var authorName: String? = nil
 }
 
 /// Legacy photos are raw-byte uploads; this is only the metadata list record.
@@ -334,6 +336,20 @@ struct CustomerContactDraft {
             email: Self.updateValue(email),
             phone: Self.updateValue(phone)
         )
+    }
+
+    /// A field whose text is longer than the server takes.
+    enum Field: Equatable { case name, role, phone }
+
+    /// The first field, in the order name, role, phone, whose text as the request sends it (`cleaned`) is over
+    /// the server's limit, counted in UTF-16 units as valibot's maxLength counts them: name 200 (nameSchema),
+    /// role 120 (labelSchema), phone 30 (phoneSchema), the same for adding and for changing a contact. A blank
+    /// role or phone is left out of the request, so it is never too long. Nil when every field fits.
+    var tooLongField: Field? {
+        if let name = Self.cleaned(name), !ServerTextLength.fitsUTF16(name, limit: 200) { return .name }
+        if let role = Self.cleaned(role), !ServerTextLength.fitsUTF16(role, limit: 120) { return .role }
+        if let phone = Self.cleaned(phone), !ServerTextLength.fitsUTF16(phone, limit: 30) { return .phone }
+        return nil
     }
 
     private static func updateValue(_ value: String?) -> FieldContactPatch<String> {
@@ -1076,8 +1092,9 @@ extension APIClient {
         return try await allFieldPages("/v1/jobs", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent)
     }
     func fieldJob(_ id: String, requireFresh: Bool = false) async throws -> JobRecord { try await send("GET", fieldPath("/v1/jobs", id: id), requireFresh: requireFresh) }
-    func createFieldJob(_ request: FieldJobCreate) async throws -> JobRecord {
-        try await send("POST", "/v1/jobs", body: request)
+    /// - Parameter key: the open form's `NewRecordKey`, the same on every try.
+    func createFieldJob(_ request: FieldJobCreate, key: String? = nil) async throws -> JobRecord {
+        try await send("POST", "/v1/jobs", body: request, idempotencyKey: key)
     }
     func fieldCustomers(includeArchived: Bool = false) async throws -> [CustomerRecord] {
         let query = includeArchived ? [URLQueryItem(name: "includeArchived", value: "true")] : []
@@ -1171,6 +1188,17 @@ extension APIClient {
         return try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/notes"), body: Body(body: body))
     }
 
+    /// The company's notes on a customer, newest first, every page. Behind `customer_notes`.
+    func customerNotes(_ customerID: String) async throws -> [CustomerNoteRecord] {
+        try await allFieldPages(fieldPath("/v1/customers", id: customerID, suffix: "/notes"))
+    }
+
+    /// Adds a note the whole company can read. The server keeps notes as written: none is edited or deleted.
+    func addCustomerNote(_ customerID: String, body: String) async throws -> CustomerNoteRecord {
+        struct Body: Encodable { let body: String }
+        return try await send("POST", fieldPath("/v1/customers", id: customerID, suffix: "/notes"), body: Body(body: body))
+    }
+
     func progressFieldJob(_ jobID: String, request: FieldProgressRequest) async throws -> JobRecord {
         try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/progress"), body: request)
     }
@@ -1186,8 +1214,9 @@ extension APIClient {
     func fieldEstimateWithProvenance(_ id: String, requireFresh: Bool = false, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> APIRead<EstimateRecord> {
         try await sendWithProvenance(fieldPath("/v1/estimates", id: id), requireFresh: requireFresh, saveIfCurrent: saveIfCurrent)
     }
-    func createFieldEstimate(_ request: FieldEstimateCreate) async throws -> EstimateRecord {
-        try await send("POST", "/v1/estimates", body: request)
+    /// - Parameter key: the open form's key, the same on every try (`NewRecordKey`).
+    func createFieldEstimate(_ request: FieldEstimateCreate, key: String? = nil) async throws -> EstimateRecord {
+        try await send("POST", "/v1/estimates", body: request, idempotencyKey: key)
     }
     /// Estimates related to a job (`GET /v1/jobs/{id}/estimates`), as link records.
     func fieldJobEstimateLinks(_ jobID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [JobEstimateLink] {

@@ -856,6 +856,57 @@ final class FieldAPITests: XCTestCase {
         XCTAssertNil(draft.makeUpdateRequest())
     }
 
+    // MARK: A contact's limits count as the server counts them (addContact and updateContact: trim, then UTF-16 units)
+
+    private func contactDraft(name: String = "Alex", role: String? = nil, phone: String? = nil) -> CustomerContactDraft {
+        CustomerContactDraft(name: name, role: role, email: nil, phone: phone)
+    }
+
+    func testContactNameIsTooLongPast200UTF16Units() {
+        let grin = "\u{1F600}"
+        XCTAssertNil(contactDraft(name: String(repeating: "a", count: 200)).tooLongField)
+        XCTAssertEqual(contactDraft(name: String(repeating: "a", count: 201)).tooLongField, .name)
+        XCTAssertNil(contactDraft(name: String(repeating: grin, count: 100)).tooLongField, "100 emoji are 200 units")
+        XCTAssertEqual(contactDraft(name: String(repeating: grin, count: 101)).tooLongField, .name, "101 emoji are 202 units")
+        XCTAssertEqual(contactDraft(name: "a" + String(repeating: grin, count: 100)).tooLongField, .name, "201 units")
+        XCTAssertNil(contactDraft(name: "  " + String(repeating: "a", count: 200) + " \n").tooLongField,
+                     "The spaces around the name are not sent, so they are not counted")
+        XCTAssertNil(contactDraft(name: String(repeating: "a", count: 200) + "\u{0085}").tooLongField,
+                     "A trailing U+0085 is trimmed before sending, so 200 units are sent")
+    }
+
+    func testContactRoleIsTooLongPast120UTF16Units() {
+        let grin = "\u{1F600}"
+        XCTAssertNil(contactDraft(role: String(repeating: "a", count: 120)).tooLongField)
+        XCTAssertEqual(contactDraft(role: String(repeating: "a", count: 121)).tooLongField, .role)
+        XCTAssertNil(contactDraft(role: String(repeating: grin, count: 60)).tooLongField, "60 emoji are 120 units")
+        XCTAssertEqual(contactDraft(role: "a" + String(repeating: grin, count: 60)).tooLongField, .role, "121 units")
+        XCTAssertNil(contactDraft(role: " " + String(repeating: "a", count: 120) + " ").tooLongField, "Spaces around are not counted")
+    }
+
+    func testContactPhoneIsTooLongPast30UTF16Units() {
+        let grin = "\u{1F600}"
+        XCTAssertNil(contactDraft(phone: String(repeating: "5", count: 30)).tooLongField)
+        XCTAssertEqual(contactDraft(phone: String(repeating: "5", count: 31)).tooLongField, .phone)
+        XCTAssertNil(contactDraft(phone: String(repeating: grin, count: 15)).tooLongField, "15 emoji are 30 units")
+        XCTAssertEqual(contactDraft(phone: "a" + String(repeating: grin, count: 15)).tooLongField, .phone, "31 units")
+        XCTAssertNil(contactDraft(phone: "  5551234567  " + String(repeating: " ", count: 20)).tooLongField,
+                     "34 characters typed, 10 sent")
+    }
+
+    func testBlankOptionalsAreNeverTooLongAndNameComesFirst() {
+        XCTAssertNil(contactDraft(role: String(repeating: " ", count: 121), phone: String(repeating: " ", count: 31)).tooLongField,
+                     "A blank role or phone is left out of the request")
+        XCTAssertNil(contactDraft(role: nil, phone: nil).tooLongField)
+        let long = String(repeating: "a", count: 201)
+        XCTAssertEqual(contactDraft(name: long, role: long, phone: long).tooLongField, .name)
+        XCTAssertEqual(contactDraft(role: long, phone: long).tooLongField, .role)
+        XCTAssertEqual(contactDraft(phone: long).tooLongField, .phone)
+        let draft = contactDraft(name: long, role: "Spouse", phone: "555-0100")
+        XCTAssertEqual(draft.makeRequest()?.name, long, "The check does not change what the request holds")
+        XCTAssertNotNil(draft.makeUpdateRequest())
+    }
+
     func testBlankCustomerContactOptionalsAreOmittedFromRequestBody() async throws {
         let contact = #"{"id":"00000000-0000-4000-8000-000000000006","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","name":"Alex","primary":false,"createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#
         let client = APIClient(session: URLProtocolFixture.session([.init(201, contact)]), baseURL: "https://app.thorbis.com")

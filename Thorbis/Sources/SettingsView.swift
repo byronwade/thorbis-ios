@@ -147,6 +147,7 @@ struct SettingsView: View {
                     }
                     .padding(.top, 22)
 
+                    AppUpdateRow()
                     Text("Thorbis \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .center)

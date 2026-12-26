@@ -160,13 +160,14 @@ final class FinancialActionAPITests: XCTestCase {
 
     func testEstimateActionsSendExplicitRevisionEvidence() async throws {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, estimate), .init(200, estimate), .init(200, estimate)]), baseURL: "https://app.thorbis.com")
-        _ = try await client.sendFieldEstimate(estimateID, expectedRevisionNumber: 0)
+        _ = try await client.sendFieldEstimate(estimateID, expectedRevisionNumber: 0, expectedUpdatedAt: "2026-10-26T12:00:00.123Z")
         _ = try await client.approveFieldEstimate(estimateID, revisionNumber: 1)
         _ = try await client.declineFieldEstimate(estimateID, revisionNumber: 1)
         let requests = URLProtocolFixture.recorded
         XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/estimates/\(estimateID)/send", "/v1/estimates/\(estimateID)/approve", "/v1/estimates/\(estimateID)/decline"])
         let bodies = try requests.map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.body)) as? [String: Any]) }
         XCTAssertEqual(bodies[0]["expectedRevisionNumber"] as? Int, 0)
+        XCTAssertEqual(bodies[0]["expectedUpdatedAt"] as? String, "2026-10-26T12:00:00.123Z", "The draft as the phone shows it, so an unseen change is never sent")
         XCTAssertEqual(bodies[1]["revisionNumber"] as? Int, 1)
         XCTAssertEqual(bodies[2]["revisionNumber"] as? Int, 1)
     }
@@ -236,7 +237,8 @@ final class FinancialActionAPITests: XCTestCase {
             XCTFail("Expected stale estimate revision conflict")
         } catch let problem as Problem {
             XCTAssertEqual(problem.status, 409)
-            XCTAssertTrue(problem.localizedDescription.contains("expected 1, current 2"))
+            XCTAssertEqual(problem.detail, "estimate revision changed: expected 1, current 2", "The server's own text is kept")
+            XCTAssertEqual(problem.localizedDescription, "Someone else changed this estimate. Please review the current estimate, then try again.")
         }
 
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1)

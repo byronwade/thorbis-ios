@@ -85,6 +85,8 @@ struct NewJobSheet: View {
     // Who's calling
     @State private var query = ""
     @State private var records: [CustomerRecord] = []
+    /// A list that didn't load says so where it would show, with Try again; it never looks empty.
+    @State private var recordsProblem: Error?
     /// A customer the server's phone lookup found for the typed number.
     @State private var phoneMatch: Customer?
     /// Names learned outside the lists (lookups, a customer created here).
@@ -100,6 +102,7 @@ struct NewJobSheet: View {
     // Where
     @State private var locations: [ServiceLocationRecord] = []
     @State private var locationsLoaded = false
+    @State private var locationsProblem: Error?
 
     // When
     enum DayChoice: Hashable { case notYet, today, tomorrow, pick }
@@ -112,11 +115,20 @@ struct NewJobSheet: View {
     // Who goes
     @State private var tech: FieldAssignee?
     @State private var people: [FieldAssignee] = []
+    @State private var peopleProblem: Error?
 
+    /// The one key of this form's job, and of the customer added in it, the same on every try
+    /// (`NewRecordKey`). A customer that was saved spends their key: the next one added gets a new one.
+    @State private var jobKey = NewRecordKey<FieldJobCreate>()
+    @State private var customerKey = NewRecordKey<NewCustomerRequest>()
     /// Set once each part is saved, so a retry never creates a second customer or job.
     @State private var savedJob: JobRecord?
     @State private var timeSaved = false
     @State private var techSaved = false
+    /// The saved job is from an earlier try whose answer never came, and says something else than
+    /// the form: the person is shown that job, and told so.
+    @State private var savedEarlier: SavedEarlier?
+    private enum SavedEarlier { case sameCustomer, otherCustomer }
     /// A new caller saved before their address became a property; Try again adds only that.
     @State private var owedProperty: NewCustomerSave.Owed?
     /// Customers made in this sheet, or just before it opened (`justCreated`). The property made
@@ -170,7 +182,8 @@ struct NewJobSheet: View {
     /// Something booked part-way can still be sent again: a time or technician that didn't save, or
     /// a property that trying again can add.
     private var retryLeft: Bool {
-        (canAssign && when != nil && !timeSaved) || (canAssign && tech != nil && !techSaved) || owedProperty?.retryable == true
+        guard savedEarlier != .otherCustomer else { return false }
+        return (canAssign && when != nil && !timeSaved) || (canAssign && tech != nil && !techSaved) || owedProperty?.retryable == true
     }
 
     var body: some View {
@@ -456,6 +469,7 @@ struct NewJobSheet: View {
                     if let callerProblem { FieldProblem(message: callerProblem) }
                     else { Text("Search by name, phone or street.").font(Theme.font(13)).foregroundStyle(Theme.muted) }
                 }
+                if let recordsProblem { loadProblem("The customer list didn't load.", recordsProblem) { await loadCustomers() } }
                 callerResults
             }
         }
@@ -590,7 +604,7 @@ struct NewJobSheet: View {
                     .frame(minHeight: 36)
             }
             .disabled(busy)
-            if newName.trimmingCharacters(in: .whitespaces).count > 200 {
+            if !NewCustomerSave.nameFits(newName) {
                 FieldProblem(message: "Keep the name to 200 characters.")
             }
         }
@@ -643,6 +657,8 @@ struct NewJobSheet: View {
             } else if !canReadCustomers {
                 Text("Your role can't read customer addresses; the job is booked without one.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+            } else if let locationsProblem {
+                loadProblem("This customer's addresses didn't load.", locationsProblem) { await loadLocations() }
             } else if !locationsLoaded {
                 SkeletonRows(count: 1, inset: 0)
             } else if locations.isEmpty {
@@ -799,7 +815,9 @@ struct NewJobSheet: View {
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .disabled(busy || techSaved)
-            if people.isEmpty {
+            if let peopleProblem {
+                loadProblem("The team list didn't load.", peopleProblem) { await loadPeople() }
+            } else if people.isEmpty {
                 Text("Loading the team…").font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
             }
         }
@@ -841,7 +859,8 @@ struct NewJobSheet: View {
 
     private var newCustomerValid: Bool {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !name.isEmpty && name.count <= 200 && newPhone.count <= 30 && newAddress.count <= 500
+        return !name.isEmpty && NewCustomerSave.nameFits(name) && NewCustomerSave.phoneFits(newPhone)
+            && NewCustomerSave.addressFits(newAddress)
     }
 
     private var canBook: Bool {
@@ -892,8 +911,8 @@ struct NewJobSheet: View {
         titleProblem = title.isEmpty ? "Say what's wrong, like \u{201C}AC not cooling.\u{201D}" : nil
         timeProblem = canAssign && dayChoice != .notYet && when == nil ? "Pick an arrival time, or choose Not yet." : nil
         if callerProblem == nil, draft.customerID.isEmpty, addingCustomer {
-            if newPhone.count > 30 { callerProblem = "Keep the phone number to 30 characters." }
-            else if newAddress.count > 500 { callerProblem = "Keep the address to 500 characters." }
+            if !NewCustomerSave.phoneFits(newPhone) { callerProblem = "Keep the phone number to 30 characters." }
+            else if !NewCustomerSave.addressFits(newAddress) { callerProblem = "Keep the address to 500 characters." }
         }
         if callerProblem == nil, titleProblem == nil, timeProblem == nil, !draft.titleIsTooLong, !draft.notesAreTooLong {
             // Nothing in a field explains it: say so where the page's problems go.
@@ -951,26 +970,66 @@ struct NewJobSheet: View {
     }
 
     private func loadLists() async {
-        let generation = session.generation
-        async let roster: [FieldAssignee] = canAssign ? ((try? await api.fieldAssignees()) ?? []) : []
-        async let all: [CustomerRecord] = canReadCustomers ? ((try? await api.fieldCustomers()) ?? []) : []
-        let (team, customers) = await (roster, all)
-        guard session.generation == generation, !Task.isCancelled else { return }
-        let organizationID = session.activeOrganization?.id
-        people = team
-        records = customers.filter { $0.organizationId == organizationID }
+        async let team: Void = loadPeople()
+        async let customers: Void = loadCustomers()
+        _ = await (team, customers)
     }
 
+    private func loadPeople() async {
+        peopleProblem = nil
+        guard canAssign else { people = []; return }
+        let generation = session.generation
+        do {
+            let team = try await api.fieldAssignees()
+            guard session.generation == generation, !Task.isCancelled else { return }
+            people = team
+        } catch {
+            guard session.generation == generation, !Task.isCancelled else { return }
+            people = []
+            peopleProblem = error
+        }
+    }
+
+    private func loadCustomers() async {
+        recordsProblem = nil
+        guard canReadCustomers else { records = []; return }
+        let generation = session.generation
+        do {
+            let customers = try await api.fieldCustomers()
+            guard session.generation == generation, !Task.isCancelled else { return }
+            let organizationID = session.activeOrganization?.id
+            records = customers.filter { $0.organizationId == organizationID }
+        } catch {
+            guard session.generation == generation, !Task.isCancelled else { return }
+            records = []
+            recordsProblem = error
+        }
+    }
+
+    /// When the addresses can't be read, the place this form was opened for ("New job here") stays
+    /// on the job.
     private func loadLocations() async {
+        locationsProblem = nil
         let customerID = draft.customerID
         guard !customerID.isEmpty, canReadCustomers else { return }
         let generation = session.generation
         let organizationID = session.activeOrganization?.id
-        let places = (try? await api.fieldLocations(customerID)) ?? []
-        guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
-        locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID }
-        locationsLoaded = true
-        draft.locationID = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+        do {
+            let places = try await api.fieldLocations(customerID)
+            guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
+            locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID }
+            locationsLoaded = true
+            draft.locationID = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+        } catch {
+            guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
+            locationsProblem = error
+        }
+    }
+
+    /// What didn't load, why, and Try again. Trying a refused permission again only refuses again.
+    private func loadProblem(_ what: String, _ error: Error, retry: @escaping () async -> Void) -> some View {
+        ErrorBanner(message: "\(what) \(error.plainMessage())",
+                    action: ProblemKind(error) == .forbidden ? nil : ErrorBanner.Action(title: "Try again", run: retry), outer: 0)
     }
 
     /// The server's phone lookup for a typed number (7+ digits). Never blocks booking.
@@ -1023,15 +1082,28 @@ struct NewJobSheet: View {
                 }
                 let body = NewCustomerRequest(name: newName.trimmingCharacters(in: .whitespacesAndNewlines),
                                               phone: clean(newPhone), address: clean(newAddress), accountType: "residential")
-                let outcome = try await NewCustomerSave.run(body, api: api, access: NewCustomerSave.Access(session: session),
+                customerKey.sending(body)
+                let outcome: NewCustomerSave.Outcome
+                do {
+                    outcome = try await NewCustomerSave.run(body, key: customerKey, api: api, access: NewCustomerSave.Access(session: session),
                                                             currentAuthority: { stillHere() })
+                } catch {
+                    customerKey.failed(with: error)
+                    throw error
+                }
                 guard stillHere() else { return }
+                customerKey = NewRecordKey()
                 let customer = outcome.customer
                 createdCustomers.insert(customer.id)
                 knownNames[customer.id] = customer.name
                 draft.customerID = customer.id
                 addingCustomer = false
                 owedProperty = outcome.owed
+                if outcome.savedEarlier {
+                    // They are the caller now, as saved. The job waits until the person has seen that.
+                    self.error = NewCustomerSave.savedEarlierNotice(customer) + " If they\u{2019}re the right customer, book the job. If not, tap Change."
+                    return
+                }
             } else if let owed = owedProperty, owed.customer.id == draft.customerID, owed.retryable {
                 owedProperty = try await NewCustomerSave.add(owed, api: api, access: NewCustomerSave.Access(session: session),
                                                              currentAuthority: { stillHere() }).owed
@@ -1043,10 +1115,25 @@ struct NewJobSheet: View {
                 job = savedJob
             } else {
                 guard let request = draft.request else { return }
-                job = try await api.createFieldJob(request)
+                do {
+                    job = try await api.createFieldJob(request, key: jobKey.sending(request))
+                } catch {
+                    jobKey.failed(with: error)
+                    throw error
+                }
                 savedJob = job
+                if jobKey.mayHoldEarlierFacts(than: request), !request.matches(job) {
+                    // An earlier try saved this job before the form changed (`NewRecordKey`).
+                    savedEarlier = request.isFor(job.customerId) ? .sameCustomer : .otherCustomer
+                }
             }
             guard stillHere() else { return }
+            if savedEarlier == .otherCustomer {
+                // The time and technician are for the customer in the form, not for the saved job's.
+                let name = match(for: job.customerId)?.name
+                error = "A job for \(name ?? "another customer") was already saved from your first try, before you changed the customer. Open it to change or cancel it, then book this one from a new form."
+                return
+            }
             // 3. When and who, each only when chosen.
             var failed: [String] = []
             if canAssign, let when, !timeSaved,
@@ -1065,13 +1152,21 @@ struct NewJobSheet: View {
             _ = await store.refresh(api)
             guard stillHere() else { return }
             let owedNotice = owedProperty.flatMap { $0.customer.id == job.customerId ? $0.notice : nil }
-            if !failed.isEmpty || owedNotice != nil {
+            let earlierNotice = savedEarlier == nil ? nil
+                : "This job was already saved from your first try. What you changed after that in its title, address or notes isn\u{2019}t on it. Open the job to change it."
+            if !failed.isEmpty || owedNotice != nil || earlierNotice != nil {
                 let parts: [String?] = [failed.isEmpty ? nil : "The job was booked, but the \(failed.joined(separator: " and ")) didn't save. Tap Try again, or open the job to set it there.",
-                                        owedNotice]
+                                        owedNotice, earlierNotice]
                 error = parts.compactMap { $0 }.joined(separator: " ")
+                // Said once, with nothing left to save: pressing again opens the job.
+                if failed.isEmpty && owedNotice == nil { savedEarlier = nil }
                 return
             }
             if session.can("job.view", feature: "jobs") { createdJobID = job.id } else { dismiss() }
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch {
+            // The server's words for the job's title, as the web shows them; the sheet has one error line.
+            // A refusal of the form never shows "validation failed:"; any other refusal keeps its own words.
+            self.error = NewCustomerSave.refusalMessage(error, field: "title")
+        }
     }
 }

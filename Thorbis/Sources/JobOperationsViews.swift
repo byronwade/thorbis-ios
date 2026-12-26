@@ -183,6 +183,7 @@ enum WrapUpList {
     /// The row "Wrap up job" opens next: the first open one that is asked for.
     static func next(_ rows: [WrapUpRow]) -> WrapUpRow? { rows.first { !$0.done && $0.required } }
 
+    // Used only by unit tests today; kept by decision (BYR-1931).
     /// "3 of 4": the rows that count (asked for, or already done).
     static func progress(_ rows: [WrapUpRow]) -> (done: Int, total: Int) {
         let counted = rows.filter { $0.required || $0.done }
@@ -257,7 +258,8 @@ struct JobCloseoutView: View {
         switch requirement.kind {
         case "notes": return outbox.pendingNotes(for: jobID).contains { $0.state == .pending }
         case "photos":
-            return closeout.facts.photoCount + waitingPhotos >= closeout.policy.requiredPhotoCount
+            // A photo that can't be sent never reaches the server's count.
+            return closeout.facts.photoCount + pendingMedia.photosToSend(for: jobID) >= closeout.policy.requiredPhotoCount
         case "check": return outbox.waitingChecks(jobID: jobID).contains(String(requirement.requirement.dropFirst("check:".count)))
         case "payment_or_unpaid_disposition":
             return waitingPaymentsCoverBalance
@@ -265,7 +267,7 @@ struct JobCloseoutView: View {
         }
     }
     /// Photos of this job still on this phone (`PendingMediaStore`).
-    private var waitingPhotos: Int { pendingMedia.items.filter { $0.jobID == jobID && $0.kind == "photo" && !$0.isSignature }.count }
+    private var waitingPhotos: Int { pendingMedia.items.filter { $0.jobID == jobID && $0.isJobPhoto }.count }
     private var unassociatedPendingPayments: [OutboxEntry.PaymentPayload] {
         outbox.pending.compactMap { entry in
             guard case .payment(let payment) = entry.action, payment.jobId == nil else { return nil }
@@ -344,7 +346,7 @@ struct JobCloseoutView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text(closeoutSubtitle).font(Theme.font(15)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if completionWaiting { WaitingToSyncLabel().padding(.top, 4) }
+                    if completionWaiting { WaitingToSyncLabel(text: outbox.completionHold(for: jobID) ?? "Waiting to sync").padding(.top, 4) }
                 }
                 .padding(.horizontal, 4)
                 .padding(.top, PaperHeaderMetrics.titleTopUnderBar).padding(.bottom, 22)
@@ -909,18 +911,19 @@ struct JobCloseoutView: View {
         let disposition: FieldUnpaidDisposition? = validDisposition ? .init(reasonCode: unpaidReasonCode, reason: reason, followUpNextAction: next) : nil
         let queued = OutboxEntry.Action.complete(.init(jobId: jobID, unpaidDisposition: validDisposition
             ? .init(reasonCode: unpaidReasonCode, reason: reason, followUpNextAction: next) : nil))
-        // Anything already waiting for this job, photos included, lands first, so the completion
-        // queues behind it and the outbox holds it until those uploads finish.
+        // Anything already waiting for this job lands first, so the completion queues behind it and
+        // the outbox holds it until its photos are sent. A document, a video or a file refused for
+        // good is not waited for.
         if session.isOffline || !outbox.pending.filter({ $0.jobID == jobID }).isEmpty
-            || pendingMedia.items.contains(where: { $0.jobID == jobID }) {
+            || pendingMedia.photosToSend(for: jobID) > 0 {
             queueOffline(queued)
             completed += 1
             if !session.isOffline {
                 Task {
                     // Photos first, as on reconnect: the completion is held until this job's are sent.
-                    await pendingMedia.drain(api: api, jobID: jobID, canUpload: { session.can("job.edit", feature: "jobs") })
-                    outbox.notePendingMedia(pendingMedia.items)
-                    await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
+                    await outbox.drain(after: pendingMedia, jobID: jobID, api: api,
+                                       useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                                       canUpload: { session.can("job.edit", feature: "jobs") })
                 }
             }
             return
@@ -1179,6 +1182,10 @@ struct JobScheduleView: View {
     @State private var error: String?
     @State private var showsCalendar = false
     @State private var showsCustomTime = false
+    /// Paper 25's "Other time…": any day and any time, for a visit outside the four windows.
+    @State private var pickingTime: PlaceDatePick?
+    /// The time outside the windows was chosen here, not found on the job.
+    @State private var choseOtherTime = false
     /// Paper 53B "Assigned tech": who has the visit, as this sheet last read it.
     @State private var assignedID: String?
     @State private var roster: [FieldAssignee] = []
@@ -1191,6 +1198,8 @@ struct JobScheduleView: View {
     @State private var composing = false
     /// Paper 53B "Cancel visit".
     @State private var confirmCancel = false
+    /// "Clear the time": the job goes back to unscheduled.
+    @State private var confirmClear = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private let invalidLocalTimeMessage = "That local time does not exist on this date. Choose another date or time."
@@ -1232,7 +1241,8 @@ struct JobScheduleView: View {
     }
 
     /// Paper 53B's text: "Hi Danielle, your AC visit with Wade's Plumbing moved to Wed Jul 22,
-    /// 10 AM–12 PM. Reply if that doesn't work." The window is the two hours the schedule saves.
+    /// 10 AM. Reply if that doesn't work." A first booking adds the end of its two-hour window; a
+    /// moved one keeps a window only the server knows, so the text names the start.
     private var customerMessage: String {
         let first = RunningLateDraft.greetingName(customer?.name, commercial: customer?.accountType == "commercial")
         let greeting = first.map { "Hi \($0)," } ?? "Hi,"
@@ -1240,7 +1250,9 @@ struct JobScheduleView: View {
         let with = company.isEmpty ? "" : " with \(company)"
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         var window = date.tradeTime
-        if let end = JobScheduleSelection.twoHourWindowEnd(from: date) { window += "\u{2013}\(end.tradeTime)" }
+        if job.scheduledFor == nil, let end = JobScheduleSelection.twoHourWindowEnd(from: date) {
+            window += "\u{2013}\(end.tradeTime)"
+        }
         let verb = job.scheduledFor == nil ? "is booked for" : "moved to"
         return "\(greeting) your \(job.title) visit\(with) \(verb) \(day), \(window). Reply if that doesn\u{2019}t work."
     }
@@ -1251,8 +1263,44 @@ struct JobScheduleView: View {
             && job.allowedTransitions?.contains("canceled") == true
     }
 
+    private var canClearTime: Bool { canAssign && JobScheduleSelection.canClear(job) }
+
     var body: some View {
-        if compact { compactBody } else { fullBody }
+        Group { if compact { compactBody } else { fullBody } }
+            .thorbisConfirm("Clear this time?", message: "The job goes back to unscheduled. The customer isn\u{2019}t told, so let them know.",
+                            isPresented: $confirmClear, cancelTitle: "Keep time",
+                            actions: [ThorbisConfirmAction("Clear the time") { Task { await clearTime() } }])
+    }
+
+    /// The same quiet text button as "Cancel visit", in the plain ink: nothing is lost.
+    private var clearTimeButton: some View {
+        Button { confirmClear = true } label: {
+            Text("Clear the time").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(busy || saved)
+        .accessibilityHint("The job goes back to unscheduled")
+        .accessibilityIdentifier("schedule-clear-time")
+    }
+
+    /// Takes the time off the job (`POST /v1/jobs/{id}/schedule` with no time).
+    private func clearTime() async {
+        guard canClearTime, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let updated = try await api.scheduleFieldJob(job.id, request: JobScheduleSelection.clearRequest(for: job))
+            onSaved(updated)
+            _ = await store.refresh(api)
+            dismiss()
+        } catch is CancellationError {
+        } catch let problem as Problem where problem.status == 409 {
+            error = JobScheduleSelection.clearRefusal(problem)
+        } catch {
+            self.error = "Could not clear this time. \(error.localizedDescription)"
+        }
     }
 
     /// Paper 25: "Schedule" at 22 Bold with the close circle, the day chips, the windows, Save.
@@ -1314,8 +1362,17 @@ struct JobScheduleView: View {
                         }
                         if showsCustomTime {
                             // A time the office set outside the four windows stays chosen until another is picked.
-                            compactRow(label: date.tradeTime, note: "Current time", selected: true, first: false) {}
+                            compactRow(label: date.tradeTime, note: choseOtherTime ? "2 hr window" : "Current time", selected: true, first: false) {}
                         }
+                        Button { pickOtherTime() } label: {
+                            Text("Other time\u{2026}").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.brandText)
+                                .padding(.leading, 50)
+                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1).padding(.leading, 50) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RowPressStyle())
+                        .accessibilityIdentifier("schedule-other-time")
                     }
                     .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -1327,6 +1384,7 @@ struct JobScheduleView: View {
                             .padding(.horizontal, Theme.gutter).padding(.top, 10)
                     }
                     if let error { ErrorBanner(message: error).padding(.top, 8) }
+                    if canClearTime { clearTimeButton.padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8) }
                 }
                 .padding(.bottom, 8)
             }
@@ -1348,8 +1406,20 @@ struct JobScheduleView: View {
             .padding(.horizontal, Theme.gutter).padding(.top, 12).padding(.bottom, 8)
         }
         .foregroundStyle(Theme.foreground)
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height(showsCustomTime ? 500 : 444), .large])
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize || showsCalendar ? [.large] : [.height((showsCustomTime ? 556 : 500) + (canClearTime ? 52 : 0)), .large])
         .interactiveDismissDisabled(busy)
+        .placeDatePicker($pickingTime)
+    }
+
+    private func pickOtherTime() {
+        pickingTime = PlaceDatePick(id: "schedule-time", title: "Other time", date: date, includesTime: true) { picked in
+            let start = JobScheduleSelection.minutePrecision(picked)
+            date = start
+            showsCustomTime = !Self.timeOptionsContain(start)
+            choseOtherTime = true
+            showsCalendar = false
+            error = nil
+        }
     }
 
     private func compactTimeRow(hour: Int, minute: Int, first: Bool) -> some View {
@@ -1471,6 +1541,7 @@ struct JobScheduleView: View {
                             .padding(.horizontal, 4)
                     }
                     if let error { ErrorBanner(message: error).padding(.vertical, 8) }
+                    if canClearTime { clearTimeButton }
                     if canCancelVisit {
                         // Paper 53B: "Cancel visit" in 15 Medium red, centred, 44 tall.
                         Button { confirmCancel = true } label: {
@@ -1928,15 +1999,15 @@ struct JobFollowUpsView: View {
 
     private func followUpRow(_ record: FieldFollowUpRecord) -> some View {
         var actions: [ThorbisMenuItem] = []
-        if record.status == "open", session.can("job.assign", feature: "jobs") {
-            if record.kind == "office_scheduling", record.scheduling?.appointment == nil {
+        if session.can("job.assign", feature: "jobs") {
+            if record.canBookVisit {
                 actions.append(ThorbisMenuItem("Book the return visit", icon: "calendar.badge.plus", isDisabled: busy) { booking = record })
             }
-            actions.append(ThorbisMenuItem("Resolve", icon: "checkmark.circle", isDisabled: busy) { Task { await resolve(record.id) } })
+            if record.canResolve {
+                actions.append(ThorbisMenuItem("Resolve", icon: "checkmark.circle", isDisabled: busy) { Task { await resolve(record.id) } })
+            }
         }
-        let meta = [record.kind.statusLabel,
-                    record.scheduling.map { $0.appointment != nil ? "Visit booked" : "Waiting for office review" }]
-            .compactMap { $0 }.joined(separator: " · ")
+        let meta = [record.kind.statusLabel, record.visit.line()].compactMap { $0 }.joined(separator: " · ")
         // The status and the menu sit beside the reason only; the next step and the meta take the row's
         // full width, so "Next:" isn't squeezed into a column beside an empty gutter.
         let stacked = typeSize.isAccessibilitySize
@@ -2079,7 +2150,11 @@ struct FollowUpBookingSheet: View {
             .background(Theme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ThorbisToolbarItem(placement: .topBarLeading) { Button(result == nil ? "Cancel" : "Done") { if result != nil { onDone() }; dismiss() } }
+                ThorbisToolbarItem(placement: .topBarLeading) { Button(result == nil ? "Cancel" : "Done") {
+                    // After a try that failed the request may be in all the same, so the rows are read again.
+                    if result != nil || error != nil { onDone() }
+                    dismiss()
+                } }
             }
             .safeAreaInset(edge: .bottom) {
                 if result == nil {
