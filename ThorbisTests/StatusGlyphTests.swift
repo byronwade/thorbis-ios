@@ -15,6 +15,19 @@ final class StatusGlyphTests: XCTestCase {
         XCTAssertEqual(StatusTone(jobStatus: "canceled"), .cancelled)
     }
 
+    @MainActor
+    func testTheJobWordAndSpokenLabelMatchTheRingWhenNoTimeIsSet() {
+        let glyph = StatusGlyph(jobStatus: "scheduled", hasTime: false)
+        XCTAssertEqual(glyph.tone, .unscheduled)
+        XCTAssertEqual(glyph.label, "Unscheduled")
+        XCTAssertEqual(StatusLabel(jobStatus: "scheduled", hasTime: false).word, "Unscheduled")
+        XCTAssertEqual(StatusWord(jobStatus: "scheduled", hasTime: false).text, "Unscheduled")
+        XCTAssertEqual(StatusWord(jobStatus: "scheduled", hasTime: false, pending: true).text, "Unscheduled · waiting to sync")
+        XCTAssertEqual(StatusGlyph(jobStatus: "scheduled", hasTime: true).label, "Scheduled")
+        XCTAssertEqual(StatusLabel(jobStatus: "completed", hasTime: false).word, "Completed")
+        XCTAssertEqual(StatusGlyph(jobStatus: "paused", hasTime: false).label, "Paused")
+    }
+
     func testRingFillsInLinearOrder() {
         XCTAssertEqual(StatusTone.unscheduled.fill, 0)
         XCTAssertEqual(StatusTone.scheduled.fill, 0)

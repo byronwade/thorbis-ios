@@ -625,7 +625,7 @@ struct CommsLocalThreadView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(job.title) \u{00B7} \(job.shortRef)").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text([job.status.statusLabel, when].compactMap { $0 }.joined(separator: " \u{00B7} "))
+                    Text([job.status.jobStatusLabel(hasTime: when != nil), when].compactMap { $0 }.joined(separator: " \u{00B7} "))
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

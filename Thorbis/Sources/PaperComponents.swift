@@ -1256,8 +1256,9 @@ struct StatusWord: View {
 
 extension StatusWord {
     /// A job's status. `pending` is a step saved on this phone and waiting to sync.
-    init(jobStatus status: String, pending: Bool = false) {
-        self.init(text: pending ? "\(status.statusLabel) · waiting to sync" : status.statusLabel,
+    init(jobStatus status: String, hasTime: Bool = true, pending: Bool = false) {
+        let word = status.jobStatusLabel(hasTime: hasTime)
+        self.init(text: pending ? "\(word) · waiting to sync" : word,
                   tint: pending ? Theme.warning : StatusWord.jobTint(status))
     }
 

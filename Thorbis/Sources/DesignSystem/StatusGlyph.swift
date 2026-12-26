@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension String {
+    /// A job can be booked before the office chooses a time. Both the visible
+    /// word and VoiceOver should agree with the dashed ring in that case.
+    func jobStatusLabel(hasTime: Bool) -> String {
+        self == "scheduled" && !hasTime ? "Unscheduled" : statusLabel
+    }
+}
+
 /// Where a job stands, as one of the redesign's status hues (spec "Colour roles"). The app's job
 /// statuses are strings from the API; `init(job:scheduled:)` maps every one of them here.
 enum StatusTone: Equatable, CaseIterable {
@@ -119,8 +127,9 @@ struct StatusGlyph: View {
     }
 
     /// A job's status string, with whether it has a time (booked without one reads as Unscheduled).
-    init(jobStatus status: String, hasTime: Bool = true, pending: Bool = false) {
-        self.init(tone: StatusTone(jobStatus: status, hasTime: hasTime), label: status.statusLabel, pending: pending)
+    init(jobStatus status: String, hasTime: Bool = true, pending: Bool = false, size: CGFloat = 16) {
+        self.init(tone: StatusTone(jobStatus: status, hasTime: hasTime),
+                  label: status.jobStatusLabel(hasTime: hasTime), pending: pending, size: size)
     }
 
     /// Paper's done check, in the glyph's 14 box.
@@ -197,7 +206,7 @@ struct StatusLabel: View {
 
     /// A job's status string, with whether it has a time (booked without one reads as Unscheduled).
     init(jobStatus status: String, hasTime: Bool = true, pending: Bool = false, emphasis: Emphasis = .strong, size: CGFloat = 13) {
-        self.init(tone: StatusTone(jobStatus: status, hasTime: hasTime), word: status.statusLabel,
+        self.init(tone: StatusTone(jobStatus: status, hasTime: hasTime), word: status.jobStatusLabel(hasTime: hasTime),
                   pending: pending, emphasis: emphasis, size: size)
     }
 

@@ -893,7 +893,7 @@ struct TodayRow: View {
     /// How long a job without a time has waited reads under it ("waiting 8w"), so the words keep the
     /// row's width: the time column is only for times.
     private var showsTime: Bool { timeStyle == .time }
-    private var tone: StatusTone { StatusTone(jobStatus: status, hasTime: job.scheduledFor != nil) }
+    private var statusWord: String { status.jobStatusLabel(hasTime: job.scheduledFor != nil) }
 
     private var time: (text: String, spoken: String) {
         if timeStyle == .age, let created = JobFiltering.date(job.createdAt) {
@@ -907,10 +907,10 @@ struct TodayRow: View {
     private var detail: String {
         var parts: [String] = []
         if pendingStatus != nil {
-            parts.append("\(status.statusLabel) · waiting to sync")
+            parts.append("\(statusWord) · waiting to sync")
             if street == nil { parts.append(customer) }
         } else if underWay {
-            parts.append(status.statusLabel)
+            parts.append(statusWord)
             if street == nil { parts.append(customer) }
         } else {
             parts.append(customer)
@@ -971,7 +971,7 @@ struct TodayRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let assignee { PaperInitials(name: assignee, size: 24) }
                 if schedule == nil && !quiet {
-                    StatusGlyph(tone: tone, label: status.statusLabel, pending: pendingStatus != nil, size: 18)
+                    StatusGlyph(jobStatus: status, hasTime: job.scheduledFor != nil, pending: pendingStatus != nil, size: 18)
                 }
             }
             .padding(.vertical, 11)
@@ -990,7 +990,7 @@ struct TodayRow: View {
         if street != nil { parts.append(job.title) }
         parts.append(customer)
         parts.append(time.spoken)
-        parts.append(status.statusLabel + (pendingStatus != nil ? ", waiting to sync" : ""))
+        parts.append(statusWord + (pendingStatus != nil ? ", waiting to sync" : ""))
         if let mark { parts.append(mark) }
         if let assignee { parts.append("Assigned to \(assignee)") }
         return parts.joined(separator: ", ")
@@ -1043,7 +1043,7 @@ struct ScheduleCompactRow: View {
                              subtitle: street != nil ? "\(job.title) · \(customer)".dashKeptWithWordBefore : customer,
                              meta: waiting.mark(for: job.id), subtitleLines: 1, titleLines: 2, dimmed: job.status == "completed") {
                     if schedule == nil {
-                        StatusWord(jobStatus: pendingStatus ?? job.status, pending: pendingStatus != nil)
+                        StatusWord(jobStatus: pendingStatus ?? job.status, hasTime: job.scheduledFor != nil, pending: pendingStatus != nil)
                     }
                 }
             }
@@ -1719,11 +1719,12 @@ private struct JobCardRow: View {
         // the group label does not already say it). Paper 20's leading status ring and trailing
         // initials are gone: the group says the status, the line says who.
         let tone = StatusTone(jobStatus: status, hasTime: job.scheduledFor != nil)
+        let word = status.jobStatusLabel(hasTime: job.scheduledFor != nil)
         RecordListRow(title: job.title.dashKeptWithWordBefore, detail: subtitle,
-                      trailing: showsStatus ? .status(status.statusLabel, tone) : .none,
+                      trailing: showsStatus ? .status(word, tone) : .none,
                       quiet: finished, urgent: late)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([late ? "Late, \(status.statusLabel)" : status.statusLabel, job.title, subtitle].joined(separator: ", "))
+            .accessibilityLabel([late ? "Late, \(word)" : word, job.title, subtitle].joined(separator: ", "))
     }
 }
 

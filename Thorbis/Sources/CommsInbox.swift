@@ -467,7 +467,7 @@ struct CommsInboxView: View {
     private func callContext(_ thread: CommsCallThread, jobs: [String: Job]) -> String? {
         if let id = thread.calls.first(where: { $0.jobId != nil })?.jobId {
             guard let job = jobs[id] else { return nil }
-            return "\(job.title) \u{00B7} \(job.status.statusLabel)"
+            return "\(job.title) \u{00B7} \(job.status.jobStatusLabel(hasTime: job.scheduledFor != nil))"
         }
         if thread.calls.allSatisfy({ ($0.customerId ?? "").isEmpty && ($0.callerName ?? "").isEmpty }) {
             return "New caller \u{00B7} no job yet"

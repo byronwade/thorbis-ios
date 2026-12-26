@@ -315,7 +315,7 @@ struct SearchResultsBuilder {
         // The glyph carries the status (VoiceOver reads its word), like Linear's search.
         return SearchHit(id: "job:\(job.id)", title: place ?? job.title, subtitle: subtitle,
                          dimmed: ["completed", "canceled"].contains(job.status),
-                         glyph: .job(status: job.status, hasTime: job.scheduledFor != nil), target: .open(.job(job)))
+                         glyph: .job(status: job.status, hasTime: JobFiltering.date(job.scheduledFor) != nil), target: .open(.job(job)))
     }
 
     func customerHit(_ customer: Customer) -> SearchHit {
@@ -353,7 +353,14 @@ struct SearchResultsBuilder {
         // A job's status is its glyph; documents keep their status word beside the amount.
         let status = result.resultType == "job" ? nil : result.status.map { StatusWord(documentStatus: $0) }
         let glyph: SearchGlyph = switch result.resultType {
-        case "job": .job(status: result.status ?? "scheduled", hasTime: true)
+        case "job":
+            // Gateway summaries have no scheduledFor. A "scheduled" job may still
+            // have no time. The local record, when available, takes the jobHit path.
+            if let state = result.status, !state.isEmpty, state != "scheduled" {
+                .job(status: state, hasTime: false)
+            } else {
+                .icon(MenuItem.jobs.symbol)
+            }
         case "customer": .customer(result.title)
         default: SearchGlyph.document(result.resultType)
         }
@@ -1019,7 +1026,7 @@ private struct SearchScreen: View {
     @ViewBuilder private func leadingMark(_ hit: SearchHit) -> some View {
         if let job = hit.jobStatus {
             // Paper 76: a job leads with its status mark (18); VoiceOver hears the word.
-            StatusGlyph(tone: StatusTone(jobStatus: job.status, hasTime: job.hasTime), label: job.status.statusLabel, size: 18)
+            StatusGlyph(jobStatus: job.status, hasTime: job.hasTime, size: 18)
         } else if case .customer(let name) = hit.glyph {
             Text(Self.initials(name)).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)

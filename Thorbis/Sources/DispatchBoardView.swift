@@ -428,7 +428,7 @@ struct DispatchBoardView: View {
         case "completed": return "Done"
         case "arrived", "in_progress": return "On site now"
         case "en_route": return "On the way"
-        default: return job.status.statusLabel
+        default: return job.status.jobStatusLabel(hasTime: job.scheduledFor != nil)
         }
     }
 
@@ -452,8 +452,7 @@ struct DispatchBoardView: View {
                         // Paper 53: a dashed circle around a person, 20pt in a 30pt slot.
                         NoTechGlyph().frame(width: 30, alignment: .leading)
                     } else {
-                        StatusGlyph(tone: StatusTone(jobStatus: job.status, hasTime: job.scheduledFor != nil),
-                                    label: job.status.statusLabel, size: 22)
+                        StatusGlyph(jobStatus: job.status, hasTime: job.scheduledFor != nil, size: 22)
                             // The glyph grows with the text size; its slot grows with it instead of
                             // letting it sit over the title.
                             .frame(minWidth: 34, alignment: .leading)

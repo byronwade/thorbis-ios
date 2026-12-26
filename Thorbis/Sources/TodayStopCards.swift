@@ -333,9 +333,10 @@ private struct TodayStopCard<Commit: View>: View {
     private var showsStatus: Bool { pendingStatus != nil || onSiteSince != nil || !["scheduled", "dispatched"].contains(status) }
 
     private func statusWord(now: Date) -> String {
-        if pendingStatus != nil { return "\(status.statusLabel) · waiting to sync" }
+        let word = status.jobStatusLabel(hasTime: time != nil)
+        if pendingStatus != nil { return "\(word) · waiting to sync" }
         if let onSiteSince, status != "completed" { return JobOnSiteClock.line(arrived: onSiteSince, now: now) }
-        return status.statusLabel
+        return word
     }
 
     /// Paper F1: "18 min drive · arrive 10:25 a.m.", from the drive time and the clock.

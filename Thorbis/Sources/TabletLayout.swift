@@ -1165,7 +1165,7 @@ struct TabletWeekBoard: View {
                 Text(street ?? job.title).font(Theme.font(15, weight: .medium)).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(street != nil ? job.title : customer).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(2)
-                StatusWord(jobStatus: job.status).padding(.top, 2)
+                StatusWord(jobStatus: job.status, hasTime: job.scheduledFor != nil).padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10).padding(.vertical, 10)
@@ -1174,6 +1174,6 @@ struct TabletWeekBoard: View {
         .buttonStyle(RowPressStyle())
         .jobContextMenu(job, customer: customer)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(time), \(street ?? job.title), \(customer), \(job.status.statusLabel)")
+        .accessibilityLabel("\(time), \(street ?? job.title), \(customer), \(job.status.jobStatusLabel(hasTime: job.scheduledFor != nil))")
     }
 }

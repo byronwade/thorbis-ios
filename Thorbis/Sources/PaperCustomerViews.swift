@@ -211,10 +211,11 @@ struct CustomersView: View {
                                 late ? StatusTone.attention : StatusTone(jobStatus: job.status, hasTime: job.scheduledFor != nil)
                             },
                             spoken: summaryJob.map { job in
-                                (late ? "Late, " : "") + job.status.statusLabel + (visitWhen(job, now: now).map { ", \($0)" } ?? "")
+                                (late ? "Late, " : "") + job.status.jobStatusLabel(hasTime: job.scheduledFor != nil)
+                                    + (visitWhen(job, now: now).map { ", \($0)" } ?? "")
                             },
                             jobs: "\(jobCount) \(jobCount == 1 ? "job" : "jobs")",
-                            word: summaryJob.map { late ? "Late" : $0.status.statusLabel },
+                            word: summaryJob.map { late ? "Late" : $0.status.jobStatusLabel(hasTime: $0.scheduledFor != nil) },
                             archived: customer.archived)
         }
         .buttonStyle(RowPressStyle())

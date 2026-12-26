@@ -103,6 +103,35 @@ final class ServerSearchTests: XCTestCase {
         XCTAssertTrue(found.groups.isEmpty)
     }
 
+    func testAJobWithoutVerifiedTimeInTheGatewayDoesNotPromiseAnAppointment() {
+        for status in [nil, "", "scheduled"] {
+            let hit = ServerSearchResult(sourceId: "job", resultType: "job", entityId: "j", title: "Pump",
+                                         subtitle: nil, status: status)
+            let row = results("pump", server: [hit]).top
+            XCTAssertEqual(row?.id, "job:j")
+            XCTAssertNil(row?.jobStatus, "A search summary without a time can show the Jobs mark")
+        }
+        let completed = ServerSearchResult(sourceId: "job", resultType: "job", entityId: "j", title: "Pump",
+                                           subtitle: nil, status: "completed")
+        XCTAssertEqual(results("pump", server: [completed]).top?.jobStatus?.status, "completed")
+    }
+
+    func testLocalSearchUsesTheJobsActualTimeAndKeepsTheStreetFirst() throws {
+        for date in [nil, "", "not-a-date", "2026-12-26T12:00:00.000Z"] {
+            let job = Job(id: "j", customerId: nil, title: "Pump", status: "scheduled", createdAt: nil,
+                          updatedAt: nil, allowedTransitions: nil, scheduledFor: date)
+            let builder = SearchResultsBuilder(terms: SearchTerms("pump"), jobs: [job], customers: [], customerRecords: [],
+                                                estimates: [], invoices: [], street: { _ in "10 Main St" },
+                                                server: [result("job", "j", "Pump")], phoneMatch: nil, actions: [],
+                                                canJobs: true, canCustomers: false, canEstimates: false, canInvoices: false)
+            let row = try XCTUnwrap(builder.build().top)
+            let status = try XCTUnwrap(row.jobStatus)
+            XCTAssertEqual(row.title, "10 Main St")
+            let glyph = StatusGlyph(jobStatus: status.status, hasTime: status.hasTime)
+            XCTAssertEqual(glyph.label, date?.hasPrefix("2026-") == true ? "Scheduled" : "Unscheduled")
+        }
+    }
+
     private func result(_ type: String, _ id: String, _ title: String) -> ServerSearchResult {
         ServerSearchResult(sourceId: type, resultType: type, entityId: id, title: title, subtitle: nil, status: nil)
     }

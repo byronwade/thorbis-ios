@@ -117,10 +117,12 @@ struct CustomerOpenJobCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let tone = StatusTone(jobStatus: job.status, hasTime: job.scheduledFor != nil)
+        let hasTime = job.scheduledFor != nil
+        let tone = StatusTone(jobStatus: job.status, hasTime: hasTime)
+        let word = job.status.jobStatusLabel(hasTime: hasTime)
         let pill = HStack(spacing: 6) {
-            StatusGlyph(tone: tone, label: job.status.statusLabel, size: 12)
-            Text(tone == .inProgress && job.status != "paused" ? "Working" : job.status.statusLabel)
+            StatusGlyph(tone: tone, label: word, size: 12)
+            Text(tone == .inProgress ? "Working" : word)
                 .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
         }
         .frame(minHeight: 24)

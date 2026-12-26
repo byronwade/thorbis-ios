@@ -305,13 +305,14 @@ enum DashboardBooks {
         return sent.reduce(0) { $0 + total($1) } / sent.count
     }
 
-    /// Of the estimates sent in the interval, the share approved, in whole percent; nil with none sent.
+    /// Keep the approved share of all estimates presented in the interval. A zero
+    /// is meaningful only after someone has answered at least one of them.
     static func closeRate(_ estimates: [EstimateRecord], in interval: DateInterval) -> Int? {
         let sent = estimates.filter { estimate in
             guard estimate.status != "draft", let date = JobFiltering.date(estimate.sentAt) else { return false }
             return date >= interval.start && date < interval.end
         }
-        guard !sent.isEmpty else { return nil }
+        guard sent.contains(where: { $0.status == "approved" || $0.status == "declined" }) else { return nil }
         return Int((Double(sent.filter { $0.status == "approved" }.count) / Double(sent.count) * 100).rounded())
     }
 }
