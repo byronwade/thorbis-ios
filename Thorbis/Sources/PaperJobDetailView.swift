@@ -1810,7 +1810,7 @@ struct JobDetailView: View {
         let lock = EditJob.addressLock(estimateID: job.estimateId, hasEstimates: hasPaper(offers),
                                        hasInvoices: hasPaper(bills), isOffline: session.isOffline,
                                        locationsReady: locationsContext == context, permitted: canRead, failed: failed)
-        return .init(locations: customerLocations, lock: lock)
+        return .init(locations: customerLocations, lock: lock, currentID: job.locationId)
     }
 
     private func retryEditAddresses(for editing: JobRecord) async {

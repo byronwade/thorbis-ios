@@ -643,7 +643,9 @@ struct EquipmentDetailView: View {
 
     private var shown: EquipmentRecord { current ?? unit }
     private var customer: Customer? { store.customers.first { $0.id == shown.customerId } }
-    private var canCreateJob: Bool { session.can("job.create", feature: "jobs") }
+    private var canCreateJob: Bool {
+        session.can("job.create", feature: "jobs") && !locations.contains { $0.id == shown.locationId && !$0.isJobSite }
+    }
 
     /// "Danielle Marlowe · 412 Birchwood Ln".
     private var subtitle: String {

@@ -71,6 +71,20 @@ final class EditJobTests: XCTestCase {
         XCTAssertNotNil(draft.notesProblem)
     }
 
+    func testAnExistingBillingAssignmentIsLeftAloneWhenEditingTheTitle() throws {
+        let existing = try job()
+        let billing = ServiceLocationRecord(id: home, organizationId: org, customerId: customer, label: "Accounts",
+                                            kind: "billing", address: "10 Test Street", notes: nil, coordinates: nil,
+                                            gateCode: nil, alarmCode: nil, dogOnSite: nil, parking: nil, createdAt: "", updatedAt: "")
+        let addresses = EditJob.Addresses(locations: [billing], lock: nil, currentID: existing.locationId)
+        var draft = EditJobDraft(job: existing)
+        draft.title = "Inspection"
+        XCTAssertNotNil(addresses.currentBilling)
+        XCTAssertFalse(addresses.canChange(to: home))
+        XCTAssertNil(draft.update.locationId)
+        XCTAssertEqual(existing.applying(draft.update).locationId, home)
+    }
+
     func testUpdateSendsOnlyTheSetFieldsToTheJobsOwnRoute() async throws {
         let client = api([.init(200, jobJSON(title: "Replace water heater"))])
         let updated = try await client.updateFieldJob(jobID, request: .init(title: "Replace water heater"))
