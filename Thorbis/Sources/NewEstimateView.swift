@@ -38,7 +38,7 @@ struct NewEstimateView: View {
     @State private var confirmGroupLoss = false
     @State private var createOutcomeUncertain = false
     /// This form's one key (`NewRecordKey`): a create that reaches the server twice makes one
-    /// estimate. An older server ignores it, so an answer that never came still holds the form.
+    /// estimate. An older server ignores it, so there an answer that never came still holds the form.
     @State private var createKey = TimeOrderedUUID.string()
     @State private var memberPricing: MemberPricing?
     /// Shown after Save is pressed (validate on commit): what is missing, under its place.
@@ -745,6 +745,7 @@ struct NewEstimateView: View {
         busy = true
         defer { busy = false }
         var createStarted = false
+        let wasOffline = session.isOffline
         do {
             let estimate: EstimateRecord
             if let created {
@@ -884,11 +885,16 @@ struct NewEstimateView: View {
         } catch {
             // A timeout, cancellation or malformed success may follow a committed create.
             // Hold this editor from submitting another create; its draft remains in memory.
-            let uncertain = createStarted && !EstimateCreationRecovery.isDefinitiveRejection(error)
-            if uncertain { createOutcomeUncertain = true }
+            // Only a server that saves a form's key once lets the same form be sent again.
+            let failed = createStarted
+                ? EstimateCreationRecovery.failedCreate(error, serverSavesOnce: session.serverVoidsInvoices, wasOffline: wasOffline)
+                : .nothingSaved
+            if failed == .held { createOutcomeUncertain = true }
             guard creationScope == scope else { return }
-            if uncertain {
+            if failed == .held {
                 self.error = "The save could not be confirmed. Check Estimates or ask your office before starting another. Your text is still here."
+            } else if failed == .saveAgain {
+                self.error = EstimateCreationRecovery.saveAgainMessage(error)
             } else if !(error is CancellationError) {
                 // A refused discount has its own reason (past what this person may take off).
                 self.error = EstimateCreationRecovery.refusalMessage(error, creating: createStarted && credits == 0)

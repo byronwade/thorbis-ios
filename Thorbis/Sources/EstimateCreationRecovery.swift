@@ -20,11 +20,35 @@ struct EstimateCreationRecovery {
         return [400, 403, 404, 409, 413, 422].contains(status)
     }
 
+    /// What a create that came back without an estimate means for the form that sent it.
+    enum FailedCreate: Equatable {
+        /// The server refused it, or this phone had no signal to send it with: nothing was saved.
+        case nothingSaved
+        /// It may have been saved, and the server keeps one estimate for the form's key (`NewRecordKey`), so the
+        /// same form can be saved again and gets that estimate back.
+        case saveAgain
+        /// It may have been saved, and another try could make a second estimate.
+        case held
+    }
+
+    /// - Parameter wasOffline: there was no signal when Save was pressed. Without it, "no connection" can also be
+    ///   the answer to a request that went out just before the signal dropped (`neverLeavesThePhone`).
+    static func failedCreate(_ error: Error, serverSavesOnce: Bool, wasOffline: Bool) -> FailedCreate {
+        if isDefinitiveRejection(error) || (wasOffline && error.neverReachedServer) { return .nothingSaved }
+        return serverSavesOnce ? .saveAgain : .held
+    }
+
+    static func saveAgainMessage(_ error: Error) -> String { error.neverReachedServer ? needsConnection : saveAgain }
+
+    static let needsConnection = "Saving an estimate needs a connection. Your text is still here. Save it when you have signal."
+    static let saveAgain = "The save could not be confirmed. Save it again when you have signal. It won\u{2019}t make a second estimate."
+
     static let createRefused = "You can\u{2019}t create estimates yet. Your office needs to turn this on."
 
     /// What to show when saving fails for sure. A 403 on the create itself gets plain words
     /// instead of the server's; everything else keeps its own message.
     static func refusalMessage(_ error: Error, creating: Bool) -> String {
+        if error.neverReachedServer { return needsConnection }
         if creating, let problem = error as? Problem, problem.status == 403 { return createRefused }
         return error.localizedDescription
     }

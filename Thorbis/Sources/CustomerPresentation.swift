@@ -1891,6 +1891,8 @@ extension Error {
     /// `handBack` is true inside customer mode (a technician is beside them); false on a public
     /// link, where the way out is the company that sent it.
     func customerSentence(_ task: CustomerTask, handBack: Bool = true) -> String {
+        // The one answer the server writes for the customer: who already approved this, or that it was declined.
+        if let decided = alreadyDecidedSentence { return decided }
         let status = (self as? Problem)?.status
         switch ProblemKind(self) {
         case .offline:

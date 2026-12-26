@@ -244,6 +244,9 @@ struct EstimateDetailView: View {
                     estimateHeader(record, currency: currency)
                     VStack(alignment: .leading, spacing: 12) {
                         estimateTimeline(record)
+                        if let request = record.changeRequest {
+                            changeRequestCard(request, canRevise: isLive && canEdit(record))
+                        }
                         if let signature = record.approvalSignature {
                             SignatureBadge(label: "Approved by", signature: signature)
                         } else if let accepted, accepted.matches(record), let signer = accepted.signerName {
@@ -265,7 +268,8 @@ struct EstimateDetailView: View {
                                       total: option.totalAmount, currency: option.currency,
                                       memberLine: memberLine(option.lines, currency: option.currency))
                         }
-                        if isLive, canEdit(record) {
+                        // A change request brings its own Revise, right under what the customer asked for.
+                        if isLive, canEdit(record), record.changeRequest == nil {
                             Button { showRevisionEditor = true } label: {
                                 Text("Edit").paperButton(.secondary, tone: .quiet, fills: true)
                             }
@@ -290,6 +294,41 @@ struct EstimateDetailView: View {
     private func canEdit(_ record: EstimateRecord) -> Bool {
         guard session.can("estimate.create", feature: "estimates") else { return false }
         return record.status == "draft" || record.status == "sent" || record.status == "declined"
+    }
+
+    /// What the customer asked to change and when, in their own words, with Revise as the way to answer it.
+    private func changeRequestCard(_ request: EstimateChangeRequest, canRevise: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Customer asked for changes")
+                        .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
+                    Text(["Revision \(request.revisionNumber)", JobFiltering.date(request.requestedAt)?.stampLabel()]
+                        .compactMap { $0 }.joined(separator: " \u{00B7} "))
+                        .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    Text(request.words ?? "They didn\u{2019}t say what to change. Ask them before you revise it.")
+                        .font(Theme.font(15)).foregroundStyle(request.words == nil ? Theme.muted : Theme.foreground)
+                        .padding(.top, 4)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(Theme.warning)
+            }
+            .accessibilityElement(children: .combine)
+            if canRevise {
+                Button { showRevisionEditor = true } label: {
+                    Text("Revise").paperButton(.secondary, tone: .quiet, fills: true)
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Revise estimate")
+                .accessibilityIdentifier("estimate-change-request-revise")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelBackground(cornerRadius: Theme.cardRadius)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("estimate-change-request")
     }
 
     /// "Option 2 · Heat pump", and "· Approved" on the one the customer chose, so it is plain which

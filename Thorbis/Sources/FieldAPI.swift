@@ -754,6 +754,23 @@ struct EstimateRecord: Codable, Identifiable, Hashable {
     let declinedAt: String?
     /// Present once the customer signed the approval on a technician's phone.
     var approvalSignature: FieldSignatureRecord? = nil
+    /// What the customer asked to change, while this is the draft their request reopened. The server sends it with
+    /// one estimate, never in a list, and drops it once the next version is sent.
+    var changeRequest: EstimateChangeRequest? = nil
+}
+
+/// The customer pressed "Ask for changes" on the estimate they were sent.
+struct EstimateChangeRequest: Codable, Hashable, Sendable {
+    /// The version they were looking at.
+    let revisionNumber: Int
+    let requestedAt: String
+    /// Their own words, when they wrote any.
+    var message: String? = nil
+
+    var words: String? {
+        let text = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
 }
 
 /// A signature recorded with an estimate approval or an invoice authorization.
