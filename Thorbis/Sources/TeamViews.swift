@@ -222,7 +222,7 @@ struct TeamView: View {
                 // pages: they open from here, not from the menu or Business settings.
                 VStack(alignment: .leading, spacing: 22) {
                     PlaceDoorRows(door: .team, title: "Also on the team", showsSubtitles: true)
-                    if session.can("organization.performance.view") {
+                    if session.can("organization.performance.view") && session.isFeatureOn(AlphaFeature.teamGoals) {
                         AccountGroup(title: nil) {
                             NavigationLink(value: PaperRoute.teamGoals) {
                                 AccountRow(glyph: .bizTarget, glyphSize: 22, title: "Team goals", end: .chevronLarge)

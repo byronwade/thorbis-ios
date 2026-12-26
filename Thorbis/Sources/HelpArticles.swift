@@ -25,6 +25,9 @@ struct HelpArticle: Identifiable, Equatable, Hashable {
     /// Words people search by that the article itself may not use ("wifi", "qr").
     var keywords: [String] = []
     var related: [String] = []
+    /// Feature keys the places this article describes need (BYR-2004). Help shows the article
+    /// only when every one is on, so it never sends someone to a place the alpha keeps put away.
+    var requiredFeatures: [String] = []
 
     static func == (lhs: HelpArticle, rhs: HelpArticle) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -48,6 +51,16 @@ enum HelpCatalog {
     static func article(_ id: String) -> HelpArticle? { articles.first { $0.id == id } }
 
     static func related(to article: HelpArticle) -> [HelpArticle] { article.related.compactMap(HelpCatalog.article) }
+
+    /// Whether the company has every feature the article describes.
+    static func isShown(_ article: HelpArticle, isFeatureOn: (String) -> Bool) -> Bool {
+        article.requiredFeatures.allSatisfy(isFeatureOn)
+    }
+
+    /// The articles this company can use, in catalogue order.
+    static func shown(isFeatureOn: (String) -> Bool, in all: [HelpArticle] = articles) -> [HelpArticle] {
+        all.filter { isShown($0, isFeatureOn: isFeatureOn) }
+    }
 
     /// The articles for this build. Tap to Pay is named only when the build may take it
     /// (TapToPayReadiness.buildEnabled, the ThorbisTapToPayEnabled key in Info.plist).
@@ -181,7 +194,8 @@ enum HelpCatalog {
             ],
             note: "Drafts and queued messages in Messages are not sent from the app.",
             keywords: ["inbox", "sms", "text", "call", "voicemail", "email", "notice", "draft"],
-            related: ["text-not-received", "on-this-phone"]),
+            related: ["text-not-received", "on-this-phone"],
+            requiredFeatures: [AlphaFeature.messaging]),
         HelpArticle(
             id: "text-not-received", category: "Messages", title: "Why didn't my customer get a text?",
             summary: "What the app sends, what it keeps as a draft, and when.",
@@ -193,7 +207,8 @@ enum HelpCatalog {
             ],
             note: "Check the phone number on the customer's page too.",
             keywords: ["sms", "message", "not sent", "didn't send", "review request", "consent", "running late"],
-            related: ["messages", "reviews"]),
+            related: ["messages", "reviews"],
+            requiredFeatures: [AlphaFeature.messaging]),
         HelpArticle(
             id: "offline", category: "On this phone", title: "Work with no signal",
             summary: "Keep working; what you save waits on this phone and sends later.",
@@ -216,7 +231,8 @@ enum HelpCatalog {
                 HelpStep(symbol: "building.2", text: "Each business you sign in to has its own, so switching business never mixes them."),
             ],
             keywords: ["local", "device", "not synced", "saved on this phone", "backup", "lost"],
-            related: ["offline"]),
+            related: ["offline"],
+            requiredFeatures: [AlphaFeature.deviceBooks]),
         HelpArticle(
             id: "menu-edit", category: "Menu and settings", title: "Change your menu and start screen",
             summary: "Put your main places in your order, and pick where the app opens.",
@@ -264,7 +280,8 @@ enum HelpCatalog {
             ],
             note: "Review requests shows for people who may change company settings.",
             keywords: ["google", "rating", "stars", "feedback", "review link", "qr"],
-            related: ["text-not-received", "customer-add"]),
+            related: ["text-not-received", "customer-add"],
+            requiredFeatures: [AlphaFeature.jobTexts, AlphaFeature.deviceBooks]),
         HelpArticle(
             id: "search", category: "Menu and settings", title: "Find a job, customer or invoice",
             summary: "Search from the top of the menu.",

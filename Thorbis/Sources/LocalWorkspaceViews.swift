@@ -23,9 +23,8 @@ enum LocalWorkspaceSection: String, CaseIterable, Hashable {
 
     var requiredFeature: String? {
         switch self {
-        case .fleet: "jobs"
-        case .equipment, .agreements: "core_crm"
-        case .team: nil
+        // Notes kept on this phone are out of the alpha (BYR-2004).
+        case .fleet, .equipment, .agreements, .team: AlphaFeature.deviceBooks
         }
     }
 

@@ -1834,6 +1834,8 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         case "/v1/features":
             let decision = ["enabled": true, "released": true, "entitled": true]
             var enabledFeatures = ["jobs", "core_crm", "estimates", "estimate_option_signing", "invoicing", "price_book"]
+            // Design previews show the places held out of the alpha too (BYR-2004).
+            enabledFeatures += [AlphaFeature.equipmentMemberships, AlphaFeature.teamGoals, AlphaFeature.deviceBooks]
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-estimate-group-feature") { enabledFeatures.append("estimate_line_groups") }
             if PaperPreview.isPaymentRefundPreview || PaperPreview.isPaymentCollectionPreview || ["revenue", "owner-home", "payments-list"].contains(PaperPreview.screen) { enabledFeatures.append("payments") }
             if PaperPreview.screen.hasPrefix("billing") { enabledFeatures.append("progress_billing") }

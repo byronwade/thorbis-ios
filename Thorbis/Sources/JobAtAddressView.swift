@@ -176,6 +176,8 @@ struct JobAtAddressView<Extras: View>: View {
             notices = page.items
             noticesMore = page.more
         }
+        // Equipment is out of the alpha (BYR-2004) until the company has it.
+        guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { equipment = []; return }
         if let context = try? await JobServiceContextLoader.load(job.id, api: api) {
             guard session.generation == generation else { return }
             equipment = context.equipmentRecords.filter { $0.customerId == job.customerId }

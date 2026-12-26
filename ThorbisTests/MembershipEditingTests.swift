@@ -353,7 +353,7 @@ final class MembershipEditingTests: XCTestCase {
     private let actor = "019f0000-0000-7000-8000-000000000011"
     private let organization = "019f0000-0000-7000-8000-000000000001"
 
-    private func session(capabilities: [String], on features: [String] = ["core_crm"], off: [String] = []) async -> SessionController {
+    private func session(capabilities: [String], on features: [String] = ["core_crm", "equipment_memberships"], off: [String] = []) async -> SessionController {
         let session = #"{"user":{"id":"\#(actor)","name":"Fixture","email":"fixture@example.invalid","emailVerified":true},"session":{"id":"fixture-session","userId":"\#(actor)","activeOrganizationId":"\#(organization)","expiresAt":"2099-10-27T12:00:00.000Z"}}"#
         let organizations = #"[{"id":"\#(organization)","name":"Fixture workspace"}]"#
         let list = capabilities.map { "\"\($0)\"" }.joined(separator: ",")
@@ -394,9 +394,14 @@ final class MembershipEditingTests: XCTestCase {
         XCTAssertFalse(MembershipAccess.canOverrideMembershipDiscount(tech))
 
         let noCRM = await session(capabilities: ["customer.edit", "organization.settings.edit"], on: [])
-        XCTAssertFalse(MembershipAccess.canEditPlans(noCRM), "The routes sit behind core_crm")
+        XCTAssertFalse(MembershipAccess.canEditPlans(noCRM), "The routes sit behind equipment_memberships")
         XCTAssertFalse(MembershipAccess.canEditMemberships(noCRM))
         XCTAssertFalse(MembershipAccess.canOverrideMembershipDiscount(noCRM))
+
+        // Out of the alpha (BYR-2004): core_crm alone does not open plans or memberships.
+        let alpha = await session(capabilities: ["customer.edit", "organization.settings.edit"], on: ["core_crm"])
+        XCTAssertFalse(MembershipAccess.canEditPlans(alpha))
+        XCTAssertFalse(MembershipAccess.canEditMemberships(alpha))
     }
 
     func testServerFlagsMatchTheServerKeys() {

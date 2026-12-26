@@ -20,7 +20,7 @@ struct HelpView: View {
 
     var body: some View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = HelpSearch.results(needle)
+        let results = HelpSearch.results(needle, in: HelpCatalog.shown(isFeatureOn: session.helpFeatureOn))
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Help", subtitle: "Answers and tours for this app")
@@ -127,6 +127,7 @@ struct HelpView: View {
     /// Paper 98 "Common questions": the question in 16 Medium and a chevron; 56 tall.
     private var questions: some View {
         let articles = HelpCatalog.commonQuestions.compactMap(HelpCatalog.article)
+            .filter { HelpCatalog.isShown($0, isFeatureOn: session.helpFeatureOn) }
         return PaperSection("Common questions") {
             ForEach(articles) { article in
                 if article.id != articles.first?.id { WellDivider() }
@@ -201,10 +202,12 @@ extension PaperGlyph {
 /// helpful?" is not drawn: there is nowhere for the answer to go.
 struct HelpArticleView: View {
     let article: HelpArticle
+    @EnvironmentObject private var session: SessionController
     @State private var opened: HelpArticle?
 
     var body: some View {
         let related = HelpCatalog.related(to: article)
+            .filter { HelpCatalog.isShown($0, isFeatureOn: session.helpFeatureOn) }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -290,5 +293,12 @@ struct HelpArticleView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension SessionController {
+    /// Help's feature check: Messages follows the Inbox's own switch, which design previews open.
+    func helpFeatureOn(_ feature: String) -> Bool {
+        feature == AlphaFeature.messaging ? InboxMessaging.on(self) : isFeatureOn(feature)
     }
 }

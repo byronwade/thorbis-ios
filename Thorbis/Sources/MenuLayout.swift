@@ -196,7 +196,7 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         case .priceBook: session.can("pricebook.view", feature: "price_book")
         case .money: session.can("invoice.view", feature: "invoicing") && session.can("invoice.view", feature: "payments")
         case .reports: session.can("estimate.view", feature: "estimates") || session.can("job.view", feature: "jobs")
-        case .scorecard: session.can("job.view", feature: "jobs")
+        case .scorecard: session.can("job.view", feature: "jobs") && session.isFeatureOn(AlphaFeature.teamGoals)
         case .team: session.can("organization.members.manage") || session.can("organization.permissions.manage")
         case .notices: session.can("organization.settings.edit", feature: "job_booking_notices")
             || PushNotifications.receivesMorningDigest(session)
@@ -204,10 +204,13 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         // Paper 58N: the owner's menu ends on Business settings (61N).
         case .businessSettings: session.can("organization.settings.edit")
         // Kept on this phone: anyone who works jobs has a clock, receipts, a truck and training.
-        case .timeClock, .receipts, .truckStock, .training: session.can("job.view", feature: "jobs")
+        // These books are out of the alpha (BYR-2004) until the company has device_books.
+        case .timeClock, .receipts, .truckStock, .training:
+            session.can("job.view", feature: "jobs") && session.isFeatureOn(AlphaFeature.deviceBooks)
         case .pipeline: session.can("customer.view", feature: "core_crm") && WorkRole(session) != .technician
-        case .vendors: WorkRole(session) != .technician
-        case .marketing: session.can("organization.settings.edit")
+            && session.isFeatureOn(AlphaFeature.deviceBooks)
+        case .vendors: WorkRole(session) != .technician && session.isFeatureOn(AlphaFeature.deviceBooks)
+        case .marketing: session.can("organization.settings.edit") && session.isFeatureOn(AlphaFeature.deviceBooks)
         }
     }
 }
