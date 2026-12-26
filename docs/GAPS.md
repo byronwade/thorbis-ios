@@ -32,6 +32,7 @@ Clearing a time does not tell the customer. The confirm says so.
 - Customer history payments do not include an invoice id, so those rows cannot open a payment or an invoice. A payment on an invoice's own activity does, because that screen already has both ids.
 - Job activity comes from `GET /v1/activity/job/{id}` with the job's notes and photos. The app names a coworker only when it has read the company's roster (`job.assign`) or the record carries the name, so a technician can see an entry without its writer's name. Of the actions the server offers for an entry it sends Undo reschedule and Resume job; an action that asks for a reason is not shown.
 - Customer history does not include photos, notes, calls, or messages. A photo opens only when a row already names the job and the file.
+- A new estimate needs a connection, and the form says so. The server takes an estimate written without signal (`estimates.create`), but the app does not keep one on the phone yet.
 
 ## Routes the app calls that are not on the API's main branch yet
 
@@ -46,5 +47,8 @@ The web repository lists every route this app calls in `contracts/mobile/ios-end
 | `GET`/`POST /v1/customers/{id}/notes` | #1611 (BYR-1609) | Customer notes are kept on this phone: the `customer_notes` feature is off. |
 | `POST /v1/jobs/{id}/reopen` | #1612 (BYR-1611) | Reopen is hidden: the `job_reopen` feature is off. |
 | `POST /v1/invoices/{id}/approved-estimates`, `GET /v1/invoices/{id}/revisions` | #1614 (BYR-1611) | Changing an issued invoice is hidden: the `invoice_revisions` feature is off. |
+| `POST /v1/invoices/{id}/void` | None yet | Void is not in the invoice's menu, a refund is for the whole payment, and papers show no license line or terms. The app offers all three once the server lists the invoice's due date among its fields, which arrived with voiding (`SessionController.serverVoidsInvoices`). |
+
+The web's list lacks the void route above and `POST /v1/invoices/{id}/commercial-documents/preview`, which is on main and which the app now reads an invoice's license line and terms from. `ios_routes.py --check` names both until the web's list has them and the copy here is refreshed.
 
 Draft line edits (#1615) use a route that exists on main with an older contract, as described above. Offer options on a new estimate saves the draft first and then edits it, so it needs #1615 too.
