@@ -21,6 +21,14 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-26-percent-stays-that-percent",
+            date: "2026-12-26",
+            highlights: [
+                .init(symbol: "percent", title: "A 10% discount stays 10%",
+                      detail: "Add or change work on an estimate and a percent discount follows it. An amount stays that amount."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-25-see-the-whole-job",
             date: "2026-12-25",
             highlights: [

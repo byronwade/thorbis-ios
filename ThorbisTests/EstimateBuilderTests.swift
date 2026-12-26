@@ -205,6 +205,55 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertEqual(loaded.lines.map(\.group), [.work, .work])
     }
 
+    // MARK: Percent discounts
+
+    /// One change to the lines, then what the builder does after it.
+    private func change(_ lines: inout [EstimateRevisionLineDraft], _ edit: (inout [EstimateRevisionLineDraft]) -> Void) {
+        let old = lines
+        edit(&lines)
+        lines.settlePercentDiscounts(after: old)
+    }
+
+    func testAPercentDiscountStaysThatPercentWhenTheWorkChanges() throws {
+        var lines: [EstimateRevisionLineDraft] = []
+        lines.addPriceBookItem(item(1, "Capacitor", kind: "material", cents: 10_000), to: .material)
+        change(&lines) { _ = $0.addCreditLine(EstimateDiscount.words(percent: "10"), cents: 1_000) }
+        XCTAssertEqual(lines.map(\.unitPrice), ["100.00", "-10.00"])
+
+        change(&lines) { $0[0].quantity = "3" }
+        XCTAssertEqual(lines[1].unitPrice, "-30.00")
+        XCTAssertEqual(lines[1].description, "Discount \u{00B7} 10%")
+
+        // Half typed, the work has no total yet: nothing moves until it does.
+        change(&lines) { $0[0].unitPrice = "" }
+        XCTAssertEqual(lines[1].unitPrice, "-30.00")
+        change(&lines) { $0[0].unitPrice = "50" }
+        XCTAssertEqual(lines[1].unitPrice, "-15.00")
+    }
+
+    func testASecondDiscountIsTakenOffWhatTheFirstLeft() throws {
+        var lines: [EstimateRevisionLineDraft] = []
+        lines.addPriceBookItem(item(1, "Capacitor", kind: "material", cents: 10_000), to: .material)
+        change(&lines) { _ = $0.addCreditLine("Discount", cents: 2_000) }
+        change(&lines) { _ = $0.addCreditLine("Discount \u{00B7} 10% \u{2014} Loyalty", cents: 800) }
+        change(&lines) { $0[0].unitPrice = "200" }
+        XCTAssertEqual(lines.map(\.unitPrice), ["200", "-20.00", "-18.00"], "an amount stays that amount")
+        XCTAssertEqual(lines[2].description, "Discount \u{00B7} 10% \u{2014} Loyalty")
+    }
+
+    func testAnAmountTypedOverAPercentIsKeptAndNoLongerCalledAPercent() throws {
+        var lines: [EstimateRevisionLineDraft] = []
+        lines.addPriceBookItem(item(1, "Capacitor", kind: "material", cents: 10_000), to: .material)
+        change(&lines) { _ = $0.addCreditLine("Discount \u{00B7} 10% \u{2014} Loyalty", cents: 1_000) }
+        change(&lines) { $0[1].unitPrice = "-25" }
+        XCTAssertEqual(lines[1].description, "Discount \u{2014} Loyalty")
+        change(&lines) { $0[0].quantity = "2" }
+        XCTAssertEqual(lines[1].unitPrice, "-25")
+        // Words that only look like one are left alone.
+        XCTAssertNil(EstimateDiscount.parse("Discount \u{00B7} 10% off labor"))
+        XCTAssertNil(EstimateDiscount.parse("Rebate 10%"))
+    }
+
     // MARK: Materials switch (EB-13)
 
     private let groupedEstimateJSON = #"{"id":"00000000-0000-4000-8000-000000000008","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","createdByUserId":"00000000-0000-4000-8000-000000000004","status":"sent","currentRevisionNumber":2,"title":"Repair","lines":[{"id":"00000000-0000-4000-8000-000000000012","description":"Repair","quantity":1,"unitPrice":{"amount":9000,"currency":"USD"},"group":"work"},{"id":"00000000-0000-4000-8000-000000000011","description":"Capacitor","quantity":1,"unitPrice":{"amount":14500,"currency":"USD"},"group":"material","showToCustomer":false}],"createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#

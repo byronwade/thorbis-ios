@@ -246,6 +246,8 @@ struct NewEstimateView: View {
             .task(id: PriceBookCatalogLoad(context: PriceBookCatalogContext(organizationID: session.activeOrganization?.id, sessionGeneration: session.generation, authority: session.priceBookAuthority),
                                            verification: session.verificationRevision)) { await refreshCatalog() }
             .onChange(of: customerID) { _, _ in customerProblem = nil }
+            // Never on a save still waiting for its answer: that is sent again word for word.
+            .onChange(of: lines) { old, _ in if recovery.canEdit { lines.settlePercentDiscounts(after: old) } }
             .onChange(of: lines.count) { _, _ in
                 linesProblem = nil
                 if descriptionProblem != nil { refreshDescriptionProblem() }
