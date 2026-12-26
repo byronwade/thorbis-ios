@@ -33,4 +33,31 @@ enum ScreenAtRest {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }?.keyWindow
     }
+
+    #if DEBUG
+    /// Only a sample preview launched by capture-screens.sh asks for this. A fresh ticket
+    /// per launch keeps the previous screen's file from acknowledging a slow second sheet.
+    static func signalPreviewSheet() async {
+        guard let ticket = ProcessInfo.processInfo.environment["THORBIS_PREVIEW_SHEET"],
+              let depth = ticket.first?.wholeNumberValue, (1...2).contains(depth) else { return }
+        var previous: ObjectIdentifier?
+        for _ in 0..<100 {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            var top = frontWindow?.rootViewController
+            for _ in 0..<depth { top = top?.presentedViewController }
+            guard let sheet = top, !(sheet is UIAlertController), sheet.viewIfLoaded?.window != nil,
+                  sheet.presentedViewController == nil, sheet.transitionCoordinator == nil,
+                  !sheet.isBeingPresented, !sheet.isBeingDismissed else {
+                previous = nil
+                continue
+            }
+            if previous == ObjectIdentifier(sheet) {
+                let marker = FileManager.default.temporaryDirectory.appendingPathComponent("thorbis-sheet-ready")
+                try? ticket.write(to: marker, atomically: true, encoding: .utf8)
+                return
+            }
+            previous = ObjectIdentifier(sheet)
+        }
+    }
+    #endif
 }

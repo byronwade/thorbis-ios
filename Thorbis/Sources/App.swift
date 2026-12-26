@@ -305,6 +305,7 @@ struct ThorbisApp: App {
             .safeAreaInset(edge: .top, spacing: 0) { if PaperPreview.enabled { PaperPreview.banner.allowsHitTesting(false) } }
             // `--paper-preview-scroll center|bottom`: opens scroll views part-way so lower sections can be captured.
             .modifier(PaperPreviewScrollAnchor())
+            .task { if PaperPreview.enabled { await ScreenAtRest.signalPreviewSheet() } }
             #endif
             .task {
                 connectivity.onReconnect = { Task { await resync() } }

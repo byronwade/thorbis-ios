@@ -20,6 +20,31 @@ here=$(cd "$(dirname "$0")" && pwd)
 # Nothing else bounds a simctl call that hangs.
 bounded() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
+# Some previews open a sheet only after a job or document has loaded. A fixed
+# launch delay can then produce a valid picture of the page underneath.
+sheet_depth() {
+  case "$1" in
+    builder-picker | builder-text | invoice-payment | invoice-payment-refund | invoice-payment-refund-form) echo 2 ;;
+    jobs-filters | job+edit | job-assign | job-add | job-voice-note | job-checklist | job-reschedule | \
+    job-cant-start | job-running-late | new-job | book-job* | new-customer | new-estimate | estimate-draft | \
+    estimate-revision | builder-options | builder-line | invoice-detail* | invoice-editor | invoice-editor-line | \
+    export-report | signature | settings | whats-new) echo 1 ;;
+    *) echo 0 ;;
+  esac
+}
+
+wait_for_sheet() {
+  local ticket=$1 data marker attempt
+  data=$(bounded 10 xcrun simctl get_app_container "$simulator_id" "$bundle" data) || return 1
+  [[ "$data" == /* ]] || return 1
+  marker="$data/tmp/thorbis-sheet-ready"
+  for ((attempt=0; attempt<75; attempt++)); do
+    if [[ -r "$marker" && "$(<"$marker")" == "$ticket" ]]; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+
 case "$appearance" in
   both) looks=(light dark) ;;
   light | dark) looks=("$appearance") ;;
@@ -68,13 +93,21 @@ for look in "${looks[@]}"; do
     read -r -a parts <<<"$line"
     name=${parts[0]}
     screen=${name%%+*}
+    depth=$(sheet_depth "$name")
+    ticket=""
+    if (( depth )); then ticket="$depth-$$-$RANDOM-$RANDOM"; fi
     bounded 20 xcrun simctl terminate "$simulator_id" "$bundle" >/dev/null 2>&1 || true
-    if ! bounded 60 xcrun simctl launch "$simulator_id" "$bundle" --paper-preview \
+    if ! SIMCTL_CHILD_THORBIS_PREVIEW_SHEET="$ticket" bounded 60 xcrun simctl launch "$simulator_id" "$bundle" --paper-preview \
       --paper-preview-screen "$screen" ${parts[@]+"${parts[@]:1}"} >/dev/null 2>&1; then
       missed+=("$look/$name")
       continue
     fi
     sleep "$settle"
+    if [[ -n "$ticket" ]] && ! wait_for_sheet "$ticket"; then
+      echo "Sheet did not open for $look/$name" >&2
+      missed+=("$look/$name")
+      continue
+    fi
     shot="$output/$look/$name.png"
     if bounded 30 xcrun simctl io "$simulator_id" screenshot "$shot" >/dev/null 2>&1; then
       width=$(sips -g pixelWidth "$shot" | awk '/pixelWidth/ { print $2 }')

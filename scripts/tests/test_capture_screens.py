@@ -16,16 +16,29 @@ class CaptureScreensTests(unittest.TestCase):
         self.work = Path(temporary.name)
         self.output = self.work / "pictures"
         self.calls = self.work / "calls"
+        (self.work / "tmp").mkdir()
         self.env = {
             "PATH": f"{self.work}:/usr/bin:/bin",
             "THORBIS_SCREEN_SETTLE": "0",
             "GITHUB_REPOSITORY": "example/sample",
             "CALLS": str(self.calls),
+            "DATA": str(self.work),
         }
         self.stub("xcrun", r"""
             echo "$*" >> "$CALLS"
             if [[ "$2" == "$MISS" ]]; then exit 1; fi
+            if [[ "$2" == get_app_container ]]; then echo "$DATA"; fi
+            if [[ "$2" == launch && -n "$SIMCTL_CHILD_THORBIS_PREVIEW_SHEET" ]]; then
+                echo "sheet $SIMCTL_CHILD_THORBIS_PREVIEW_SHEET" >> "$CALLS"
+                if [[ "$MISS" != sheet ]]; then echo "$SIMCTL_CHILD_THORBIS_PREVIEW_SHEET" > "$DATA/pending"; fi
+            fi
             if [[ "$2" == io ]]; then echo capture > "$5"; fi
+        """)
+        self.stub("sleep", r"""
+            if [[ "$1" != 0 && -f "$DATA/pending" ]]; then
+                echo "ready" >> "$CALLS"
+                mv "$DATA/pending" "$DATA/tmp/thorbis-sheet-ready"
+            fi
         """)
         self.stub("sips", r"""
             if [[ "$1" == -g ]]; then echo 'pixelWidth: 200'; else echo image > "${!#}"; fi
@@ -66,6 +79,30 @@ class CaptureScreensTests(unittest.TestCase):
                 result = self.capture("job", MISS=step)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("light/job", result.stdout + result.stderr)
+
+    def test_waits_for_each_sheet_including_the_materials_picker_above_the_editor(self):
+        result = self.capture("jobs-filters", "builder-picker", "job+edit", "job")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [line.split(" ", 1)[0] if not line.startswith("simctl io ") else "shot"
+                  for line in self.calls.read_text().splitlines()
+                  if line.startswith(("sheet ", "ready", "simctl io "))]
+        self.assertEqual(events, ["sheet", "ready", "shot"] * 3 + ["shot"])
+        tickets = [line.split()[1] for line in self.calls.read_text().splitlines() if line.startswith("sheet ")]
+        self.assertEqual([ticket.split("-")[0] for ticket in tickets], ["1", "2", "1"])
+        self.assertEqual(len(set(tickets)), len(tickets))
+
+    def test_a_previous_launch_cannot_mark_a_missing_sheet_ready(self):
+        self.assertEqual(self.capture("jobs-filters").returncode, 0)
+        result = self.capture("jobs-filters", MISS="sheet")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("light/jobs-filters", result.stderr)
+        self.assertEqual(self.calls.read_text().count("simctl io "), 1)
+        self.assertNotEqual(self.share().returncode, 0)
+
+    def test_a_missing_app_container_is_not_a_picture_of_the_parent(self):
+        result = self.capture("job+edit", MISS="get_app_container")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("simctl io ", self.calls.read_text())
 
     def test_unknown_name_does_not_silently_open_a_default_screen(self):
         result = self.capture("job+typo")
