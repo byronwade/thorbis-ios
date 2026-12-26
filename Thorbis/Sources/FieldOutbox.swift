@@ -640,7 +640,7 @@ final class FieldOutbox: ObservableObject {
 
     /// Photos first, then the queued changes: a completion is judged only after its photos have had
     /// their try, so a file refused in this same pass no longer holds it, also after a restart.
-    func drain(after media: PendingMediaStore, jobID: String? = nil, api: APIClient, useCommandEndpoint: Bool, askNow: Bool = false,
+    func drain(after media: PendingMediaStore, jobID: String? = nil, api: APIClient, useCommandEndpoint: Bool, askNow: Set<String> = [],
                canUpload: @MainActor () -> Bool, canSend: @MainActor () -> Bool = { true }, storageSession: URLSession? = nil) async {
         await media.drain(api: api, jobID: jobID, canUpload: canUpload, storageSession: storageSession)
         notePendingMedia(media.items, setAside: media.setAside)
@@ -655,10 +655,10 @@ final class FieldOutbox: ObservableObject {
     /// to its own job, and the other jobs' work, cash included, still goes (`OutboxSendFailure`).
     /// - Parameters:
     ///   - retryNow: the person asked (Send now), so a held change is tried without its wait.
-    ///   - askNow: the same, for a completion that waits for photos only: whatever else just failed
-    ///     keeps its wait.
+    ///   - askNow: the same, but only for the Complete of these jobs, which an earlier pass kept back
+    ///     for their files. Whatever else just failed keeps its wait.
     ///   - jobs: keep their Complete for a later pass: their files are about to be tried again.
-    func drain(api: APIClient, useCommandEndpoint: Bool, retryNow: Bool = false, askNow: Bool = false, holding jobs: Set<String> = [],
+    func drain(api: APIClient, useCommandEndpoint: Bool, retryNow: Bool = false, askNow: Set<String> = [], holding jobs: Set<String> = [],
                canSend: @MainActor () -> Bool = { true }) async {
         guard !syncing, !pending.isEmpty, let owner = identity, let origin = api.normalizedOrigin, canSend(), !Task.isCancelled else { return }
         let token = binding, generation = api.requestGeneration, operation = UUID()
@@ -696,11 +696,13 @@ final class FieldOutbox: ObservableObject {
         // rest go one at a time. The command ids stay the same, so what it did apply is not repeated.
         var oneAtATime = false
         sending: while current(), let first = queue.first {
-            if !retryNow, let retry = first.retry, !retry.isDue(at: clock()) { heldJobs.insert(first.jobID); continue }
+            var personAsked = retryNow
+            if case .complete = first.action, askNow.contains(first.jobID) { personAsked = true }
+            if !personAsked, let retry = first.retry, !retry.isDue(at: clock()) { heldJobs.insert(first.jobID); continue }
             if waitsOnPhotos(first) {
                 // One that failed after it was let go has done its own wait already.
                 if !jobs.contains(first.jobID),
-                   await mayCompleteWithoutPhotos(first, personAsked: retryNow || askNow || first.retry != nil, api: api, current: current) {
+                   await mayCompleteWithoutPhotos(first, personAsked: personAsked || first.retry != nil, api: api, current: current) {
                     goesWithoutPhotos.insert(first.id)
                 } else { staysForPhotos.insert(first.id) }
                 continue

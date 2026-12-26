@@ -356,14 +356,15 @@ struct SavedWorkReviewView: View {
             // The person asked, so work held back after a server failure is tried without its wait.
             // Every photo here is about to be tried again, a refused one too, so its job's completion
             // waits for the second pass.
+            let held = Set(media.items.filter(\.isJobPhoto).map(\.jobID))
             await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), retryNow: true,
-                               holding: Set(media.items.filter(\.isJobPhoto).map(\.jobID)), canSend: {
+                               holding: held, canSend: {
                 scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
             })
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
             // The files, then a completion that waited for them. What failed just now keeps its wait.
             let allowed: @MainActor () -> Bool = { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline }
-            await outbox.drain(after: media, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), askNow: true,
+            await outbox.drain(after: media, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), askNow: held,
                                canUpload: allowed, canSend: allowed)
             finishWork(id)
         }

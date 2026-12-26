@@ -26,7 +26,8 @@ struct SettingsView: View {
     private var reachesBusinessSettingsHere: Bool {
         guard !session.can("organization.settings.edit") else { return false }
         return CustomerImportModel.permitted({ session.can($0, feature: "core_crm") })
-            || session.can("organization.performance.view") || MenuItem.notices.permitted(session)
+            || (session.can("organization.performance.view") && session.isFeatureOn(AlphaFeature.teamGoals))
+            || MenuItem.notices.permitted(session)
     }
 
     var body: some View {

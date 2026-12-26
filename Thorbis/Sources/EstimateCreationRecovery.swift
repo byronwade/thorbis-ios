@@ -28,9 +28,13 @@ struct EstimateCreationRecovery {
     /// Beside the buttons when the create never left the phone. They stay on.
     static let notSent = "No connection, so nothing was saved. Your estimate is still here. Try again when you\u{2019}re back online."
 
-    /// What to show when saving fails for sure. A 403 on the create itself gets plain words
-    /// instead of the server's; everything else keeps its own message.
+    /// What to show when saving fails for sure. A price book price typed lower counts as a discount,
+    /// with or without a discount line, so a refused discount is told apart first. Any other 403 on
+    /// the create itself gets plain words instead of the server's; everything else keeps its own message.
     static func refusalMessage(_ error: Error, creating: Bool) -> String {
+        if let problem = error as? Problem, problem.status == 403, problem.detail?.contains("estimate.discount") == true {
+            return EstimateSaveFailure.discountOverLimitMessage
+        }
         if creating, let problem = error as? Problem, problem.status == 403 { return createRefused }
         return error.localizedDescription
     }

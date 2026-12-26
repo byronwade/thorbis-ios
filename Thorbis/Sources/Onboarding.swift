@@ -1300,7 +1300,8 @@ struct BusinessSetupView: View {
             var rows: [BusinessPlace] = []
             if steps.contains(.team) || MenuItem.team.permitted(session) { rows.append(.team) }
             // Team goals open from Team; someone who sets goals but cannot open Team keeps the row.
-            if session.can("organization.performance.view"), !MenuItem.team.permitted(session) { rows.append(.goals) }
+            if session.can("organization.performance.view"), session.isFeatureOn(AlphaFeature.teamGoals),
+               !MenuItem.team.permitted(session) { rows.append(.goals) }
             return rows
         }
         VStack(alignment: .leading, spacing: 22) {
