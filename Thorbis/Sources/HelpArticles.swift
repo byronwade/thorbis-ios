@@ -199,7 +199,7 @@ enum HelpCatalog {
             summary: "Keep working; what you save waits on this phone and sends later.",
             steps: [
                 HelpStep(symbol: "icloud.slash", text: "Keep working. Today's jobs, customers, estimates and invoices still open."),
-                HelpStep(symbol: "iphone", text: "Changes, photos and signatures are saved on this phone. A line at the top of the app counts what is waiting."),
+                HelpStep(symbol: "iphone", text: "New customers, jobs and estimates, changes, photos and signatures are saved on this phone. A line at the top of the app says what is waiting."),
                 HelpStep(symbol: "icloud.and.arrow.up", text: "When signal returns, they send on their own."),
                 HelpStep(symbol: "tray.full", text: "Tap that line to review saved work. Send now sends it; Retry or Dismiss deals with anything that could not be saved."),
             ],

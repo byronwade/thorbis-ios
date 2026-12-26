@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-26-work-without-signal",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "person.badge.plus",
+      "title": "Add customers and jobs without signal",
+      "detail": "They show in your lists at once, marked as waiting, and send when the signal is back."
+    },
+    {
+      "symbol": "doc.badge.plus",
+      "title": "Write an estimate without signal",
+      "detail": "Send it from the customer’s house. It goes out to them when your phone is back online."
+    },
+    {
+      "symbol": "calendar.badge.clock",
+      "title": "Schedule and assign without signal",
+      "detail": "Book a time, move a job or change its tech. The office sees it when the signal is back."
+    },
+    {
+      "symbol": "tray.full",
+      "title": "See what is waiting, by name",
+      "detail": "Tap the line at the top to see each new customer, job and estimate that hasn’t sent yet."
+    },
+    {
+      "symbol": "wifi.slash",
+      "title": "Know before you type",
+      "detail": "A form that needs a connection says so when it opens, not after you fill it in."
+    }
+  ],
+  "fixes": 5
+}

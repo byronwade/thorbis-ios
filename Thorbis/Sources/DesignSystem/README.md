@@ -46,7 +46,8 @@ at the top of `docs/design/ios-golden-rules.md`. Later passes must follow these:
   the commit, the circle or the pill), content grouped by space with 20pt padding, fields as sunk
   wells (`ThorbisSheetField`: label, well, one slot for help or the error), one blue commit in the
   pad. Never pre-disable the commit; when it must be
-  off, `commitDisabledReason` / `PaperActionBar(disabledReason:)` says why.
+  off, `commitDisabledReason` / `PaperActionBar(disabledReason:)` says why. A commit that can't wait
+  on the phone names it in `needsSignal`: without signal the sheet says so before anything is typed.
 - **Every sheet is on the panel:** a sheet that shows a whole screen (Settings, an invoice's lines,
   a NavigationStack) wraps its `.sheet` content in `SheetSurface { … }` (or calls
   `.thorbisSheetSurface()` outside the stack); `thorbisSheetPresentation` does the same. Inside,
@@ -195,6 +196,8 @@ carry Paper's own values; build screens from them before writing a one-off.
 | **Pill segmented** (replaces `.pickerStyle(.segmented)`) | **`ThorbisSegmented`** | `ThorbisControls.swift` |
 | **Confirm card** (replaces `.confirmationDialog` and `.alert`; Paper P4, centred over a scrim) | **`.thorbisConfirm`** | `ThorbisControls.swift` |
 | Banner (offline, failed read, permission; Paper 73 / 74 strip) | `ErrorBanner`, `OfflineBanner`, `PermissionNotice`, `ListErrorRow` (all draw `PaperBannerStrip`) | `ThorbisStates.swift` |
+| Not sent yet (a record or change that waits on the phone) | `NotSentYetLabel` | `../PaperComponents.swift` |
+| Needs a connection (said up front, only without signal) | `NeedsSignalNote`, `.needingSignal` on a menu row | `../PaperComponents.swift`, `ThorbisMenu.swift` |
 | Inline "nothing here" line, spinner with words | `PaperInlineEmpty`, `ThorbisLoadingLine` | `ThorbisStates.swift` |
 | Selectable chip | `ThorbisChipToggle` / `ThorbisChipGroup` | `ThorbisSheet.swift` |
 | Empty state (tinted glyph, title, sentence, action) | `PaperEmptyState(tint:)`, `EmptyGlyph` | `ThorbisStates.swift` |

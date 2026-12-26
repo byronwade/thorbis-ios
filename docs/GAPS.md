@@ -32,7 +32,18 @@ Clearing a time does not tell the customer. The confirm says so.
 - Customer history payments do not include an invoice id, so those rows cannot open a payment or an invoice. A payment on an invoice's own activity does, because that screen already has both ids.
 - Job activity comes from `GET /v1/activity/job/{id}` with the job's notes and photos. The app names a coworker only when it has read the company's roster (`job.assign`) or the record carries the name, so a technician can see an entry without its writer's name. Of the actions the server offers for an entry it sends Undo reschedule and Resume job; an action that asks for a reason is not shown.
 - Customer history does not include photos, notes, calls, or messages. A photo opens only when a row already names the job and the file.
-- A new estimate needs a connection, and the form says so. The server takes an estimate written without signal (`estimates.create`), but the app does not keep one on the phone yet.
+
+## Working without signal
+
+What a person does without signal waits on the phone (`FieldOutbox`) and is sent in order: a job waits for its customer, an estimate for its job. An action with an offline command goes to `POST /v1/commands`; one without goes to its ordinary route when there is signal, with a repeat that is safe. These have no offline command on any branch:
+
+- **Schedule, issue an invoice, add a contact, add a property.** They wait on the phone and use the ordinary route. Contacts and properties take no idempotency key, so after an answer that got lost the app reads the customer's list before it sends one again.
+- **An estimate for a job.** The server gives it an id of its own (`createRelatedEstimate`), so what waits under the phone's id is moved to the server's when it lands.
+- **Archive or restore a customer, change or remove a contact or a property, equipment, memberships, the price book, roles and invites, a company's checklists.** The screen says it needs a connection and its button is off.
+- **Change an invoice's lines or a saved estimate.** The server works out the sales tax and the total, and a customer signs and pays that total, so the phone does not guess it. Both say they need a connection.
+- **Payments by card or link, refunds, voids, canceling a job, texts and emails typed by hand** need signal by rule. Cash and checks wait on the phone.
+
+`jobs.create` is an offline command only on the web's newer branch. A server that refuses it gets the same job through `POST /v1/jobs` with the same key.
 
 ## Routes the app calls that are not on the API's main branch yet
 
