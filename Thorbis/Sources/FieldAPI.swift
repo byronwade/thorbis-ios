@@ -1151,15 +1151,15 @@ extension APIClient {
     /// The newest customers, or one customer's newest jobs, back to `earliest`: where the queue looks
     /// for a record a try with no answer may have made. The server lists the newest first.
     func customersMade(since earliest: Date) async throws -> [CustomerRecord] {
-        try await newest("/v1/customers", since: earliest, madeAt: \.createdAt)
+        try await listedSince("/v1/customers", since: earliest, madeAt: \.createdAt)
     }
     func jobsMade(for customerID: String, since earliest: Date) async throws -> [JobRecord] {
-        try await newest("/v1/jobs", queryItems: [URLQueryItem(name: "customerId", value: customerID)], since: earliest, madeAt: \.createdAt)
+        try await listedSince("/v1/jobs", queryItems: [URLQueryItem(name: "customerId", value: customerID)], since: earliest, madeAt: \.createdAt)
     }
     /// The same for an estimate. One made for a job is looked for on that job, where a tech may read it.
     func estimatesMade(for estimate: NewEstimatePayload, since earliest: Date) async throws -> [EstimateRecord] {
         guard let jobID = estimate.jobId else {
-            return try await newest("/v1/estimates", queryItems: [URLQueryItem(name: "customerId", value: estimate.customerId)], since: earliest, madeAt: \.createdAt)
+            return try await listedSince("/v1/estimates", queryItems: [URLQueryItem(name: "customerId", value: estimate.customerId)], since: earliest, madeAt: \.createdAt)
         }
         let links = try await SavedCopies.$liveOnly.withValue(true, operation: { try await fieldJobEstimateLinks(jobID) })
         var made: [EstimateRecord] = []
@@ -1168,7 +1168,7 @@ extension APIClient {
         }
         return made
     }
-    private func newest<T: Decodable>(_ path: String, queryItems: [URLQueryItem] = [], since earliest: Date, madeAt: KeyPath<T, String>) async throws -> [T] {
+    private func listedSince<T: Decodable>(_ path: String, queryItems: [URLQueryItem] = [], since earliest: Date, madeAt: KeyPath<T, String>) async throws -> [T] {
         var items: [T] = []
         var cursor: String?
         var seen = Set<String>()
