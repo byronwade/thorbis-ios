@@ -590,7 +590,8 @@ enum RefundSendFailure: Equatable {
                 return problem.detail == overLimitDetail ? .refusedUpFront(overLimitMessage) : .refused(roleRefusedMessage)
             }
             let words = "Thorbis refused this refund: \(problem.localizedDescription)"
-            let nothingMoved = status == 409 && nothingMovedWords.contains { problem.detail?.contains($0) == true }
+            let nothingMoved = CardPayments.refusal(problem) != nil
+                || status == 409 && nothingMovedWords.contains { problem.detail?.contains($0) == true }
             return problem.category == "validation" || nothingMoved ? .refusedUpFront(words) : .refused(words)
         }
         // Never a helper that counts a timeout as no connection: a timed-out request may have arrived.

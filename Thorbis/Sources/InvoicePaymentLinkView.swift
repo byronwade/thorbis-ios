@@ -11,6 +11,8 @@ struct InvoicePaymentLinkView: View {
     let isCreating: Bool
     let canCreate: Bool
     let error: String?
+    /// Why the company can't take cards, when the server has said so: no new link is offered then.
+    var cardRefusal: String? = nil
     let onCreate: () -> Void
     let onDone: () -> Void
     @Environment(\.scenePhase) private var scenePhase
@@ -37,7 +39,7 @@ struct InvoicePaymentLinkView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity)
-                    if let error { ErrorBanner(message: error) }
+                    if let error = error ?? cardRefusal { ErrorBanner(message: error) }
                     if let loadError = model.loadError {
                         ErrorBanner(message: loadError) { await model.load() }
                     } else if model.isLoading || !model.historyComplete {
@@ -193,9 +195,10 @@ struct InvoicePaymentLinkView: View {
             Text(title).font(Theme.font(22, weight: .bold))
             Text(message).font(Theme.font(15)).foregroundStyle(Theme.muted)
             PrimaryButton(title: "Create new payment link", busy: isCreating, action: onCreate)
-                .disabled(!canCreate)
-            // A disabled commit says why (design.thorbis.com "Disabled needs a reason").
-            if !canCreate && !isCreating {
+                .disabled(!canCreate || cardRefusal != nil)
+            // A disabled commit says why (design.thorbis.com "Disabled needs a reason"). The banner
+            // above already says it when the company can't take cards.
+            if !canCreate && !isCreating && cardRefusal == nil {
                 Text(model.collectBlockedReason ?? "Your role can't create payment links. Ask your office to send one.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

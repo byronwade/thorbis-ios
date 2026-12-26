@@ -108,6 +108,8 @@ final class SessionController: ObservableObject {
     /// this is how a step is left out while the server has no way to do it. Empty until a check is
     /// answered, and on a session opened from the saved copy with no signal.
     @Published private(set) var serverFields: Set<String> = []
+    /// Companies the server said can't take cards, each with its sentence (CardPayments).
+    @Published var cardPaymentsOff: [String: String] = [:]
     @Published private(set) var error: String?
     /// The server could not be reached at the last check; cached authority and data are in use.
     @Published private(set) var isOffline = false
@@ -475,6 +477,7 @@ final class SessionController: ObservableObject {
         capabilities = []
         features = [:]
         serverFields = []
+        cardPaymentsOff = [:]
         activeOrganization = nil
         organizations = []
         user = nil

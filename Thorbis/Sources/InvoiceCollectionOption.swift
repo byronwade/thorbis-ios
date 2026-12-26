@@ -14,6 +14,9 @@ enum InvoiceCollectionOption: String, Equatable {
     }
 
     var isExternalReceipt: Bool { self == .bankTransfer || self == .externalCard }
+
+    /// Charges a card through the company's payment setup, rather than recording money in hand.
+    var chargesCard: Bool { self == .tapToPay || self == .paymentLink }
     private var canRemember: Bool { self == .cash || self == .check || self == .paymentLink }
 
     static func initial(pendingMethod: FieldPaymentMethod?, lastUsed: Self?) -> Self {

@@ -1500,7 +1500,7 @@ struct InvoicePaymentCollectionSheet: View {
                     model: model, payLink: payLink, requestedBalanceCents: payLinkBalanceCents,
                     invoiceReference: invoiceReference, customerName: customerName, isCreating: isCreatingPayLink,
                     canCreate: session.can("invoice.payment.create", feature: "payments") && model.canRecordPayment && !isCreatingPayLink,
-                    error: payLinkError,
+                    error: payLinkError, cardRefusal: session.cardPaymentsRefusal,
                     onCreate: {
                         amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
                         Task { await createPayLink() }
@@ -1515,6 +1515,11 @@ struct InvoicePaymentCollectionSheet: View {
                 // Open on the iPhone reader when this workspace and phone can take cards in person.
                 if tapToPayAvailable && model.pendingRequest == nil && !offline && !paymentWaiting
                     && InvoiceCollectionOption.lastUsed == nil { option = .tapToPay }
+                if session.cardPaymentsRefusal != nil {
+                    await session.refreshCardPayments(api: api)
+                    // Still no cards: open on a way that takes money today.
+                    if session.cardPaymentsRefusal != nil, model.pendingRequest == nil, option.chargesCard { option = .cash }
+                }
                 await loadReceiptDestination()
 #if DEBUG
                 if PaperPreview.enabled, ProcessInfo.processInfo.arguments.contains("--paper-preview-payment-timeout"),
@@ -1661,7 +1666,7 @@ struct InvoicePaymentCollectionSheet: View {
             buildEnabled: TapToPayController.buildEnabled,
             deviceSupported: TapToPayController.deviceSupported,
             featureEnabled: session.isFeatureOn(TapToPayController.feature),
-            canCollect: session.can("invoice.payment.create", feature: "payments")
+            canCollect: session.can("invoice.payment.create", feature: "payments") && session.cardPaymentsRefusal == nil
         )
     }
 
@@ -1673,6 +1678,7 @@ struct InvoicePaymentCollectionSheet: View {
             await model.load()
             return model.hasRecordedCardPresentPayment(intent)
         }
+        if let refusal = tapToPay.companyRefusal { session.noteCardPayments(refusal) }
         if tapToPay.phase == .paid {
             InvoiceCollectionOption.lastUsed = nil
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -1745,24 +1751,28 @@ struct InvoicePaymentCollectionSheet: View {
         // still recording, since they charge the whole balance (OF-08).
         let needsSignalOff = off || offline
         let linkOff = needsSignalOff || paymentWaiting
+        let cardRefusal = session.cardPaymentsRefusal
         return VStack(alignment: .leading, spacing: 8) {
             PaperSection(showsTapToPayCard ? "Or take it another way" : "Choose how to take it") {
                 // Paper 39 lists the code and the texted link as two rows; both are the one pay link,
-                // which opens with its code and its Text and Email buttons.
-                methodRow("Show a code to scan", glyph: .payCode,
-                          selected: option == .paymentLink && !linkByText, busy: isCreatingPayLink && !linkByText, off: linkOff, divider: false) {
-                    linkByText = false
-                    option = .paymentLink
-                    amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
+                // which opens with its code and its Text and Email buttons. Neither is offered while
+                // the company can't take cards.
+                if cardRefusal == nil {
+                    methodRow("Show a code to scan", glyph: .payCode,
+                              selected: option == .paymentLink && !linkByText, busy: isCreatingPayLink && !linkByText, off: linkOff, divider: false) {
+                        linkByText = false
+                        option = .paymentLink
+                        amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
+                    }
+                    .accessibilityLabel("Card · send payment link")
+                    methodRow("Text a pay link", glyph: .payLink,
+                              selected: option == .paymentLink && linkByText, busy: isCreatingPayLink && linkByText, off: linkOff, divider: true) {
+                        linkByText = true
+                        option = .paymentLink
+                        amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
+                    }
                 }
-                .accessibilityLabel("Card · send payment link")
-                methodRow("Text a pay link", glyph: .payLink,
-                          selected: option == .paymentLink && linkByText, busy: isCreatingPayLink && linkByText, off: linkOff, divider: true) {
-                    linkByText = true
-                    option = .paymentLink
-                    amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
-                }
-                methodRow("Check", glyph: .payCheck, selected: option == .check, off: off, divider: true) { option = .check }
+                methodRow("Check", glyph: .payCheck, selected: option == .check, off: off, divider: cardRefusal == nil) { option = .check }
                 methodRow("Cash", glyph: .payCash, selected: option == .cash, off: off, divider: true) { option = .cash }
                 ThorbisMenu(items: [
                     ThorbisMenuItem("Bank transfer (ACH) received", icon: "building.columns", isSelected: option == .bankTransfer) { option = .bankTransfer },
@@ -1783,7 +1793,38 @@ struct InvoicePaymentCollectionSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
+            if let cardRefusal { cardRefusalNote(cardRefusal) }
         }
+    }
+
+    /// Why there is no card way here, in the server's sentence, with the setup one tap away for
+    /// someone who may finish it, and the way to ask again.
+    private func cardRefusalNote(_ sentence: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(sentence)
+                .font(Theme.font(14)).foregroundStyle(Theme.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("card-payments-not-ready")
+            if session.canSetUpCardPayments {
+                NavigationLink { PaymentsSetupView().thorbisBackButton() } label: {
+                    Text(CardPayments.setUpTitle)
+                        .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("card-payments-set-up")
+            }
+            Button { Task { await session.tryCardsAgain(api: api) } } label: {
+                Text(CardPayments.tryAgainTitle)
+                    .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .disabled(offline)
+            .accessibilityIdentifier("card-payments-try-again")
+        }
+        .padding(.horizontal, 4).padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var methodNotice: String? {
@@ -1942,6 +1983,7 @@ struct InvoicePaymentCollectionSheet: View {
         guard !canSubmit, !model.isRecording, !model.isLoading, !isCreatingPayLink, tapToPay?.busy != true else { return nil }
         if !session.can("invoice.payment.create", feature: "payments") { return "Your role can't take payments. Ask your office." }
         if !model.canRecordPayment { return "This invoice can't take a payment right now." }
+        if option.chargesCard && session.cardPaymentsRefusal != nil { return CardPayments.pickAnotherWay }
         if offline && option != .cash && option != .check { return "Without signal, record cash or check. They record when you're back online." }
         if (option == .tapToPay || option == .paymentLink) && paymentWaiting {
             return "A cash or check payment is still recording. Charge a card once it lands."
@@ -1958,6 +2000,7 @@ struct InvoicePaymentCollectionSheet: View {
         guard !model.isRecording, !model.isLoading, !isCreatingPayLink else { return false }
         if model.waitingForProjection { return true }
         guard session.can("invoice.payment.create", feature: "payments"), model.canRecordPayment else { return false }
+        if option.chargesCard && session.cardPaymentsRefusal != nil { return false }
         if offline && option != .cash && option != .check { return false }
         if (option == .tapToPay || option == .paymentLink) && paymentWaiting { return false }
         if option == .tapToPay { return tapToPayAvailable && (model.collectableCents ?? 0) > 0 && tapToPay?.busy != true }
@@ -2306,11 +2349,13 @@ struct InvoicePaymentCollectionSheet: View {
             payLink = try await api.openFieldPayLink(invoice.id)
             payLinkBalanceCents = requestedBalance
             payLinkError = nil
+            session.cardPaymentsWork()
             InvoiceCollectionOption.lastUsed = .paymentLink
             showPayLinkShare = true
         } catch is CancellationError {
         } catch {
-            payLinkError = error.localizedDescription
+            // The company can't take cards: said once, where the card ways were.
+            payLinkError = session.noteCardPayments(error) ? nil : error.localizedDescription
         }
     }
 
