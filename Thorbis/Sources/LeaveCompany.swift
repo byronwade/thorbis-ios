@@ -53,13 +53,15 @@ enum LeaveCompanyWords {
 
     /// Work still on this phone for this company. Once you are out it can never be sent, so it is
     /// said before, and deleted after.
-    static func unsent(changes: Int, files: Int) -> String? {
+    static func unsent(_ work: UnsentWork) -> String? {
         var parts: [String] = []
-        if changes > 0 { parts.append("\(changes) change\(changes == 1 ? "" : "s")") }
-        if files > 0 { parts.append("\(files) photo\(files == 1 ? " or document" : "s or documents")") }
-        guard !parts.isEmpty else { return nil }
-        let one = changes + files == 1
-        return "\(parts.joined(separator: " and ")) on this phone \(one ? "is" : "are") not sent yet. Leaving deletes \(one ? "it" : "them")."
+        if work.changes > 0 { parts.append("\(work.changes) change\(work.changes == 1 ? "" : "s")") }
+        if work.files > 0 { parts.append("\(work.files) photo\(work.files == 1 ? " or document" : "s or documents")") }
+        if work.checklists > 0 { parts.append("\(work.checklists) checklist\(work.checklists == 1 ? "" : "s")") }
+        guard let last = parts.popLast() else { return nil }
+        let named = parts.isEmpty ? last : "\(parts.joined(separator: ", ")) and \(last)"
+        let one = work.total == 1
+        return "\(named) on this phone \(one ? "is" : "are") not sent yet. Leaving deletes \(one ? "it" : "them")."
     }
 
     static func left(_ company: String) -> String { "You left \(company)" }
@@ -180,7 +182,9 @@ struct LeaveCompanySheet: View {
     @State private var height: CGFloat = 360
 
     private var unsent: String? {
-        LeaveCompanyWords.unsent(changes: outbox.entries.count, files: media.items.count)
+        guard let actorID = session.user?.id else { return nil }
+        return LeaveCompanyWords.unsent(.waiting(actorID: actorID, organizationIDs: [overview.organizationId], origin: api.normalizedOrigin,
+                                                 outbox: outbox, media: media))
     }
 
     var body: some View {

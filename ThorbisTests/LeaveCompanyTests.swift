@@ -103,10 +103,13 @@ final class LeaveCompanyTests: XCTestCase {
                        "You lose access right away on every device. Your past work stays with the company. To come back, you need a new invitation.")
         XCTAssertTrue(LeaveCompanyWords.consequences(waiting: 1).contains("The visit you have not started goes back to the office."))
         XCTAssertTrue(LeaveCompanyWords.consequences(waiting: 3).contains("The 3 visits you have not started go back to the office."))
-        XCTAssertNil(LeaveCompanyWords.unsent(changes: 0, files: 0))
-        XCTAssertEqual(LeaveCompanyWords.unsent(changes: 1, files: 0), "1 change on this phone is not sent yet. Leaving deletes it.")
-        XCTAssertEqual(LeaveCompanyWords.unsent(changes: 2, files: 1),
+        XCTAssertNil(LeaveCompanyWords.unsent(UnsentWork()))
+        XCTAssertEqual(LeaveCompanyWords.unsent(UnsentWork(changes: 1)), "1 change on this phone is not sent yet. Leaving deletes it.")
+        XCTAssertEqual(LeaveCompanyWords.unsent(UnsentWork(checklists: 1)), "1 checklist on this phone is not sent yet. Leaving deletes it.")
+        XCTAssertEqual(LeaveCompanyWords.unsent(UnsentWork(changes: 2, files: 1)),
                        "2 changes and 1 photo or document on this phone are not sent yet. Leaving deletes them.")
+        XCTAssertEqual(LeaveCompanyWords.unsent(UnsentWork(changes: 1, files: 3, checklists: 2)),
+                       "1 change, 3 photos or documents and 2 checklists on this phone are not sent yet. Leaving deletes them.")
         XCTAssertNil(LeaveCompanyWords.released(0))
         XCTAssertEqual(LeaveCompanyWords.released(1), "1 visit went back to the office.")
         XCTAssertEqual(LeaveCompanyWords.released(4), "4 visits went back to the office.")
@@ -140,5 +143,50 @@ final class LeaveCompanyTests: XCTestCase {
         XCTAssertTrue(box.entries.isEmpty)
         box.bind(actorID: actor, organizationID: second)
         XCTAssertEqual(box.entries.count, 1)
+    }
+
+    /// Checklists, team goals and company details wait in stores of their own. They are named before
+    /// leaving and cleared after it, for this person and this company only.
+    func testEveryKindOfUnsentWorkIsCountedAndCleared() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "unsent.\(UUID().uuidString)"))
+        let origin = "https://app.thorbis.com", colleague = "019f0000-0000-7000-8000-000000000012"
+        let box = FieldOutbox(directory: directory, defaults: defaults), media = PendingMediaStore(directory: directory)
+        let draft = ChecklistDraft(runID: "run", templateID: "t", templateRevision: 1, template: .init(title: "HVAC service", items: []),
+                                   started: true, unsent: ["suction": .init(done: true, text: "118")])
+        func work(_ organizations: [String], of person: String) -> UnsentWork {
+            .waiting(actorID: person, organizationIDs: organizations, origin: origin, outbox: box, media: media, defaults: defaults)
+        }
+        XCTAssertEqual(work([first, second], of: actor), UnsentWork())
+
+        var phoneOnly: [String: Data] = [:]
+        for (person, organization) in [(actor, first), (actor, second), (colleague, first)] {
+            box.bind(actorID: person, organizationID: organization)
+            box.enqueue(.note(.init(jobId: "job", body: "Waiting")), policyVersion: 1)
+            media.bind(PendingMediaScope(actorID: person, organizationID: organization, origin: origin))
+            try media.save(PendingMedia(id: UUID().uuidString, jobID: actor, filename: "leak.jpg", tags: [], capturedAt: Date(timeIntervalSince1970: 0),
+                                        kind: "photo", mime: "image/jpeg"), data: Data([1]), context: try XCTUnwrap(media.captureContext))
+            PendingTeamGoalEdits(defaults: defaults).put(.leaderboard(true), actorID: person, organizationID: organization)
+            PendingOrganizationFacts(defaults: defaults).put(.init(key: "review_link", value: "https://a.example"), actorID: person, organizationID: organization)
+            let owner = ChecklistDraftStore.owner(actorID: person, organizationID: organization)
+            ChecklistDraftStore.save([draft], owner: owner, jobID: "job", defaults: defaults)
+            phoneOnly["\(owner)|job"] = try JSONEncoder().encode(ChecklistRun(templateID: "t", done: ["filter"]))
+            phoneOnly["\(owner)|opened-only"] = try JSONEncoder().encode(ChecklistRun(templateID: "t"))
+        }
+        defaults.set(phoneOnly, forKey: "thorbis.jobChecklists.v1")
+        let one = UnsentWork(changes: 3, files: 1, checklists: 2)
+        XCTAssertEqual(work([first], of: actor), one, "Not the open company")
+        XCTAssertEqual(work([first, second], of: actor).total, one.total * 2, "Deleting an account ends every company")
+
+        box.bind(actorID: actor, organizationID: first)
+        media.bind(PendingMediaScope(actorID: actor, organizationID: first, origin: origin))
+        XCTAssertEqual(work([first], of: actor), one, "The open company")
+        box.clearWorkspace()
+        media.clearWorkspace()
+        UnsentWork.forget(actorID: actor, organizationID: first, defaults: defaults)
+        XCTAssertEqual(work([first], of: actor), UnsentWork())
+        XCTAssertEqual(work([second], of: actor), one)
+        XCTAssertEqual(work([first], of: colleague), one)
     }
 }

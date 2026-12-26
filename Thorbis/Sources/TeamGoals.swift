@@ -158,6 +158,13 @@ struct PendingTeamGoalEdits {
         store(all)
     }
 
+    /// This person left the company, so they can never be sent.
+    func clear(actorID: String, organizationID: String) {
+        var all = load()
+        guard all.removeValue(forKey: scope(actorID, organizationID)) != nil else { return }
+        store(all)
+    }
+
     func clearAll() { defaults.removeObject(forKey: storageKey) }
 }
 

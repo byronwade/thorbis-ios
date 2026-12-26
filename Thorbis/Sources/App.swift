@@ -111,6 +111,7 @@ struct ThorbisApp: App {
             store?.cache.clear(actorID: actorID, organizationID: organizationID)
             outbox?.clearWorkspace()
             pendingMedia?.clearWorkspace()
+            UnsentWork.forget(actorID: actorID, organizationID: organizationID)
             // These hold server answers only, for whichever company was open last.
             JobDetailCache.clearAll()
             JobInvoiceMemory.clear()

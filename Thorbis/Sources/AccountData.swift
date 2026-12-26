@@ -195,6 +195,7 @@ struct DeleteAccountSheet: View {
     var overview: AccountDeletionOverview? = nil
     let onRequested: (AccountDeletionStatus.Request) -> Void
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var outbox: FieldOutbox
     @EnvironmentObject private var media: PendingMediaStore
     @Environment(\.dismiss) private var dismiss
@@ -204,6 +205,8 @@ struct DeleteAccountSheet: View {
     @State private var busy = false
     @State private var outcome: AccountDeletionOutcome?
     @State private var missingWord = false
+    /// Everything this person has waiting here, for every company they are in: the account ends in all of them.
+    @State private var unsent = 0
     @FocusState private var fieldFocused: Bool
     @FocusState private var passwordFocused: Bool
 
@@ -218,8 +221,7 @@ struct DeleteAccountSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
                 if let overview {
-                    Text(AccountDeletionWords.unfinished(waitingVisits: overview.waitingVisits,
-                                                         unsent: outbox.entries.count + media.items.count))
+                    Text(AccountDeletionWords.unfinished(waitingVisits: overview.waitingVisits, unsent: unsent))
                         .font(Theme.font(15, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
@@ -319,6 +321,12 @@ struct DeleteAccountSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
         .thorbisSheetPresentation([.large])
+        // Counted from what the phone holds, and again when something is sent meanwhile.
+        .task(id: outbox.entries.count + media.items.count) {
+            guard let actorID = session.user?.id else { return }
+            unsent = UnsentWork.waiting(actorID: actorID, organizationIDs: session.organizations.map(\.id),
+                                        origin: api.normalizedOrigin, outbox: outbox, media: media).total
+        }
         .onDisappear { password = "" }
     }
 

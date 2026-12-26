@@ -328,8 +328,11 @@ final class FieldOutbox: ObservableObject {
     }
 
     private var file: URL? {
-        guard let identity else { return nil }
-        let safe = "\(identity.actorID)_\(identity.organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        identity.map { queueFile(actorID: $0.actorID, organizationID: $0.organizationID) }
+    }
+
+    private func queueFile(actorID: String, organizationID: String) -> URL {
+        let safe = "\(actorID)_\(organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         return directory.appendingPathComponent("\(safe).json")
     }
 
@@ -361,6 +364,13 @@ final class FieldOutbox: ObservableObject {
             .compactMap { try? Data(contentsOf: $0) }
             .compactMap { try? JSONDecoder().decode([OutboxEntry].self, from: $0) }
             .reduce(0) { $0 + $1.count }
+    }
+
+    /// Changes one person has waiting for one company, refused ones too, whether it is open or not.
+    func unsentCount(actorID: String, organizationID: String) -> Int {
+        if identity?.actorID == actorID, identity?.organizationID == organizationID { return entries.count }
+        guard let data = try? Data(contentsOf: queueFile(actorID: actorID, organizationID: organizationID)) else { return 0 }
+        return (try? JSONDecoder().decode([OutboxEntry].self, from: data))?.count ?? 0
     }
 
     /// Bound to the verified actor and workspace; another identity never sees these changes.
