@@ -41,6 +41,10 @@ struct AccountDeletionSection: View {
             guard watching else { return }
             await model.keepAsking(api: api, session: session)
         }
+        // The request that got no answer arrived after all: the page tells how it goes from here.
+        .onChange(of: model.unanswered) { _, unanswered in
+            if !unanswered, model.problem == nil { confirming = false }
+        }
         .deviceHandoffs($handoff)
         .sheet(isPresented: $confirming) { DeleteAccountSheet(name: name, model: model) }
     }

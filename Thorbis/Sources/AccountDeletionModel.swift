@@ -21,7 +21,25 @@ struct AccountDeletionReceipt: Decodable, Equatable {
 
 extension APIClient {
     /// How the account stands. Always asked of the server: a kept answer could be a minute out of date.
+    ///
+    /// A run that stopped reads `failed`, also when a handover is about to start it again. Only the
+    /// request says which of the two it is, so then that is read too. Without that answer there is no
+    /// answer: "not deleted" could be wrong a minute later.
     func accountDeletionOverview() async throws -> AccountDeletionOverview {
+        var overview = try await readAccountDeletion()
+        guard overview.mayGoOn(at: Date()) else { return overview }
+        do {
+            let stop: AccountDeletionStop = try await send("GET", "/v1/account-lifecycle/deletion-requests/current", requireFresh: true)
+            // Started again between the two reads, or it waited too long. The overview tells them apart.
+            guard stop.request.status == "failed" else { return try await readAccountDeletion() }
+            overview.goesOnAfterTransfer = stop.wantsAnOwner
+        } catch let problem as Problem where problem.status == 404 {
+            // No request after all, so nothing goes on.
+        }
+        return overview
+    }
+
+    private func readAccountDeletion() async throws -> AccountDeletionOverview {
         try await send("GET", "/v1/account-lifecycle/deletion", requireFresh: true)
     }
 
@@ -40,7 +58,8 @@ extension APIClient {
 extension AccountDeletionRefusal {
     init(_ error: Error) {
         let problem = error as? Problem
-        self.init(status: problem?.status, code: problem?.code, detail: problem?.detail, words: error.plainMessage())
+        self.init(status: problem?.status, code: problem?.code, detail: problem?.detail, words: error.plainMessage(),
+                  neverSent: problem?.neverSent ?? false)
     }
 }
 
@@ -56,6 +75,8 @@ final class AccountDeletionModel: ObservableObject {
     /// The password check that pays for one request. Kept after a lost answer: sending the same one
     /// again returns the same request. It never leaves memory.
     private(set) var proof: String?
+    /// The request the page knew when the person asked; any other one is the one they asked for.
+    private var before: AccountDeletionOverview.Request?
     private var lastRead: Date?
     /// The newest read; an older answer that comes in late is dropped.
     private var latestRead = UUID()
@@ -96,10 +117,13 @@ final class AccountDeletionModel: ObservableObject {
     }
 
     func read(api: APIClient, session: SessionController) async {
-        let read = UUID()
-        latestRead = read
         // Counted from the start of the read, so even one that fails at once is not repeated at once.
         lastRead = now()
+        // A read sent next to the request may be answered before it and come in after it, and would
+        // then undo what the request found. The request reads the server itself when it has to.
+        guard !busy else { return }
+        let read = UUID()
+        latestRead = read
         do {
             let overview = try await api.accountDeletionOverview()
             guard latestRead == read else { return }
@@ -112,9 +136,12 @@ final class AccountDeletionModel: ObservableObject {
     }
 
     private func show(_ overview: AccountDeletionOverview, session: SessionController) {
+        // The request that got no answer did arrive. From here the page tells how it goes.
+        if unanswered, AccountDeletionVerdict.arrived(before: before, now: overview) { finish() }
+        if !unanswered { session.hearAccountDeletion(overview) }
+        var overview = overview
+        if session.accountDeletionIsLate { overview.goesOnAfterTransfer = false }
         reading = .known(overview)
-        if asksAgain { session.watchAccountDeletion(answered: true) }
-        else if !unanswered { session.stopWatchingAccountDeletion() }
     }
 
     // MARK: Asking
@@ -142,8 +169,8 @@ final class AccountDeletionModel: ObservableObject {
         defer { busy = false }
         // A read still on its way was sent before this request and must not undo what it finds.
         latestRead = UUID()
-        let before = reading.overview?.request
         let askedBefore = unanswered
+        if !askedBefore { before = reading.overview?.request }
         let refusal: AccountDeletionRefusal
         do {
             taken(status: try await api.requestAccountDeletion(reauthenticationID: proof).status, session: session)
@@ -157,7 +184,7 @@ final class AccountDeletionModel: ObservableObject {
             return true
         }
         // Remembered before the next request, which may already be refused because the account is gone.
-        if refusal.leavesItOpen { session.watchAccountDeletion(answered: false) }
+        if refusal.leavesItOpen { session.watchAccountDeletion(.sent) }
         var overview: AccountDeletionOverview?
         if refusal.status != 401 {
             lastRead = now()
@@ -191,7 +218,7 @@ final class AccountDeletionModel: ObservableObject {
 
     private func taken(status: String?, session: SessionController) {
         finish()
-        guard let overview = reading.overview else { return session.watchAccountDeletion(answered: true) }
+        guard let overview = reading.overview else { return session.watchAccountDeletion(.taken) }
         lastRead = now()
         show(overview.taken(status: status), session: session)
     }

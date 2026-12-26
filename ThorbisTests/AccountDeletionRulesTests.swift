@@ -77,6 +77,58 @@ final class AccountDeletionRulesTests: XCTestCase {
         }
     }
 
+    // MARK: After a handover
+
+    /// The server starts a run again that stopped only for want of another owner, for a day.
+    func testAHandoverStartsItAgainWithoutAsking() throws {
+        let stopped = try JSONDecoder().decode(AccountDeletionStop.self, from: Data("""
+        {"request":{"id":"r","status":"failed","failureCode":"sole_owner_transfer_required","updatedAt":"2026-12-26T10:01:00.000Z"},"events":[],"intents":[]}
+        """.utf8))
+        XCTAssertTrue(stopped.wantsAnOwner)
+        for (status, code) in [("failed", "visit_under_way"), ("failed", nil), ("requested", "sole_owner_transfer_required")] as [(String, String?)] {
+            XCTAssertFalse(AccountDeletionStop(request: .init(status: status, failureCode: code)).wantsAnOwner, "\(status) \(code ?? "")")
+        }
+        var handedOver = overview(status: "failed")
+        XCTAssertNil(handedOver.watchStage)
+        handedOver.goesOnAfterTransfer = true
+        XCTAssertEqual(AccountDeletionStanding(handedOver), .underWay, "Never told as not deleted a minute before it is")
+        XCTAssertTrue(AccountDeletionClock.asksAgain(.known(handedOver)))
+        XCTAssertEqual(handedOver.watchStage, .handedOver)
+
+        var waits = overview(status: "failed", blockers: [blocker("only_owner", id: company, name: "Wade Plumbing")])
+        waits.goesOnAfterTransfer = true
+        XCTAssertEqual(AccountDeletionStanding(waits), .blocked(failedBefore: true))
+        XCTAssertFalse(AccountDeletionClock.asksAgain(.known(waits)))
+        XCTAssertEqual(waits.watchStage, .needsOwner)
+
+        var busy = overview(status: "failed", blockers: [blocker("visit_under_way", id: company, name: "Wade Plumbing")])
+        busy.goesOnAfterTransfer = true
+        XCTAssertEqual(AccountDeletionStanding(busy), .blocked(failedBefore: true), "The next run will stop at the job")
+        XCTAssertEqual(busy.watchStage, .handedOver, "Unless the job ends first")
+        XCTAssertFalse(handedOver.taken(status: "requested").goesOnAfterTransfer)
+    }
+
+    func testOnlyARecentRunThatStoppedIsLookedInto() throws {
+        let asked = try XCTUnwrap(overview(status: "failed").request?.askedAt)
+        XCTAssertEqual(asked, ISO8601DateFormatter().date(from: "2026-12-26T10:00:00Z"))
+        XCTAssertNotNil(overview(status: "failed", requestedAt: "2026-12-26T10:00:00Z").request?.askedAt)
+        XCTAssertTrue(overview(status: "failed").mayGoOn(at: asked.addingTimeInterval(23 * 3_600)))
+        XCTAssertFalse(overview(status: "failed").mayGoOn(at: asked.addingTimeInterval(25 * 3_600)))
+        XCTAssertFalse(overview(false, status: "failed").mayGoOn(at: asked), "Switched off, nothing starts it")
+        XCTAssertFalse(overview(status: "requested").mayGoOn(at: asked))
+        XCTAssertFalse(overview().mayGoOn(at: asked))
+        XCTAssertFalse(overview(status: "failed", requestedAt: "soon").mayGoOn(at: asked))
+    }
+
+    func testWhatThePhoneRemembersOfEachStatus() {
+        for status in ["requested", "processing", "completed"] {
+            XCTAssertEqual(overview(status: status).watchStage, .taken, status)
+            XCTAssertNil(overview(false, status: status).watchStage, "\(status), switched off")
+        }
+        for status in ["on_hold", "canceled", "failed"] { XCTAssertNil(overview(status: status).watchStage, status) }
+        XCTAssertNil(overview().watchStage)
+    }
+
     // MARK: Blockers
 
     func testAnOnlyOwnerIsSentToOwnershipOnlyInTheOpenCompany() {
@@ -227,6 +279,30 @@ final class AccountDeletionRulesTests: XCTestCase {
         XCTAssertEqual(words.way, .tryAgain)
     }
 
+    /// Without signal nothing left the phone, so nothing may have arrived either.
+    func testARequestThatNeverLeftThePhoneSaysItNeedsAConnection() {
+        var unsent = refusal(nil)
+        unsent.neverSent = true
+        XCTAssertFalse(unsent.leavesItOpen)
+        let verdict = AccountDeletionVerdict.settle(unsent, before: nil, now: nil, askedBefore: false)
+        guard case .refused(let problem) = verdict else { return XCTFail("\(verdict)") }
+        XCTAssertEqual(problem.title, "No connection")
+        XCTAssertEqual(problem.words, "Deleting an account needs a connection. Check your signal, then try again.")
+        XCTAssertEqual(problem.way, .tryAgain, "The same check still counts")
+        XCTAssertEqual(AccountDeletionVerdict.settle(unsent, before: nil, now: nil, askedBefore: true), .noAnswer, "An earlier try may have arrived")
+        XCTAssertEqual(AccountDeletionVerdict.settle(unsent, before: nil, now: overview(status: "requested"), askedBefore: true), .taken)
+        XCTAssertEqual(AccountDeletionProblem.passwordCheck(unsent).way, .password)
+    }
+
+    func testARequestThePageDidNotKnowIsTheOneThatWasAskedFor() {
+        let old = overview(status: "failed", requestedAt: "2026-12-26T09:00:00.000Z")
+        XCTAssertFalse(AccountDeletionVerdict.arrived(before: nil, now: nil))
+        XCTAssertFalse(AccountDeletionVerdict.arrived(before: nil, now: overview()))
+        XCTAssertFalse(AccountDeletionVerdict.arrived(before: old.request, now: old))
+        XCTAssertTrue(AccountDeletionVerdict.arrived(before: old.request, now: overview(status: "failed")))
+        XCTAssertTrue(AccountDeletionVerdict.arrived(before: nil, now: overview(status: "requested")))
+    }
+
     /// The first try may have been taken; a refusal that never looked for it proves nothing.
     func testAfterALostAnswerOnlyAnAnswerThatLookedCountsAsNo() {
         XCTAssertEqual(AccountDeletionVerdict.settle(refusal(429), before: nil, now: nil, askedBefore: true), .noAnswer)
@@ -274,36 +350,62 @@ final class AccountDeletionRulesTests: XCTestCase {
 
     // MARK: The note this phone keeps
 
-    func testASignInThatEndsSoonAfterWasTheDeletion() {
-        let since = Date(timeIntervalSince1970: 10_000)
-        let watch = AccountDeletionWatch(userID: "a", companyIDs: [], since: since, answered: true)
-        XCTAssertTrue(watch.explainsSignOut(at: since))
-        XCTAssertTrue(watch.explainsSignOut(at: since.addingTimeInterval(4 * 86_400)))
-        XCTAssertFalse(watch.explainsSignOut(at: since.addingTimeInterval(6 * 86_400)), "It may have run out by itself")
-        XCTAssertFalse(watch.explainsSignOut(at: since.addingTimeInterval(-60)))
-        XCTAssertTrue(watch.clearsPhone(at: since.addingTimeInterval(30 * 86_400)), "Taken, so the copies go however late")
-        let unsure = AccountDeletionWatch(userID: "a", companyIDs: [], since: since, answered: false)
-        XCTAssertTrue(unsure.clearsPhone(at: since.addingTimeInterval(60)))
-        XCTAssertFalse(unsure.clearsPhone(at: since.addingTimeInterval(30 * 86_400)))
+    private let asked = Date(timeIntervalSince1970: 10_000)
+    private func watch(_ stage: AccountDeletionWatch.Stage, _ person: String = "a") -> AccountDeletionWatch {
+        AccountDeletionWatch(userID: person, companyIDs: ["b"], since: asked, stage: stage)
     }
 
-    func testASignInThatStillWorksAfterAnHourWasNotDeleted() {
-        let since = Date(timeIntervalSince1970: 10_000)
-        let watch = AccountDeletionWatch(userID: "a", companyIDs: [], since: since, answered: true)
-        XCTAssertFalse(watch.isOver(signedInAs: "a", at: since.addingTimeInterval(59 * 60)))
-        XCTAssertTrue(watch.isOver(signedInAs: "a", at: since.addingTimeInterval(61 * 60)))
-        XCTAssertTrue(watch.isOver(signedInAs: "b", at: since.addingTimeInterval(1)), "Somebody else signed in")
+    func testASignInThatEndsSoonAfterWasTheDeletion() {
+        for stage in [AccountDeletionWatch.Stage.sent, .taken, .handedOver] {
+            XCTAssertTrue(watch(stage).explainsSignOut(at: asked), "\(stage)")
+            XCTAssertTrue(watch(stage).explainsSignOut(at: asked.addingTimeInterval(4 * 86_400)), "\(stage)")
+            XCTAssertFalse(watch(stage).explainsSignOut(at: asked.addingTimeInterval(6 * 86_400)), "\(stage): it may have run out by itself")
+            XCTAssertFalse(watch(stage).explainsSignOut(at: asked.addingTimeInterval(-60)), "\(stage)")
+        }
+        XCTAssertFalse(watch(.needsOwner).explainsSignOut(at: asked.addingTimeInterval(60)), "Nothing deletes it until there is another owner")
+    }
+
+    func testAWaitThatNobodyAnswersEnds() {
+        for stage in [AccountDeletionWatch.Stage.sent, .taken, .handedOver] {
+            XCTAssertFalse(watch(stage).isOver(at: asked.addingTimeInterval(59 * 60)), "\(stage)")
+            XCTAssertTrue(watch(stage).isOver(at: asked.addingTimeInterval(61 * 60)), "\(stage)")
+        }
+        XCTAssertFalse(watch(.needsOwner).isOver(at: asked.addingTimeInterval(23 * 3_600)), "It can be handed over for a day")
+        XCTAssertTrue(watch(.needsOwner).isOver(at: asked.addingTimeInterval(26 * 3_600)))
+        XCTAssertFalse(watch(.handedOver).isLate(at: asked.addingTimeInterval(59 * 60)))
+        XCTAssertTrue(watch(.handedOver).isLate(at: asked.addingTimeInterval(61 * 60)))
+        XCTAssertFalse(watch(.taken).isLate(at: asked.addingTimeInterval(61 * 60)))
+    }
+
+    private func emptyDefaults() throws -> UserDefaults {
+        let suite = "thorbis.account-deletion.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        return defaults
     }
 
     func testTheNoteSurvivesARelaunch() throws {
-        let suite = "thorbis.account-deletion.tests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try emptyDefaults()
         XCTAssertNil(AccountDeletionWatch.load(defaults))
-        let watch = AccountDeletionWatch(userID: "a", companyIDs: ["b"], since: Date(timeIntervalSince1970: 10_000), answered: false)
-        watch.save(defaults)
-        XCTAssertEqual(AccountDeletionWatch.load(defaults), watch)
+        watch(.sent).save(defaults)
+        XCTAssertEqual(AccountDeletionWatch.load(defaults), watch(.sent))
         AccountDeletionWatch.clear(defaults)
         XCTAssertNil(AccountDeletionWatch.load(defaults))
+    }
+
+    /// Whoever signed out before anybody heard how it went has a month to come back to their own books.
+    func testBooksSetAsideWaitAMonthForTheirPerson() throws {
+        let defaults = try emptyDefaults()
+        watch(.taken).setAside(defaults)
+        watch(.taken).setAside(defaults)
+        watch(.taken, "c").setAside(defaults)
+        watch(.needsOwner, "d").setAside(defaults)
+        XCTAssertEqual(AccountDeletionWatch.takeForgotten(defaults, at: asked.addingTimeInterval(29 * 86_400)), [])
+        XCTAssertEqual(AccountDeletionWatch.takeBack("c", defaults), watch(.taken, "c"))
+        XCTAssertNil(AccountDeletionWatch.takeBack("c", defaults))
+        XCTAssertEqual(AccountDeletionWatch.takeForgotten(defaults, at: asked.addingTimeInterval(30 * 86_400)), [watch(.taken)],
+                       "Once each, and never an account that was last heard of as not deleted")
+        XCTAssertEqual(AccountDeletionWatch.takeForgotten(defaults, at: asked.addingTimeInterval(31 * 86_400)), [])
+        XCTAssertNil(defaults.data(forKey: AccountDeletionWatch.setAsideKey))
     }
 }

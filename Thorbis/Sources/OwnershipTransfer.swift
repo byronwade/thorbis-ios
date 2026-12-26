@@ -69,6 +69,7 @@ private struct TransferOwnershipPrompt: ViewModifier {
         do {
             _ = try await api.transferOwnership(to: target, reason: OwnershipTransferRules.reason(typed))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            session.ownershipHandedOver()
             // Both people's authority changed, the caller's included.
             await session.revalidate()
             await onTransferred()

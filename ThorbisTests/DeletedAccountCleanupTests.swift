@@ -9,7 +9,7 @@ final class DeletedAccountCleanupTests: XCTestCase {
     private let coworker = "00000000-0000-4000-8000-000000000002"
     private let companies = ["00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004"]
 
-    private var watch: AccountDeletionWatch { .init(userID: gone, companyIDs: companies, since: Date(), answered: true) }
+    private var watch: AccountDeletionWatch { .init(userID: gone, companyIDs: companies, since: Date(), stage: .taken) }
 
     private func folder() -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -124,5 +124,18 @@ final class DeletedAccountCleanupTests: XCTestCase {
         DeletedAccountCleanup.run(watch, directory: folder(), defaults: defaults(),
                                   favorites: ScopedRecordFavorites(defaults: defaults()), temporary: papers)
         XCTAssertEqual(try files(in: papers), [])
+    }
+
+    /// Erased a month after a sign-out, the phone may be in somebody else's hands.
+    func testAMonthLaterOnlyThePersonsOwnThingsGo() throws {
+        let kept = folder(), papers = folder()
+        try fill(gone, companies[0], in: kept)
+        try FileManager.default.createDirectory(at: papers, withIntermediateDirectories: true)
+        try Data([1]).write(to: papers.appendingPathComponent("invoice.pdf"))
+        let long = AccountDeletionWatch(userID: gone, companyIDs: companies, since: Date(timeIntervalSinceNow: -31 * 86_400), stage: .taken)
+        DeletedAccountCleanup.run(long, directory: kept, defaults: defaults(),
+                                  favorites: ScopedRecordFavorites(defaults: defaults()), temporary: papers)
+        XCTAssertEqual(try files(in: kept), [])
+        XCTAssertEqual(try files(in: papers), ["invoice.pdf"])
     }
 }

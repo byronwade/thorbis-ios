@@ -141,7 +141,8 @@ final class SessionController: ObservableObject {
     /// Explicit sign-out, and a deleted account: device copies of work (cache, unsent changes) are deleted.
     var onSignedOut: (() -> Void)?
     /// A deleted account only, after `onSignedOut`: what a sign-out leaves for the person's next
-    /// sign-in here goes too, because there will be none.
+    /// sign-in here goes too, because there will be none. Also a month after a sign-out that came
+    /// before anybody heard how the deletion went, when the person has not been back.
     var onAccountDeleted: ((AccountDeletionWatch) -> Void)?
     /// Awaited before sign-out or a workspace switch, while the session still authorizes requests.
     var onWillUnbindDevice: (() async -> Void)?
@@ -192,6 +193,7 @@ final class SessionController: ObservableObject {
 
     func restore() async {
         guard !signingOut else { return }
+        for watch in AccountDeletionWatch.takeForgotten(defaults, at: Date()) { onAccountDeleted?(watch) }
         let requestGeneration = invalidate(next: .restoring)
         if defaults.bool(forKey: Self.explicitSignOutKey) {
             api.clearSessionCookies()
@@ -200,6 +202,7 @@ final class SessionController: ObservableObject {
             return
         }
         await loadSession(generation: requestGeneration)
+        await settleAccountDeletion()
     }
 
     /// Foreground and reconnect check. Keeps the session, the loaded work and the
@@ -261,9 +264,9 @@ final class SessionController: ObservableObject {
             expiryTask?.cancel()
             scheduleExpiry(generation: sessionGeneration, deadline: min(sessionExpiry, authorityExpiry ?? sessionExpiry))
             saveSnapshot()
-            settleAccountDeletionWatch(for: currentUser.id)
             // Last, so a subscriber sees the whole verified state it announces.
             verificationRevision = UUID()
+            await settleAccountDeletion()
         } catch is CancellationError {
         } catch {
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
@@ -311,6 +314,7 @@ final class SessionController: ObservableObject {
     func signIn(email: String, password: String) async {
         guard !signingOut else { return }
         accountWasDeleted = false
+        setAsideAccountDeletion()
         let requestGeneration = invalidate(next: .signedOut)
         defaults.set(true, forKey: Self.explicitSignOutKey)
         api.clearSessionCookies()
@@ -326,6 +330,7 @@ final class SessionController: ObservableObject {
             if phase == .ready || phase == .choosingWorkspace || phase == .noWorkspace {
                 defaults.set(false, forKey: Self.explicitSignOutKey)
             }
+            await settleAccountDeletion()
         } catch {
             fail(error, generation: requestGeneration)
         }
@@ -339,6 +344,7 @@ final class SessionController: ObservableObject {
     func signUp(name: String, email: String, password: String) async -> NameProblem? {
         guard !signingOut else { return nil }
         accountWasDeleted = false
+        setAsideAccountDeletion()
         let requestGeneration = invalidate(next: .signedOut)
         defaults.set(true, forKey: Self.explicitSignOutKey)
         api.clearSessionCookies()
@@ -392,6 +398,9 @@ final class SessionController: ObservableObject {
         let knownOrganizations = organizations
         // Notifications for the old workspace stop before the switch.
         await onWillUnbindDevice?()
+        // The server may have refused that request because the sign-in is over. Then this has ended
+        // already, with its own words, and there is no company to open.
+        guard user != nil else { return }
         snapshots.clear()
         // The widgets drop the old workspace's jobs before the new one writes its own.
         TodaySnapshot.clear()
@@ -406,7 +415,7 @@ final class SessionController: ObservableObject {
             await loadSession(generation: requestGeneration, expectedOrganization: id,
                               knownOrganizations: knownOrganizations)
         } catch {
-            fail(error, generation: requestGeneration)
+            failSignedIn(error, generation: requestGeneration)
         }
     }
 
@@ -415,14 +424,17 @@ final class SessionController: ObservableObject {
         signingOut = true
         defer { signingOut = false }
         await onWillUnbindDevice?()
+        // Asked while the sign-in still can: afterwards nobody hears how the deletion went.
+        let deleted = await finishedAccountDeletion()
         defaults.set(true, forKey: Self.explicitSignOutKey)
         snapshots.clear()
         PriceBookCatalog.shared.clear()
         onSignedOut?()
-        if let watch = AccountDeletionWatch.load(defaults) {
+        if let deleted {
             AccountDeletionWatch.clear(defaults)
-            // The server has the request, so there is no next sign-in to keep anything for.
-            if watch.answered { onAccountDeleted?(watch) }
+            onAccountDeleted?(deleted)
+        } else {
+            setAsideAccountDeletion()
         }
         onVerifiedIdentity?(nil, nil)
         let requestGeneration = invalidate(next: .restoring)
@@ -436,49 +448,126 @@ final class SessionController: ObservableObject {
         guard generation == requestGeneration else { return }
         api.clearSessionCookies()
         phase = .signedOut
+        accountWasDeleted = deleted != nil
     }
 
     // MARK: A deleted account
 
-    /// The server has this person's deletion request, or may have it (`answered: false`). The
-    /// sign-in ends with the account a minute or two later, on whatever screen is open by then.
-    func watchAccountDeletion(answered: Bool) {
+    /// What to remember about this person's deletion. The sign-in ends with the account a minute or
+    /// two later, on whatever screen is open by then.
+    func watchAccountDeletion(_ stage: AccountDeletionWatch.Stage) {
         guard let user else { return }
-        AccountDeletionWatch(userID: user.id, companyIDs: organizations.map(\.id), since: Date(), answered: answered)
-            .save(defaults)
+        var since = Date()
+        // Hearing again that it was handed over doesn't make the wait start over.
+        if stage == .handedOver, let known = AccountDeletionWatch.load(defaults), known.userID == user.id, known.stage == stage {
+            since = known.since
+        }
+        AccountDeletionWatch(userID: user.id, companyIDs: organizations.map(\.id), since: since, stage: stage).save(defaults)
+    }
+
+    /// The server just said how this person's deletion stands.
+    func hearAccountDeletion(_ overview: AccountDeletionOverview) {
+        if let stage = overview.watchStage { watchAccountDeletion(stage) } else { stopWatchingAccountDeletion() }
     }
 
     /// The server says nothing is being deleted.
     func stopWatchingAccountDeletion() { AccountDeletionWatch.clear(defaults) }
 
-    /// The server just confirmed this sign-in. A deletion that was going to happen has happened by then.
-    private func settleAccountDeletionWatch(for userID: String) {
-        guard let watch = AccountDeletionWatch.load(defaults), watch.isOver(signedInAs: userID, at: Date()) else { return }
-        AccountDeletionWatch.clear(defaults)
+    /// A company was handed over long enough ago that the server won't start the deletion again.
+    var accountDeletionIsLate: Bool { AccountDeletionWatch.load(defaults)?.isLate(at: Date()) == true }
+
+    /// This person just gave a company another owner. A deletion that waited for that goes on by
+    /// itself, and can be done before anything else is heard.
+    func ownershipHandedOver() {
+        guard AccountDeletionWatch.load(defaults)?.stage == .needsOwner else { return }
+        watchAccountDeletion(.handedOver)
     }
 
-    /// The server just refused this sign-in. When a deletion was asked for, that is the deletion: this
-    /// phone's copies go the way an explicit sign-out takes them, and the person is told. False when
-    /// the sign-in ended for some other reason.
+    /// The server just confirmed this sign-in. The page that shows how the deletion goes may be closed,
+    /// so the server is asked here too: a run that stopped must not be taken for a deletion later.
+    private func settleAccountDeletion() async {
+        guard !isOffline, let user, let watch = AccountDeletionWatch.load(defaults), watch.userID == user.id,
+              !(0..<AccountDeletionClock.interval).contains(Date().timeIntervalSince(watch.since)) else { return }
+        let asked = generation
+        do { try await askAboutAccountDeletion(watch) } catch {
+            // No company open, or no answer: then only time tells.
+            guard generation == asked, AccountDeletionWatch.load(defaults) == watch, watch.isOver(at: Date()) else { return }
+            stopWatchingAccountDeletion()
+        }
+    }
+
+    private func askAboutAccountDeletion(_ watch: AccountDeletionWatch) async throws {
+        let asked = generation
+        let overview = try await api.accountDeletionOverview()
+        // The person may have asked again, or the page heard something newer, while this was on its way.
+        guard generation == asked, AccountDeletionWatch.load(defaults) == watch else { return }
+        // No trace of a request that got no answer proves nothing yet: it can still arrive.
+        if watch.stage == .sent, overview.watchStage == nil, !watch.isOver(at: Date()) { return }
+        hearAccountDeletion(overview)
+    }
+
+    /// For a sign-out: the deletion this phone waited for, when the server refuses the sign-in because
+    /// it is done. Anything else it says is remembered.
+    private func finishedAccountDeletion() async -> AccountDeletionWatch? {
+        guard let user, let watch = AccountDeletionWatch.load(defaults), watch.userID == user.id else { return nil }
+        do { try await askAboutAccountDeletion(watch) } catch {
+            if (error as? Problem)?.status == 401, watch.explainsSignOut(at: Date()) { return watch }
+        }
+        return nil
+    }
+
+    /// The sign-in that would have heard how it went is over. The run can still stop, and then the
+    /// person's own books are the only copy, so they stay for a month (`AccountDeletionWatch.forgets`).
+    private func setAsideAccountDeletion() {
+        guard let watch = AccountDeletionWatch.load(defaults) else { return }
+        AccountDeletionWatch.clear(defaults)
+        if watch.stage != .sent { watch.setAside(defaults) }
+    }
+
+    /// The server just said whose sign-in this is.
+    private func claimAccountDeletion(for userID: String) {
+        if let watch = AccountDeletionWatch.load(defaults), watch.userID != userID { setAsideAccountDeletion() }
+        if let back = AccountDeletionWatch.takeBack(userID, defaults), AccountDeletionWatch.load(defaults) == nil { back.save(defaults) }
+    }
+
+    /// The server just refused this sign-in. When a deletion was being carried out, that is the
+    /// deletion: this phone's copies go the way an explicit sign-out takes them, and the person is
+    /// told. When it only could have been, they are told that, and unsent work and their own books
+    /// stay, as after any sign-in that ran out. False when it ended for some other reason.
     private func endDeletedAccount() -> Bool {
         guard let watch = AccountDeletionWatch.load(defaults) else { return false }
         AccountDeletionWatch.clear(defaults)
-        let now = Date()
-        guard watch.clearsPhone(at: now) else { return false }
+        let deleted = watch.explainsSignOut(at: Date())
+        guard deleted || watch.stage != .sent else { return false }
         defaults.set(true, forKey: Self.explicitSignOutKey)
         snapshots.clear()
-        PriceBookCatalog.shared.clear()
-        onSignedOut?()
-        onAccountDeleted?(watch)
+        if deleted {
+            PriceBookCatalog.shared.clear()
+            onSignedOut?()
+            onAccountDeleted?(watch)
+        } else {
+            // If it needed another owner, it may have got one somewhere else.
+            AccountDeletionWatch(userID: watch.userID, companyIDs: watch.companyIDs, since: watch.since, stage: .handedOver)
+                .setAside(defaults)
+        }
         invalidate(next: .signedOut)
         api.clearSessionCookies()
-        accountWasDeleted = watch.explainsSignOut(at: now)
+        accountWasDeleted = deleted
+        if !deleted { error = AccountDeletionWords.maybeDone }
         return true
     }
 
+    /// A request of a sign-in that was good until now failed.
+    private func failSignedIn(_ failure: Error, generation requestGeneration: UUID) {
+        if generation == requestGeneration, (failure as? Problem)?.status == 401, endDeletedAccount() { return }
+        fail(failure, generation: requestGeneration)
+    }
+
     private func invalidateUnauthorizedSession() {
-        guard !signingOut, phase == .ready else { return }
-        if endDeletedAccount() { return }
+        guard !signingOut else { return }
+        // Also with no company open: an account can be deleted from there too.
+        if user != nil, endDeletedAccount() { return }
+        guard phase == .ready else { return }
         defaults.set(true, forKey: Self.explicitSignOutKey)
         snapshots.clear()
         invalidate(next: .failed)
@@ -573,7 +662,7 @@ final class SessionController: ObservableObject {
                held.user.id != payload.user.id || !memberships.contains(where: { $0.id == held.organization.id }) {
                 snapshots.clear()
             }
-            settleAccountDeletionWatch(for: payload.user.id)
+            claimAccountDeletion(for: payload.user.id)
             user = payload.user
             organizations = memberships
             sessionDeadline = sessionExpiry
@@ -601,8 +690,7 @@ final class SessionController: ObservableObject {
             await loadAuthority(for: payload.user, organization: active,
                                 sessionExpiry: sessionExpiry, generation: requestGeneration)
         } catch {
-            if generation == requestGeneration, (error as? Problem)?.status == 401, endDeletedAccount() { return }
-            fail(error, generation: requestGeneration)
+            failSignedIn(error, generation: requestGeneration)
         }
     }
 
@@ -618,7 +706,7 @@ final class SessionController: ObservableObject {
             await loadSession(generation: requestGeneration, expectedOrganization: id,
                               knownOrganizations: memberships)
         } catch {
-            fail(error, generation: requestGeneration)
+            failSignedIn(error, generation: requestGeneration)
         }
     }
 
@@ -668,8 +756,7 @@ final class SessionController: ObservableObject {
                            deadline: min(sessionExpiry, authorityExpiry ?? sessionExpiry))
             verificationRevision = UUID()
         } catch {
-            if generation == requestGeneration, (error as? Problem)?.status == 401, endDeletedAccount() { return }
-            fail(error, generation: requestGeneration)
+            failSignedIn(error, generation: requestGeneration)
         }
     }
 

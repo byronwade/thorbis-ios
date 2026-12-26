@@ -5,7 +5,8 @@ import Security
 /// when their account is deleted.
 ///
 /// Signing out keeps these on purpose: they are the person's own books and choices for the next time
-/// they sign in here, and the server has no copy. After a deletion there is no next time.
+/// they sign in here, and the server has no copy. After a deletion there is no next time. A person
+/// who signed out before anybody heard how it went has a month to come back to them.
 ///
 /// Left alone: what everybody who signs in to a company on this phone shares and only this phone
 /// holds (vendors and purchase orders, the pipeline, campaigns, notes about customers). Those are
@@ -17,11 +18,14 @@ enum DeletedAccountCleanup {
         eraseBooks(of: watch.userID, companyIDs: watch.companyIDs, directory: directory)
         (favorites ?? ScopedRecordFavorites.shared).forget(actorID: watch.userID)
         eraseChoices(of: watch.userID, defaults: defaults)
-        if let temporary { empty(temporary) }
+        // Erased a month later, somebody else may be signed in here. What can't be traced to a person
+        // could be theirs.
+        let nobodyElse = !watch.isForgotten(at: Date())
+        if nobodyElse, let temporary { empty(temporary) }
         // Tests bring their own folder and defaults; the Keychain and the shared cache are the app's.
         guard defaults == .standard else { return }
-        eraseKeychain(of: watch.userID)
-        URLCache.shared.removeAllCachedResponses()
+        eraseKeychain(of: watch.userID, nobodyElse: nobodyElse)
+        if nobodyElse { URLCache.shared.removeAllCachedResponses() }
     }
 
     /// Hours, receipts, truck stock, licenses, equipment and agreements kept per company, and the
@@ -49,7 +53,7 @@ enum DeletedAccountCleanup {
     }
 
     /// Unfinished refunds, customer edits and emails, which are kept in the Keychain to survive a crash.
-    private static func eraseKeychain(of userID: String) {
+    private static func eraseKeychain(of userID: String, nobodyElse: Bool) {
         let actor = userID.lowercased()
         erase("com.thorbis.field.payment-refund-intent") { $0.lowercased().hasPrefix("\(actor):") }
         erase("com.thorbis.field.customer-self-edit-recovery") { account in
@@ -58,7 +62,7 @@ enum DeletedAccountCleanup {
                 .actorID.lowercased() == actor
         }
         // These are named by a hash that can't be traced to a person, so every unfinished email goes.
-        erase("com.thorbis.field.inbox-email-recovery") { _ in true }
+        if nobodyElse { erase("com.thorbis.field.inbox-email-recovery") { _ in true } }
     }
 
     private static func erase(_ service: String, where belongs: (String) -> Bool) {

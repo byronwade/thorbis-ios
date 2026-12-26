@@ -60,6 +60,15 @@ struct AccountDeletionOverview: Decodable, Equatable, Sendable {
 
         /// Being carried out, or just done. The server starts a request within a minute or so.
         var isUnderWay: Bool { ["requested", "processing", "completed"].contains(status) }
+
+        var askedAt: Date? {
+            guard let requestedAt else { return nil }
+            let format = ISO8601DateFormatter()
+            format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = format.date(from: requestedAt) { return date }
+            format.formatOptions = [.withInternetDateTime]
+            return format.date(from: requestedAt)
+        }
     }
 
     /// Whether the app may offer it at all. Off until Thorbis switches deletion on.
@@ -69,6 +78,30 @@ struct AccountDeletionOverview: Decodable, Equatable, Sendable {
     /// Visits not started yet; they go back to the office.
     let waitingVisits: Int
     let request: Request?
+    /// The last run stopped only for want of another owner, less than a day after it was asked for:
+    /// once the company has one, the server starts it again without asking. Only the request itself
+    /// says why it stopped, so this is filled in from `AccountDeletionStop`.
+    var goesOnAfterTransfer = false
+
+    private enum CodingKeys: String, CodingKey { case available, kept, blockers, waitingVisits, request }
+
+    /// How long after asking a handover still starts the deletion again.
+    static let transferCounts: TimeInterval = 86_400
+
+    /// Worth asking the request why it stopped: nothing else can start it again.
+    func mayGoOn(at now: Date) -> Bool {
+        guard available, let request, request.status == "failed", let asked = request.askedAt else { return false }
+        return now.timeIntervalSince(asked) <= Self.transferCounts
+    }
+
+    /// Whether a company still needs another owner.
+    private var needsOwner: Bool { blockers.contains { $0.kind == Blocker.onlyOwner } }
+
+    /// What this phone has to remember for the moment the sign-in ends; nil when nothing is coming.
+    var watchStage: AccountDeletionWatch.Stage? {
+        if goesOnAfterTransfer { return needsOwner ? .needsOwner : .handedOver }
+        return AccountDeletionStanding(self) == .underWay ? .taken : nil
+    }
 
     /// The same answer once the server has taken the request, for the time until it is read again.
     /// Asking twice returns the request that is already there, so its own status counts.
@@ -76,6 +109,17 @@ struct AccountDeletionOverview: Decodable, Equatable, Sendable {
         AccountDeletionOverview(available: available, kept: kept, blockers: blockers, waitingVisits: waitingVisits,
                                 request: Request(status: status ?? "requested", requestedAt: request?.requestedAt))
     }
+}
+
+/// GET /v1/account-lifecycle/deletion-requests/current, of which only why the last run stopped.
+struct AccountDeletionStop: Decodable, Equatable, Sendable {
+    struct Request: Decodable, Equatable, Sendable {
+        let status: String
+        let failureCode: String?
+    }
+    let request: Request
+
+    var wantsAnOwner: Bool { request.status == "failed" && request.failureCode == "sole_owner_transfer_required" }
 }
 
 /// How the person's own deletion stands.
@@ -99,6 +143,9 @@ enum AccountDeletionStanding: Equatable, Sendable {
             else { self = .waiting }
         } else if !overview.available {
             self = .askSupport(failedBefore: failed)
+        } else if overview.goesOnAfterTransfer, overview.blockers.isEmpty {
+            // The company was handed over: "try again" would be wrong a minute before it is deleted.
+            self = .underWay
         } else {
             self = overview.blockers.isEmpty ? .offered(failedBefore: failed) : .blocked(failedBefore: failed)
         }
@@ -114,11 +161,13 @@ struct AccountDeletionRefusal: Equatable, Sendable {
     let detail: String?
     /// The app's plain words for the same answer.
     let words: String
+    /// There was no signal to send it with (`Problem.neverSent`).
+    var neverSent = false
 
     /// The request may have been carried out all the same: nothing answered, or a server that broke
     /// or gave up on the way.
     var leavesItOpen: Bool {
-        guard let status else { return true }
+        guard let status else { return !neverSent }
         return status == 408 || status >= 500
     }
 
@@ -200,6 +249,10 @@ struct AccountDeletionProblem: Equatable, Sendable {
         words: "Thorbis did not answer, so your request may have arrived. Check your signal, then try again. Asking again is safe.",
         way: .tryAgain)
 
+    private static func noConnection(_ way: Way) -> AccountDeletionProblem {
+        .init(title: "No connection", words: AccountDeletionWords.needsConnection, way: way)
+    }
+
     private static let notAvailable = AccountDeletionProblem(
         title: notDeleted,
         words: "Deleting an account isn\u{2019}t available in the app right now. Write to Thorbis support to go on.",
@@ -207,9 +260,7 @@ struct AccountDeletionProblem: Equatable, Sendable {
 
     /// The password check. Nothing has been asked for yet, so an answer that got lost costs nothing.
     static func passwordCheck(_ refusal: AccountDeletionRefusal) -> AccountDeletionProblem {
-        if refusal.status == nil {
-            return .init(title: "No connection", words: AccountDeletionWords.needsConnection, way: .password)
-        }
+        if refusal.status == nil { return noConnection(.password) }
         if refusal.leavesItOpen, refusal.status != 501 {
             return .init(title: "Your password was not checked", words: refusal.words, way: .password)
         }
@@ -219,6 +270,8 @@ struct AccountDeletionProblem: Equatable, Sendable {
     /// Any answer from the server, for the password check and for the request itself.
     static func answer(_ refusal: AccountDeletionRefusal) -> AccountDeletionProblem {
         switch (refusal.status, refusal.code) {
+        case (nil, _) where refusal.neverSent:
+            noConnection(.tryAgain)
         case (409, "reauthentication_rejected"):
             .init(title: "That password isn\u{2019}t right", words: "Check it and try again. Nothing was deleted.", way: .password)
         case (409, "reauthentication_required"):
@@ -239,6 +292,13 @@ struct AccountDeletionProblem: Equatable, Sendable {
 
 /// What a request that was not simply taken came to, once the server was read again.
 enum AccountDeletionVerdict: Equatable, Sendable {
+    /// The server has a request that the page did not know when the person asked: the one that got
+    /// no answer arrived, however it went on from there.
+    static func arrived(before: AccountDeletionOverview.Request?, now: AccountDeletionOverview?) -> Bool {
+        guard let request = now?.request else { return false }
+        return request.isUnderWay || request != before
+    }
+
     /// The server has the request.
     case taken
     /// The server has something newer to say than this answer; the page shows it.
@@ -252,10 +312,7 @@ enum AccountDeletionVerdict: Equatable, Sendable {
     ///   - askedBefore: an earlier try got no answer, so it may have been taken.
     static func settle(_ refusal: AccountDeletionRefusal, before: AccountDeletionOverview.Request?,
                        now: AccountDeletionOverview?, askedBefore: Bool) -> AccountDeletionVerdict {
-        if let request = now?.request {
-            if request.isUnderWay { return .taken }
-            if request != before { return .seePage }
-        }
+        if arrived(before: before, now: now) { return now?.request?.isUnderWay == true ? .taken : .seePage }
         if refusal.leavesItOpen { return .noAnswer }
         // The server says these only after it has looked for an earlier request and found none.
         let looked = refusal.status == 400 || refusal.status == 409
@@ -274,6 +331,8 @@ enum AccountDeletionWords {
     static let nothingYet = "Nothing has been deleted. Write to Thorbis support to go on."
     static let failed = "Your account was not deleted"
     static let done = "Your account is deleted. You are signed out."
+    /// The sign-in ended while a deletion could have been carried out, but it may also have run out.
+    static let maybeDone = "You are signed out. You asked to delete your account, so it may be deleted by now."
     static let supportSubject = "Delete my Thorbis account"
 
     /// `address` is spelled out for a phone with no mail app.
@@ -311,34 +370,56 @@ enum AccountDeletionWords {
 /// Remembers on this phone that a deletion was asked for. The account can be gone before any screen
 /// hears it, even while the app is closed; without this the person would read "Your session expired"
 /// and their copies would stay behind.
+///
+/// A request the server took is not a deletion yet: a run can still stop with nothing deleted. So
+/// what only this phone holds is erased when the server refuses the sign-in, never on the request.
 struct AccountDeletionWatch: Codable, Equatable, Sendable {
+    enum Stage: String, Codable, Sendable {
+        /// Sent, but nothing answered: it may never have arrived.
+        case sent
+        /// The server has it and is carrying it out.
+        case taken
+        /// It stopped, and goes on by itself if a company gets another owner in time.
+        case needsOwner
+        /// The company has another owner, so the server starts it again.
+        case handedOver
+    }
+
     let userID: String
     /// Every company this phone knew for the person; some of their books are kept per company.
     let companyIDs: [String]
+    /// When this was last heard; for a handover, when it was first heard.
     let since: Date
-    /// False while the request got no answer and may not have arrived.
-    let answered: Bool
+    let stage: Stage
 
     static let key = "thorbis.account-deletion.watch"
+    static let setAsideKey = "thorbis.account-deletion.set-aside"
     /// The server gives up on a request it has not finished in an hour, so a sign-in that still works
     /// later than that was not deleted.
     static let settles: TimeInterval = 3_600
     /// A sign-in in use when the person asked stays good for at least six more days, so one that ends
     /// before five have passed ended with the account. Later than that nothing is claimed.
     static let tells: TimeInterval = 5 * 86_400
+    /// How long the person's own books wait here once nobody can hear how it went. They asked for the
+    /// deletion and were told that these go too, so they don't stay for good either.
+    static let forgets: TimeInterval = 30 * 86_400
 
-    /// The sign-in just ended: can the person be told that the account is gone?
-    func explainsSignOut(at now: Date) -> Bool { (0..<Self.tells).contains(now.timeIntervalSince(since)) }
-
-    /// The sign-in just ended: does what this phone keeps for the person go too? A request the server
-    /// took settles it, however late the app is opened again. One that may never have arrived does
-    /// not, once the sign-in can have run out by itself.
-    func clearsPhone(at now: Date) -> Bool { answered || explainsSignOut(at: now) }
-
-    /// The sign-in was just confirmed for `userID`: is there still something to wait for?
-    func isOver(signedInAs userID: String, at now: Date) -> Bool {
-        userID != self.userID || !(0..<Self.settles).contains(now.timeIntervalSince(since))
+    /// The sign-in just ended: was that the deletion? Not while it waits for another owner, because
+    /// then only a handover somewhere else could have started it.
+    func explainsSignOut(at now: Date) -> Bool {
+        stage != .needsOwner && (0..<Self.tells).contains(now.timeIntervalSince(since))
     }
+
+    /// The sign-in was just confirmed, but the server did not say how the deletion stands: is there
+    /// still something to wait for?
+    func isOver(at now: Date) -> Bool {
+        let limit = stage == .needsOwner ? AccountDeletionOverview.transferCounts + Self.settles : Self.settles
+        return !(0..<limit).contains(now.timeIntervalSince(since))
+    }
+
+    /// The server starts a deletion again within minutes of the handover. When it has not for an hour,
+    /// it won't, and the person has to be able to ask again.
+    func isLate(at now: Date) -> Bool { stage == .handedOver && isOver(at: now) }
 
     static func load(_ defaults: UserDefaults) -> AccountDeletionWatch? {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(AccountDeletionWatch.self, from: $0) }
@@ -349,4 +430,39 @@ struct AccountDeletionWatch: Codable, Equatable, Sendable {
     }
 
     static func clear(_ defaults: UserDefaults) { defaults.removeObject(forKey: key) }
+
+    // MARK: People whose sign-in ended here before anybody heard how it went
+
+    /// Keeps the person's own books for now, and remembers whose they are.
+    func setAside(_ defaults: UserDefaults) {
+        Self.saveSetAside(Self.everybodySetAside(defaults).filter { $0.userID != userID } + [self], defaults)
+    }
+
+    /// The person signed in here again, so the account is still there and their books are theirs.
+    static func takeBack(_ userID: String, _ defaults: UserDefaults) -> AccountDeletionWatch? {
+        let all = everybodySetAside(defaults)
+        guard let back = all.first(where: { $0.userID == userID }) else { return nil }
+        saveSetAside(all.filter { $0.userID != userID }, defaults)
+        return back
+    }
+
+    /// Everybody whose deletion was being carried out and who has not come back in a month, once. One
+    /// that still needed an owner when it was last heard was not deleted, so those books stay.
+    static func takeForgotten(_ defaults: UserDefaults, at now: Date) -> [AccountDeletionWatch] {
+        let all = everybodySetAside(defaults)
+        let forgotten = all.filter { $0.isForgotten(at: now) }
+        if !forgotten.isEmpty { saveSetAside(all.filter { !$0.isForgotten(at: now) }, defaults) }
+        return forgotten.filter { $0.stage != .needsOwner }
+    }
+
+    func isForgotten(at now: Date) -> Bool { now.timeIntervalSince(since) >= Self.forgets }
+
+    private static func everybodySetAside(_ defaults: UserDefaults) -> [AccountDeletionWatch] {
+        defaults.data(forKey: setAsideKey).flatMap { try? JSONDecoder().decode([AccountDeletionWatch].self, from: $0) } ?? []
+    }
+
+    private static func saveSetAside(_ all: [AccountDeletionWatch], _ defaults: UserDefaults) {
+        guard !all.isEmpty, let data = try? JSONEncoder().encode(all) else { return defaults.removeObject(forKey: setAsideKey) }
+        defaults.set(data, forKey: setAsideKey)
+    }
 }

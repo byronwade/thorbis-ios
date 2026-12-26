@@ -11,6 +11,7 @@ final class AccountDeletionModelTests: XCTestCase {
     private let overviewPath = "/v1/account-lifecycle/deletion"
     private let passwordPath = "/v1/account-lifecycle/reauthentications"
     private let requestPath = "/v1/account-lifecycle/deletion-requests"
+    private let stopPath = "/v1/account-lifecycle/deletion-requests/current"
 
     private var activeSession: Reply {
         .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Fixture technician","email":"fixture@example.invalid","emailVerified":true},"session":{"id":"fixture-session","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#)
@@ -27,9 +28,19 @@ final class AccountDeletionModelTests: XCTestCase {
     private var proof: Reply { .init(201, #"{"reauthenticationId":"proof-1","method":"password"}"#) }
     private var gone: Reply { .init(401, #"{"title":"authentication","status":401}"#) }
 
-    private func overview(_ available: Bool = true, status: String? = nil, blockers: String = "[]") -> Reply {
-        let request = status.map { #","request":{"status":"\#($0)","requestedAt":"2026-12-26T10:00:00.000Z"}"# } ?? ""
+    /// A failed request that was asked for less than a day ago is looked into: `stopped` answers that.
+    private func overview(_ available: Bool = true, status: String? = nil, blockers: String = "[]", asked: Date = Date()) -> Reply {
+        let at = asked.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let request = status.map { #","request":{"status":"\#($0)","requestedAt":"\#(at)"}"# } ?? ""
         return .init(200, #"{"available":\#(available),"kept":[{"id":"backups","explanation":"Backups clear."}],"blockers":\#(blockers),"waitingVisits":2\#(request)}"#)
+    }
+
+    private func stopped(_ code: String) -> Reply {
+        .init(200, #"{"request":{"id":"r","status":"failed","failureCode":"\#(code)"},"events":[],"intents":[]}"#)
+    }
+    private var needsOwner: Reply { stopped("sole_owner_transfer_required") }
+    private var onlyOwner: String {
+        #"[{"kind":"only_owner","organizationId":"\#(company)","organizationName":"Wade Plumbing","message":"Make someone else the owner within 24 hours."}]"#
     }
 
     private struct Phone {
@@ -51,6 +62,24 @@ final class AccountDeletionModelTests: XCTestCase {
 
     /// What the phone asked for after signing in.
     private var asked: [String] { URLProtocolFixture.recorded.dropFirst(4).map { "\($0.method ?? "") \($0.url?.path ?? "")" } }
+
+    /// Counts what is cleared when a sign-in ends.
+    private final class Cleared {
+        /// Saved jobs and unsent work, as at every sign-out.
+        var work = 0
+        /// The person's own books, which only this phone has.
+        var books = 0
+    }
+    private func countCleared(_ session: SessionController) -> Cleared {
+        let cleared = Cleared()
+        session.onSignedOut = { cleared.work += 1 }
+        session.onAccountDeleted = { _ in cleared.books += 1 }
+        return cleared
+    }
+
+    private func save(_ stage: AccountDeletionWatch.Stage, ago: TimeInterval, on phone: Phone) {
+        AccountDeletionWatch(userID: actor, companyIDs: [company], since: Date(timeIntervalSinceNow: -ago), stage: stage).save(phone.defaults)
+    }
 
     private func sentProofs() throws -> [String] {
         try URLProtocolFixture.recorded.filter { $0.url?.path == requestPath }.map { sent in
@@ -105,7 +134,7 @@ final class AccountDeletionModelTests: XCTestCase {
         XCTAssertTrue(done)
         XCTAssertEqual(model.reading.standing, .underWay)
         XCTAssertNil(model.proof)
-        XCTAssertEqual(phone.watch?.answered, true)
+        XCTAssertEqual(phone.watch?.stage, .taken)
         XCTAssertEqual(try sentProofs(), ["proof-1"])
 
         // Coming back to the page a moment later asks nothing.
@@ -141,7 +170,7 @@ final class AccountDeletionModelTests: XCTestCase {
         XCTAssertFalse(done)
         XCTAssertEqual(model.problem, .noAnswer)
         XCTAssertEqual(model.step, .lastQuestion)
-        XCTAssertEqual(phone.watch?.answered, false, "The account may be gone before the next answer")
+        XCTAssertEqual(phone.watch?.stage, .sent, "The account may be gone before the next answer")
         model.leave()
         XCTAssertEqual(model.proof, "proof-1", "Closing the sheet does not lose it")
         XCTAssertTrue(model.unanswered)
@@ -151,7 +180,7 @@ final class AccountDeletionModelTests: XCTestCase {
         XCTAssertEqual(model.reading.standing, .underWay)
         XCTAssertFalse(model.unanswered)
         XCTAssertEqual(try sentProofs(), ["proof-1", "proof-1"])
-        XCTAssertEqual(phone.watch?.answered, true)
+        XCTAssertEqual(phone.watch?.stage, .taken)
     }
 
     func testAnAccountGoneBeforeTheNextAnswerIsToldAsDeleted() async {
@@ -162,6 +191,85 @@ final class AccountDeletionModelTests: XCTestCase {
         _ = await model.deleteAccount(api: phone.api, session: phone.session)
         XCTAssertEqual(phone.session.phase, .signedOut)
         XCTAssertTrue(phone.session.accountWasDeleted)
+    }
+
+    /// The page itself hears that the request arrived, then that it stopped: one story, not two.
+    func testAPageThatReadsTheRequestArrivedForgetsTheLostAnswer() async {
+        let phone = await signedInPhone([overview(), proof, URLProtocolFixture.timedOut, URLProtocolFixture.timedOut, overview(status: "requested"),
+                                         overview(status: "failed"), stopped("visit_under_way")])
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        await model.checkPassword("right one", api: phone.api)
+        _ = await model.deleteAccount(api: phone.api, session: phone.session)
+        model.leave()
+        XCTAssertTrue(model.unanswered)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .underWay)
+        XCTAssertFalse(model.unanswered)
+        XCTAssertNil(model.proof, "Spent")
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(phone.watch?.stage, .taken)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .offered(failedBefore: true))
+        XCTAssertFalse(model.unanswered, "Not also told as no answer yet")
+        XCTAssertNil(phone.watch)
+    }
+
+    /// The same when it had already stopped by the first read, also after an older request that failed.
+    func testALostRequestThatAlreadyStoppedIsHeardOf() async {
+        let old = Date(timeIntervalSinceNow: -200_000)
+        let phone = await signedInPhone([overview(status: "failed", asked: old), proof, URLProtocolFixture.timedOut, URLProtocolFixture.timedOut,
+                                         overview(status: "failed", asked: old), overview(status: "failed"), stopped("visit_under_way")])
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        await model.checkPassword("right one", api: phone.api)
+        _ = await model.deleteAccount(api: phone.api, session: phone.session)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertTrue(model.unanswered, "The older request says nothing about this one")
+        XCTAssertEqual(phone.watch?.stage, .sent)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertFalse(model.unanswered)
+        XCTAssertNil(phone.watch)
+    }
+
+    /// Without signal at the last question nothing left the phone.
+    func testWithoutSignalAtTheLastQuestionItSaysItNeedsAConnection() async throws {
+        let phone = await signedInPhone([overview(), proof, URLProtocolFixture.offline, URLProtocolFixture.offline, .init(201, #"{"status":"requested"}"#)])
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        await model.checkPassword("right one", api: phone.api)
+        var done = await model.deleteAccount(api: phone.api, session: phone.session)
+        XCTAssertFalse(done)
+        XCTAssertEqual(model.problem?.title, "No connection")
+        XCTAssertEqual(model.problem?.words, AccountDeletionWords.needsConnection)
+        XCTAssertFalse(model.unanswered)
+        XCTAssertNil(phone.watch, "Nothing to wait for, so another sign-in that ends is not told as a deletion")
+        XCTAssertEqual(model.step, .lastQuestion)
+        done = await model.deleteAccount(api: phone.api, session: phone.session)
+        XCTAssertTrue(done, "With signal the same check still counts")
+        XCTAssertEqual(try sentProofs(), ["proof-1", "proof-1"])
+    }
+
+    /// A foreground check while the request is on its way must not undo what it finds.
+    func testAReadNextToTheRequestDoesNotUndoIt() async {
+        let sending = URLProtocolFixture.Gate(), late = URLProtocolFixture.Gate()
+        let phone = await signedInPhone([overview(), proof, .init(201, #"{"status":"requested"}"#, gate: sending),
+                                         .init(200, overview().body, gate: late)])
+        let model = AccountDeletionModel(), api = phone.api, session = phone.session
+        await model.open(api: api, session: session)
+        await model.checkPassword("right one", api: api)
+        let request = Task { await model.deleteAccount(api: api, session: session) }
+        while !model.busy || asked.count < 3 { try? await Task.sleep(for: .milliseconds(5)) }
+        let read = Task { await model.open(api: api, session: session) }
+        try? await Task.sleep(for: .milliseconds(50))
+        sending.release()
+        let done = await request.value
+        late.release()
+        await read.value
+        XCTAssertTrue(done)
+        XCTAssertEqual(model.reading.standing, .underWay)
+        XCTAssertTrue(model.asksAgain)
+        XCTAssertEqual(phone.watch?.stage, .taken)
     }
 
     /// A yes in a shape this version can't read is not told as a failure.
@@ -263,7 +371,7 @@ final class AccountDeletionModelTests: XCTestCase {
     /// The app was closed, or on another screen, when the account went.
     func testComingBackToTheAppFindsTheAccountGone() async {
         let phone = await signedInPhone([.init(200, "null"), .init(200, "null")])
-        phone.session.watchAccountDeletion(answered: true)
+        phone.session.watchAccountDeletion(.taken)
         var deleted = 0
         phone.session.onAccountDeleted = { _ in deleted += 1 }
         await phone.session.revalidate()
@@ -272,33 +380,277 @@ final class AccountDeletionModelTests: XCTestCase {
         XCTAssertEqual(deleted, 1)
     }
 
+    /// Nothing says how it went (here: a server that does not answer that), so only time tells.
     func testASignInConfirmedAnHourLaterEndsTheWait() async {
-        let phone = await signedInPhone([activeSession, catalog, features, activeSession, catalog, features])
-        AccountDeletionWatch(userID: actor, companyIDs: [company], since: Date(timeIntervalSinceNow: -60), answered: true).save(phone.defaults)
+        let phone = await signedInPhone([activeSession, catalog, features, .init(500), activeSession, catalog, features, .init(500)])
+        save(.taken, ago: 60, on: phone)
         await phone.session.revalidate()
         XCTAssertNotNil(phone.watch, "It takes a minute or two")
-        AccountDeletionWatch(userID: actor, companyIDs: [company], since: Date(timeIntervalSinceNow: -4_000), answered: true).save(phone.defaults)
+        save(.taken, ago: 4_000, on: phone)
         await phone.session.revalidate()
         XCTAssertNil(phone.watch)
         XCTAssertEqual(phone.session.phase, .ready)
     }
 
-    func testSigningOutWhileItIsUnderWayClearsEverythingToo() async {
-        for answered in [true, false] {
-            let phone = await signedInPhone([.init(200, "{}")])
-            phone.session.watchAccountDeletion(answered: answered)
-            var deleted = 0
-            phone.session.onAccountDeleted = { _ in deleted += 1 }
+    /// The page may be closed, so coming back to the app asks how it went: a run that stopped at once
+    /// is not a deletion, and the next sign-in that ends is an ordinary one.
+    func testComingBackToTheAppHearsThatNothingWasDeleted() async {
+        let phone = await signedInPhone([activeSession, catalog, features, overview(status: "failed"), stopped("visit_under_way"), .init(200, "null"), .init(200, "null")])
+        let cleared = countCleared(phone.session)
+        save(.taken, ago: 600, on: phone)
+        await phone.session.revalidate()
+        XCTAssertEqual(asked.suffix(2), ["GET \(overviewPath)", "GET \(stopPath)"])
+        XCTAssertNil(phone.watch)
+        await phone.session.revalidate()
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertFalse(phone.session.accountWasDeleted)
+        XCTAssertEqual(cleared.work + cleared.books, 0)
+    }
+
+    /// Never faster than the page does.
+    func testComingBackAMomentLaterAsksNothing() async {
+        let phone = await signedInPhone([activeSession, catalog, features])
+        phone.session.watchAccountDeletion(.taken)
+        await phone.session.revalidate()
+        XCTAssertFalse(asked.contains("GET \(overviewPath)"))
+        XCTAssertEqual(phone.watch?.stage, .taken)
+    }
+
+    // MARK: Signing out before it is done
+
+    /// The run stopped, so the person's receipts, hours and signature are still the only copy.
+    func testSigningOutAfterARunThatStoppedKeepsTheirBooks() async {
+        let phone = await signedInPhone([overview(status: "failed"), stopped("visit_under_way"), .init(200, "{}")])
+        let cleared = countCleared(phone.session)
+        phone.session.watchAccountDeletion(.taken)
+        await phone.session.signOut()
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertEqual(cleared.work, 1, "What every sign-out clears")
+        XCTAssertEqual(cleared.books, 0)
+        XCTAssertNil(phone.watch)
+        XCTAssertNil(phone.defaults.data(forKey: AccountDeletionWatch.setAsideKey), "Nothing to erase later")
+        XCTAssertFalse(phone.session.accountWasDeleted)
+    }
+
+    func testSigningOutOfAnAccountThatIsGoneSaysSo() async {
+        let phone = await signedInPhone([gone, .init(200, "{}")])
+        let cleared = countCleared(phone.session)
+        phone.session.watchAccountDeletion(.taken)
+        await phone.session.signOut()
+        XCTAssertEqual(cleared.work, 1)
+        XCTAssertEqual(cleared.books, 1)
+        XCTAssertTrue(phone.session.accountWasDeleted)
+        XCTAssertNil(phone.watch)
+    }
+
+    /// Nobody can hear how it goes after the sign-out, so their books wait for them, but not for good.
+    func testSigningOutWhileItIsUnderWayKeepsTheirBooksForAMonth() async throws {
+        for (answer, name) in [(overview(status: "processing"), "under way"), (URLProtocolFixture.offline, "no signal")] {
+            let phone = await signedInPhone([answer, .init(200, "{}")])
+            let cleared = countCleared(phone.session)
+            phone.session.watchAccountDeletion(.taken)
             await phone.session.signOut()
-            XCTAssertEqual(deleted, answered ? 1 : 0, "A request that may never have arrived keeps the person's books")
-            XCTAssertFalse(phone.session.accountWasDeleted, "Nobody has heard that yet")
-            XCTAssertNil(phone.watch)
+            XCTAssertEqual(cleared.books, 0, name)
+            XCTAssertFalse(phone.session.accountWasDeleted, "\(name): nobody has heard that yet")
+            XCTAssertNil(phone.watch, name)
+            await phone.session.restore()
+            XCTAssertEqual(cleared.books, 0, name)
+
+            let left = try XCTUnwrap(AccountDeletionWatch.takeBack(actor, phone.defaults), name)
+            AccountDeletionWatch(userID: actor, companyIDs: left.companyIDs, since: left.since.addingTimeInterval(-31 * 86_400), stage: left.stage)
+                .setAside(phone.defaults)
+            await phone.session.restore()
+            await phone.session.restore()
+            XCTAssertEqual(cleared.books, 1, "\(name): once")
         }
+    }
+
+    func testARequestThatMayNeverHaveArrivedErasesNothingLater() async {
+        let phone = await signedInPhone([URLProtocolFixture.offline, .init(200, "{}")])
+        phone.session.watchAccountDeletion(.sent)
+        await phone.session.signOut()
+        XCTAssertNil(phone.watch)
+        XCTAssertNil(phone.defaults.data(forKey: AccountDeletionWatch.setAsideKey))
+    }
+
+    /// The account is still there, so nothing of theirs is erased a month later.
+    func testSigningInAgainTakesTheirBooksBack() async {
+        let phone = await signedInPhone([overview(status: "processing"), .init(200, "{}"), .init(200, "{}")] + signedIn
+                                        + [overview(status: "failed"), stopped("visit_under_way")])
+        phone.session.watchAccountDeletion(.taken)
+        await phone.session.signOut()
+        XCTAssertNotNil(phone.defaults.data(forKey: AccountDeletionWatch.setAsideKey))
+        // Ten minutes later.
+        AccountDeletionWatch(userID: actor, companyIDs: [company], since: Date(timeIntervalSinceNow: -600), stage: .taken).setAside(phone.defaults)
+        await phone.session.signIn(email: "fixture@example.invalid", password: "right one")
+        XCTAssertEqual(phone.session.phase, .ready)
+        XCTAssertNil(phone.watch, "The server says that it stopped")
+        XCTAssertNil(phone.defaults.data(forKey: AccountDeletionWatch.setAsideKey))
+    }
+
+    /// Opened again after the sign-in ran out by itself: it may be deleted, and it may not.
+    func testASignInThatEndsMuchLaterErasesNothingAndSaysWhatItMayBe() async {
+        let phone = await signedInPhone([.init(200, "null"), .init(200, "null")])
+        let cleared = countCleared(phone.session)
+        save(.taken, ago: 8 * 86_400, on: phone)
+        await phone.session.revalidate()
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertFalse(phone.session.accountWasDeleted)
+        XCTAssertEqual(phone.session.error, AccountDeletionWords.maybeDone)
+        XCTAssertEqual(cleared.work + cleared.books, 0, "Unsent work and receipts are still there")
+        XCTAssertNotNil(AccountDeletionWatch.takeBack(actor, phone.defaults))
+    }
+
+    // MARK: Changing company after it is done
+
+    func testChoosingACompanyAfterItIsDoneIsToldAsDeleted() async {
+        let phone = await signedInPhone([gone])
+        let cleared = countCleared(phone.session)
+        phone.session.watchAccountDeletion(.taken)
+        await phone.session.selectOrganization(id: company)
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertTrue(phone.session.accountWasDeleted)
+        XCTAssertNil(phone.session.error)
+        XCTAssertEqual(cleared.work, 1)
+        XCTAssertEqual(cleared.books, 1)
+    }
+
+    /// Turning off this phone's alerts for the old company comes first, and may already be refused.
+    func testChoosingACompanyStopsWhenTheAlertsHearItFirst() async {
+        let phone = await signedInPhone([gone, gone])
+        let cleared = countCleared(phone.session)
+        phone.session.watchAccountDeletion(.taken)
+        phone.session.onWillUnbindDevice = { [api = phone.api] in
+            _ = try? await api.send("POST", "/v1/devices/unregister", body: ["installationId": "x"]) as APIClient.EmptyResponse
+        }
+        await phone.session.selectOrganization(id: company)
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertTrue(phone.session.accountWasDeleted)
+        XCTAssertNil(phone.session.error, "Not also told as a session that expired")
+        XCTAssertEqual(asked, ["POST /v1/devices/unregister"])
+        XCTAssertEqual(cleared.books, 1)
+    }
+
+    /// A person with one company and none open: opening it for them is refused.
+    func testOpeningTheOnlyCompanyAfterItIsDoneIsToldAsDeleted() async {
+        let noneOpen = Reply(200, activeSession.body.replacingOccurrences(of: #""activeOrganizationId":"019f0000-0000-7000-8000-000000000001","#, with: ""))
+        let phone = await signedInPhone([noneOpen, noneOpen, signedIn[1], gone])
+        phone.session.watchAccountDeletion(.taken)
+        await phone.session.revalidate()
+        XCTAssertEqual(asked.last, "POST /api/auth/organization/set-active")
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertTrue(phone.session.accountWasDeleted)
+    }
+
+    // MARK: Handing a company over
+
+    /// The server starts a request again by itself once the company has another owner, a moment after
+    /// the page has read that nothing is in the way any more.
+    func testAHandoverIsFollowedUntilTheAccountIsGone() async {
+        let phone = await signedInPhone([overview(status: "requested"), overview(status: "failed", blockers: onlyOwner), needsOwner,
+                                         overview(status: "failed"), needsOwner, overview(status: "requested"), gone])
+        let cleared = countCleared(phone.session)
+        var clock = Date()
+        let model = AccountDeletionModel(now: { clock })
+        await model.open(api: phone.api, session: phone.session)
+        var reads = 0
+        await model.keepAsking(api: phone.api, session: phone.session) { clock += $0; reads += 1 }
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(model.reading.standing, .blocked(failedBefore: true))
+        XCTAssertEqual(phone.watch?.stage, .needsOwner)
+
+        phone.session.ownershipHandedOver()
+        XCTAssertEqual(phone.watch?.stage, .handedOver)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .underWay, "Not told as not deleted")
+        XCTAssertTrue(model.asksAgain)
+        XCTAssertEqual(phone.watch?.stage, .handedOver)
+        await model.keepAsking(api: phone.api, session: phone.session) { clock += $0 }
+        XCTAssertTrue(phone.session.accountWasDeleted)
+        XCTAssertEqual(cleared.work, 1)
+        XCTAssertEqual(cleared.books, 1)
+    }
+
+    /// Done before the page could read again.
+    func testAHandoverThatDeletesAtOnceIsToldAsDeleted() async {
+        let phone = await signedInPhone([overview(status: "failed", blockers: onlyOwner), needsOwner, gone])
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        phone.session.ownershipHandedOver()
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertTrue(phone.session.accountWasDeleted)
+    }
+
+    /// The sign-in ended while it still waited for another owner. Only a handover somewhere else
+    /// deletes it then, and this phone can't know.
+    func testASignInThatEndsBeforeAHandoverClaimsNothing() async {
+        let phone = await signedInPhone([overview(status: "failed", blockers: onlyOwner), needsOwner, gone])
+        let cleared = countCleared(phone.session)
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertEqual(phone.session.phase, .signedOut)
+        XCTAssertFalse(phone.session.accountWasDeleted)
+        XCTAssertEqual(phone.session.error, AccountDeletionWords.maybeDone)
+        XCTAssertEqual(cleared.work + cleared.books, 0)
+    }
+
+    func testAnOwnerWhoAskedForNothingCanHandOver() async {
+        let phone = await signedInPhone([])
+        phone.session.ownershipHandedOver()
+        XCTAssertNil(phone.watch)
+    }
+
+    /// A company can also get another owner without a handover, and then nothing starts by itself.
+    func testAHandoverThatStartsNothingIsOfferedAgainAfterAnHour() async {
+        let phone = await signedInPhone([overview(status: "failed"), needsOwner, overview(status: "failed"), needsOwner])
+        let model = AccountDeletionModel()
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .underWay)
+        save(.handedOver, ago: 3_700, on: phone)
+        await model.read(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .offered(failedBefore: true))
+        XCTAssertFalse(model.asksAgain)
+        XCTAssertGreaterThan(Date().timeIntervalSince(phone.watch?.since ?? Date()), 3_600, "Opening the page again doesn't start the hour over")
+    }
+
+    func testAnyOtherStopIsNotToldAsGoingOn() async {
+        for (why, name) in [(stopped("visit_under_way"), "a job"), (Reply(404, #"{"title":"Not Found","status":404}"#), "no request")] {
+            let phone = await signedInPhone([overview(status: "failed"), why])
+            let model = AccountDeletionModel()
+            await model.open(api: phone.api, session: phone.session)
+            XCTAssertEqual(model.reading.standing, .offered(failedBefore: true), name)
+            XCTAssertNil(phone.watch, name)
+        }
+        let phone = await signedInPhone([overview(status: "failed", asked: Date(timeIntervalSinceNow: -90_000))])
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .offered(failedBefore: true))
+        XCTAssertEqual(asked, ["GET \(overviewPath)"], "A day later nothing starts it again, so nothing is looked into")
+    }
+
+    /// "Not deleted" could be wrong a minute later, so without the reason nothing is claimed.
+    func testWithoutTheReasonNothingIsClaimed() async {
+        let phone = await signedInPhone([overview(status: "failed"), URLProtocolFixture.offline])
+        phone.session.watchAccountDeletion(.handedOver)
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading, .didNotLoad(AccountDeletionWords.needsConnection))
+        XCTAssertEqual(phone.watch?.stage, .handedOver)
+    }
+
+    /// The server started it again between the two reads.
+    func testARequestStartedAgainBetweenTheReadsIsUnderWay() async {
+        let phone = await signedInPhone([overview(status: "failed"), .init(200, #"{"request":{"status":"requested"}}"#), overview(status: "requested")])
+        let model = AccountDeletionModel()
+        await model.open(api: phone.api, session: phone.session)
+        XCTAssertEqual(model.reading.standing, .underWay)
+        XCTAssertEqual(phone.watch?.stage, .taken)
     }
 
     func testTheNextSignInHereIsNotToldAboutIt() async {
         let phone = await signedInPhone([.init(200, "null"), .init(200, "null"), .init(401, #"{"code":"INVALID_EMAIL_OR_PASSWORD","message":"Invalid email or password"}"#)])
-        phone.session.watchAccountDeletion(answered: true)
+        phone.session.watchAccountDeletion(.taken)
         await phone.session.revalidate()
         XCTAssertTrue(phone.session.accountWasDeleted)
         await phone.session.signIn(email: "next@example.invalid", password: "wrong")
