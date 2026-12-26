@@ -223,13 +223,16 @@ struct FieldInvoiceLineInput: Encodable, Hashable {
     let quantity: Int
     let unitPrice: FieldMoney
     let source: FieldInvoiceLineSourceInput?
+    /// Sent only when the saved line said it, so a server without sales tax never sees the field.
+    let taxable: Bool?
 
     init(description: String, quantity: Int, unitPrice: FieldMoney,
-         source: FieldInvoiceLineSourceInput? = nil) {
+         source: FieldInvoiceLineSourceInput? = nil, taxable: Bool? = nil) {
         self.description = description
         self.quantity = quantity
         self.unitPrice = unitPrice
         self.source = source
+        self.taxable = taxable
     }
 }
 

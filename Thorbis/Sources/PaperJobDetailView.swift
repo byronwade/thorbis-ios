@@ -3723,8 +3723,7 @@ struct JobDetailView: View {
         guard session.can("invoice.view", feature: "invoicing"),
               let bill = invoices.first(where: { $0.status == "draft" }) ?? WrapUpList.billingInvoice(invoices),
               !bill.lines.isEmpty else { return "From the price book" }
-        let count = bill.lines.count
-        let items = "\(count) \(count == 1 ? "item" : "items")"
+        let items = bill.lines.itemCountText
         guard let total = paperLinesTotal(bill.lines) else { return items }
         return "\(items) \u{00B7} \(money(total, currency: bill.currency))"
     }
@@ -3812,7 +3811,6 @@ struct JobDetailView: View {
            let bill = invoices.first(where: { $0.status == "draft" }) ?? WrapUpList.billingInvoice(invoices), !bill.lines.isEmpty {
             let editable = InvoiceRevisionWords.linesEditable(status: bill.status, flagOn: session.isFeatureOn(InvoiceRevisionWords.flag))
                 && session.can("invoice.edit", feature: "invoicing")
-            let count = bill.lines.count
             // Paper 21 "Line items": the count at the label's trailing edge, "Add from price book or
             // custom" as its own 48pt row, the lines in one card (the line at 16 Medium over its
             // quantity and price), then the total in a card of its own at 22 Bold. Quantities are
@@ -3823,7 +3821,7 @@ struct JobDetailView: View {
                         .font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
-                    Text("\(count) \(count == 1 ? "item" : "items")")
+                    Text(bill.lines.itemCountText)
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 4)
@@ -3845,18 +3843,28 @@ struct JobDetailView: View {
                     .accessibilityIdentifier("job-parts-add")
                 }
                 JobPanel {
-                    ForEach(bill.lines) { line in
+                    ForEach(bill.lines.charges) { line in
                         lineItemRow(line, edit: editable ? { partsInvoice = bill } : nil)
                     }
                 }
                 if let total = paperLinesTotal(bill.lines) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                        Spacer(minLength: 8)
-                        Text(money(total, currency: bill.currency))
-                            .font(Theme.font(22, weight: .bold)).monospacedDigit().tracking(-0.2)
-                            .foregroundStyle(Theme.foreground)
-                            .lineLimit(1).minimumScaleFactor(0.7)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(bill.lines.salesTaxLines) { line in
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(line.description)
+                                Spacer(minLength: 8)
+                                Text(money(paperLinesTotal([line]) ?? 0, currency: bill.currency)).monospacedDigit()
+                            }
+                            .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                            Spacer(minLength: 8)
+                            Text(money(total, currency: bill.currency))
+                                .font(Theme.font(22, weight: .bold)).monospacedDigit().tracking(-0.2)
+                                .foregroundStyle(Theme.foreground)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -5735,9 +5743,7 @@ private struct JobInvoiceItemsDisclosure: View {
         _expanded = State(initialValue: startsExpanded)
     }
 
-    private var itemCount: String {
-        "\(invoice.lines.count) \(invoice.lines.count == 1 ? "item" : "items")"
-    }
+    private var itemCount: String { invoice.lines.itemCountText }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

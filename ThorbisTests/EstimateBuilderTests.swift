@@ -327,6 +327,33 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertNil(EstimateDiscount.parse("Rebate 10%"))
     }
 
+    func testPercentageDiscountNeverUsesOrResubmitsTheServersSalesTax() throws {
+        let json = #"""
+        {
+          "id":"00000000-0000-4000-8000-000000000008","organizationId":"00000000-0000-4000-8000-000000000002",
+          "customerId":"00000000-0000-4000-8000-000000000003","createdByUserId":"00000000-0000-4000-8000-000000000004",
+          "status":"draft","currentRevisionNumber":2,"title":"Repair","lines":[
+            {"id":"00000000-0000-4000-8000-000000000011","description":"Repair","quantity":1,
+             "unitPrice":{"amount":10000,"currency":"USD"},"source":{"kind":"manual"}},
+            {"id":"00000000-0000-4000-8000-000000000012","description":"Sales tax (10%)","quantity":1,
+             "unitPrice":{"amount":1000,"currency":"USD"},"tax":{"ratePercent":10,"taxableAmount":10000}}
+          ],"createdAt":"2026-12-20T12:00:00Z","updatedAt":"2026-12-20T12:00:00Z"
+        }
+        """#
+        let saved = EstimateRevisionEditorState(estimate: try JSONDecoder().decode(EstimateRecord.self, from: Data(json.utf8)))
+        var edited = saved
+        let preview = try XCTUnwrap(edited.lines.discountPreview("10", percent: true, storesGroups: false))
+        XCTAssertEqual(preview.previous, 10_000)
+        XCTAssertEqual(preview.cents, 1_000)
+        XCTAssertEqual(preview.total, 9_000)
+        _ = edited.lines.addCreditLine(EstimateDiscount.words(percent: "10"), cents: preview.cents)
+        edited.settlePercentDiscounts(after: saved)
+        XCTAssertEqual(edited.salesTax().map(\.cents), [900])
+        XCTAssertEqual(edited.total(), 9_900)
+        let request = try edited.makeRequest(optionsFeatureEnabled: true, canDiscount: true)
+        XCTAssertEqual(request.lines.map(\.unitPrice.amount), [10_000, -1_000])
+    }
+
     func testOnlyAChangeToTheWorkBehindASavedPercentRepricesIt() throws {
         let estimate = try JSONDecoder().decode(EstimateRecord.self, from: Data(groupedEstimateJSON.utf8))
         let label = EstimateDiscount.words(percent: "10")

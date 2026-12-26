@@ -573,6 +573,7 @@ func jobShortMoney(_ cents: Int, currency: String) -> String {
 
 /// An invoice's lines as design.thorbis.com draws them: the line, its quantity and its amount in
 /// tabular columns, two decimals always ("Service call   1   $186.00"). One VoiceOver item per line.
+/// Sales tax is in the totals under them, not a line.
 struct JobInvoiceLineRows: View {
     let lines: [FieldLine]
     let currency: String
@@ -585,7 +586,7 @@ struct JobInvoiceLineRows: View {
     }
 
     var body: some View {
-        ForEach(lines) { line in
+        ForEach(lines.charges) { line in
             let amount = Self.amount(line).map { money($0, currency: line.unitPrice.currency) }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                                                       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
@@ -684,10 +685,9 @@ struct JobEstimateSummaryCard: View {
     }
 }
 
-/// Paper 24's totals under an invoice's lines: Subtotal (and credits, when there are any) at 15,
-/// a hairline, then Total at 22 Bold; what has been paid and what is left once money has come in.
-/// Lines carry no separate tax, so no Tax row is drawn. Nothing shows when the lines can't be
-/// added up safely.
+/// Paper 24's totals under an invoice's lines: Subtotal, credits and sales tax (when there are any)
+/// at 15, a hairline, then Total at 22 Bold; what has been paid and what is left once money has come
+/// in. Nothing shows when the lines can't be added up safely.
 struct JobInvoiceTotals: View {
     let invoice: InvoiceRecord
 
@@ -695,10 +695,9 @@ struct JobInvoiceTotals: View {
         if let amounts = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency,
                                                  amountPaid: max(0, invoice.amountPaid)) {
             VStack(alignment: .leading, spacing: 8) {
-                if amounts.credits != 0 {
-                    row("Subtotal", amounts.subtotal)
-                    row("Credits", amounts.credits)
-                }
+                if amounts.credits != 0 || !amounts.taxes.isEmpty { row("Subtotal", amounts.subtotal) }
+                if amounts.credits != 0 { row("Credits", amounts.credits) }
+                ForEach(Array(amounts.taxes.enumerated()), id: \.offset) { row($0.element.label, $0.element.amount) }
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
