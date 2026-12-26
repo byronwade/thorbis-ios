@@ -818,7 +818,15 @@ final class APIClient: ObservableObject {
         guard generation == requestGeneration else { throw CancellationError() }
         if req.value(forHTTPHeaderField: CompanyMismatch.header) != nil,
            CompanyMismatch.isRefusal(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0) {
-            (data, resp) = try await sendOnceMore(req, generation: generation)
+            // The server looks at that before it reads or writes anything, so once the company on
+            // screen is open again the very same change is sent once more.
+            try await openCompanyAgain(generation: generation)
+            do { (data, resp) = try await session.data(for: req) }
+            catch let error as URLError where error.code != .cancelled {
+                throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
+                              neverSent: error.code.neverLeavesThePhone, transportFailure: true)
+            } catch { throw CancellationError() }
+            guard generation == requestGeneration else { throw CancellationError() }
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
@@ -858,29 +866,18 @@ final class APIClient: ObservableObject {
         return response
     }
 
-    /// The server refused this change because this sign-in has another company open. It looks at
-    /// that before it reads or writes anything, so once the company on screen is open again the very
-    /// same change is sent once more.
-    private func sendOnceMore(_ request: URLRequest, generation: UUID) async throws -> (Data, URLResponse) {
+    /// The server refused a change because this sign-in has another company open. Returns once the
+    /// company on screen is open again, and throws what to say when it could not be.
+    private func openCompanyAgain(generation: UUID) async throws {
         let outcome = await reopenOrganization()
         guard generation == requestGeneration else { throw CancellationError() }
         switch outcome {
-        case .opened: break
+        case .opened: return
         case .moved: throw CancellationError()
         case .unanswered(let company): throw CompanyMismatch.problem(company: company)
         case .noSignal:
             throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
                           neverSent: true, transportFailure: true)
-        }
-        do {
-            let answer = try await session.data(for: request)
-            guard generation == requestGeneration else { throw CancellationError() }
-            return answer
-        } catch let error as URLError where error.code != .cancelled {
-            throw Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",
-                          neverSent: error.code.neverLeavesThePhone, transportFailure: true)
-        } catch is URLError {
-            throw CancellationError()
         }
     }
 
