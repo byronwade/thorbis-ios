@@ -70,6 +70,7 @@ final class InvoiceVoidingTests: XCTestCase {
 
     /// The request went out and no answer came: it may or may not be on the invoice.
     func testAPaymentWithoutAnAnswerCountsToo() async throws {
+        defer { JobDetailCache.clearAll() }
         let store = InvoicePaymentIntentStore(defaults: try defaults())
         XCTAssertTrue(store.save(FieldRecordPaymentRequest(amount: .init(amount: 40_000, currency: "USD"), method: .cash, idempotencyKey: "cash-1"),
                                  organizationID: "o", invoiceID: id))
