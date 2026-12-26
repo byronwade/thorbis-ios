@@ -763,7 +763,8 @@ struct PriceBookItemEditor: View {
                                closeLabel: "Cancel", onClose: { if !busy { dismiss() } },
                                closeStyle: .headerPill,
                                trailing: ThorbisSheetHeaderAction(title: existing == nil ? "Add" : "Save", busy: busy,
-                                                                  identifier: "price-book-item-commit") {
+                                                                  identifier: "price-book-item-commit",
+                                                                  needsSignal: "Changing the price book needs a connection.") {
                                    if valid { Task { await save() } } else { showProblems() }
                                })
             ScrollView {

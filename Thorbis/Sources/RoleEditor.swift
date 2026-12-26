@@ -149,6 +149,7 @@ struct RoleEditorView: View {
     @State private var renaming = false
     /// Said under the name when Save is pressed without one; clears as they type.
     @State private var nameProblem: String?
+    @Environment(\.noSignal) private var noSignal
 
     private var groups: [(String, [RoleBuilderCatalog.Capability])] {
         let visible = catalog?.capabilities ?? []
@@ -162,6 +163,7 @@ struct RoleEditorView: View {
             VStack(alignment: .leading, spacing: 0) {
                 // Paper 63: "Role · 2 members" small above the role's name in 34 Bold.
                 PaperPageTitle(eyebrow: roleLine, title: name.isEmpty ? "Role" : name)
+                NeedsSignalNote(words: "Changing a role needs a connection.").padding(.horizontal, Theme.gutter).padding(.top, 8)
                 if let nameProblem { FieldProblem(message: nameProblem).padding(.horizontal, Theme.gutter).padding(.top, 2) }
 
                 if catalog == nil && error == nil {
@@ -210,7 +212,7 @@ struct RoleEditorView: View {
                         .paperButton(.commit, tone: .quiet, fills: true)
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(busy || detail == nil)
+                    .disabled(busy || detail == nil || noSignal)
                     .paperCardMargin().padding(.top, 14)
                     .accessibilityIdentifier("role-save")
                 }

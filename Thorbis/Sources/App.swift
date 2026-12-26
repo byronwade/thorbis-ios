@@ -248,6 +248,7 @@ struct ThorbisApp: App {
             .environmentObject(connectivity)
             .environmentObject(outbox)
             .environment(\.waitingRecords, outbox.waitingRecords)
+            .environment(\.noSignal, session.isOffline)
             .environmentObject(pendingMedia)
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)

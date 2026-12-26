@@ -70,6 +70,16 @@ struct ThorbisMenuItem {
         self.detail = detail
         self.action = action
     }
+
+    /// The same row for an action nothing can hold until there is signal: without any it is off and
+    /// says why, before a form opens.
+    func needingSignal(_ noSignal: Bool) -> ThorbisMenuItem {
+        guard noSignal else { return self }
+        var item = self
+        item.isDisabled = true
+        item.subtitle = "Needs a connection"
+        return item
+    }
 }
 
 /// How a `ThorbisMenu` shows its rows.

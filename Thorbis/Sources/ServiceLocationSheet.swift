@@ -56,11 +56,7 @@ struct ServiceLocationSheet: View {
                             .padding(.horizontal, 4)
                             .accessibilityIdentifier("service-location-save-error")
                     }
-                    if isEditing {
-                        NeedsSignalNote(words: "Changing a property needs a connection.").padding(.horizontal, 4)
-                    } else {
-                        KeptWithoutSignalNote().padding(.horizontal, 4)
-                    }
+                    if !isEditing { KeptWithoutSignalNote().padding(.horizontal, 4) }
                     if !mayEdit {
                         // A disabled commit says why (design.thorbis.com "Disabled needs a reason").
                         Text("Your role can't change addresses. Ask your office.").font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -123,8 +119,8 @@ struct ServiceLocationSheet: View {
         PaperTaskBar(title: isEditing ? "Edit property" : "Add property", cancelDisabled: busy,
                      cancelAccessibilityLabel: "Cancel location changes",
                      commit: ThorbisSheetHeaderAction(title: "Save", busy: busy, enabled: canAttemptSave || busy,
-                                                      hint: needsSignal ? "Changing a property needs a connection." : nil,
-                                                      accessibilityLabel: isEditing ? "Save changes" : "Add location") {
+                                                      accessibilityLabel: isEditing ? "Save changes" : "Add location",
+                                                      needsSignal: isEditing ? "Changing a property needs a connection." : nil) {
                          Task { await save() }
                      }) { dismiss() }
     }

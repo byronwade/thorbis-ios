@@ -59,6 +59,7 @@ struct MemberAccessView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var transferring: RoleMember?
+    @Environment(\.noSignal) private var noSignal
     @State private var changingRole = false
     @State private var editingAccess = false
     @State private var offboarding = false
@@ -81,7 +82,7 @@ struct MemberAccessView: View {
         var items = [ThorbisMenuItem("Access just for \(firstName)", icon: "person.badge.key",
                                      subtitle: "Allow or block single permissions") { editingAccess = true }]
         if OwnershipTransferRules.canOffer(member, session: session) {
-            items.append(ThorbisMenuItem("Make \(firstName) the owner", icon: "crown") { transferring = member })
+            items.append(ThorbisMenuItem("Make \(firstName) the owner", icon: "crown") { transferring = member }.needingSignal(noSignal))
         }
         if MemberRemovalRules.canRemove(member, session: session) {
             items.append(ThorbisMenuItem("Offboard", icon: "person.badge.minus", role: .destructive) { offboarding = true })
@@ -331,6 +332,7 @@ struct MemberOverridesView: View {
     @State private var error: String?
     @State private var search = ""
     @State private var key = RetryKey<String>()
+    @Environment(\.noSignal) private var noSignal
 
     typealias Choice = MemberOverrideRules.Choice
 
@@ -345,6 +347,7 @@ struct MemberOverridesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 TeamDetailTitle(title: "Just for \(firstName)", subtitle: "\(member.roleLabel) · on top of their role")
+                NeedsSignalNote(words: "Changing access needs a connection.").paperCardMargin().padding(.top, 12)
                 if catalog == nil && error == nil {
                     SkeletonRows(count: 6, leading: false).padding(.top, 16)
                 } else if !filtered.isEmpty {
@@ -368,7 +371,7 @@ struct MemberOverridesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            ThorbisToolbarItem(placement: .topBarTrailing) { Button("Save") { Task { await save() } }.disabled(busy || !changed) }
+            ThorbisToolbarItem(placement: .topBarTrailing) { Button("Save") { Task { await save() } }.disabled(busy || !changed || noSignal) }
         }
         .task { await load() }
     }

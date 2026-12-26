@@ -115,7 +115,8 @@ struct InviteMemberSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             PaperTaskBar(title: "Invite member", cancelDisabled: busy,
-                         commit: ThorbisSheetHeaderAction(title: "Send invite", busy: busy, identifier: "team-invite-send") {
+                         commit: ThorbisSheetHeaderAction(title: "Send invite", busy: busy, identifier: "team-invite-send",
+                                                          needsSignal: "Inviting someone needs a connection.") {
                              Task { await press() }
                          }) { dismiss() }
             ScrollView {

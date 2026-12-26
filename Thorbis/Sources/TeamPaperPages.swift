@@ -156,6 +156,7 @@ struct MemberOffboardSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: RoleMember?
     @State private var error: String?
+    @Environment(\.noSignal) private var noSignal
 
     private var futureJobs: [(job: Job, day: Date)] {
         store.jobs.compactMap { job -> (Job, Date)? in
@@ -227,11 +228,13 @@ struct MemberOffboardSheet: View {
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16).padding(.bottom, 16)
             }
+            NeedsSignalNote(words: "Removing someone needs a connection.").paperCardMargin().padding(.top, 8)
             Button { removing = member } label: {
                 // A destructive commit wears the danger tone; the confirm still follows.
                 Text("Remove from team").paperButton(.commit, tone: .danger, fills: true)
             }
             .buttonStyle(PressStyle())
+            .disabled(noSignal)
             .accessibilityIdentifier("offboard-commit")
             .paperActionBarGround(Color.clear)
         }
@@ -256,6 +259,7 @@ struct OwnershipView: View {
     @State private var pickedID: String?
     @State private var transferring: RoleMember?
     @State private var error: String?
+    @Environment(\.noSignal) private var noSignal
 
     private var owner: RoleMember? { members.first { $0.member.isLegalOwner } }
     private var candidates: [RoleMember] {
@@ -315,7 +319,9 @@ struct OwnershipView: View {
                             Text("Transfer ownership").paperButton(.commit, tone: .tinted, fills: true)
                         }
                         .buttonStyle(PressStyle())
+                        .disabled(noSignal)
                         .accessibilityIdentifier("ownership-transfer")
+                        NeedsSignalNote(words: "Handing over ownership needs a connection.").padding(.horizontal, 4)
                     }
                     .padding(12)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))

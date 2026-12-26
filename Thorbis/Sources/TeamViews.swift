@@ -106,6 +106,7 @@ struct TeamView: View {
     @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var store: Store
     @Environment(\.openURL) private var openURL
+    @Environment(\.noSignal) private var noSignal
     @State private var members: [RoleMember] = []
     @State private var loading = true
     @State private var error: String?
@@ -436,10 +437,10 @@ extension TeamView {
             items.append(ThorbisMenuItem("Email", icon: "envelope") { openURL(mail) })
         }
         if canManage && !member.member.isLegalOwner {
-            items.append(ThorbisMenuItem("Change role", icon: "person.badge.key") { opening = member })
+            items.append(ThorbisMenuItem("Change role", icon: "person.badge.key") { opening = member }.needingSignal(noSignal))
         }
         if MemberRemovalRules.canRemove(member, session: session) {
-            items.append(ThorbisMenuItem("Remove from team", icon: "person.badge.minus", role: .destructive) { removing = member })
+            items.append(ThorbisMenuItem("Remove from team", icon: "person.badge.minus", role: .destructive) { removing = member }.needingSignal(noSignal))
         }
         return items
     }
@@ -575,6 +576,7 @@ private struct TeamInviteDetailView: View {
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRevoke = false
+    @Environment(\.noSignal) private var noSignal
     @State private var busy = false
     @State private var error: String?
 
@@ -637,7 +639,8 @@ private struct TeamInviteDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(busy)
+                    .disabled(busy || noSignal)
+                    NeedsSignalNote(words: "Revoking an invite needs a connection.").padding(.horizontal, 4)
                     Text("Revoking turns off the link right away. They won't be told.")
                         .font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
                         .fixedSize(horizontal: false, vertical: true)
@@ -697,6 +700,7 @@ struct MemberRoleSheet: View {
     @State private var error: String?
     @State private var key = RetryKey<String>()
     @State private var presetKey = RetryKey<String>()
+    @Environment(\.noSignal) private var noSignal
 
     private var offered: [RoleBuilderCatalog.Preset] {
         RoleBuilderCatalog.offered(presets, besides: roles.map(\.revision.name))
@@ -721,7 +725,7 @@ struct MemberRoleSheet: View {
                                 }
                             }
                         }
-                        .disabled(busy)
+                        .disabled(busy || noSignal)
                     }
                 } header: {
                     Text(member.member.displayName)
@@ -744,7 +748,11 @@ struct MemberRoleSheet: View {
             .overlay(alignment: .top) { if !loaded { SkeletonRows(count: 4, leading: false).background(Theme.canvas) } }
             // Paper 27A: a sheet that is a form leads with the task bar, not a system bar title.
             .safeAreaInset(edge: .top, spacing: 0) {
-                PaperTaskBar(title: "Change role", cancelDisabled: busy) { dismiss() }.background(Theme.canvas)
+                VStack(alignment: .leading, spacing: 8) {
+                    PaperTaskBar(title: "Change role", cancelDisabled: busy) { dismiss() }
+                    NeedsSignalNote(words: "Changing a role needs a connection.").padding(.horizontal, PaperCardMetrics.margin)
+                }
+                .background(Theme.canvas)
             }
             .toolbar(.hidden, for: .navigationBar)
             .task {
@@ -763,7 +771,7 @@ struct MemberRoleSheet: View {
                 Text(preset.description).font(Theme.font(13)).foregroundStyle(Theme.muted)
             }
         }
-        .disabled(busy)
+        .disabled(busy || noSignal)
         .accessibilityIdentifier("member-role-preset-\(preset.id)")
     }
 

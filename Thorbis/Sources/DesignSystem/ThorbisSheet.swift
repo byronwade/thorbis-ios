@@ -29,7 +29,14 @@ struct ThorbisSheetHeaderAction {
     var hint: String? = nil
     /// What VoiceOver reads when it says more than the pill ("Save" reads "Save equipment").
     var accessibilityLabel: String? = nil
+    /// For a commit nothing can hold until there is signal ("Saving equipment needs a connection."):
+    /// without signal the title row says so and the commit is off, before anything is typed.
+    var needsSignal: String? = nil
     var action: () -> Void
+
+    /// Off for now, and what is said about it.
+    func isOff(noSignal: Bool) -> Bool { !enabled || (noSignal && needsSignal != nil) }
+    func spokenHint(noSignal: Bool) -> String { (noSignal ? needsSignal : nil) ?? hint ?? "" }
 }
 
 /// The title row every Thorbis sheet shares (Paper v2), 20pt from the edges under the system
@@ -44,13 +51,15 @@ struct ThorbisSheetHeader: View {
     var onClose: (() -> Void)? = nil
     var closeStyle: ThorbisSheetCloseStyle = .automatic
     var trailing: ThorbisSheetHeaderAction? = nil
+    @Environment(\.noSignal) private var noSignal
 
     private var closeOnLeft: Bool { closeStyle == .headerPill || trailing != nil }
     private var drawsClose: Bool { onClose != nil && closeStyle != .bottomPill }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 10) {
             if closeOnLeft { barRow } else { titleRow }
+            if let words = trailing?.needsSignal { NeedsSignalNote(words: words) }
         }
         .padding(.horizontal, Theme.gutter)
         .padding(.top, PaperSheetMetrics.headerTop).padding(.bottom, 6)
@@ -106,11 +115,12 @@ struct ThorbisSheetHeader: View {
                         .font(Theme.font(16, weight: .semibold)).foregroundStyle(Color.white)
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 18).frame(minHeight: 44)
-                        .background(Theme.brand.opacity(trailing.enabled ? 1 : 0.45), in: Capsule())
+                        .background(Theme.brand.opacity(trailing.isOff(noSignal: noSignal) ? 0.45 : 1), in: Capsule())
                         .contentShape(Capsule())
                     }
                     .buttonStyle(PressStyle())
-                    .disabled(trailing.busy || !trailing.enabled)
+                    .disabled(trailing.busy || trailing.isOff(noSignal: noSignal))
+                    .accessibilityHint(trailing.spokenHint(noSignal: noSignal))
                     .accessibilityIdentifier(trailing.identifier ?? "sheet-commit")
                 }
             }
@@ -189,14 +199,18 @@ struct PaperTaskBar: View {
     /// The brand pill; nil where the commit sits at the bottom of the sheet (or there is none).
     var commit: ThorbisSheetHeaderAction? = nil
     let onCancel: () -> Void
+    @Environment(\.noSignal) private var noSignal
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(titleInRow: true)
-            VStack(alignment: .leading, spacing: 10) {
-                row(titleInRow: false)
-                titleText.fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                row(titleInRow: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    row(titleInRow: false)
+                    titleText.fixedSize(horizontal: false, vertical: true)
+                }
             }
+            if let words = commit?.needsSignal { NeedsSignalNote(words: words) }
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, PaperSheetMetrics.headerTop).padding(.bottom, 2)
     }
@@ -229,13 +243,13 @@ struct PaperTaskBar: View {
                     }
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 18).frame(minHeight: 44)
-                    .background(Theme.brand.opacity(commit.enabled ? 1 : 0.45), in: Capsule())
+                    .background(Theme.brand.opacity(commit.isOff(noSignal: noSignal) ? 0.45 : 1), in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(PressStyle())
-                .disabled(commit.busy || !commit.enabled)
+                .disabled(commit.busy || commit.isOff(noSignal: noSignal))
                 .accessibilityLabel(commit.accessibilityLabel ?? commit.title)
-                .accessibilityHint(commit.hint ?? "")
+                .accessibilityHint(commit.spokenHint(noSignal: noSignal))
                 .accessibilityIdentifier(commit.identifier ?? "sheet-commit")
             } else if titleInRow {
                 // Balances the way out so the title sits in the middle (Paper 41A / 27B).

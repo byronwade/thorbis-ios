@@ -251,7 +251,8 @@ struct EquipmentEditor: View {
     private var header: some View {
         PaperTaskBar(title: existing == nil ? "Add equipment" : (existing?.name ?? "Equipment"), cancelDisabled: busy,
                      commit: ThorbisSheetHeaderAction(title: "Save", busy: busy, identifier: "equipment-commit",
-                                                      accessibilityLabel: existing == nil ? "Add equipment" : "Save equipment") {
+                                                      accessibilityLabel: existing == nil ? "Add equipment" : "Save equipment",
+                                                      needsSignal: "Saving equipment needs a connection.") {
                          // Pressed without a name, it says so under the field.
                          if input.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                              nameProblem = Self.nameMissing

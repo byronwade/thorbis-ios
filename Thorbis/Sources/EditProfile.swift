@@ -120,7 +120,8 @@ struct EditProfileSheet: View {
 
     private var header: some View {
         PaperTaskBar(title: "Edit profile", cancelDisabled: saving, cancelIdentifier: "edit-profile-cancel",
-                     commit: ThorbisSheetHeaderAction(title: "Save", busy: saving, identifier: "edit-profile-save") {
+                     commit: ThorbisSheetHeaderAction(title: "Save", busy: saving, identifier: "edit-profile-save",
+                                                      needsSignal: "Changing your name needs a connection.") {
                          Task { await save() }
                      }) { dismiss() }
     }

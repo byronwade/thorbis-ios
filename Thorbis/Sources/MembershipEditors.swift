@@ -396,7 +396,8 @@ struct MembershipPlanEditor: View {
         VStack(spacing: 0) {
             PaperTaskBar(title: existing == nil ? "New plan" : (existing?.name ?? "Plan"), cancelDisabled: busy,
                          commit: ThorbisSheetHeaderAction(title: "Save", busy: busy, identifier: "plan-commit",
-                                                          accessibilityLabel: existing == nil ? "Add plan" : "Save plan") { commit() }) { dismiss() }
+                                                          accessibilityLabel: existing == nil ? "Add plan" : "Save plan",
+                                                          needsSignal: "Saving a plan needs a connection.") { commit() }) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error { ListErrorRow(message: error).accessibilityIdentifier("plan-error") }
@@ -531,7 +532,8 @@ struct MembershipEditor: View {
         VStack(spacing: 0) {
             PaperTaskBar(title: membership.name, cancelDisabled: busy,
                          commit: ThorbisSheetHeaderAction(title: "Save", busy: busy, identifier: "membership-commit",
-                                                          accessibilityLabel: "Save membership") { commit() }) { dismiss() }
+                                                          accessibilityLabel: "Save membership",
+                                                          needsSignal: "Changing a membership needs a connection.") { commit() }) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error { ListErrorRow(message: error).accessibilityIdentifier("membership-error") }

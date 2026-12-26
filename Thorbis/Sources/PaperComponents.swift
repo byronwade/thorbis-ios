@@ -836,11 +836,20 @@ struct WaitingToSyncLabel: View {
 private struct WaitingRecordsKey: EnvironmentKey {
     static let defaultValue = WaitingRecords()
 }
+private struct NoSignalKey: EnvironmentKey {
+    static let defaultValue = false
+}
 extension EnvironmentValues {
     /// What this phone still has to send (`FieldOutbox.waitingRecords`), so any row can say so.
     var waitingRecords: WaitingRecords {
         get { self[WaitingRecordsKey.self] }
         set { self[WaitingRecordsKey.self] = newValue }
+    }
+    /// The server can't be reached (`SessionController.isOffline`), for the parts of a form that say
+    /// what that means for it.
+    var noSignal: Bool {
+        get { self[NoSignalKey.self] }
+        set { self[NoSignalKey.self] = newValue }
     }
 }
 
@@ -866,10 +875,10 @@ struct NotSentYetLabel: View {
 /// kept here and goes by itself. Nothing with signal.
 struct KeptWithoutSignalNote: View {
     var words = "No signal. What you save is kept on this phone and sent when you\u{2019}re back online."
-    @EnvironmentObject private var session: SessionController
+    @Environment(\.noSignal) private var noSignal
 
     var body: some View {
-        if session.isOffline {
+        if noSignal {
             Label(words, systemImage: "iphone")
                 .font(Theme.font(14)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -883,10 +892,10 @@ struct KeptWithoutSignalNote: View {
 /// a connection. Nothing with signal. The commit beside it is disabled while this shows.
 struct NeedsSignalNote: View {
     let words: String
-    @EnvironmentObject private var session: SessionController
+    @Environment(\.noSignal) private var noSignal
 
     var body: some View {
-        if session.isOffline {
+        if noSignal {
             Label(words, systemImage: "wifi.slash")
                 .font(Theme.font(14)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)

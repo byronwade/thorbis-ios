@@ -151,7 +151,8 @@ struct ChangePasswordSheet: View {
 
     private var header: some View {
         PaperTaskBar(title: "Change password", cancelDisabled: saving, cancelIdentifier: "change-password-cancel",
-                     commit: ThorbisSheetHeaderAction(title: "Save", busy: saving, identifier: "change-password-save") {
+                     commit: ThorbisSheetHeaderAction(title: "Save", busy: saving, identifier: "change-password-save",
+                                                      needsSignal: "Changing your password needs a connection.") {
                          Task { await save() }
                      }) { dismiss() }
     }
