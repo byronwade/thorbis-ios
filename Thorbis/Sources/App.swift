@@ -531,7 +531,8 @@ final class Store: ObservableObject {
                                      assignedToUserId: row.assignedToUserId, locationId: row.locationId))
         }
         if let customer = waiting.customers.first(where: { $0.id == id }) {
-            justSent.customers.append(Customer(id: sentAs, name: customer.name, archived: false, createdAt: customer.createdAt, address: customer.address))
+            justSent.customers.append(Customer(id: sentAs, name: customer.name, archived: false, createdAt: customer.createdAt, address: customer.address,
+                                               phone: customer.phone))
         }
     }
 

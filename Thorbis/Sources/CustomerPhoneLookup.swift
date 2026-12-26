@@ -23,6 +23,13 @@ enum CustomerPhoneLookup: Equatable {
         }
         return complete ? .notFound : .unknown
     }
+
+    /// Who has this number among the customers saved on this phone, for when the server can't be asked.
+    static func saved(_ phone: String, in customers: [Customer]) -> Customer? {
+        let wanted = digits(phone).suffix(10)
+        guard wanted.count >= 7 else { return nil }
+        return customers.first { $0.archived != true && digits($0.phone ?? "").suffix(10) == wanted }
+    }
 }
 
 private struct CustomerPhoneQueryResponse: Decodable {

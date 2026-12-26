@@ -167,7 +167,7 @@ struct WaitingRecords: Equatable {
         let known = Set(listed.map(\.id))
         let named = customerEdits.isEmpty ? listed : listed.map { customer in
             guard let name = customerEdits[customer.id]?.compactMap(\.name).last else { return customer }
-            return Customer(id: customer.id, name: name, archived: customer.archived, createdAt: customer.createdAt, address: customer.address)
+            return Customer(id: customer.id, name: name, archived: customer.archived, createdAt: customer.createdAt, address: customer.address, phone: customer.phone)
         }
         return customers.reversed().filter { !known.contains($0.id) }.map(Customer.init) + named
     }
@@ -315,7 +315,7 @@ extension Job {
 
 extension Customer {
     init(_ record: CustomerRecord) {
-        self.init(id: record.id, name: record.name, archived: record.archived, createdAt: record.createdAt, address: record.address)
+        self.init(id: record.id, name: record.name, archived: record.archived, createdAt: record.createdAt, address: record.address, phone: record.phone)
     }
 }
 

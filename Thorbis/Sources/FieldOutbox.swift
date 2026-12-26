@@ -1129,8 +1129,9 @@ final class FieldOutbox: ObservableObject {
 
     /// What a look on the server for an earlier send of a note or follow-up found.
     private enum EarlierSend {
-        /// With the id the server keeps it under, for a new record.
-        case found(String?)
+        /// With the id the server keeps it under, for a new record, and what the form said after the
+        /// try that saved it.
+        case found(String?, correction: OutboxEntry.Action? = nil)
         case notFound
         /// No live answer for want of signal, 401, 408, 429, or only the copy saved on this phone.
         case unknown
@@ -1153,9 +1154,9 @@ final class FieldOutbox: ObservableObject {
         switch earlier {
         case .notFound:
             return nil
-        case .found(let id):
+        case .found(let id, let correction):
             // An earlier send reached the server; it is done.
-            landed(entry, as: id)
+            landed(entry, as: id, correction: correction)
             return .sent
         case .unknown:
             // Keep it queued rather than risk sending it twice.
@@ -1326,7 +1327,7 @@ final class FieldOutbox: ObservableObject {
     /// Whether an earlier try already made this record: under the id this phone gave it, or, on a
     /// server that gives its own, one that says the same and was made since that try.
     private func recordExists(_ entry: OutboxEntry, api: APIClient) async -> EarlierSend {
-        func underThisID(_ read: () async throws -> String) async throws -> String? {
+        func underThisID<Record: Sendable>(_ read: () async throws -> Record) async throws -> Record? {
             do { return try await read() } catch let problem as Problem where problem.status == 404 { return nil }
         }
         let since = entry.lookupStart
@@ -1335,10 +1336,17 @@ final class FieldOutbox: ObservableObject {
             let found: String?
             switch entry.action {
             case .newCustomer(let payload):
-                if let id = try await underThisID({ try await api.fieldCustomer(entry.id, requireFresh: true).id }) { return .found(id) }
+                if let saved = try await underThisID({ try await api.fieldCustomer(entry.id, requireFresh: true) }) {
+                    return .found(saved.id, correction: payload.correction(of: saved).map { .customerEdit(CustomerEditPayload(customerId: saved.id, update: $0)) })
+                }
                 found = try await api.customersMade(since: since).first { isNew($0.createdAt) && payload.matches($0) }?.id
             case .newJob(let payload):
-                if let id = try await underThisID({ try await api.fieldJob(entry.id, requireFresh: true).id }) { return .found(id) }
+                if let saved = try await underThisID({ try await api.fieldJob(entry.id, requireFresh: true) }) {
+                    guard payload.request.isFor(saved.customerId) else {
+                        return .refused(Problem(title: "Conflict", status: 409, detail: Self.otherCustomerWords, wordsAreOurs: true))
+                    }
+                    return .found(saved.id, correction: payload.correction(of: saved).map { .edit($0) })
+                }
                 found = try await api.jobsMade(for: payload.customerId, since: since).first { isNew($0.createdAt) && payload.request.matches($0) }?.id
             case .newProperty(let payload):
                 found = try await api.allLocationsForRecovery(payload.customerId, currentAuthority: { true })
@@ -1352,6 +1360,9 @@ final class FieldOutbox: ObservableObject {
             return found.map { .found($0) } ?? .notFound
         } catch { return EarlierSend(lookupError: error) }
     }
+
+    /// The person changed the customer between two tries of one form, and the first one was saved.
+    static let otherCustomerWords = "Your first try was saved as a job for another customer. Open that job to change it, then discard this one and book it again."
 
     /// Marks a note, follow-up or new record as about to be sent, keeping the start of its first such send.
     private func markAttempted(_ id: String) {
@@ -1367,7 +1378,9 @@ final class FieldOutbox: ObservableObject {
     /// A new record may be kept under another id by a server that doesn't take this phone's. Everything
     /// still waiting that names it then names the new one, its photos too, and open screens are followed
     /// by `WaitingRecords.sentAs`.
-    private func landed(_ entry: OutboxEntry, as recordID: String? = nil) {
+    /// - Parameter correction: what is left to say about a record an earlier try had saved. It takes
+    ///   the record's place in the queue.
+    private func landed(_ entry: OutboxEntry, as recordID: String? = nil, correction: OutboxEntry.Action? = nil) {
         if entry.creates, let id = recordID?.lowercased() {
             onRecordSent?(entry.id, id)
             if id != entry.id {
@@ -1385,7 +1398,12 @@ final class FieldOutbox: ObservableObject {
             recordedPayments.append(payment)
             persistRecorded()
         }
+        let place = entries.firstIndex { $0.id == entry.id }
         finish(entry.id)
+        if let correction, let place {
+            entries.insert(OutboxEntry(id: UUID().uuidString.lowercased(), deviceId: entry.deviceId, actorId: entry.actorId, organizationId: entry.organizationId,
+                                       policyVersion: entry.policyVersion, createdAt: entry.createdAt, action: correction), at: place)
+        }
         persist()
     }
 

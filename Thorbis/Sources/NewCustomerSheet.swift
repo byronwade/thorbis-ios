@@ -16,6 +16,7 @@ struct NewCustomerSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) private var dismiss
     @State private var request = NewCustomerRequest(name: "", accountType: "residential")
     @State private var phone = ""
@@ -94,6 +95,7 @@ struct NewCustomerSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    KeptWithoutSignalNote()
                     if let savedEarlier {
                         ErrorBanner(message: NewCustomerSave.savedEarlierNotice(savedEarlier), symbol: "person.crop.circle.badge.checkmark",
                                     tint: Theme.muted,
@@ -463,10 +465,12 @@ struct NewCustomerSheet: View {
         }
         try? await Task.sleep(nanoseconds: 400_000_000)
         guard !Task.isCancelled else { return }
-        // A refused or failed check never blocks intake; it just shows nothing.
+        // A refused or failed check never blocks intake; it just shows nothing. Without signal the
+        // customers saved on this phone can still tell.
         let result = (try? await api.lookupCustomer(phone: number)) ?? .unknown
         guard !Task.isCancelled, number == phone else { return }
-        lookup = result
+        if case .found = result { lookup = result; return }
+        lookup = CustomerPhoneLookup.saved(number, in: store.customers).map(CustomerPhoneLookup.found) ?? result
     }
 
     private func save(thenBook: Bool = false) async {
@@ -498,27 +502,47 @@ struct NewCustomerSheet: View {
         let current: @MainActor () -> Bool = {
             session.generation == generation && session.activeOrganization?.id == organizationID
         }
+        let outbox = self.outbox, policyVersion = session.policyVersion ?? 0
+        let referralSource = NewCustomerSave.cleanReferral(referral)
+        /// No signal: the customer, their address and the person wait on this phone.
+        func keep(since: Date?) throws -> NewCustomerSave.Outcome {
+            try NewCustomerSave.keep(body, referralSource: referralSource, gateCode: clean(gateCode), accessNotes: clean(accessNotes),
+                                     person: person, key: key.value, since: since, outbox: outbox, policyVersion: policyVersion, access: access)
+        }
         do {
-            let outcome: NewCustomerSave.Outcome
+            var outcome: NewCustomerSave.Outcome
             if let owed {
                 // The customer is saved; only their address is left to add as a property.
                 outcome = try await NewCustomerSave.add(owed, api: api, access: access, currentAuthority: current)
+                outcome = NewCustomerSave.keepingOwed(outcome, outbox: outbox, policyVersion: policyVersion)
             } else {
-                key.sending(body)
-                do {
-                    outcome = try await NewCustomerSave.run(body, referralSource: NewCustomerSave.cleanReferral(referral),
-                                                            gateCode: clean(gateCode), accessNotes: clean(accessNotes), key: key, api: api,
-                                                            access: access, currentAuthority: current)
-                } catch {
-                    key.failed(with: error)
-                    throw error
+                if session.isOffline {
+                    outcome = try keep(since: key.mayBeSavedSince)
+                } else {
+                    let started = Date()
+                    key.sending(body, now: started)
+                    do {
+                        outcome = try await NewCustomerSave.run(body, referralSource: referralSource,
+                                                                gateCode: clean(gateCode), accessNotes: clean(accessNotes), key: key, api: api,
+                                                                access: access, currentAuthority: current)
+                        outcome = NewCustomerSave.keepingOwed(outcome, outbox: outbox, policyVersion: policyVersion)
+                    } catch {
+                        // Looked for first even when it seems never to have left: a phone can't be sure of that.
+                        let since = key.mayBeSavedSince ?? started
+                        key.failed(with: error)
+                        guard error.isConnectivityFailure, current() else { throw error }
+                        outcome = try keep(since: since)
+                    }
                 }
                 savedCustomer = outcome.customer
                 // A record that says something else than the form is shown first; nothing is added to it.
-                if let person, !outcome.savedEarlier {
-                    missedPerson = await NewCustomerSave.addPerson(person, to: outcome.customer, api: api, access: access)
+                if let person, !outcome.savedEarlier, !outcome.waits {
+                    missedPerson = await NewCustomerSave.addPerson(person, to: outcome.customer, api: api, access: access) { since in
+                        outbox.enqueue(.newContact(NewContactPayload(customerId: outcome.customer.id, contact: person)),
+                                       policyVersion: policyVersion, attemptedSince: since) != nil
+                    }
                 }
-                await store.refresh(api)
+                if !outcome.waits { await store.refresh(api) }
                 onCreated(outcome.customer)
                 if outcome.savedEarlier {
                     // Their record says something else than the form: show it before anything else.
@@ -587,6 +611,10 @@ enum NewCustomerSave {
         /// The last try got no answer, so the property may already be there.
         let uncertain: Bool
         var reason: Reason = .failed
+        /// When the first try started, once there was one.
+        var since: Date? = nil
+        /// The last try lost its signal: the property can wait on this phone (`keepingOwed`).
+        var lostSignal = false
 
         /// Whether Try again can still help. A refused or unchecked property is never sent again.
         var retryable: Bool { reason == .failed }
@@ -604,7 +632,7 @@ enum NewCustomerSave {
         }
 
         func because(_ reason: Reason) -> Owed {
-            Owed(customer: customer, property: property, uncertain: uncertain, reason: reason)
+            Owed(customer: customer, property: property, uncertain: uncertain, reason: reason, since: since)
         }
     }
 
@@ -615,6 +643,8 @@ enum NewCustomerSave {
         /// An earlier try, whose answer never came, saved this customer with other details than the
         /// form has now (`NewRecordKey`). Nothing was added to their record since.
         var savedEarlier = false
+        /// Kept on this phone until there is signal, with their address and the person beside them.
+        var waits = false
     }
 
     static func savedEarlierNotice(_ customer: Customer) -> String {
@@ -637,7 +667,7 @@ enum NewCustomerSave {
         let taxExempt: Bool?
         let taxExemptId: String?
 
-        var customer: Customer { Customer(id: id, name: name, archived: archived, createdAt: createdAt, address: address) }
+        var customer: Customer { Customer(id: id, name: name, archived: archived, createdAt: createdAt, address: address, phone: phone) }
 
         /// Whether the record says what the form says. The server may write a phone or an email its
         /// own way, so those are compared by what they reach.
@@ -693,14 +723,48 @@ enum NewCustomerSave {
                              currentAuthority: currentAuthority)
     }
 
+    /// The same customer without signal: they wait on this phone, then their address as their first
+    /// property and the person, each once the customer is on the server.
+    /// - Parameter since: when the first try that may have saved them started.
+    /// - Throws: when this phone can't keep them.
+    @MainActor
+    static func keep(_ request: NewCustomerRequest, referralSource: String? = nil, gateCode: String? = nil, accessNotes: String? = nil,
+                     person: FieldContactCreate? = nil, key: String, since: Date?, outbox: FieldOutbox, policyVersion: Int,
+                     access: Access) throws -> Outcome {
+        let place = property(address: request.address, accountType: request.accountType, gateCode: gateCode, accessNotes: accessNotes)
+        guard let customer = outbox.keepCustomer(NewCustomerPayload(request, referralSource: referralSource), property: access.canAdd ? place : nil,
+                                                 person: access.canAdd ? person : nil, key: key, policyVersion: policyVersion, since: since) else {
+            throw Problem(title: "Not saved", status: nil, detail: FieldOutbox.notKeptWords)
+        }
+        let refused = access.canAdd ? nil : place.map { Owed(customer: customer, property: $0, uncertain: false, reason: .refused) }
+        return Outcome(customer: customer, owed: refused, waits: true)
+    }
+
+    /// A property whose try lost its signal goes by itself once there is some, so nothing is owed.
+    @MainActor
+    static func keepingOwed(_ outcome: Outcome, outbox: FieldOutbox, policyVersion: Int) -> Outcome {
+        guard let owed = outcome.owed, owed.lostSignal, owed.retryable,
+              outbox.enqueue(.newProperty(NewPropertyPayload(customerId: owed.customer.id, location: owed.property)),
+                             policyVersion: policyVersion, attemptedSince: owed.since) != nil else { return outcome }
+        return Outcome(customer: outcome.customer, owed: nil, savedEarlier: outcome.savedEarlier, waits: outcome.waits)
+    }
+
     /// Adds the person on site or the billing contact to a saved customer. Tried once: the route
     /// takes no idempotency key, so a second try after a lost answer could leave two. Nil once they
     /// are added; otherwise what the sheet says.
+    /// - Parameter keep: takes them when the signal is lost, with when the try started; the queue
+    ///   looks for them on the server before it adds them.
     @MainActor
-    static func addPerson(_ person: FieldContactCreate, to customer: Customer, api: APIClient, access: Access) async -> String? {
+    static func addPerson(_ person: FieldContactCreate, to customer: Customer, api: APIClient, access: Access,
+                          keep: @MainActor (_ since: Date) -> Bool = { _ in false }) async -> String? {
         if access.canAdd {
-            let added = try? await api.createFieldContact(customer.id, request: person)
-            if added != nil { return nil }
+            let started = Date()
+            do {
+                _ = try await api.createFieldContact(customer.id, request: person)
+                return nil
+            } catch {
+                if error.isConnectivityFailure, keep(started) { return nil }
+            }
         }
         return "\(customer.name) is saved, but \(person.name) wasn\u{2019}t added as a contact. Check the customer\u{2019}s page and add them there."
     }
@@ -717,6 +781,9 @@ enum NewCustomerSave {
         // Not sent when the role is known not to be allowed; the server would refuse it.
         guard access.canAdd else { return Outcome(customer: owed.customer, owed: owed.because(.refused)) }
         let customerID = owed.customer.id
+        var owed = owed
+        owed.since = owed.since ?? Date()
+        owed.lostSignal = false
         if owed.uncertain {
             guard access.canCheck else { return Outcome(customer: owed.customer, owed: owed.because(.unchecked)) }
             do {
@@ -733,6 +800,7 @@ enum NewCustomerSave {
                 throw CancellationError()
             } catch {
                 // Not known whether it is there, so nothing is sent; a refused look can't be tried again.
+                owed.lostSignal = error.isConnectivityFailure
                 return Outcome(customer: owed.customer, owed: (error as? Problem)?.status == 403 ? owed.because(.unchecked) : owed)
             }
         }
@@ -746,7 +814,8 @@ enum NewCustomerSave {
             let madeNothing = RetryKey<String>.isDefinite(error) || (error as? Problem)?.neverSent == true
             return Outcome(customer: owed.customer,
                            owed: Owed(customer: owed.customer, property: owed.property, uncertain: owed.uncertain || !madeNothing,
-                                      reason: (error as? Problem)?.status == 403 ? .refused : .failed))
+                                      reason: (error as? Problem)?.status == 403 ? .refused : .failed, since: owed.since,
+                                      lostSignal: error.isConnectivityFailure))
         }
     }
 }

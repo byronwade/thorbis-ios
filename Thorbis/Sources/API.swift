@@ -36,6 +36,8 @@ struct Customer: Codable, Identifiable, Hashable {
     /// The customer record's own address (`customers.address`), as the list already sends it: where
     /// a job with no site of its own is shown (JobFallbackAddress).
     var address: String? = nil
+    /// Their number, from the same list, so a caller is found by it without signal too.
+    var phone: String? = nil
 }
 
 /// `customers.create` input (createCustomerInputSchema); nil fields are omitted.

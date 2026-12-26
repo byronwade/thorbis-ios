@@ -8,6 +8,18 @@ struct CallerMatch: Identifiable, Hashable {
     var phone: String? = nil
     var address: String? = nil
 
+    /// A customer from the app's own list, as it is saved on this phone.
+    init(_ customer: Customer) {
+        self.init(id: customer.id, name: customer.name, phone: customer.phone, address: customer.address)
+    }
+
+    init(id: String, name: String, phone: String? = nil, address: String? = nil) {
+        self.id = id
+        self.name = name
+        self.phone = phone
+        self.address = address
+    }
+
     /// The quiet line under the name: where they are, else how to reach them.
     var detail: String? {
         [address, phone].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
@@ -75,6 +87,7 @@ struct NewJobSheet: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft: FieldJobDraft
@@ -200,6 +213,7 @@ struct NewJobSheet: View {
                             composerChips(reader)
                         }
                         .padding(.top, 6)
+                        KeptWithoutSignalNote(words: "No signal. The job is kept on this phone and booked when you\u{2019}re back online.")
                         callerSection.id("book-job-caller-section")
                         if !draft.customerID.isEmpty || addingCustomer { addressSection }
                         if canAssign {
@@ -408,15 +422,15 @@ struct NewJobSheet: View {
         if !records.isEmpty {
             return records.filter { !$0.archived }.map { CallerMatch(id: $0.id, name: $0.name, phone: $0.phone, address: $0.address) }
         }
-        return store.customers.filter { $0.archived != true }.map { CallerMatch(id: $0.id, name: $0.name) }
+        return store.customers.filter { $0.archived != true }.map(CallerMatch.init)
     }
 
     private func match(for id: String) -> CallerMatch? {
         if let record = records.first(where: { $0.id == id }) {
             return CallerMatch(id: record.id, name: record.name, phone: record.phone, address: record.address)
         }
-        if let name = store.customers.first(where: { $0.id == id })?.name ?? knownNames[id] { return CallerMatch(id: id, name: name) }
-        return nil
+        if let customer = store.customers.first(where: { $0.id == id }) { return CallerMatch(customer) }
+        return knownNames[id].map { CallerMatch(id: id, name: $0) }
     }
 
     private var lastJobs: [String: Job] { BookJobSearch.lastJobs(store.jobs) }
@@ -429,7 +443,7 @@ struct NewJobSheet: View {
             let recent = recentIDs.compactMap(match(for:)).prefix(4)
             if !recent.isEmpty { return Array(recent) }
             return Array(store.customers.filter { $0.archived != true }
-                .sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }.prefix(4).map { CallerMatch(id: $0.id, name: $0.name) })
+                .sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }.prefix(4).map(CallerMatch.init))
         }
         var found = BookJobSearch.matches(trimmed, in: everyone)
         if let phoneMatch, !found.contains(where: { $0.id == phoneMatch.id }) {
@@ -469,7 +483,17 @@ struct NewJobSheet: View {
                     if let callerProblem { FieldProblem(message: callerProblem) }
                     else { Text("Search by name, phone or street.").font(Theme.font(13)).foregroundStyle(Theme.muted) }
                 }
-                if let recordsProblem { loadProblem("The customer list didn't load.", recordsProblem) { await loadCustomers() } }
+                if let recordsProblem {
+                    if recordsProblem.isConnectivityFailure {
+                        // The customers saved on this phone stand in; what is not here is said.
+                        Text(store.customers.isEmpty ? "No customers are saved on this phone yet. You can still add a new one."
+                                                     : "No signal. These are the customers saved on this phone.")
+                            .font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        loadProblem("The customer list didn't load.", recordsProblem) { await loadCustomers() }
+                    }
+                }
                 callerResults
             }
         }
@@ -657,6 +681,10 @@ struct NewJobSheet: View {
             } else if !canReadCustomers {
                 Text("Your role can't read customer addresses; the job is booked without one.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+            } else if let locationsProblem, locationsProblem.isConnectivityFailure {
+                Text("This customer\u{2019}s addresses aren\u{2019}t on this phone. Book the job now and set its address when you have signal.")
+                    .font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let locationsProblem {
                 loadProblem("This customer's addresses didn't load.", locationsProblem) { await loadLocations() }
             } else if !locationsLoaded {
@@ -815,7 +843,11 @@ struct NewJobSheet: View {
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .disabled(busy || techSaved)
-            if let peopleProblem {
+            if let peopleProblem, peopleProblem.isConnectivityFailure {
+                Text("The team isn\u{2019}t saved on this phone yet. Pick a tech on the job when you have signal.")
+                    .font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let peopleProblem {
                 loadProblem("The team list didn't load.", peopleProblem) { await loadPeople() }
             } else if people.isEmpty {
                 Text("Loading the team…").font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
@@ -1041,7 +1073,8 @@ struct NewJobSheet: View {
             knownNames[customer.id] = customer.name
             return customer
         }
-        return nil
+        // Without signal the customers saved on this phone can still tell.
+        return CustomerPhoneLookup.saved(phone, in: store.customers)
     }
 
     private static func nextHour() -> Date {
@@ -1066,6 +1099,10 @@ struct NewJobSheet: View {
         let sessionGeneration = session.generation
         let organizationID = session.activeOrganization?.id
         func stillHere() -> Bool { session.generation == sessionGeneration && session.activeOrganization?.id == organizationID }
+        // Without signal, or once it is lost on the way, the rest of the booking waits on this phone:
+        // the queue sends the customer, then the job, then its time and tech.
+        let policyVersion = session.policyVersion ?? 0
+        var waits = session.isOffline || outbox.waitingRecords.holds(draft.customerID) || outbox.waitingRecords.holds(savedJob?.id)
         error = nil
         busy = true
         defer { busy = false }
@@ -1082,14 +1119,26 @@ struct NewJobSheet: View {
                 }
                 let body = NewCustomerRequest(name: newName.trimmingCharacters(in: .whitespacesAndNewlines),
                                               phone: clean(newPhone), address: clean(newAddress), accountType: "residential")
-                customerKey.sending(body)
-                let outcome: NewCustomerSave.Outcome
-                do {
-                    outcome = try await NewCustomerSave.run(body, key: customerKey, api: api, access: NewCustomerSave.Access(session: session),
-                                                            currentAuthority: { stillHere() })
-                } catch {
-                    customerKey.failed(with: error)
-                    throw error
+                let access = NewCustomerSave.Access(session: session)
+                var outcome: NewCustomerSave.Outcome
+                if waits {
+                    outcome = try NewCustomerSave.keep(body, key: customerKey.value, since: customerKey.mayBeSavedSince, outbox: outbox,
+                                                       policyVersion: policyVersion, access: access)
+                } else {
+                    let started = Date()
+                    customerKey.sending(body, now: started)
+                    do {
+                        outcome = try await NewCustomerSave.run(body, key: customerKey, api: api, access: access, currentAuthority: { stillHere() })
+                        outcome = NewCustomerSave.keepingOwed(outcome, outbox: outbox, policyVersion: policyVersion)
+                    } catch {
+                        // Looked for first even when it seems never to have left: a phone can't be sure of that.
+                        let since = customerKey.mayBeSavedSince ?? started
+                        customerKey.failed(with: error)
+                        guard error.isConnectivityFailure, stillHere() else { throw error }
+                        outcome = try NewCustomerSave.keep(body, key: customerKey.value, since: since, outbox: outbox,
+                                                           policyVersion: policyVersion, access: access)
+                        waits = true
+                    }
                 }
                 guard stillHere() else { return }
                 customerKey = NewRecordKey()
@@ -1105,8 +1154,9 @@ struct NewJobSheet: View {
                     return
                 }
             } else if let owed = owedProperty, owed.customer.id == draft.customerID, owed.retryable {
-                owedProperty = try await NewCustomerSave.add(owed, api: api, access: NewCustomerSave.Access(session: session),
-                                                             currentAuthority: { stillHere() }).owed
+                let outcome = try await NewCustomerSave.add(owed, api: api, access: NewCustomerSave.Access(session: session),
+                                                            currentAuthority: { stillHere() })
+                owedProperty = NewCustomerSave.keepingOwed(outcome, outbox: outbox, policyVersion: policyVersion).owed
                 guard stillHere() else { return }
             }
             // 2. The job (once; a failed time or tech retries on the same job).
@@ -1115,11 +1165,26 @@ struct NewJobSheet: View {
                 job = savedJob
             } else {
                 guard let request = draft.request else { return }
-                do {
-                    job = try await api.createFieldJob(request, key: jobKey.sending(request))
-                } catch {
-                    jobKey.failed(with: error)
-                    throw error
+                func keep(since: Date?) throws -> JobRecord {
+                    guard let kept = outbox.keepJob(request, key: jobKey.value, policyVersion: policyVersion, since: since) else {
+                        throw Problem(title: "Not saved", status: nil, detail: FieldOutbox.notKeptWords)
+                    }
+                    waits = true
+                    return kept
+                }
+                if waits {
+                    job = try keep(since: jobKey.mayBeSavedSince)
+                } else {
+                    let started = Date()
+                    do {
+                        job = try await api.createFieldJob(request, key: jobKey.sending(request, now: started))
+                    } catch {
+                        // Looked for first even when it seems never to have left: a phone can't be sure of that.
+                        let since = jobKey.mayBeSavedSince ?? started
+                        jobKey.failed(with: error)
+                        guard error.isConnectivityFailure, stillHere() else { throw error }
+                        job = try keep(since: since)
+                    }
                 }
                 savedJob = job
                 if jobKey.mayHoldEarlierFacts(than: request), !request.matches(job) {
@@ -1138,18 +1203,33 @@ struct NewJobSheet: View {
             var failed: [String] = []
             if canAssign, let when, !timeSaved,
                let request = JobScheduleSelection.request(for: job, selectedDate: when, timeZone: .current) {
+                func keep() -> Bool {
+                    waits = true
+                    return outbox.enqueue(.schedule(SchedulePayload(jobId: job.id, request: request)), policyVersion: policyVersion) != nil
+                }
                 do {
-                    _ = try await api.scheduleFieldJob(job.id, request: request)
-                    timeSaved = true
-                } catch is CancellationError { return } catch { failed.append("time") }
+                    if waits { timeSaved = keep() } else {
+                        _ = try await api.scheduleFieldJob(job.id, request: request)
+                        timeSaved = true
+                    }
+                } catch is CancellationError { return } catch { timeSaved = error.isConnectivityFailure && stillHere() && keep() }
+                if !timeSaved { failed.append("time") }
             }
             if canAssign, let tech, !techSaved {
+                func keep() -> Bool {
+                    waits = true
+                    return outbox.enqueue(.assign(AssignPayload(jobId: job.id, userId: tech.userId, expected: .unassigned)), policyVersion: policyVersion,
+                                          label: tech.displayName) != nil
+                }
                 do {
-                    _ = try await api.assignFieldJob(job.id, request: FieldAssignRequest(userId: tech.userId, expected: .unassigned))
-                    techSaved = true
-                } catch is CancellationError { return } catch { failed.append("technician") }
+                    if waits { techSaved = keep() } else {
+                        _ = try await api.assignFieldJob(job.id, request: FieldAssignRequest(userId: tech.userId, expected: .unassigned))
+                        techSaved = true
+                    }
+                } catch is CancellationError { return } catch { techSaved = error.isConnectivityFailure && stillHere() && keep() }
+                if !techSaved { failed.append("technician") }
             }
-            _ = await store.refresh(api)
+            if !waits { _ = await store.refresh(api) }
             guard stillHere() else { return }
             let owedNotice = owedProperty.flatMap { $0.customer.id == job.customerId ? $0.notice : nil }
             let earlierNotice = savedEarlier == nil ? nil

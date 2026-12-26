@@ -361,7 +361,7 @@ final class NewCustomerSaveTests: XCTestCase {
         let body = #"{"title":"authorization","status":403,"category":"authorization","detail":"customer.create is not allowed for this role"}"#
         let forbidden = try JSONDecoder().decode(Problem.self, from: Data(body.utf8))
         XCTAssertEqual(NewCustomerSave.refusalMessage(forbidden, field: "name"), forbidden.localizedDescription)
-        XCTAssertEqual(NewCustomerSave.refusalMessage(forbidden, field: "name"), "customer.create is not allowed for this role")
+        XCTAssertEqual(NewCustomerSave.refusalMessage(forbidden, field: "name"), "Your role can\u{2019}t do this. Ask your office for access.")
         let conflict = Problem(title: "conflict", status: 409, detail: "That customer changed.", category: "conflict")
         XCTAssertEqual(NewCustomerSave.refusalMessage(conflict, field: "title"), "That customer changed.")
         let offline = URLError(.notConnectedToInternet)

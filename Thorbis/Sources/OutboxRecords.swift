@@ -209,10 +209,38 @@ private func sameWords(_ left: String?, _ right: String?) -> Bool {
     return words(left) == words(right)
 }
 
+private func sameNumber(_ left: String?, _ right: String?) -> Bool {
+    (left ?? "").filter(\.isNumber) == (right ?? "").filter(\.isNumber)
+}
+
+/// Nobody has changed the record since it was made.
+private func untouched(_ createdAt: String, _ updatedAt: String) -> Bool {
+    guard let made = JobFiltering.date(createdAt), let changed = JobFiltering.date(updatedAt) else { return false }
+    return changed.timeIntervalSince(made) < 2
+}
+
 extension NewCustomerPayload {
-    func matches(_ saved: CustomerRecord) -> Bool {
-        sameWords(saved.name, name) && sameWords(saved.email, email) && sameWords(saved.address, address)
-            && (saved.phone ?? "").filter(\.isNumber) == (phone ?? "").filter(\.isNumber)
+    func matches(_ saved: CustomerRecord) -> Bool { change(from: saved) == nil }
+
+    /// What the form says that an earlier try, which had saved this customer, did not say yet.
+    func correction(of saved: CustomerRecord) -> EditCustomerUpdate? {
+        untouched(saved.createdAt, saved.updatedAt) ? change(from: saved) : nil
+    }
+
+    private func change(from saved: CustomerRecord) -> EditCustomerUpdate? {
+        func patch(_ value: String?, _ same: Bool) -> FieldContactPatch<String> { same ? .unchanged : value.map { .value($0) } ?? .clear }
+        let change = EditCustomerUpdate(name: sameWords(saved.name, name) ? nil : name, email: patch(email, sameWords(saved.email, email)),
+                                        phone: patch(phone, sameNumber(saved.phone, phone)), address: patch(address, sameWords(saved.address, address)))
+        return change.isEmpty ? nil : change
+    }
+}
+
+extension NewJobPayload {
+    /// The words the form has now that the job an earlier try saved doesn't.
+    func correction(of saved: JobRecord) -> OutboxEntry.EditPayload? {
+        guard untouched(saved.createdAt, saved.updatedAt), !sameWords(saved.title, title) || !sameWords(saved.notes, notes) else { return nil }
+        return OutboxEntry.EditPayload(jobId: saved.id, title: sameWords(saved.title, title) ? nil : title,
+                                       notes: sameWords(saved.notes, notes) ? nil : notes ?? "")
     }
 }
 
@@ -224,8 +252,7 @@ extension NewPropertyPayload {
 
 extension NewContactPayload {
     func matches(_ saved: CustomerContactRecord) -> Bool {
-        sameWords(saved.name, contact.name) && sameWords(saved.email, contact.email)
-            && (saved.phone ?? "").filter(\.isNumber) == (contact.phone ?? "").filter(\.isNumber)
+        sameWords(saved.name, contact.name) && sameWords(saved.email, contact.email) && sameNumber(saved.phone, contact.phone)
     }
 }
 
@@ -340,5 +367,34 @@ extension OutboxEntry.Action {
               sent.keys.contains(where: text.contains) else { return self }
         let renamed = sent.reduce(text) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
         return (try? JSONDecoder().decode(OutboxEntry.Action.self, from: Data(renamed.utf8))) ?? self
+    }
+}
+
+extension FieldOutbox {
+    /// What a form says when this phone can't keep what was typed either.
+    static let notKeptWords = "This couldn\u{2019}t be saved on this phone. Free up some space, or try again when you have signal."
+
+    /// Keeps a new customer until there is signal, with their address as their first property and
+    /// the person typed with them. Those two go after the customer, who shows in the lists at once.
+    /// - Parameters:
+    ///   - key: the form's key (`NewRecordKey`), which is the customer's id.
+    ///   - since: when the first try that may have reached the server started; nil when none was made.
+    /// - Returns: the customer as they show on this phone, or nil when nothing could be kept.
+    func keepCustomer(_ customer: NewCustomerPayload, property: FieldLocationCreate? = nil, person: FieldContactCreate? = nil,
+                      key: String, policyVersion: Int, since: Date?) -> Customer? {
+        let isNew = !entries.contains { $0.id == key.lowercased() }
+        guard let entry = enqueue(.newCustomer(customer), policyVersion: policyVersion, attemptedSince: since, id: key) else { return nil }
+        if isNew {
+            if let property { enqueue(.newProperty(NewPropertyPayload(customerId: entry.id, location: property)), policyVersion: policyVersion) }
+            if let person { enqueue(.newContact(NewContactPayload(customerId: entry.id, contact: person)), policyVersion: policyVersion) }
+        }
+        return waitingRecords.customers.first { $0.id == entry.id }.map(Customer.init)
+    }
+
+    /// Keeps a new job until there is signal. It opens like any other job, and its customer may be
+    /// waiting here too.
+    func keepJob(_ job: FieldJobCreate, key: String, policyVersion: Int, since: Date?) -> JobRecord? {
+        guard let entry = enqueue(.newJob(NewJobPayload(job)), policyVersion: policyVersion, attemptedSince: since, id: key) else { return nil }
+        return waitingRecords.jobs.first { $0.id == entry.id }
     }
 }

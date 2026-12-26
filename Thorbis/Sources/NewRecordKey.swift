@@ -40,16 +40,22 @@ enum TimeOrderedUUID {
 ///   already saved with other details. Find it in the list before you create it again."). It makes
 ///   nothing, and that sentence is shown as it is.
 /// - A server that doesn't know the header ignores it and makes a record for each try, as before.
+/// - Without signal the form hands the record to the queue under the same key, with when the first
+///   try that may have been saved started, so the queue looks for that one before it sends its own
+///   (`FieldOutbox.keepCustomer`, `keepJob`).
 struct NewRecordKey<Facts: Equatable> {
     let value: String
     /// What each try said that may have been saved without this phone hearing so.
     private var unheard: [Facts] = []
+    /// When the first of those tries started.
+    private(set) var mayBeSavedSince: Date?
 
     init(now: Date = .now) { value = TimeOrderedUUID.string(at: now) }
 
     /// Notes what this try says, before it is sent, and gives the key to send with it.
     @discardableResult
-    mutating func sending(_ facts: Facts) -> String {
+    mutating func sending(_ facts: Facts, now: Date = .now) -> String {
+        if unheard.isEmpty { mayBeSavedSince = now }
         unheard.append(facts)
         return value
     }
@@ -58,6 +64,7 @@ struct NewRecordKey<Facts: Equatable> {
     mutating func failed(with error: Error) {
         let madeNothing = RetryKey<String>.isDefinite(error) || (error as? Problem)?.neverSent == true
         if madeNothing, !unheard.isEmpty { unheard.removeLast() }
+        if unheard.isEmpty { mayBeSavedSince = nil }
     }
 
     /// Whether the record that came back can be from a try that said something else.
