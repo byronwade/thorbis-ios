@@ -457,7 +457,8 @@ extension APIClient {
     }
 
     func reviseFieldEstimate(_ id: String, request: FieldEstimateReviseRequest) async throws -> EstimateRecord {
-        try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/revise"), body: request)
+        try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/revise"),
+                       body: request, excludesAutomaticTaxLines: true)
     }
 
     /// One sent version of an estimate, exactly as it went out. Versions are numbered from 1 up to
@@ -470,7 +471,8 @@ extension APIClient {
     }
 
     func replaceFieldInvoiceLines(_ id: String, request: FieldInvoiceLinesRequest) async throws -> InvoiceRecord {
-        try await send("POST", financialPath("/v2/invoices", id: id, suffix: "/lines"), body: request)
+        try await send("POST", financialPath("/v2/invoices", id: id, suffix: "/lines"),
+                       body: request, excludesAutomaticTaxLines: true)
     }
 
     func issueFieldInvoice(_ id: String, expectedLinesRevision: Int) async throws -> InvoiceRecord {

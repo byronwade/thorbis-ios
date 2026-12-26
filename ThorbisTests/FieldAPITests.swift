@@ -503,8 +503,11 @@ final class FieldAPITests: XCTestCase {
 
         let sent = try XCTUnwrap(URLProtocolFixture.recorded.first)
         XCTAssertEqual(sent.url?.path, "/v1/estimates")
+        XCTAssertEqual(sent.header("X-Thorbis-Automatic-Tax-Lines"), "excluded")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sent.body)) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["customerId", "title", "lines"])
         let line = try XCTUnwrap((body["lines"] as? [[String: Any]])?.first)
+        XCTAssertEqual(Set(line.keys), ["description", "quantity", "unitPrice"])
         XCTAssertEqual((line["unitPrice"] as? [String: Any])?["amount"] as? Int, 12500)
     }
 

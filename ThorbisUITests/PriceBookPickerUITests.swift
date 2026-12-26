@@ -90,7 +90,7 @@ final class PriceBookPickerUITests: XCTestCase {
         let before = lineCount(app, timeout: 20)
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText(sentinel)
         let item = app.buttons["price-book-item-\(sentinelID)"]
         XCTAssertTrue(item.waitForExistence(timeout: 10))
@@ -137,7 +137,7 @@ final class PriceBookPickerUITests: XCTestCase {
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("plumbing\n")
         // On iPad a put-away keyboard can stay in the tree at zero height, so ask the helper there.
         XCTAssertTrue(app.usesTabletLayout ? app.waitForKeyboardToHide(timeout: 5) : app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
@@ -172,7 +172,7 @@ final class PriceBookPickerUITests: XCTestCase {
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("plumbing\n")
         // On iPad a put-away keyboard can stay in the tree at zero height, so ask the helper there.
         XCTAssertTrue(app.usesTabletLayout ? app.waitForKeyboardToHide(timeout: 5) : app.keyboards.firstMatch.waitForNonExistence(timeout: 5))

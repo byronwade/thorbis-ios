@@ -1240,7 +1240,7 @@ extension APIClient {
     }
     /// - Parameter key: the open form's key, the same on every try (`NewRecordKey`).
     func createFieldEstimate(_ request: FieldEstimateCreate, key: String? = nil) async throws -> EstimateRecord {
-        try await send("POST", "/v1/estimates", body: request, idempotencyKey: key)
+        try await send("POST", "/v1/estimates", body: request, idempotencyKey: key, excludesAutomaticTaxLines: true)
     }
     /// Estimates related to a job (`GET /v1/jobs/{id}/estimates`), as link records.
     func fieldJobEstimateLinks(_ jobID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [JobEstimateLink] {

@@ -725,18 +725,11 @@ struct NewEstimateView: View {
 
     /// Carry the job location into the estimate so the server can link matching records.
     /// The link command remains authoritative if the job has changed since this form opened.
-    func creationRequest() -> FieldEstimateCreate {
+    func creationRequest(storesGroups: Bool) -> FieldEstimateCreate {
         FieldEstimateCreate(
             customerId: customerID,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            lines: lines.map { line in
-                let presentation = lines.storedPresentation(of: line, storesGroups: storesLineGroups)
-                return .init(description: line.description.trimmingCharacters(in: .whitespacesAndNewlines),
-                             quantity: Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1,
-                             unitPrice: .init(amount: EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0, currency: "USD"),
-                             source: line.source ?? .manual,
-                             group: presentation.group, showToCustomer: presentation.showToCustomer)
-            },
+            lines: lines.creationLines(storesGroups: storesGroups),
             locationId: jobLocationID,
             // Options go on the saved draft ("Offer options"), never in this create, so a job's
             // estimate always names its job.
@@ -799,7 +792,7 @@ struct NewEstimateView: View {
                     error = "Your role can't create estimates. Ask your office."
                     return
                 }
-                let submitted = creationRequest()
+                let submitted = creationRequest(storesGroups: storesLineGroups)
                 createStarted = true
                 estimate = try await api.createFieldEstimate(submitted, key: createKey)
                 createStarted = false

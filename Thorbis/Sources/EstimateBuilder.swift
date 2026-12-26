@@ -50,6 +50,23 @@ extension Array where Element == EstimateRevisionLineDraft {
         return (line.group.rawValue, line.group == .material && !showsMaterials ? false : nil)
     }
 
+    /// The lines a new estimate is created with. A copied line carries what the past estimate said about
+    /// sales tax: left out, the server taxes a typed line, and the customer pays tax on a permit.
+    func creationLines(storesGroups: Bool) -> [FieldEstimateLineInput] {
+        map { line in
+            let presentation = storedPresentation(of: line, storesGroups: storesGroups)
+            return FieldEstimateLineInput(
+                description: line.description.trimmingCharacters(in: .whitespacesAndNewlines),
+                quantity: Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1,
+                unitPrice: FieldMoney(amount: EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0, currency: "USD"),
+                source: line.source ?? .manual,
+                group: presentation.group,
+                showToCustomer: presentation.showToCustomer,
+                taxable: line.taxable
+            )
+        }
+    }
+
     /// Sum of qty × each in cents, or nil while any line's price or quantity is unreadable.
     func subtotal(_ group: EstimateLineGroup? = nil) -> Int? {
         var sum = 0
