@@ -220,7 +220,7 @@ final class CompanyTimeTests: XCTestCase {
             .init(200, #"{"user":{"id":"\#(actor)","name":"Fixture","email":"fixture@example.invalid"},"session":{"userId":"\#(actor)","activeOrganizationId":"\#(org)","expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
             .init(200, #"[{"id":"\#(org)","name":"Rossi Plumbing"}]"#),
             .init(200, #"{"authority":{"actorId":"\#(actor)","organizationId":"\#(org)","policyVersion":1,"generation":"g"},"capabilities":[\#(capabilities)],"resources":[],"views":[]}"#),
-            .init(200, #"{"organizationId":"\#(org)","evaluatedAt":"2026-10-26T12:00:00.000Z","features":{}}"#),
+            .init(200, #"{"organizationId":"\#(org)","evaluatedAt":"2026-10-26T12:00:00.000Z","features":{"jobs":{"enabled":true,"released":true,"entitled":true}}}"#),
         ] + replies), baseURL: "https://app.thorbis.com")
         let session = SessionController(api: api, defaults: try freshDefaults())
         await session.restore()
@@ -270,7 +270,7 @@ final class CompanyTimeTests: XCTestCase {
         clock.open(org)
         let before = URLProtocolFixture.recorded.count
         let view = Task { await clock.refresh(api: api, session: session) }
-        while URLProtocolFixture.recorded.count == before { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<400 where URLProtocolFixture.recorded.count == before { try await Task.sleep(for: .milliseconds(5)) }
         view.cancel()
         // The app is opened again: the question on its way is waited for, not asked twice.
         let next = Task { await clock.refresh(api: api, session: session) }
