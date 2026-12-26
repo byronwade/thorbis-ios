@@ -42,7 +42,11 @@ final class DocumentStatusTests: XCTestCase {
         XCTAssertEqual(StatusWord(invoice: invoice("issued")).text, "Unpaid")
         XCTAssertEqual(StatusWord(invoice: invoice("issued", paid: 10_000)).text, "Partly paid")
         XCTAssertEqual(StatusWord(invoice: invoice("paid", paid: 48_000)).text, "Paid")
-        XCTAssertEqual(StatusWord(invoice: invoice("issued", paid: 10_000)).tint, StatusWord(documentStatus: "issued").tint)
+        XCTAssertNil(StatusWord(invoice: invoice("issued")).tint)
+        XCTAssertNil(StatusWord(documentStatus: "issued").tint)
+        XCTAssertEqual(StatusWord(invoice: invoice("issued", paid: 10_000)).tint, Theme.statusLive)
+        XCTAssertEqual(StatusWord(documentStatus: "partially_paid").tint, Theme.statusLive)
+        XCTAssertEqual(StatusWord(invoice: invoice("issued", paid: 48_000)).tint, Theme.statusInvoiced)
         XCTAssertEqual(JobDocumentRow(invoice: invoice("issued", paid: 10_000), fresh: true).invoiceWord, "Partly paid")
     }
 
