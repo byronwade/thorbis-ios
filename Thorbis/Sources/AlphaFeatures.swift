@@ -12,4 +12,8 @@ enum AlphaFeature {
     /// Books kept on one phone with no server record: time clock, receipts, truck stock, training,
     /// vendors, marketing, pipeline and the local fleet, equipment, agreements and team additions.
     static let deviceBooks = "device_books"
+    /// Messages: calls, texts and email in one place. Not in the server catalog, so always off.
+    static let messaging = InboxMessaging.feature
+    /// Job texts, which also carry review requests.
+    static let jobTexts = "job_sms_notices"
 }
