@@ -135,18 +135,10 @@ struct AppUpdatePrompt: ViewModifier {
         AppUpdateScreen(
             signedIn: session.phase == .ready,
             customerMode: estimateHandoff.idleRevision == nil || estimateHandoff.active != nil || legacyHandoff.active != nil,
-            sheetUp: whatsNew.showing != nil || Self.somethingIsPresented,
+            sheetUp: whatsNew.showing != nil || ScreenAtRest.somethingIsPresented,
             typing: ThorbisKeyboard.visible,
             openedForRecord: store.openedForRecord || (launching && whatsNew.skipThisLaunch)
         )
-    }
-
-    /// Whether the front window presents anything. No front window counts as yes.
-    private static var somethingIsPresented: Bool {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        guard let root = scene?.keyWindow?.rootViewController else { return true }
-        return root.presentedViewController != nil
     }
 }
 

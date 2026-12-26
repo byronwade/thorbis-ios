@@ -19,6 +19,10 @@ final class CompanyTimeTests: XCTestCase {
 
     private func date(_ iso: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: iso)) }
     private func zone(_ name: String) throws -> TimeZone { try XCTUnwrap(TimeZone(identifier: name)) }
+    /// A zone whose clock is never the phone's.
+    private func farZone() throws -> TimeZone {
+        try zone(TimeZone.current.secondsFromGMT() == 14 * 3600 ? "Pacific/Honolulu" : "Pacific/Kiritimati")
+    }
     private func freshDefaults() throws -> UserDefaults { try XCTUnwrap(UserDefaults(suiteName: "thorbis.clock.tests.\(UUID().uuidString)")) }
 
     // MARK: The clock
@@ -92,6 +96,7 @@ final class CompanyTimeTests: XCTestCase {
         XCTAssertNil(clock.zone)
         XCTAssertTrue(clock.isDue(org))
         clock.heard("America/Denver", for: org)
+        clock.useWaitingZone()
         XCTAssertEqual(clock.zone?.identifier, "America/Denver")
         XCTAssertEqual(CompanyTime.known?.identifier, "America/Denver")
         XCTAssertFalse(clock.isDue(org))
@@ -109,10 +114,13 @@ final class CompanyTimeTests: XCTestCase {
         let clock = CompanyClock(defaults: try freshDefaults())
         clock.open(org)
         clock.heard("America/Denver", for: org)
+        clock.useWaitingZone()
         clock.heard("Asia/Tokyo", for: "another")
         clock.heard("Moon/Crater", for: org)
+        XCTAssertFalse(clock.redrawWaiting)
         XCTAssertEqual(clock.zone?.identifier, "America/Denver")
         clock.heard(nil, for: org)
+        clock.useWaitingZone()
         XCTAssertNil(clock.zone, "The company has no zone any more")
         clock.heard("America/Denver", for: org)
         clock.forgetAll()
@@ -120,17 +128,75 @@ final class CompanyTimeTests: XCTestCase {
         XCTAssertTrue(clock.isDue(org))
     }
 
-    func testScreensAreDrawnAgainOnlyWhenAForeignZoneIsFirstLearned() throws {
-        // One of these is never the phone's own time.
-        let here = TimeZone.current.secondsFromGMT()
-        let far = try zone(here == 14 * 3600 ? "Pacific/Honolulu" : "Pacific/Kiritimati")
-        let clock = CompanyClock(defaults: try freshDefaults())
+    func testAZoneLearnedLateWaitsUntilTheScreenIsAtRest() throws {
+        let far = try farZone(), clock = CompanyClock(defaults: try freshDefaults())
         clock.open(org)
         clock.heard(far.identifier, for: org)
+        XCTAssertTrue(clock.redrawWaiting)
+        XCTAssertEqual(clock.redraws, 0, "Nothing that is open or typed may be taken away")
+        XCTAssertNil(CompanyTime.known, "No screen mixes the phone's time and the company's")
+
+        clock.useWaitingZone()
         XCTAssertEqual(clock.redraws, 1)
+        XCTAssertFalse(clock.redrawWaiting)
+        XCTAssertEqual(CompanyTime.known?.identifier, far.identifier)
         clock.heard(far.identifier, for: org)
-        clock.heard("Asia/Tokyo", for: org)
-        XCTAssertEqual(clock.redraws, 1, "A later change never takes away what someone is typing")
+        clock.useWaitingZone()
+        XCTAssertEqual(clock.redraws, 1, "The daily answer changes nothing")
+    }
+
+    func testAZoneWithTheSameTimesIsUsedAtOnce() throws {
+        let clock = CompanyClock(defaults: try freshDefaults())
+        clock.open(org)
+        clock.heard(TimeZone.current.identifier, for: org)
+        XCTAssertEqual(clock.zone?.identifier, TimeZone.current.identifier)
+        XCTAssertFalse(clock.redrawWaiting)
+        XCTAssertEqual(clock.redraws, 0)
+    }
+
+    func testAnotherCompanyOpeningTakesTheWaitingZoneAway() throws {
+        let far = try farZone(), clock = CompanyClock(defaults: try freshDefaults())
+        clock.open(org)
+        clock.heard(far.identifier, for: org)
+        clock.open("another")
+        XCTAssertFalse(clock.redrawWaiting)
+        clock.useWaitingZone()
+        XCTAssertNil(clock.zone)
+        XCTAssertEqual(clock.redraws, 0)
+        clock.open(org)
+        XCTAssertEqual(clock.zone?.identifier, far.identifier, "Kept for the next time the company opens")
+    }
+
+    func testTheSameClockMeansTheSameTimeAllYear() throws {
+        let winter = try date("2026-12-26T20:00:00Z")
+        XCTAssertTrue(CompanyTime.sameClock(try zone("America/Los_Angeles"), try zone("America/Vancouver"), around: winter))
+        XCTAssertFalse(CompanyTime.sameClock(try zone("America/Phoenix"), try zone("America/Denver"), around: winter), "Only in winter")
+        XCTAssertFalse(CompanyTime.sameClock(try zone("America/New_York"), try zone("America/Denver"), around: winter))
+    }
+
+    // MARK: Is anything open or typed?
+
+    func testAPageOverTheFirstOneIsNotRest() {
+        let tabs = UITabBarController(), first = UINavigationController(rootViewController: UIViewController())
+        tabs.viewControllers = [first, UINavigationController(rootViewController: UIViewController())]
+        XCTAssertFalse(ScreenAtRest.hasPushedPage(tabs))
+        first.setViewControllers([UIViewController(), UIViewController()], animated: false)
+        XCTAssertTrue(ScreenAtRest.hasPushedPage(tabs))
+    }
+
+    func testWordsInAFieldAreNotRest() {
+        let page = UIView(), row = UIView(), field = UITextField(), editor = UITextView()
+        page.addSubview(row)
+        row.addSubview(field)
+        row.addSubview(editor)
+        XCTAssertFalse(ScreenAtRest.hasTypedText(page))
+        field.text = "Leak under the sink"
+        XCTAssertTrue(ScreenAtRest.hasTypedText(page))
+        field.text = ""
+        editor.text = "Call before you come"
+        XCTAssertTrue(ScreenAtRest.hasTypedText(page))
+        editor.isEditable = false
+        XCTAssertFalse(ScreenAtRest.hasTypedText(page), "Words to read, not to write")
     }
 
     // MARK: Asking the server
@@ -157,6 +223,7 @@ final class CompanyTimeTests: XCTestCase {
         clock.open(org)
         await clock.refresh(api: api, session: session)
         XCTAssertEqual(URLProtocolFixture.recorded.last?.url?.path, "/v1/reports/schedule")
+        clock.useWaitingZone()
         XCTAssertEqual(clock.zone?.identifier, "America/Denver")
         let asked = URLProtocolFixture.recorded.count
         await clock.refresh(api: api, session: session)
@@ -179,6 +246,102 @@ final class CompanyTimeTests: XCTestCase {
         await clock.refresh(api: api, session: session)
         XCTAssertNil(clock.zone)
         XCTAssertTrue(clock.isDue(org))
+    }
+
+    func testAViewThatGoesAwayDoesNotThrowTheAnswerAway() async throws {
+        let gate = URLProtocolFixture.Gate()
+        let reply = URLProtocolFixture.Reply(200, schedule(#","timeZone":"America/Denver","periodBasis":"company-day""#).body, gate: gate)
+        let (api, session) = try await signedIn(#""job.view""#, [reply])
+        let clock = CompanyClock(defaults: try freshDefaults())
+        clock.open(org)
+        let before = URLProtocolFixture.recorded.count
+        let view = Task { await clock.refresh(api: api, session: session) }
+        while URLProtocolFixture.recorded.count == before { try await Task.sleep(for: .milliseconds(5)) }
+        view.cancel()
+        // The app is opened again: the question on its way is waited for, not asked twice.
+        let next = Task { await clock.refresh(api: api, session: session) }
+        try await Task.sleep(for: .milliseconds(20))
+        gate.release()
+        await next.value
+        XCTAssertEqual(URLProtocolFixture.recorded.count, before + 1)
+        XCTAssertFalse(clock.isDue(org))
+    }
+
+    func testAQuestionThatNeverLeftThePhoneIsAskedAgainAtOnce() async throws {
+        let (api, session) = try await signedIn(#""job.view""#, [URLProtocolFixture.offline, schedule(#","timeZone":"America/Denver","periodBasis":"company-day""#)])
+        let clock = CompanyClock(defaults: try freshDefaults())
+        clock.open(org)
+        await clock.refresh(api: api, session: session)
+        XCTAssertTrue(clock.isDue(org))
+        await clock.refresh(api: api, session: session)
+        XCTAssertFalse(clock.isDue(org), "No ten minutes of waiting for a question nobody heard")
+    }
+
+    func testAServerThatCannotSayIsNotAskedOnEveryReturn() async throws {
+        let (api, session) = try await signedIn(#""job.view""#, [schedule(""), schedule("")])
+        let clock = CompanyClock(defaults: try freshDefaults())
+        clock.open(org)
+        let now = Date()
+        await clock.refresh(api: api, session: session, now: now)
+        let asked = URLProtocolFixture.recorded.count
+        await clock.refresh(api: api, session: session, now: now.addingTimeInterval(60))
+        XCTAssertEqual(URLProtocolFixture.recorded.count, asked)
+        api.invalidateRequests()
+        await clock.refresh(api: api, session: session, now: now.addingTimeInterval(CompanyClock.askAgainAfter + 1))
+        XCTAssertEqual(URLProtocolFixture.recorded.count, asked + 1)
+    }
+
+    private func profile(_ zone: String) -> URLProtocolFixture.Reply {
+        .init(200, #"{"organizationId":"\#(org)","facts":[{"factKey":"timezone","label":"Time zone","value":"\#(zone)"},{"factKey":"visit_emails","label":"Visit emails","value":"on"}],"catalog":[],"coreReady":true,"missingCore":[]}"#)
+    }
+
+    func testACopySavedOnThisPhoneIsNoAnswerForTheClock() async throws {
+        let (api, _) = try await signedIn(#""organization.settings.edit""#, [profile("America/Chicago"), URLProtocolFixture.offline])
+        let scope = "company-time-test-\(UUID().uuidString)"
+        api.savedCopyScope = scope
+        defer { SavedCopyStore.shared.clear(scope: scope) }
+        _ = try await api.organizationProfile()
+        SavedCopyStore.shared.waitForQueuedWrites()
+        var heard: [String?] = []
+        api.onCompanyTimeZone = { _, name in heard.append(name) }
+        api.invalidateRequests()
+        let copy = try await api.organizationProfile()
+        XCTAssertEqual(copy.value("timezone"), "America/Chicago", "The screen still opens without signal")
+        XCTAssertNotNil(api.savedCopyDate(SavedCopies.organizationProfile), "and says that it shows a copy")
+        XCTAssertEqual(heard, [])
+    }
+
+    func testASavedCompanyDetailRenewsTheCopyOnThisPhone() async throws {
+        let (api, _) = try await signedIn(#""organization.settings.edit""#, [
+            profile("America/Chicago"), .init(200, "{}"), profile("America/Denver"), URLProtocolFixture.offline,
+        ])
+        let scope = "company-time-test-\(UUID().uuidString)"
+        api.savedCopyScope = scope
+        defer { SavedCopyStore.shared.clear(scope: scope) }
+        _ = try await api.organizationProfile()
+        try await api.confirmOrganizationFact("timezone", value: "America/Denver", actorID: actor, organizationID: org)
+        await api.waitForProfileRenewal()
+        SavedCopyStore.shared.waitForQueuedWrites()
+        api.invalidateRequests()
+        let copy = try await api.organizationProfile()
+        XCTAssertNotNil(api.savedCopyDate(SavedCopies.organizationProfile))
+        XCTAssertEqual(copy.value("timezone"), "America/Denver", "Not the zone from before the change")
+    }
+
+    func testWithoutAnAnswerAfterASaveThereIsNoOldCopy() async throws {
+        let (api, _) = try await signedIn(#""organization.settings.edit""#, [
+            profile("America/Chicago"), .init(200, "{}"), URLProtocolFixture.offline, URLProtocolFixture.offline,
+        ])
+        let scope = "company-time-test-\(UUID().uuidString)"
+        api.savedCopyScope = scope
+        defer { SavedCopyStore.shared.clear(scope: scope) }
+        _ = try await api.organizationProfile()
+        try await api.confirmOrganizationFact("visit_emails", value: "off", actorID: actor, organizationID: org)
+        await api.waitForProfileRenewal()
+        do {
+            _ = try await api.organizationProfile()
+            XCTFail("The old value was shown as if it still held")
+        } catch { XCTAssertTrue(error.isConnectivityFailure) }
     }
 
     func testReadingOrSavingTheCompanysSettingsTellsTheClock() async throws {

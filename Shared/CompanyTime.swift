@@ -41,6 +41,14 @@ enum CompanyTime {
         return known.secondsFromGMT(for: date) != phone.secondsFromGMT(for: date)
     }
 
+    /// True when two zones show the same time all year. Phoenix and Denver do only in winter.
+    static func sameClock(_ one: TimeZone, _ other: TimeZone, around date: Date = Date()) -> Bool {
+        (0..<12).allSatisfy { month in
+            let day = date.addingTimeInterval(Double(month) * 30 * 86_400)
+            return one.secondsFromGMT(for: day) == other.secondsFromGMT(for: day)
+        }
+    }
+
     /// "Pacific Time".
     static func name(_ zone: TimeZone, locale: Locale = .current) -> String {
         zone.localizedName(for: .generic, locale: locale) ?? zone.identifier

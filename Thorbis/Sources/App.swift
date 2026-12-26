@@ -226,7 +226,9 @@ struct ThorbisApp: App {
             case .choosingWorkspace, .noWorkspace:
                 WorkspaceSelectionView().leftCompanyNotice()
             case .ready:
-                RootView().id("\(session.generation)|\(clock.redraws)").businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter().leftCompanyNotice().reopenedCompanyNotice()
+                // Made again when the company's zone changes its times, never while something is open.
+                RootView().id("\(session.generation)|\(clock.redraws)").modifier(CompanyTimeRedraw(clock: clock))
+                    .businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter().leftCompanyNotice().reopenedCompanyNotice()
             }
         }
     }
