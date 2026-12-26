@@ -108,9 +108,13 @@ enum ServerWords {
     }
     /// `sender_not_configured`, `en_route`.
     private static func isCode(_ word: Substring) -> Bool { bare(word).wholeMatch(of: #/[a-z0-9]+(_[a-z0-9]+)+/#) != nil }
+    private static let permissionVerbs: Set<Substring> = ["view", "edit", "create", "assign", "refund", "discount", "void", "send",
+                                                          "manage", "delete", "approve", "record", "note"]
     /// `invoice.refund`, `organization.settings.edit`; never an address like app.thorbis.com.
     private static func isPermission(_ word: Substring) -> Bool {
-        bare(word).wholeMatch(of: #/[a-z_]+(\.[a-z_]+)*\.(view|edit|create|assign|refund|discount|void|send|manage|delete|approve|record|note)/#) != nil
+        let parts = bare(word).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count > 1, let verb = parts.last, permissionVerbs.contains(verb) else { return false }
+        return parts.allSatisfy { $0.wholeMatch(of: #/[a-z_]+/#) != nil }
     }
     private static func isRecordID(_ word: Substring) -> Bool { UUID(uuidString: String(bare(word))) != nil }
 

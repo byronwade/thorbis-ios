@@ -85,8 +85,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LIST_FILE = "scripts/ios-endpoints.json"
 WEB_LIST_FILE = "contracts/mobile/ios-endpoints.json"
 # The copy is Thorbis-TanStack contracts/mobile/ios-endpoints.json, byte for byte, at this commit.
-LIST_WEB_COMMIT = "dfff1f98a1b6d87574f829946f17aa100430eb35"
-LIST_SHA256 = "be2f5493940e08db8674bc64c61084b1c25cbb0e88af40415cd0aee164a5659e"
+LIST_WEB_COMMIT = "4157f8a00788e90f6d0cc199c645ffc7d015094b"
+LIST_SHA256 = "2c708972494670f84ae8e126707168b04ff498477fd2d7a1a6bc6329a749fa45"
 SOURCE_DIRS = ("Thorbis/Sources", "Shared", "ThorbisWidgets")
 # In every problem that says a call's path could not be read (as opposed to: it is wrong).
 UNREAD = "cannot read the path of this call"
