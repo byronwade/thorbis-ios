@@ -118,6 +118,7 @@ struct VisitEmailsSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let problem = setting.problem { InlineProblem(message: problem).padding(.horizontal, 4) }
                     if outbox.waitingFact(setting.key) != nil { CompanyFactWaitingNote() }
+                    CompanyProfileCopyNote()
                     Text("Estimates, invoices and receipts are sent whether this is on or off.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -176,6 +177,7 @@ struct PaperTextSheet: View {
                         if let note = edit.note { quiet(note) }
                         quiet(kind.hint)
                         if outbox.waitingFact(kind.factKey) != nil { CompanyFactWaitingNote() }
+                        CompanyProfileCopyNote()
                     } else if let error = setting.loadError {
                         ErrorBanner(message: error, action: .init(title: String(localized: "Try again")) { await load() }, outer: 0)
                     } else {

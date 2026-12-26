@@ -571,8 +571,13 @@ struct OrganizationProfile: Decodable, Equatable {
 
 extension APIClient {
     func organizationProfile(requireFresh: Bool = false) async throws -> OrganizationProfile {
+        let saves = organizationFactSaves
         let profile: OrganizationProfile = try await send("GET", "/v1/organization/profile", requireFresh: requireFresh)
-        onCompanyTimeZone?(profile.organizationId, profile.value("timezone"))
+        // The clock believes the server's own answer only: a copy saved on this phone, or an answer
+        // that crossed a save, may name the zone the company had before.
+        if savedCopyDate(SavedCopies.organizationProfile) == nil, saves == organizationFactSaves {
+            onCompanyTimeZone?(profile.organizationId, profile.value("timezone"))
+        }
         return profile
     }
 
@@ -583,6 +588,7 @@ extension APIClient {
                                               body: Body(factKey: key, value: value,
                                                          expectedIdentity: Identity(actorId: actorID, organizationId: organizationID)))
         if key == "timezone" { onCompanyTimeZone?(organizationID, value) }
+        organizationFactSaved()
     }
 }
 
@@ -849,6 +855,7 @@ struct CompanyDetailsForm: View {
                     .environment(\.paperDrawer, nil)
                 VStack(alignment: .leading, spacing: 0) {
                     if let step { StepLabel(step: step.0, of: step.1).padding(.horizontal, 4).padding(.bottom, 6) }
+                    CompanyProfileCopyNote()
                     if !canEdit {
                         ErrorBanner(message: "Ask an owner for access to edit company details.", symbol: "lock", tint: Theme.muted)
                             .padding(.horizontal, -PaperCardMetrics.margin).padding(.bottom, 8)

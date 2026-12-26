@@ -334,6 +334,27 @@ final class APIClient: ObservableObject {
     var onSavedCopyServed: (() -> Void)?
     func savedCopyDate(_ path: String) -> Date? { savedCopyPaths[path] }
 
+    /// How many company details this phone has saved. A read of the profile that began before the
+    /// last one may still hold the old value, so it is not kept, nor told to the company's clock.
+    private(set) var organizationFactSaves = 0
+    private var profileRenewal: Task<Void, Never>?
+
+    /// A company detail reached the server, so the profile kept on this phone is out of date. It goes
+    /// at once, and is read again for the next time there is no signal. Without an answer there is
+    /// no copy, and those screens say they need a connection.
+    func organizationFactSaved() {
+        organizationFactSaves += 1
+        mutationEpoch += 1
+        recentReads = [:]
+        guard let scope = savedCopyScope, let origin = normalizedOrigin else { return }
+        SavedCopyStore.shared.remove(scope: scope, key: SavedCopies.key(origin: origin, path: SavedCopies.organizationProfile, query: []))
+        profileRenewal?.cancel()
+        profileRenewal = Task { _ = try? await organizationProfile() }
+    }
+
+    /// Lets a test wait for that read.
+    func waitForProfileRenewal() async { await profileRenewal?.value }
+
     /// The last few requests that failed for the person signed in, newest first: what a support
     /// report carries. Kept in memory only, and dropped when the person or the company changes.
     private(set) var recentFailures: [RequestFailure] = []
@@ -740,6 +761,7 @@ final class APIClient: ObservableObject {
         let isJSONRead = isGET && authed && body == nil && accept == "application/json" && !requireFresh
         let readKey = isJSONRead ? SavedCopies.key(origin: requestOrigin, path: path, query: requestQueryItems) : nil
         let epoch = mutationEpoch
+        let factSaves = organizationFactSaves
         let copyScope = savedCopyScope
         let copyScopeRevision = savedCopyScopeRevision
         func provenance(_ source: APIReadProvenance.Source) -> APIReadProvenance {
@@ -863,6 +885,7 @@ final class APIClient: ObservableObject {
         }
         if savedCopyScopeRevision == copyScopeRevision, saveIfCurrent(), savedCopyPaths[path] != nil { savedCopyPaths[path] = nil }
         if let copyScope, let keptKey, savedCopyScope == copyScope, savedCopyScopeRevision == copyScopeRevision, saveIfCurrent(), code == 200,
+           path != SavedCopies.organizationProfile || factSaves == organizationFactSaves,
            response.contentType?.lowercased().hasPrefix("application/json") != false {
             SavedCopyStore.shared.write(data, scope: copyScope, key: keptKey)
         }

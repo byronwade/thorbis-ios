@@ -73,6 +73,7 @@ struct CompanyDetailsView: View {
         let legal = entries.filter { CompanyFact.group($0) == 2 && !Self.contactKeys.contains($0.factKey) }
         let business = entries.filter { !Self.contactKeys.contains($0.factKey) && CompanyFact.group($0) != 2 }
         VStack(alignment: .leading, spacing: 12) {
+            CompanyProfileCopyNote()
             if !canEdit {
                 ErrorBanner(message: "Ask an owner for access to edit company details.", symbol: "lock", tint: Theme.muted)
                     .padding(.horizontal, -PaperCardMetrics.margin)

@@ -363,6 +363,7 @@ struct OperatingDetailsView: View {
                     .environment(\.paperDrawer, nil)
                 VStack(alignment: .leading, spacing: 16) {
                     if model.profile != nil {
+                        CompanyProfileCopyNote()
                         OperatingFactsFields(model: model, week: $week).disabled(!canEdit)
                         if !model.queued.isEmpty {
                             Label("Saved on this phone. It syncs when you're back online.", systemImage: "icloud.and.arrow.up")

@@ -14,13 +14,15 @@ enum SavedCopies {
     /// Set around a pull to refresh: always ask the server, never reuse a read from moments ago.
     @TaskLocal static var liveOnly = false
 
+    static let organizationProfile = "/v1/organization/profile"
+
     /// Reads worth keeping: a job's, customer's, estimate's or invoice's own record and lists.
     static func isKept(_ path: String, query: [URLQueryItem] = []) -> Bool {
         // The bare job and customer lists belong to the schedule's own cache (WorkspaceCache);
         // filtered lists (a customer's jobs, the Customers tab) are kept here.
         if path == "/v1/jobs" || path == "/v1/customers" { return query.contains { $0.name != "cursor" } }
         // The company's own details, so its settings open without signal and a change can wait here.
-        if path == "/v1/organization/profile" { return true }
+        if path == organizationProfile { return true }
         let prefixes = ["/v1/jobs/", "/v1/customers/", "/v1/estimates", "/v1/invoices"]
         guard prefixes.contains(where: { path.hasPrefix($0) }) else { return false }
         let excluded = ["/payments", "/pay-link", "/refund", "/media", "/photos", "/document", "/recording",
@@ -99,6 +101,11 @@ final class SavedCopyStore: @unchecked Sendable {
         queue.sync {}
     }
 
+    /// One copy that no longer holds, after every queued write.
+    func remove(scope: String, key: String) {
+        queue.sync { try? FileManager.default.removeItem(at: file(scope: scope, key: key)) }
+    }
+
     /// A company this person left: its copies go, after every queued write.
     func clear(scope: String) {
         queue.sync { try? FileManager.default.removeItem(at: directory.appendingPathComponent(scope, isDirectory: true)) }
@@ -133,6 +140,15 @@ struct SavedCopyNote: View {
         Calendar.current.isDateInToday(date) // phone time
             ? date.phoneTime
             : "\(date.formatted(.dateTime.weekday(.abbreviated))) \(date.phoneTime)" // phone time
+    }
+}
+
+/// The same line for the company's own details, under the page's margin.
+struct CompanyProfileCopyNote: View {
+    @EnvironmentObject private var api: APIClient
+
+    var body: some View {
+        SavedCopyNote(savedAt: api.savedCopyDate(SavedCopies.organizationProfile)).padding(.horizontal, -PaperCardMetrics.margin)
     }
 }
 
