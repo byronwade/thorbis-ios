@@ -170,6 +170,13 @@ struct CustomerEstimatePresentation: View {
     private var reviewReady: Bool {
         !openingReview && flow.issuedRevision != nil && reviewGeneration == api.requestGeneration
     }
+    /// The total that will be signed, with the sales tax in it shown above it when there is any.
+    private var reviewAmountRows: [CustomerAmountRow] {
+        if let amounts = CustomerDocumentAmounts(lines: flow.lines, currency: flow.currency), !amounts.taxes.isEmpty {
+            return customerAmountRows(amounts, currency: flow.currency, invoice: false)
+        }
+        return flow.total.map { [CustomerAmountRow(label: "Total", amount: money($0, currency: flow.currency), emphasis: true)] } ?? []
+    }
     private var verifiedCustomerLines: [FieldLine]? {
         guard let amounts = CustomerDocumentAmounts(lines: flow.lines, currency: flow.currency),
               amounts.total == flow.total else { return nil }
@@ -337,15 +344,16 @@ struct CustomerEstimatePresentation: View {
             // The pill is the same choice as the card's words; VoiceOver hears the one above.
             Button { flow.choose(option.id) } label: {
                 HStack(spacing: 6) {
-                    if selected { PaperIcon(.check, size: 16, color: Theme.brandText) }
+                    if selected { PaperIcon(.check, size: 16, color: Theme.foreground) }
                     else { PaperIcon(.stepPlus, size: 14, color: Theme.foreground) }
                     Text(selected ? "In your cart" : "Choose this")
                         .font(Theme.customerFont(type.small, weight: .semibold))
                 }
-                .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(selected ? Theme.brandTint : Theme.quietFill, in: Capsule())
-                .contentShape(Capsule())
+                .background(selected ? Theme.chosen : Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .accessibilityHidden(true)
@@ -353,8 +361,8 @@ struct CustomerEstimatePresentation: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Selection is the brand ring and the chosen pill; the screen's only fill is the commit (CP-07).
-        .panelBackground(cornerRadius: 22)
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+        .panelBackground(cornerRadius: Theme.cardRadius)
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
             .strokeBorder(Theme.brand, lineWidth: selected ? 1.5 : 0))
         .animation(.easeOut(duration: 0.15), value: selected)
     }
@@ -393,10 +401,9 @@ struct CustomerEstimatePresentation: View {
                 presentHero
             }
             if let projected = verifiedCustomerLines {
-                CustomerSummaryLabel(count: projected.count, type: type)
+                CustomerSummaryLabel(count: projected.charges.count, type: type)
                 CustomerIncludedLines(lines: projected, type: type,
-                                      rows: customerSavingsRows(flow.lines, currency: flow.currency)
-                                          + (flow.total.map { [CustomerAmountRow(label: "Total", amount: money($0, currency: flow.currency), emphasis: true)] } ?? []))
+                                      rows: customerSavingsRows(flow.lines, currency: flow.currency) + reviewAmountRows)
             } else {
                 Text("These amounts couldn't be verified. Hand the device back to your technician.")
                     .font(Theme.customerFont(type.body))
@@ -412,9 +419,9 @@ struct CustomerEstimatePresentation: View {
     /// the total (52 Bold) and the estimate's number, all centred. The title stays the page's header.
     private var presentHero: some View {
         VStack(alignment: .center, spacing: 0) {
-            PaperIcon(.customerHome, size: 24, color: Theme.brand)
-                .frame(width: 56, height: 56)
-                .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            PaperIcon(.customerHome, size: 24, color: Theme.foreground)
+            .frame(width: 56, height: 56)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityHidden(true)
                 .padding(.top, 20)
             if let business = session.activeOrganization?.name, !business.isEmpty {
@@ -423,7 +430,7 @@ struct CustomerEstimatePresentation: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 12)
             }
-            Text(presentTitle).font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.44)
+            Text(presentTitle).font(Theme.customerFont(type.regular ? type.heading : 22, weight: .bold)).tracking(-0.2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -468,8 +475,9 @@ struct CustomerEstimatePresentation: View {
                     .foregroundStyle(Theme.foreground)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 44)
-                    .background(Theme.fill, in: Capsule())
-                    .contentShape(Capsule())
+                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .disabled(actionBusy)
@@ -493,7 +501,7 @@ struct CustomerEstimatePresentation: View {
                     .font(Theme.customerFont(type.body))
                     .padding(.horizontal, 16)
                     .frame(minHeight: type.target)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -521,7 +529,7 @@ struct CustomerEstimatePresentation: View {
                 .allowsHitTesting(handoff?.submissionStarted != true)
             }
             if let error {
-                Text(error).font(Theme.customerFont(type.body)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: error, font: Theme.customerFont(type.body))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -681,7 +689,7 @@ struct CustomerEstimatePresentation: View {
     /// muted at the customer floor, then one plain-language sentence.
     private func header(eyebrow: String, title: String, summary: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+            Text(title).font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                 .accessibilityAddTraits(.isHeader)
                 .fixedSize(horizontal: false, vertical: true)
             Text(eyebrow).font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
@@ -1024,7 +1032,7 @@ struct CustomerInvoicePresentation: View {
                         .minimumScaleFactor(0.6).lineLimit(1)
                         .padding(.top, 6)
                 } else {
-                    Text("Paid in full").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+                    Text("Paid in full").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                         .accessibilityAddTraits(.isHeader)
                 }
                 Text("Invoice for \(customerName)").font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
@@ -1034,14 +1042,12 @@ struct CustomerInvoicePresentation: View {
                 if let financingStatus {
                     if latestApplication?.status == "approved" {
                         HStack(spacing: 6) {
-                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).accessibilityHidden(true)
-                            Text(financingStatus).font(Theme.customerFont(type.small, weight: .semibold))
+                            Image(systemName: "checkmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.success).accessibilityHidden(true)
+                            Text(financingStatus).font(Theme.customerFont(type.small, weight: .medium))
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .foregroundStyle(Theme.success)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Theme.successSurface, in: Capsule())
+                        .foregroundStyle(Theme.foreground)
                         .padding(.top, 10)
                     } else {
                         Text(financingStatus).font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
@@ -1097,7 +1103,7 @@ struct CustomerInvoicePresentation: View {
     private var payScreen: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(payChoice?.title ?? "").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85)
+                Text(payChoice?.title ?? "").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader).fixedSize(horizontal: false, vertical: true)
                 Text("Invoice for \(customerName)").font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
             }
@@ -1117,7 +1123,7 @@ struct CustomerInvoicePresentation: View {
                 if payChoice?.selected == .overTime { applyReview }
             }
             if let error {
-                Text(error).font(Theme.customerFont(type.body)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: error, font: Theme.customerFont(type.body))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1163,7 +1169,7 @@ struct CustomerInvoicePresentation: View {
                     .font(Theme.customerFont(type.body))
                     .padding(.horizontal, 16)
                     .frame(minHeight: type.target)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityLabel("Mobile number for the application")
             } else {
                 CustomerSecondaryButton(title: "Use a different number", type: type) { otherPhone = "" }
@@ -1214,7 +1220,7 @@ struct CustomerInvoicePresentation: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Invoice · \(money(total, currency: invoice.currency))").font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
-                Text("Sign for the work").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.85).accessibilityAddTraits(.isHeader)
+                Text("Sign for the work").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 4)
             Text("By signing, I confirm the work and charges on this invoice.")
@@ -1224,7 +1230,7 @@ struct CustomerInvoicePresentation: View {
                 .font(Theme.customerFont(type.body))
                 .padding(.horizontal, 16)
                 .frame(minHeight: type.target)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityLabel("Your full name")
             // Paper 38A: brand ink on the card, a hairline to sign on and the signer under it.
             ZStack(alignment: .bottom) {
@@ -1244,7 +1250,7 @@ struct CustomerInvoicePresentation: View {
                 }
             }
             if let error {
-                Text(error).font(Theme.customerFont(type.body)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: error, font: Theme.customerFont(type.body))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1404,7 +1410,8 @@ struct CustomerAmountRow: Hashable {
     let emphasis: Bool
 }
 
-/// Lines, quantity and amount; consent screens keep the full description inline.
+/// Lines, quantity and amount; consent screens keep the full description inline. Sales tax is one
+/// of `rows` (`customerAmountRows`), never an item.
 struct CustomerLinesCard: View {
     let lines: [FieldLine]
     let currency: String
@@ -1413,11 +1420,13 @@ struct CustomerLinesCard: View {
     var readingAccess: DocumentDescriptionAccess? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var items: [FieldLine] { lines.charges }
+
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(lines) { line in
+            ForEach(items) { line in
                 // Paper 38D / 39E: a hairline between lines.
-                if line.id != lines.first?.id { WellDivider(leading: 0) }
+                if line.id != items.first?.id { WellDivider(leading: 0) }
                 Group {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1436,7 +1445,7 @@ struct CustomerLinesCard: View {
                 .padding(.vertical, 14)
                 .accessibilityElement(children: readingAccess == nil ? .combine : .contain)
             }
-            if lines.isEmpty {
+            if items.isEmpty {
                 Text("Nothing listed yet.").font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted).padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1472,9 +1481,12 @@ struct CustomerLinesCard: View {
                 Text(line.description).font(Theme.customerFont(type.small, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Qty \(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency)) each")
-                .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            // The line's amount already says it for one.
+            if line.quantity != 1 {
+                Text("\(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency))")
+                    .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -1498,10 +1510,14 @@ struct CustomerLinesCard: View {
 
 func customerAmountRows(_ amounts: CustomerDocumentAmounts, currency: String, invoice: Bool = true, totalLabel: String = "Total") -> [CustomerAmountRow] {
     var rows: [CustomerAmountRow] = []
-    if amounts.credits < 0 {
+    if amounts.credits < 0 || !amounts.taxes.isEmpty {
         rows.append(.init(label: "Subtotal", amount: money(amounts.subtotal, currency: currency), emphasis: false))
+    }
+    if amounts.credits < 0 {
         rows.append(.init(label: "Discounts and credits", amount: money(amounts.credits, currency: currency), emphasis: false))
     }
+    // The sales tax line is here, above the total it is part of, and not among the items.
+    rows += amounts.taxes.map { CustomerAmountRow(label: $0.label, amount: money($0.amount, currency: currency), emphasis: false) }
     rows.append(.init(label: totalLabel, amount: money(amounts.total, currency: currency), emphasis: !invoice))
     if invoice {
         if amounts.paid > 0 { rows.append(.init(label: "Paid", amount: money(amounts.paid, currency: currency), emphasis: false)) }
@@ -1525,7 +1541,7 @@ struct CustomerPresentationCommit: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 if let compactTitle {
                     ViewThatFits(in: .horizontal) {
                         Text(title).lineLimit(1)
@@ -1540,11 +1556,9 @@ struct CustomerPresentationCommit: View {
             }
             .frame(maxWidth: .infinity, minHeight: type.regular ? CustomerModeStyle.regularCommitHeight : 50)
             .padding(.horizontal, 16)
-            // Paper v2: the commit is a brand pill with white type; off is a quiet well.
-            .foregroundStyle(enabled ? Color.white : Theme.muted)
-            .background(enabled ? Theme.brand : Theme.fill, in: Capsule())
+            .commitGround(enabled: enabled)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .disabled(!enabled || busy)
     }
 }
@@ -1568,17 +1582,17 @@ struct CustomerCartBar: View {
                 .frame(width: 36, height: 36)
                 .overlay(alignment: .topTrailing) {
                     if count > 0 {
-                        Text("\(count)").font(Theme.font(11, weight: .bold)).foregroundStyle(Color.white)
+                        Text("\(count)").font(Theme.monoFont(12, weight: .medium)).foregroundStyle(Color.white)
                             .padding(.horizontal, 5)
-                            .frame(minWidth: 18, minHeight: 18)
-                            .background(Theme.brand, in: Capsule())
+                            .frame(minWidth: 20, minHeight: 20)
+                            .background(Theme.brandFill, in: Capsule())
                             .offset(x: 4, y: -2)
                     }
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 if let totalText {
-                    Text(totalText).font(Theme.customerMonoFont(type.regular ? type.small : 17, weight: .bold)).tracking(-0.17)
+                    Text(totalText).font(Theme.customerMonoFont(type.regular ? type.small : 17, weight: .bold))
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
@@ -1590,20 +1604,18 @@ struct CustomerCartBar: View {
             .accessibilityElement(children: .combine)
             Button(action: action) {
                 Text("Review cart").font(Theme.customerFont(type.regular ? type.small : 16, weight: .semibold))
-                    .foregroundStyle(enabled ? Color.white : Theme.muted)
                     .lineLimit(1)
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 20)
                     .frame(minHeight: 48)
-                    .background(enabled ? Theme.brand : Theme.fill, in: Capsule())
-                    .contentShape(Capsule())
+                    .commitGround(enabled: enabled)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .disabled(!enabled)
             .accessibilityLabel(reviewLabel)
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -1682,7 +1694,7 @@ struct CustomerTextButton: View {
 
 /// Every line of what the customer is approving on one sheet: the line's whole description,
 /// its amount, "2 × $120.00" when there's more than one, then the total. Paper 37: a hairline
-/// between lines and above the totals.
+/// between lines and above the totals. Sales tax is one of `rows` (`customerAmountRows`), never an item.
 struct CustomerIncludedLines: View {
     let lines: [FieldLine]
     let type: CustomerType
@@ -1694,7 +1706,7 @@ struct CustomerIncludedLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+            ForEach(Array(lines.charges.enumerated()), id: \.element.id) { index, line in
                 if index > 0 { WellDivider() }
                 VStack(alignment: .leading, spacing: 6) {
                     if dynamicTypeSize.isAccessibilitySize {
@@ -1722,7 +1734,7 @@ struct CustomerIncludedLines: View {
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .accessibilityElement(children: readingAccess == nil ? .combine : .contain)
             }
-            if lines.isEmpty {
+            if lines.charges.isEmpty {
                 Text("Nothing listed yet.").font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(18)
             }
@@ -1753,7 +1765,7 @@ struct CustomerIncludedLines: View {
         } else {
             // Paper 37: a line's name and its amount are 16 Medium.
             Text(LineText(line.description).name).font(Theme.customerFont(type.regular ? type.small : 16, weight: .medium))
-                .tracking(-0.16).lineSpacing(2)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1821,7 +1833,7 @@ struct CustomerSummaryLabel: View {
 struct CustomerSuccessMark: View {
     var body: some View {
         Image(systemName: "checkmark")
-            .font(.system(size: 26, weight: .semibold))
+            .font(.system(size: 26, weight: .medium))
             .foregroundStyle(Theme.statusDone)
             .frame(width: 72, height: 72)
             .background(Theme.successSurface, in: Circle())
@@ -1840,9 +1852,10 @@ struct CustomerSecondaryButton: View {
             Text(title).font(Theme.customerFont(type.small, weight: .semibold))
                 .frame(maxWidth: .infinity, minHeight: type.target)
                 .foregroundStyle(Theme.foreground)
-                .background(Theme.fill, in: Capsule())
+                .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -1960,8 +1973,9 @@ struct CustomerProblemBanner: View {
                 } label: {
                     Text(actionTitle).font(Theme.customerFont(type.small, weight: .medium)).foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 20).frame(minHeight: 48)
-                        .background(Theme.card, in: Capsule())
-                        .contentShape(Capsule())
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(running)
@@ -1970,7 +1984,7 @@ struct CustomerProblemBanner: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 }

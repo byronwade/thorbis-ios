@@ -160,15 +160,43 @@ final class FinancialActionAPITests: XCTestCase {
 
     func testEstimateActionsSendExplicitRevisionEvidence() async throws {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, estimate), .init(200, estimate), .init(200, estimate)]), baseURL: "https://app.thorbis.com")
-        _ = try await client.sendFieldEstimate(estimateID, expectedRevisionNumber: 0)
+        _ = try await client.sendFieldEstimate(estimateID, expectedRevisionNumber: 0, expectedUpdatedAt: "2026-10-26T12:00:00.123Z")
         _ = try await client.approveFieldEstimate(estimateID, revisionNumber: 1)
         _ = try await client.declineFieldEstimate(estimateID, revisionNumber: 1)
         let requests = URLProtocolFixture.recorded
         XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/estimates/\(estimateID)/send", "/v1/estimates/\(estimateID)/approve", "/v1/estimates/\(estimateID)/decline"])
         let bodies = try requests.map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.body)) as? [String: Any]) }
         XCTAssertEqual(bodies[0]["expectedRevisionNumber"] as? Int, 0)
+        XCTAssertEqual(bodies[0]["expectedUpdatedAt"] as? String, "2026-10-26T12:00:00.123Z", "The draft as the phone shows it, so an unseen change is never sent")
         XCTAssertEqual(bodies[1]["revisionNumber"] as? Int, 1)
         XCTAssertEqual(bodies[2]["revisionNumber"] as? Int, 1)
+    }
+
+    func testAStaleDraftReloadRequiresANewLiveAnswerForTheSamePaper() async throws {
+        let draftJSON = estimate.replacingOccurrences(of: #""status":"sent""#, with: #""status":"draft""#)
+        let old = try JSONDecoder().decode(EstimateRecord.self, from: Data(draftJSON.utf8))
+        let changed = draftJSON.replacingOccurrences(of: "Quote", with: "New lines")
+            .replacingOccurrences(of: "12:00:00Z", with: "12:10:00Z")
+        let other = changed.replacingOccurrences(of: estimateID, with: invoiceID)
+        let client = APIClient(session: URLProtocolFixture.session([
+            URLProtocolFixture.offline, .init(200, other), .init(200, changed)
+        ]), baseURL: "https://app.thorbis.com")
+        do {
+            _ = try await EstimateDetailView.reloadedDraft(old, api: client)
+            XCTFail("An outage cannot announce new lines")
+        } catch {
+            XCTAssertTrue(error.isConnectivityFailure, "Keep the reload error visible")
+        }
+        do {
+            _ = try await EstimateDetailView.reloadedDraft(old, api: client)
+            XCTFail("Another paper cannot replace this estimate")
+        } catch {
+            XCTAssertNotNil(error as? Problem)
+        }
+        let latest = try await EstimateDetailView.reloadedDraft(old, api: client)
+        XCTAssertEqual(latest.title, "New lines")
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "GET", "GET"])
+        XCTAssertTrue(URLProtocolFixture.recorded.allSatisfy { $0.url?.path == "/v1/estimates/\(estimateID)" })
     }
 
     func testEstimateReviseAndInvoiceIssuePreserveReviewedLineRevisions() async throws {
@@ -181,11 +209,32 @@ final class FinancialActionAPITests: XCTestCase {
         _ = try await client.issueFieldInvoice(invoiceID, expectedLinesRevision: updated.linesRevision)
         let requests = URLProtocolFixture.recorded
         XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/estimates/\(estimateID)/revise", "/v2/invoices/\(invoiceID)/lines", "/v1/invoices/\(invoiceID)/issue"])
+        XCTAssertEqual(requests.map { $0.header("X-Thorbis-Automatic-Tax-Lines") }, ["excluded", "excluded", nil])
         let bodies = try requests.map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.body)) as? [String: Any]) }
         XCTAssertEqual(bodies[0]["expectedRevisionNumber"] as? Int, 1)
         XCTAssertEqual(bodies[1]["expectedLinesRevision"] as? Int, 3)
         XCTAssertEqual(bodies[2]["expectedLinesRevision"] as? Int, 4)
         XCTAssertEqual(((bodies[1]["lines"] as? [[String: Any]])?.first?["unitPrice"] as? [String: Any])?["amount"] as? Int, 2500)
+    }
+
+    func testARealTaxFilingFeeAtTheSamePriceAsAutomaticTaxStaysInBothDocuments() async throws {
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, estimate), .init(200, invoice)]),
+                               baseURL: "https://app.thorbis.com")
+        let work = FieldEstimateLineInput(description: "Service", quantity: 1, unitPrice: .init(amount: 10_000, currency: "USD"), source: .manual)
+        let fee = FieldEstimateLineInput(description: "County tax filing fee", quantity: 1, unitPrice: .init(amount: 1_000, currency: "USD"), source: .manual)
+        let lines = [work, fee]
+        _ = try await client.reviseFieldEstimate(estimateID, request: .init(expectedRevisionNumber: 1, title: "Service", lines: lines))
+        let invoiceLines = lines.map { FieldInvoiceLineInput(description: $0.description, quantity: $0.quantity, unitPrice: $0.unitPrice) }
+        _ = try await client.replaceFieldInvoiceLines(invoiceID, request: .init(expectedLinesRevision: 3, lines: invoiceLines))
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        for request in URLProtocolFixture.recorded {
+            XCTAssertEqual(request.header("X-Thorbis-Automatic-Tax-Lines"), "excluded")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any])
+            let submitted = try XCTUnwrap(body["lines"] as? [[String: Any]])
+            XCTAssertEqual(submitted.map { $0["description"] as? String }, ["Service", "County tax filing fee"])
+            XCTAssertEqual(submitted.map { ($0["unitPrice"] as? [String: Any])?["amount"] as? Int }, [10_000, 1_000])
+            XCTAssertTrue(submitted.allSatisfy { $0["tax"] == nil && $0["taxable"] == nil })
+        }
     }
 
     func testEstimateReviseRouteEncodesOptionPackageAndExactPriceBookSource() async throws {
@@ -211,6 +260,7 @@ final class FinancialActionAPITests: XCTestCase {
 
         let request = try XCTUnwrap(URLProtocolFixture.recorded.first)
         XCTAssertEqual(request.url?.path, "/v1/estimates/\(estimateID)/revise")
+        XCTAssertEqual(request.header("X-Thorbis-Automatic-Tax-Lines"), "excluded")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any])
         XCTAssertEqual(body["expectedRevisionNumber"] as? Int, 1)
         let options = try XCTUnwrap(body["options"] as? [[String: Any]])
@@ -236,7 +286,8 @@ final class FinancialActionAPITests: XCTestCase {
             XCTFail("Expected stale estimate revision conflict")
         } catch let problem as Problem {
             XCTAssertEqual(problem.status, 409)
-            XCTAssertTrue(problem.localizedDescription.contains("expected 1, current 2"))
+            XCTAssertEqual(problem.detail, "estimate revision changed: expected 1, current 2", "The server's own text is kept")
+            XCTAssertEqual(problem.localizedDescription, "Someone else changed this estimate. Please review the current estimate, then try again.")
         }
 
         XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
@@ -318,6 +369,26 @@ final class FinancialActionAPITests: XCTestCase {
         XCTAssertEqual(source["estimateRevisionNumber"] as? Int, 2)
         XCTAssertEqual(snapshot["kind"] as? String, "manual")
         XCTAssertEqual(Set(snapshot.keys), Set(["kind", "addedByUserId", "capturedAt"]))
+    }
+
+    func testDiscountSentAgainAfterALostAnswerCarriesTheSameLineID() async throws {
+        let line = try XCTUnwrap(UUID(uuidString: "018F0000-0000-7000-8000-00000000F201"))
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, invoice), .init(200, invoice)]), baseURL: "https://app.thorbis.com")
+
+        for _ in 1...2 {
+            _ = try await client.discountFieldInvoice(invoiceID, lineID: line, expectedLinesRevision: 3, amountCents: 15_000, reason: "Loyalty")
+        }
+
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        for request in URLProtocolFixture.recorded {
+            XCTAssertEqual(request.method, "POST")
+            XCTAssertEqual(request.url?.path, "/v1/invoices/\(invoiceID)/discount")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any])
+            XCTAssertEqual(body["lineId"] as? String, "018f0000-0000-7000-8000-00000000f201", "The server reads ids in lower case.")
+            XCTAssertEqual(body["expectedLinesRevision"] as? Int, 3)
+            XCTAssertEqual(body["description"] as? String, "Loyalty")
+            XCTAssertEqual((body["amount"] as? [String: Any])?["amount"] as? Int, 15_000)
+        }
     }
 
     func testCashPaymentRequiresStableKeyAndDecodesPhysicalServiceProvenance() async throws {

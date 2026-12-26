@@ -84,7 +84,7 @@ struct EstimateRevisionEditorView: View {
 
     private var canSave: Bool {
         !busy && canEdit && revisionReady &&
-        editor.hasChanges && !editor.hasUnsupportedLineSources && (!editor.hasCreditLines || canDiscount)
+        editor.hasChanges && !editor.hasUnsupportedLineSources && !editor.needsDiscountCorrection && (!editor.hasCreditLines || canDiscount)
     }
 
     var body: some View {
@@ -123,7 +123,11 @@ struct EstimateRevisionEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ThorbisToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { if editor.hasChanges { confirmDiscard = true } else { dismiss() } }.disabled(busy)
+                    // The same way out as New estimate and Edit invoice.
+                    PaperCircleButton(symbol: "xmark", label: "Cancel", size: 44, fill: Theme.card) {
+                        if editor.hasChanges { confirmDiscard = true } else { dismiss() }
+                    }
+                    .disabled(busy)
                 }
             }
             .keyboardDoneButton()
@@ -142,8 +146,10 @@ struct EstimateRevisionEditorView: View {
                 .environmentObject(session).environmentObject(api)
             } }
             .sheet(item: $discountTarget) { target in SheetSurface {
-                EstimateDiscountSheet(target: optionName(target.optionID), subtotal: lines(for: target.optionID).subtotal()) { label, cents in
-                    mutateLines(target.optionID) { _ = $0.addCreditLine(label, cents: cents) }
+                EstimateDiscountSheet(target: optionName(target.optionID), lines: lines(for: target.optionID),
+                                      storesGroups: storesLineGroups, memberPricing: memberPricing,
+                                      beforeTax: !editor.salesTax(optionID: target.optionID).isEmpty) { label, cents in
+                    mutateLines(target.optionID) { _ = $0.addCreditLine(label, cents: cents, storesGroups: storesLineGroups) }
                 }
             } }
             .animation(EstimateLineGroupsEditor.spring, value: keyboardUp)
@@ -152,6 +158,10 @@ struct EstimateRevisionEditorView: View {
             .task(id: estimate.customerId) { memberPricing = try? await api.memberPricing(estimate.customerId) }
             .task(id: storesLineGroups) { editor.storesLineGroups = storesLineGroups }
             .onChange(of: catalog.items.map(\.id)) { classifyLines() }
+            // A saved credit follows changes to its own subtotal. Other edits keep its saved amount.
+            .onChange(of: editor) { old, _ in
+                if editor.hasChanges { editor.settlePercentDiscounts(after: old, memberPricing: memberPricing) }
+            }
             .onChange(of: (editor.lines + editor.options.flatMap(\.lines)).map(\.description)) { _, _ in
                 if descriptionProblem != nil { refreshDescriptionProblem() }
             }
@@ -178,7 +188,10 @@ struct EstimateRevisionEditorView: View {
                 LineRemovedToast(removed: removed, undo: undoRemove, expire: { withAnimation { self.removed = nil } })
             }
             if !keyboardUp && !typeSize.isAccessibilitySize { footerTotal }
-            if let descriptionProblem {
+            if editor.needsDiscountCorrection {
+                FieldProblem(message: EstimateDiscount.correction)
+                    .padding(.horizontal, Theme.gutter)
+            } else if let descriptionProblem {
                 FieldProblem(message: descriptionProblem)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.gutter)
@@ -250,12 +263,12 @@ struct EstimateRevisionEditorView: View {
     /// The pinned total: the estimate's total, or each option's range once there are options.
     @ViewBuilder private var footerTotal: some View {
         if editor.options.isEmpty {
-            let member = editor.lines.memberTotal(memberPricing).map { sum in
+            let member = editor.lines.memberTotal(memberPricing, salesTax: editor.salesTax()).map { sum in
                 "Member price \(money(sum, currency: "USD")) · \(memberPricing?.discountPercent ?? 0)% off"
             }
-            EstimateBuilderTotal(total: editor.lines.subtotal(), detail: member)
+            EstimateBuilderTotal(total: editor.total(), detail: member)
         } else {
-            let totals = editor.options.map { $0.lines.subtotal() }
+            let totals = editor.options.map { editor.total(optionID: $0.id) }
             let known = totals.compactMap { $0 }
             let value = known.count == totals.count && !known.isEmpty
                 ? (known.min() == known.max() ? money(known[0], currency: "USD")
@@ -286,9 +299,7 @@ struct EstimateRevisionEditorView: View {
                     .font(Theme.font(17, weight: .medium))
                     .accessibilityLabel("Estimate title")
                     .disabled(busy || !canEdit)
-                    .padding(.horizontal, 12).padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .fieldWell()
             }
             .padding(.top, 16)
             // At accessibility sizes the customer drops under the status instead of wrapping beside it.
@@ -299,13 +310,11 @@ struct EstimateRevisionEditorView: View {
                     Circle().fill(status.tone.hue).frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(status.word).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                 }
-                .padding(.horizontal, 12).frame(minHeight: 40)
-                .background(Theme.card, in: Capsule())
+                .factChip()
                 .accessibilityElement(children: .combine)
                 Text(customer)
                     .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
-                    .padding(.horizontal, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityLabel("Customer \(customer)")
             }
             .padding(.top, 12)
@@ -314,6 +323,7 @@ struct EstimateRevisionEditorView: View {
 
     private var mainSection: some View {
         let hasOptions = !editor.options.isEmpty
+        let salesTax = editor.salesTax()
         var menu: [ThorbisMenuItem] = []
         if optionsFeatureEnabled, editor.options.count < 8, !editor.lines.isEmpty {
             menu.append(ThorbisMenuItem("Copy to a new option", icon: "plus.square.on.square",
@@ -325,12 +335,13 @@ struct EstimateRevisionEditorView: View {
             label: hasOptions ? "Main estimate" : "Line items",
             caption: hasOptions ? "Saved with every revision. With options, the customer chooses one option." : nil,
             lines: editableLines, disabled: sectionsDisabled, focus: $focus, expandedLine: $expandedLine,
-            totalLabel: "Subtotal", showTotal: hasOptions, memberPricing: memberPricing, materialsSwitch: storesLineGroups,
+            totalLabel: salesTax.isEmpty ? "Subtotal" : "Total", showTotal: hasOptions, memberPricing: memberPricing, materialsSwitch: storesLineGroups,
             lineActionsLeading: keyboardUp, menuItems: menu,
             addItem: { picker = EstimateBuilderTarget() },
             addDiscount: canDiscount && !hasOptions ? { discountTarget = EstimateBuilderTarget() } : nil,
             removed: { line, index in withAnimation { removed = RemovedLine(line: line, index: index, optionID: nil) } },
-            addItemAbove: !hasOptions, addItemNote: canUsePriceBook ? "Price book or custom" : "Custom item"
+            addItemAbove: !hasOptions, addItemNote: canUsePriceBook ? "Price book or custom" : "Custom item",
+            salesTax: salesTax
         )
     }
 
@@ -382,7 +393,8 @@ struct EstimateRevisionEditorView: View {
             lineActionsLeading: keyboardUp, menuItems: menu,
             addItem: { picker = EstimateBuilderTarget(optionID: option.id) },
             addDiscount: canDiscount ? { discountTarget = EstimateBuilderTarget(optionID: option.id) } : nil,
-            removed: { line, lineIndex in withAnimation { removed = RemovedLine(line: line, index: lineIndex, optionID: option.id) } }
+            removed: { line, lineIndex in withAnimation { removed = RemovedLine(line: line, index: lineIndex, optionID: option.id) } },
+            salesTax: editor.salesTax(optionID: option.id)
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 TextField("Option name, like Repair", text: binding.title, prompt: .placeholder("Option name, like Repair"))
@@ -436,7 +448,7 @@ struct EstimateRevisionEditorView: View {
 
     private var saveTitle: String {
         let verb = editingDraft ? "Save draft" : "Save revised draft"
-        guard editor.options.isEmpty, let total = editor.lines.subtotal() else { return verb }
+        guard editor.options.isEmpty, let total = editor.total() else { return verb }
         return "\(verb) · \(money(total, currency: "USD"))"
     }
 

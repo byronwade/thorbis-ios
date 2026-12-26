@@ -131,7 +131,8 @@ final class DrawerGearMenuUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office"]
         app.launch(); app.openDrawer()
-        let new = app.buttons["drawer-new-menu"]
+        // The drawer scales in. Measure its final target, not a frame partway through the animation.
+        let new = thorbisStableButton(app, "drawer-new-menu")
         XCTAssertGreaterThanOrEqual(new.frame.height, 44)
         new.tap()
         let customer = app.buttons.matching(NSPredicate(format: "label == %@", "New customer")).firstMatch
@@ -179,11 +180,11 @@ final class DrawerGearMenuUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule", "--paper-preview-role", "office",
-                               "--paper-preview-sidebar-job-view-only", "--paper-preview-menu-suite", UUID().uuidString]
+                               "--paper-preview-sidebar-job-view-only"]
         app.launch(); app.openDrawer()
         let jobs = app.buttons["drawer-jobs"]
         XCTAssertTrue(jobs.waitForExistence(timeout: 15))
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: jobs)], timeout: 15), .completed, "The Jobs row is reachable once the drawer has slid in")
+        XCTAssertTrue(app.thorbisWaitToReach(jobs, timeout: 15), "The Jobs row is reachable once the drawer has slid in")
         XCTAssertFalse(app.buttons["drawer-estimates"].exists)
         XCTAssertFalse(app.buttons["drawer-invoices"].exists)
         XCTAssertFalse(app.buttons["drawer-team"].exists)
@@ -196,8 +197,7 @@ final class DrawerGearMenuUITests: XCTestCase {
     func testMenuListsPapersRowsAndMoneyOpensEstimates() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office",
-                               "--paper-preview-menu-suite", UUID().uuidString]
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office"]
         app.launch()
         if app.usesTabletLayout { app.showSidebar() } else { app.openDrawer() }
         let prefix = app.usesTabletLayout ? "sidebar" : "drawer"
@@ -293,7 +293,7 @@ final class DrawerGearMenuUITests: XCTestCase {
             XCTAssertFalse(app.buttons["sidebar-search"].exists)
             app.swipeInFromLeftEdge()
             XCTAssertTrue(app.buttons["sidebar-search"].waitForExistence(timeout: 5), "The edge swipe shows the sidebar")
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["sidebar-jobs"])], timeout: 5), .completed, "The sidebar's Jobs row is reachable once it has slid in")
+            XCTAssertTrue(app.thorbisWaitToReach(app.buttons["sidebar-jobs"], timeout: 5), "The sidebar's Jobs row is reachable once it has slid in")
             return
         }
         XCTAssertTrue(app.drawerMenu.waitForExistence(timeout: 30))

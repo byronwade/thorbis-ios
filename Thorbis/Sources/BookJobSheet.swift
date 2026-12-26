@@ -85,6 +85,8 @@ struct NewJobSheet: View {
     // Who's calling
     @State private var query = ""
     @State private var records: [CustomerRecord] = []
+    /// A list that didn't load says so where it would show, with Try again; it never looks empty.
+    @State private var recordsProblem: Error?
     /// A customer the server's phone lookup found for the typed number.
     @State private var phoneMatch: Customer?
     /// Names learned outside the lists (lookups, a customer created here).
@@ -100,6 +102,9 @@ struct NewJobSheet: View {
     // Where
     @State private var locations: [ServiceLocationRecord] = []
     @State private var locationsLoaded = false
+    @State private var locationsProblem: Error?
+    @State private var loadedSiteContext: String?
+    @State private var needsSiteChoice = false
 
     // When
     enum DayChoice: Hashable { case notYet, today, tomorrow, pick }
@@ -112,11 +117,20 @@ struct NewJobSheet: View {
     // Who goes
     @State private var tech: FieldAssignee?
     @State private var people: [FieldAssignee] = []
+    @State private var peopleProblem: Error?
 
+    /// The one key of this form's job, and of the customer added in it, the same on every try
+    /// (`NewRecordKey`). A customer that was saved spends their key: the next one added gets a new one.
+    @State private var jobKey = NewRecordKey<FieldJobCreate>()
+    @State private var customerKey = NewRecordKey<NewCustomerRequest>()
     /// Set once each part is saved, so a retry never creates a second customer or job.
     @State private var savedJob: JobRecord?
     @State private var timeSaved = false
     @State private var techSaved = false
+    /// The saved job is from an earlier try whose answer never came, and says something else than
+    /// the form: the person is shown that job, and told so.
+    @State private var savedEarlier: SavedEarlier?
+    private enum SavedEarlier { case sameCustomer, otherCustomer }
     /// A new caller saved before their address became a property; Try again adds only that.
     @State private var owedProperty: NewCustomerSave.Owed?
     /// Customers made in this sheet, or just before it opened (`justCreated`). The property made
@@ -158,19 +172,35 @@ struct NewJobSheet: View {
         }
     }
 
-    /// The place a booking takes on its own: a place handed in stays while it is the customer's;
-    /// otherwise their one place on file, with several the CSR picks. A customer made just now gets
+    /// A place handed in must match a service address. Never substitute another one.
+    /// Without a selection, take the customer's only service address. A customer made just now gets
     /// none: their one place is the property made from their address, and which field holds a job's
     /// site waits on BYR-1593 (their job shows it as the customer's only address on file).
     static func chosenLocation(_ chosen: String?, among locations: [ServiceLocationRecord], justCreated: Bool) -> String? {
-        if let chosen, locations.contains(where: { $0.id == chosen }) { return chosen }
-        return locations.count == 1 && !justCreated ? locations[0].id : nil
+        let sites = locations.filter(\.isJobSite)
+        if let chosen { return sites.contains { $0.id == chosen } ? chosen : nil }
+        return sites.count == 1 && !justCreated ? sites.first?.id : nil
+    }
+
+    static func canBook(_ request: FieldJobCreate, among locations: [ServiceLocationRecord], organizationID: String?) -> Bool {
+        guard let id = request.locationId else { return true }
+        return locations.contains {
+            $0.id == id && $0.isJobSite && $0.customerId == request.customerId && $0.organizationId == organizationID
+        }
+    }
+
+    private var siteContext: String? {
+        guard !draft.customerID.isEmpty, canReadCustomers, let organizationID = session.activeOrganization?.id else { return nil }
+        return JobLocationPolicy.context(generation: session.generation, authorityRevision: session.authorityRevision,
+                                         policyVersion: session.policyVersion ?? 0, canView: true,
+                                         organizationID: organizationID, customerID: draft.customerID)
     }
 
     /// Something booked part-way can still be sent again: a time or technician that didn't save, or
     /// a property that trying again can add.
     private var retryLeft: Bool {
-        (canAssign && when != nil && !timeSaved) || (canAssign && tech != nil && !techSaved) || owedProperty?.retryable == true
+        guard savedEarlier != .otherCustomer else { return false }
+        return (canAssign && when != nil && !timeSaved) || (canAssign && tech != nil && !techSaved) || owedProperty?.retryable == true
     }
 
     var body: some View {
@@ -231,13 +261,13 @@ struct NewJobSheet: View {
             // Paper 75: the one commit is the brand circle in the header, so typing never hides it.
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: start)
-            .onChange(of: draft.customerID) { _, _ in callerProblem = nil }
+            .onChange(of: draft.customerID) { _, _ in callerProblem = nil; needsSiteChoice = false }
             .onChange(of: newName) { _, _ in callerProblem = nil }
             .onChange(of: draft.title) { _, _ in titleProblem = nil }
             .onChange(of: dayChoice) { _, _ in timeProblem = nil }
             .onChange(of: preset) { _, _ in timeProblem = nil }
             .task(id: session.generation) { await loadLists() }
-            .task(id: draft.customerID) { await loadLocations() }
+            .task(id: siteContext) { await loadLocations() }
             .task(id: CustomerPhoneLookup.digits(query)) { phoneMatch = await lookup(query) }
             .task(id: CustomerPhoneLookup.digits(newPhone)) {
                 let found = await lookup(newPhone)
@@ -263,10 +293,7 @@ struct NewJobSheet: View {
             .thorbisDestination(for: Job.self) { JobDetailView(jobId: $0.id) }
             .thorbisDestination(for: PaperRoute.self) { PaperRouteView(route: $0) }
         }
-        // Paper 75 draws New job on the canvas, so its card chips and pills stand off the ground
-        // (on a sheet's panel they are the same grey and disappear).
-        .environment(\.thorbisSheetCanvas, false)
-        .presentationBackground(Theme.background)
+        .paperPageGround()
         // A swipe never throws away what was typed (MA-16).
         .interactiveDismissDisabled(busy || (savedJob == nil && hasTypedAnything))
     }
@@ -285,14 +312,14 @@ struct NewJobSheet: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Text(String(workspace.prefix(1)).uppercased())
-                    .font(Theme.font(12, weight: .bold)).foregroundStyle(Color.white)
+                    .font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.foreground)
                     .frame(width: 22, height: 22)
-                    .background(Theme.brand, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
                 Text(workspace).font(Theme.font(14, weight: .semibold)).lineLimit(1)
             }
             .padding(.leading, 8).padding(.trailing, 12).frame(height: 44)
-            .background(Theme.card, in: Capsule())
+            .background(Theme.panel, in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityLabel("New job in \(workspace)")
             .accessibilityAddTraits(.isHeader)
@@ -308,7 +335,7 @@ struct NewJobSheet: View {
     private var composerHead: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("", text: $draft.title, prompt: .placeholder("Water heater leaking"), axis: .vertical)
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .lineLimit(1...3)
                 .focused($focus, equals: .title)
                 .accessibilityLabel("Job title")
@@ -319,7 +346,7 @@ struct NewJobSheet: View {
                 FieldProblem(message: titleProblem)
             }
             TextField(text: $draft.notes,
-                      prompt: .placeholder("Add description \u{2014} what's the problem, where, anything the tech should know\u{2026}"),
+                      prompt: .placeholder("What's the problem, where, anything the tech should know\u{2026}"),
                       axis: .vertical) { Text("Job description") }
                 .font(Theme.font(16))
                 .lineLimit(1...8)
@@ -375,15 +402,10 @@ struct NewJobSheet: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 PaperIcon(symbol == "clock" ? .newJobClock : symbol == "person" ? .newJobPerson : .newJobAssignee,
-                          size: 14, color: isSet ? Theme.brandText : Theme.muted)
-                Text(title).font(Theme.font(14, weight: isSet ? .semibold : .medium))
-                    .foregroundStyle(isSet ? Theme.brandText : Theme.subtle)
-                    .lineLimit(1)
+                          size: 14, color: isSet ? Theme.foreground : Theme.muted)
+                Text(title).lineLimit(1)
             }
-            .padding(.horizontal, 14).frame(height: PaperControl.chipHeight)
-            .background(isSet ? Theme.brandTint : Theme.card, in: Capsule())
-            // 44pt to press; the chip itself stays Paper's 40.
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .choiceChip(isOn: isSet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(spoken)
@@ -456,6 +478,7 @@ struct NewJobSheet: View {
                     if let callerProblem { FieldProblem(message: callerProblem) }
                     else { Text("Search by name, phone or street.").font(Theme.font(13)).foregroundStyle(Theme.muted) }
                 }
+                if let recordsProblem { loadProblem("The customer list didn't load.", recordsProblem) { await loadCustomers() } }
                 callerResults
             }
         }
@@ -590,7 +613,7 @@ struct NewJobSheet: View {
                     .frame(minHeight: 36)
             }
             .disabled(busy)
-            if newName.trimmingCharacters(in: .whitespaces).count > 200 {
+            if !NewCustomerSave.nameFits(newName) {
                 FieldProblem(message: "Keep the name to 200 characters.")
             }
         }
@@ -637,12 +660,14 @@ struct NewJobSheet: View {
                 // A new customer: the typed address is saved with them, as their first property.
                 Text(newAddress.trimmingCharacters(in: .whitespaces).isEmpty
                      ? "Add an address above, or set it on the job later."
-                     : "\(newAddress.trimmingCharacters(in: .whitespaces)) — saved with the new customer.")
+                     : "\(newAddress.trimmingCharacters(in: .whitespaces)). Saved with the new customer.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 4)
             } else if !canReadCustomers {
                 Text("Your role can't read customer addresses; the job is booked without one.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+            } else if let locationsProblem {
+                loadProblem("This customer's addresses didn't load.", locationsProblem) { await loadLocations() }
             } else if !locationsLoaded {
                 SkeletonRows(count: 1, inset: 0)
             } else if locations.isEmpty {
@@ -653,7 +678,10 @@ struct NewJobSheet: View {
                     VStack(spacing: 0) {
                         ForEach(locations) { place in
                             let chosen = draft.locationID == place.id
-                            Button { draft.locationID = chosen ? nil : place.id } label: {
+                            Button {
+                                draft.locationID = chosen ? nil : place.id
+                                needsSiteChoice = false
+                            } label: {
                                 PaperListRow(title: place.address, subtitle: place.label) {
                                     if chosen {
                                         Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
@@ -668,6 +696,16 @@ struct NewJobSheet: View {
                     }
                     .padding(.vertical, PaperCardMetrics.edge)
                 }
+            }
+            if needsSiteChoice || (draft.locationID != nil && (locationsProblem != nil || !canReadCustomers)) {
+                FieldProblem(message: "We can\u{2019}t verify that job site. Choose a service address or leave it off this job.")
+                Button("Leave address off this job") {
+                    draft.locationID = nil
+                    needsSiteChoice = false
+                    error = nil
+                }
+                .frame(minHeight: 44)
+                .disabled(locked)
             }
         }
     }
@@ -799,7 +837,9 @@ struct NewJobSheet: View {
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .disabled(busy || techSaved)
-            if people.isEmpty {
+            if let peopleProblem {
+                loadProblem("The team list didn't load.", peopleProblem) { await loadPeople() }
+            } else if people.isEmpty {
                 Text("Loading the team…").font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
             }
         }
@@ -821,9 +861,7 @@ struct NewJobSheet: View {
                 }
                 Spacer(minLength: 8)
                 if suggested {
-                    // Paper 53A: "Suggested" as a brand chip.
-                    Text("Suggested").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
-                        .padding(.horizontal, 10).frame(height: 26).background(Theme.brandSurface, in: Capsule())
+                    Text("Suggested").font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
                 }
                 if chosen {
                     Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
@@ -841,7 +879,8 @@ struct NewJobSheet: View {
 
     private var newCustomerValid: Bool {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !name.isEmpty && name.count <= 200 && newPhone.count <= 30 && newAddress.count <= 500
+        return !name.isEmpty && NewCustomerSave.nameFits(name) && NewCustomerSave.phoneFits(newPhone)
+            && NewCustomerSave.addressFits(newAddress)
     }
 
     private var canBook: Bool {
@@ -865,9 +904,9 @@ struct NewJobSheet: View {
                 CreamCircleLabel(symbol: savedJob == nil ? "arrow.up" : "arrow.clockwise", ink: true)
                     .opacity(busy ? 0 : 1)
                 if busy {
-                    ProgressView().tint(Color.white)
+                    ProgressView()
                         .frame(width: 44, height: 44)
-                        .background(Theme.brand, in: Circle())
+                        .tint(Theme.onInk).background(Theme.ink, in: Circle())
                 }
             }
             .opacity(allowed ? 1 : 0.4)
@@ -892,8 +931,8 @@ struct NewJobSheet: View {
         titleProblem = title.isEmpty ? "Say what's wrong, like \u{201C}AC not cooling.\u{201D}" : nil
         timeProblem = canAssign && dayChoice != .notYet && when == nil ? "Pick an arrival time, or choose Not yet." : nil
         if callerProblem == nil, draft.customerID.isEmpty, addingCustomer {
-            if newPhone.count > 30 { callerProblem = "Keep the phone number to 30 characters." }
-            else if newAddress.count > 500 { callerProblem = "Keep the address to 500 characters." }
+            if !NewCustomerSave.phoneFits(newPhone) { callerProblem = "Keep the phone number to 30 characters." }
+            else if !NewCustomerSave.addressFits(newAddress) { callerProblem = "Keep the address to 500 characters." }
         }
         if callerProblem == nil, titleProblem == nil, timeProblem == nil, !draft.titleIsTooLong, !draft.notesAreTooLong {
             // Nothing in a field explains it: say so where the page's problems go.
@@ -951,26 +990,72 @@ struct NewJobSheet: View {
     }
 
     private func loadLists() async {
-        let generation = session.generation
-        async let roster: [FieldAssignee] = canAssign ? ((try? await api.fieldAssignees()) ?? []) : []
-        async let all: [CustomerRecord] = canReadCustomers ? ((try? await api.fieldCustomers()) ?? []) : []
-        let (team, customers) = await (roster, all)
-        guard session.generation == generation, !Task.isCancelled else { return }
-        let organizationID = session.activeOrganization?.id
-        people = team
-        records = customers.filter { $0.organizationId == organizationID }
+        async let team: Void = loadPeople()
+        async let customers: Void = loadCustomers()
+        _ = await (team, customers)
     }
 
-    private func loadLocations() async {
-        let customerID = draft.customerID
-        guard !customerID.isEmpty, canReadCustomers else { return }
+    private func loadPeople() async {
+        peopleProblem = nil
+        guard canAssign else { people = []; return }
         let generation = session.generation
+        do {
+            let team = try await api.fieldAssignees()
+            guard session.generation == generation, !Task.isCancelled else { return }
+            people = team
+        } catch {
+            guard session.generation == generation, !Task.isCancelled else { return }
+            people = []
+            peopleProblem = error
+        }
+    }
+
+    private func loadCustomers() async {
+        recordsProblem = nil
+        guard canReadCustomers else { records = []; return }
+        let generation = session.generation
+        do {
+            let customers = try await api.fieldCustomers()
+            guard session.generation == generation, !Task.isCancelled else { return }
+            let organizationID = session.activeOrganization?.id
+            records = customers.filter { $0.organizationId == organizationID }
+        } catch {
+            guard session.generation == generation, !Task.isCancelled else { return }
+            records = []
+            recordsProblem = error
+        }
+    }
+
+    /// A property or unit can suggest a site, but only this customer's current read can confirm it.
+    private func loadLocations() async {
+        locationsProblem = nil
+        loadedSiteContext = nil
+        locations = []
+        locationsLoaded = false
+        let customerID = draft.customerID
+        guard let context = siteContext else { return }
         let organizationID = session.activeOrganization?.id
-        let places = (try? await api.fieldLocations(customerID)) ?? []
-        guard session.generation == generation, draft.customerID == customerID, !Task.isCancelled else { return }
-        locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID }
-        locationsLoaded = true
-        draft.locationID = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+        do {
+            let places = try await api.fieldLocations(customerID)
+            guard siteContext == context, !Task.isCancelled else { return }
+            locations = places.filter { $0.customerId == customerID && $0.organizationId == organizationID && $0.isJobSite }
+            loadedSiteContext = context
+            locationsLoaded = true
+            if !needsSiteChoice {
+                let chosen = Self.chosenLocation(draft.locationID, among: locations, justCreated: createdCustomers.contains(customerID))
+                needsSiteChoice = draft.locationID != nil && chosen == nil
+                draft.locationID = chosen
+            }
+        } catch {
+            guard siteContext == context, !Task.isCancelled else { return }
+            locationsProblem = error
+        }
+    }
+
+    /// What didn't load, why, and Try again. Trying a refused permission again only refuses again.
+    private func loadProblem(_ what: String, _ error: Error, retry: @escaping () async -> Void) -> some View {
+        ErrorBanner(message: "\(what) \(error.plainMessage())",
+                    action: ProblemKind(error) == .forbidden ? nil : ErrorBanner.Action(title: "Try again", run: retry), outer: 0)
     }
 
     /// The server's phone lookup for a typed number (7+ digits). Never blocks booking.
@@ -1023,15 +1108,28 @@ struct NewJobSheet: View {
                 }
                 let body = NewCustomerRequest(name: newName.trimmingCharacters(in: .whitespacesAndNewlines),
                                               phone: clean(newPhone), address: clean(newAddress), accountType: "residential")
-                let outcome = try await NewCustomerSave.run(body, api: api, access: NewCustomerSave.Access(session: session),
+                customerKey.sending(body)
+                let outcome: NewCustomerSave.Outcome
+                do {
+                    outcome = try await NewCustomerSave.run(body, key: customerKey, api: api, access: NewCustomerSave.Access(session: session),
                                                             currentAuthority: { stillHere() })
+                } catch {
+                    customerKey.failed(with: error)
+                    throw error
+                }
                 guard stillHere() else { return }
+                customerKey = NewRecordKey()
                 let customer = outcome.customer
                 createdCustomers.insert(customer.id)
                 knownNames[customer.id] = customer.name
                 draft.customerID = customer.id
                 addingCustomer = false
                 owedProperty = outcome.owed
+                if outcome.savedEarlier {
+                    // They are the caller now, as saved. The job waits until the person has seen that.
+                    self.error = NewCustomerSave.savedEarlierNotice(customer) + " If they\u{2019}re the right customer, book the job. If not, tap Change."
+                    return
+                }
             } else if let owed = owedProperty, owed.customer.id == draft.customerID, owed.retryable {
                 owedProperty = try await NewCustomerSave.add(owed, api: api, access: NewCustomerSave.Access(session: session),
                                                              currentAuthority: { stillHere() }).owed
@@ -1043,10 +1141,30 @@ struct NewJobSheet: View {
                 job = savedJob
             } else {
                 guard let request = draft.request else { return }
-                job = try await api.createFieldJob(request)
+                let verified = loadedSiteContext != nil && loadedSiteContext == siteContext ? locations : []
+                guard !needsSiteChoice, Self.canBook(request, among: verified, organizationID: organizationID) else {
+                    error = "Check the service address before booking this job."
+                    return
+                }
+                do {
+                    job = try await api.createFieldJob(request, key: jobKey.sending(request))
+                } catch {
+                    jobKey.failed(with: error)
+                    throw error
+                }
                 savedJob = job
+                if jobKey.mayHoldEarlierFacts(than: request), !request.matches(job) {
+                    // An earlier try saved this job before the form changed (`NewRecordKey`).
+                    savedEarlier = request.isFor(job.customerId) ? .sameCustomer : .otherCustomer
+                }
             }
             guard stillHere() else { return }
+            if savedEarlier == .otherCustomer {
+                // The time and technician are for the customer in the form, not for the saved job's.
+                let name = match(for: job.customerId)?.name
+                error = "A job for \(name ?? "another customer") was already saved from your first try, before you changed the customer. Open it to change or cancel it, then book this one from a new form."
+                return
+            }
             // 3. When and who, each only when chosen.
             var failed: [String] = []
             if canAssign, let when, !timeSaved,
@@ -1065,13 +1183,21 @@ struct NewJobSheet: View {
             _ = await store.refresh(api)
             guard stillHere() else { return }
             let owedNotice = owedProperty.flatMap { $0.customer.id == job.customerId ? $0.notice : nil }
-            if !failed.isEmpty || owedNotice != nil {
+            let earlierNotice = savedEarlier == nil ? nil
+                : "This job was already saved from your first try. What you changed after that in its title, address or notes isn\u{2019}t on it. Open the job to change it."
+            if !failed.isEmpty || owedNotice != nil || earlierNotice != nil {
                 let parts: [String?] = [failed.isEmpty ? nil : "The job was booked, but the \(failed.joined(separator: " and ")) didn't save. Tap Try again, or open the job to set it there.",
-                                        owedNotice]
+                                        owedNotice, earlierNotice]
                 error = parts.compactMap { $0 }.joined(separator: " ")
+                // Said once, with nothing left to save: pressing again opens the job.
+                if failed.isEmpty && owedNotice == nil { savedEarlier = nil }
                 return
             }
             if session.can("job.view", feature: "jobs") { createdJobID = job.id } else { dismiss() }
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch {
+            // The server's words for the job's title, as the web shows them; the sheet has one error line.
+            // A refusal of the form never shows "validation failed:"; any other refusal keeps its own words.
+            self.error = NewCustomerSave.refusalMessage(error, field: "title")
+        }
     }
 }

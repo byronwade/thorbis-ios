@@ -1,0 +1,90 @@
+name: iOS screens
+
+# Photographs the app's screens on a simulator, light and dark, so a design change can be looked at
+# without a Mac. Ask for it by putting the `screens` label on a pull request, or run it by hand.
+# The pictures show the design preview's sample data only. They are an artifact of the run, and one
+# archive in the repository's object store that no branch holds; the commit's `screens` status names it.
+# `scripts/fetch-screens.sh <commit> <folder>` brings them back.
+
+on:
+  workflow_dispatch:
+    inputs:
+      screens:
+        description: Screens to photograph, separated by spaces (empty for all)
+        default: ""
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XCODE_APP: /Applications/Xcode_26.3.app
+
+jobs:
+  capture:
+    name: Photograph the screens (${{ matrix.look }})
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'screens')
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: write
+      statuses: write
+    strategy:
+      fail-fast: false
+      matrix:
+        look: [light, dark]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Restore Swift packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: swift-packages-${{ hashFiles('project.yml') }}
+      - name: Build the app
+        run: |
+          simulator_id=$(scripts/ci-simulator-id.sh)
+          xcodebuild -quiet -project Thorbis.xcodeproj -scheme Thorbis \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -derivedDataPath "${{ runner.temp }}/ThorbisDerivedData" \
+            -clonedSourcePackagesDirPath "${{ runner.temp }}/SourcePackages" \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= build
+      - name: Photograph the screens
+        env:
+          SCREENS: ${{ inputs.screens }}
+        run: |
+          simulator_id=$(scripts/ci-simulator-id.sh)
+          bounded() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          bounded 300 xcrun simctl bootstatus "$simulator_id" -b
+          app=$(find "${{ runner.temp }}/ThorbisDerivedData/Build/Products" -maxdepth 2 -name 'Thorbis.app' | head -n 1)
+          bounded 120 xcrun simctl install "$simulator_id" "$app"
+          # The first launches on a fresh simulator are slow; this one is thrown away.
+          bounded 60 xcrun simctl launch "$simulator_id" com.thorbis.field --paper-preview >/dev/null 2>&1 || true
+          sleep 45
+          read -r -a screens <<< "$SCREENS"
+          scripts/capture-screens.sh "$simulator_id" "${{ runner.temp }}/screens" ${{ matrix.look }} "${screens[@]}"
+      - name: Save the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screens-${{ matrix.look }}
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Point the commit at the pictures
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-share-screens.sh "${{ runner.temp }}/screens" "$SHA" "${{ matrix.look }}"

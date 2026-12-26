@@ -35,6 +35,12 @@ enum ProfileEdit {
         clean(original) != clean(edited)
     }
 
+    /// Local words only for an empty or changed name: Save sends nothing for an unchanged one.
+    static func shownNameProblem(name: String, original: String, showErrors: Bool, server: String?) -> String? {
+        let checked = showErrors && (clean(name).isEmpty || hasChanges(original: original, edited: name))
+        return (checked ? nameProblem(name) : nil) ?? server
+    }
+
     /// Up to two letters from the name, or from the email when there is no name.
     static func initials(name: String, email: String?) -> String {
         let source = clean(name).isEmpty ? (email ?? "") : clean(name)
@@ -124,10 +130,10 @@ struct EditProfileSheet: View {
     /// The initials circle. There is no photo upload for a person, so there is no Change photo.
     private var avatar: some View {
         Text(ProfileEdit.initials(name: name, email: session.user?.email))
-            .font(Theme.font(24, weight: .semibold))
-            .foregroundStyle(Theme.brandText)
-            .frame(width: 88, height: 88)
-            .background(Theme.brandSurface, in: Circle())
+            .font(Theme.font(24, weight: .medium))
+            .foregroundStyle(Theme.subtle)
+            .frame(width: 80, height: 80)
+            .background(Theme.fill, in: Circle())
             .dynamicTypeSize(...DynamicTypeSize.large)
             .accessibilityHidden(true)
             .frame(maxWidth: .infinity)
@@ -151,7 +157,7 @@ struct EditProfileSheet: View {
                     }
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier("edit-profile-name")
-                if let problem = (showErrors ? ProfileEdit.nameProblem(name) : nil) ?? serverNameProblem {
+                if let problem = ProfileEdit.shownNameProblem(name: name, original: original, showErrors: showErrors, server: serverNameProblem) {
                     FieldProblem(message: problem)
                 }
             }
@@ -193,7 +199,7 @@ struct EditProfileSheet: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 

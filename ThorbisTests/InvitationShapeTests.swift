@@ -20,6 +20,14 @@ final class InvitationShapeTests: XCTestCase {
         XCTAssertEqual(InvitationLink.verificationCallback(for: "../../etc"), "/app/")
     }
 
+    func testTheSharedLinkIsTheOneInTheEmailAndOpensInTheApp() throws {
+        let link = try XCTUnwrap(InvitationLink.url(for: invitationID, origin: "https://thorbis.com"))
+        XCTAssertEqual(link.absoluteString, "https://thorbis.com/app/accept-invitation?id=\(invitationID)")
+        XCTAssertEqual(InvitationLink.id(from: link), invitationID)
+        XCTAssertNil(InvitationLink.url(for: "../../etc", origin: "https://thorbis.com"))
+        XCTAssertNil(InvitationLink.url(for: invitationID, origin: nil))
+    }
+
     @MainActor
     func testConfirmEmailRequestAlwaysCarriesTheCallback() async throws {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, #"{"status":true}"#)]), baseURL: "https://app.thorbis.com")
@@ -30,6 +38,20 @@ final class InvitationShapeTests: XCTestCase {
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any])
         XCTAssertEqual(body["email"] as? String, "tech@example.invalid")
         XCTAssertEqual(body["callbackURL"] as? String, "/app/")
+    }
+
+    @MainActor
+    func testConfirmationRequiresAPositiveReceipt() async {
+        for response in [#"{"status":false}"#, #"{"status":"true"}"#, "{}", "<html>Sign in</html>"] {
+            let client = APIClient(session: URLProtocolFixture.session([.init(200, response)]),
+                                   baseURL: "https://app.thorbis.com")
+            do {
+                try await client.sendInvitationVerificationEmail(email: "tech@example.invalid", invitationID: "inv_1234")
+                XCTFail("Unexpected confirmation without a receipt")
+            } catch {
+                XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+            }
+        }
     }
 
     // MARK: No role

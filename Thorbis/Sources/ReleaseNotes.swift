@@ -2,15 +2,38 @@ import Foundation
 
 /// What changed in each update, shown once in the What's new sheet (design.thorbis.com MA-19..MA-22).
 ///
-/// How to add notes: the pull request that changes what people see adds a new entry at the TOP
-/// of `all`, with an id that is never reused. Unshipped entries fold together in the sheet, so
-/// two PRs in one build just means two entries. Write for the person doing the work (MA-21):
+/// How to add notes: the pull request that changes what people see adds ONE NEW FILE,
+/// `Thorbis/Resources/ReleaseNotes/<id>.json`, with an id that is never reused. Nothing else is
+/// edited, so two pull requests never collide on a note (BYR-2016). Unshipped notes fold together
+/// in the sheet. Write for the person doing the work (MA-21):
 /// - `title`: what they can now do, at most 40 characters ("Mark arrived from the lock screen").
 /// - `detail`: one sentence, at most 110 characters, in domain words. No ticket ids or code names.
 /// - At most five highlights per entry; anything smaller goes in `fixes` as a count.
 /// - `symbol` is an SF Symbol outline name. A change nobody can see gets no note.
-/// `WhatsNewTests` checks every rule above.
+/// `scripts/release_notes.py --check` and `WhatsNewTests` check every rule above.
 enum ReleaseNotes {
+    /// Every note, newest first: the files, then the entries written before files were used.
+    static let all: [ReleaseNote] = newestFirst(added() + archive)
+
+    /// The notes that have a file of their own. A file that cannot be read is left out, so a bad
+    /// note can never stop the app; the check above fails before one can ship.
+    static func added(in bundle: Bundle = .main) -> [ReleaseNote] {
+        let files = bundle.urls(forResourcesWithExtension: "json", subdirectory: "ReleaseNotes") ?? []
+        return files
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .compactMap { (file: URL) -> ReleaseNote? in
+                guard let data = try? Data(contentsOf: file) else { return nil }
+                return try? JSONDecoder().decode(ReleaseNote.self, from: data)
+            }
+    }
+
+    /// By date, newest first; notes of one day keep the order they came in.
+    static func newestFirst(_ notes: [ReleaseNote]) -> [ReleaseNote] {
+        notes.enumerated()
+            .sorted { ($0.element.date, $1.offset) > ($1.element.date, $0.offset) }
+            .map(\.element)
+    }
+
     /// "A simpler Collect payment" (2026-11-16) describes the collect screen as it is now, so it
     /// names only the ways that screen offers in this build (TapToPayReadiness.buildEnabled).
     static func collectPaymentDetail(tapToPayEnabled: Bool) -> String {
@@ -19,7 +42,8 @@ enum ReleaseNotes {
             : "Show a code to scan leads, with Text a pay link, Check, Cash and Bank transfer or other underneath."
     }
 
-    static let all: [ReleaseNote] = [
+    /// Closed: the notes written before each had its own file. Add a file instead of an entry here.
+    static let archive: [ReleaseNote] = [
         ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
@@ -2421,7 +2445,7 @@ enum ReleaseNotes {
     ]
 }
 
-struct ReleaseNote: Identifiable, Equatable, Sendable {
+struct ReleaseNote: Identifiable, Equatable, Sendable, Decodable {
     /// Stable and never reused: the sheet remembers which ids a person has seen.
     let id: String
     /// The day the change merged, as yyyy-MM-dd.
@@ -2430,7 +2454,7 @@ struct ReleaseNote: Identifiable, Equatable, Sendable {
     /// Smaller fixes, shown only as a count.
     var fixes = 0
 
-    struct Highlight: Equatable, Sendable {
+    struct Highlight: Equatable, Sendable, Decodable {
         let symbol: String
         let title: String
         let detail: String
@@ -2445,4 +2469,19 @@ struct ReleaseNote: Identifiable, Equatable, Sendable {
 
     /// "Oct 28"
     var dayLabel: String { day?.formatted(.dateTime.month(.abbreviated).day()) ?? date }
+}
+
+/// In an extension, so the plain initialiser with a default for `fixes` stays.
+extension ReleaseNote {
+    private enum CodingKeys: String, CodingKey {
+        case id, date, highlights, fixes
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        date = try values.decode(String.self, forKey: .date)
+        highlights = try values.decode([Highlight].self, forKey: .highlights)
+        fixes = try values.decodeIfPresent(Int.self, forKey: .fixes) ?? 0
+    }
 }

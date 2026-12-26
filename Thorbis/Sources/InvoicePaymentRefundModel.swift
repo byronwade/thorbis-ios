@@ -75,8 +75,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
     var canSubmitRefund: Bool {
         guard canOfferRefund, storageReady, !isSubmitting,
               let intent, intent.state == .draft, intent.reason == reasonDraft else { return false }
-        let reason = Self.normalizedReason(reasonDraft)
-        return (3...2_000).contains(reason.utf16.count)
+        return FieldRefundReason.fits(Self.normalizedReason(reasonDraft))
     }
 
     var canCheckRefundStatus: Bool {
@@ -136,7 +135,7 @@ final class InvoicePaymentRefundModel: ObservableObject {
         }
 
         let normalizedReason = Self.normalizedReason(reasonDraft)
-        guard (3...2_000).contains(normalizedReason.utf16.count) else {
+        guard FieldRefundReason.fits(normalizedReason) else {
             errorMessage = "Enter a refund reason between 3 and 2,000 characters."
             return false
         }
@@ -429,8 +428,7 @@ enum RefundSendFailure: Equatable {
             if status == 403, problem.category == "authorization" {
                 return problem.detail == overLimitDetail ? .refusedUpFront(overLimitMessage) : .refused(roleRefusedMessage)
             }
-            let reason = problem.detail ?? problem.title ?? "Request failed (\(status))"
-            let words = "Thorbis refused this refund: \(reason)"
+            let words = "Thorbis refused this refund: \(problem.localizedDescription)"
             return problem.category == "validation" ? .refusedUpFront(words) : .refused(words)
         }
         // Never a helper that counts a timeout as no connection: a timed-out request may have arrived.

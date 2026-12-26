@@ -45,7 +45,8 @@ struct JobAddSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
+        .thorbisSheetSurface()
+        .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("job-add-sheet")
     }
 
@@ -53,13 +54,13 @@ struct JobAddSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             PaperSectionLabel(title: title, gap: 0)
             VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ForEach(rows) { row in
                     Button { choose(row) } label: {
                         HStack(spacing: 12) {
                             PaperIcon(row.glyph, size: 22).frame(width: 24).accessibilityHidden(true)
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(row.title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                    Text(row.title).font(Theme.font(16, weight: .medium))
                                     Text(row.subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)
                                 }
                                 .multilineTextAlignment(.leading)
@@ -69,9 +70,6 @@ struct JobAddSheet: View {
                             }
                             .padding(.trailing, 14).padding(.vertical, 8)
                             .frame(minHeight: 62)
-                            .overlay(alignment: .top) {
-                                if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
-                            }
                         }
                         .padding(.leading, 16)
                         .contentShape(Rectangle())
@@ -80,8 +78,8 @@ struct JobAddSheet: View {
                     .accessibilityIdentifier("job-add-\(row.id)")
                 }
             }
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 }

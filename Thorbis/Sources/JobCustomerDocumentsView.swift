@@ -97,9 +97,6 @@ struct JobCustomerDocumentsView: View {
     private var canEditDetails: Bool { details != nil && session.can("customer.edit", feature: "core_crm") }
 
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.documents)
-        #endif
         Group {
             if currentWorkspace {
                 ScrollView {
@@ -109,7 +106,7 @@ struct JobCustomerDocumentsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(eyebrow).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(greeting).font(Theme.font(34)).tracking(-0.85)
+                            Text(greeting).font(Theme.font(34)).tracking(-0.6)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.top, 6)
                                 .accessibilityAddTraits(.isHeader)
@@ -197,10 +194,12 @@ struct JobCustomerDocumentsView: View {
                             .toolbar {
                                 ThorbisToolbarItem(placement: .topBarTrailing) {
                                     Button { Task { await unlock() } } label: {
-                                        Image(systemName: "lock").font(.system(size: 20))
-                                            .frame(width: CustomerModeStyle.target, height: CustomerModeStyle.target)
+                                        // The same quiet circle as every other customer page's lock.
+                                        PaperCircleLabel(symbol: "lock", size: 44, fill: Theme.fill)
+                                            .frame(minWidth: CustomerModeStyle.target, minHeight: CustomerModeStyle.target)
                                             .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(PressStyle())
                                     .accessibilityLabel("Technician: unlock to leave customer mode")
                                     .disabled(unlocking)
                                 }
@@ -209,9 +208,12 @@ struct JobCustomerDocumentsView: View {
                     .toolbar {
                         ThorbisToolbarItem(placement: .topBarTrailing) {
                             Button { Task { await unlock() } } label: {
-                                Image(systemName: "lock").font(.system(size: 20))
-                                    .frame(width: CustomerModeStyle.target, height: CustomerModeStyle.target)
-                            }.accessibilityLabel("Technician: unlock to leave customer mode")
+                                PaperCircleLabel(symbol: "lock", size: 44, fill: Theme.fill)
+                                    .frame(minWidth: CustomerModeStyle.target, minHeight: CustomerModeStyle.target)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Technician: unlock to leave customer mode")
                         }
                     }
             } else {
@@ -226,9 +228,6 @@ struct JobCustomerDocumentsView: View {
             JobEstimateHandoffPreview.shared.releaseHeldApproval(runStopped: handoff?.batch.map { $0.capture == nil } ?? false)
             #endif
         }) {
-            #if DEBUG
-            let _ = FirstOpenProbe.pushed()
-            #endif
             // The handoff guards itself: a changed session or access shows its own hand-back screen.
             if let handoff {
                 JobEstimateHandoffView(model: handoff, handBack: beginHandBack)
@@ -269,12 +268,7 @@ struct JobCustomerDocumentsView: View {
         switch start {
         case .home: break
         case .estimates:
-            if canViewEstimates, handoff != nil {
-                #if DEBUG
-                FirstOpenProbe.mark(.a)
-                #endif
-                withTransaction(instant) { approving = true }
-            }
+            if canViewEstimates, handoff != nil { withTransaction(instant) { approving = true } }
         case .estimate(let id):
             // Opens on this estimate in the job's book; "Review and sign" is one tap away.
             await openEstimate(id)
@@ -355,12 +349,7 @@ struct JobCustomerDocumentsView: View {
     @ViewBuilder private var approveEstimates: some View {
         if handoff != nil, let estimates, estimates.records.contains(where: { $0.status == "sent" }) {
             CustomerPresentationCommit(title: "Review estimates", enabled: openingID == nil, busy: false,
-                                       type: CustomerType(nil)) {
-                #if DEBUG
-                FirstOpenProbe.mark(.aButton)
-                #endif
-                approving = true
-            }
+                                       type: CustomerType(nil)) { approving = true }
                 .accessibilityIdentifier("customer-view-approve-estimates")
         }
     }
@@ -676,7 +665,8 @@ private struct CustomerJobReadOnlyPaper: View {
 
     @ViewBuilder private func lines(_ lines: [FieldLine], currency: String, type: CustomerType) -> some View {
         CustomerIncludedLabel(type: type)
-                    CustomerIncludedLines(lines: lines, type: type, rows: paperLinesTotal(lines).map { [CustomerAmountRow(label: "Total", amount: money($0, currency: currency), emphasis: true)] } ?? [])
+        CustomerIncludedLines(lines: lines, type: type, rows: CustomerDocumentAmounts(lines: lines, currency: currency)
+            .map { customerAmountRows($0, currency: currency, invoice: false) } ?? [])
     }
 
     @ViewBuilder private func estimateLines(_ lines: [FieldLine], currency: String, type: CustomerType, expectedTotal: Int? = nil) -> some View {
@@ -707,7 +697,7 @@ private func customerSectionLabel(_ title: String) -> some View {
 private struct CustomerHomeDocumentRow: View {
     let title: String
     let reference: String
-    /// The document's state as a word; `tint` colours it (Paper draws "Waiting for you" in the warning word colour).
+    /// The document's state as a word; with a `tint` it is waiting on the customer and reads in ink.
     let word: String
     var tint: Color? = nil
     var detail: String? = nil
@@ -741,7 +731,7 @@ private struct CustomerHomeDocumentRow: View {
         let quiet = Theme.font(14)
         var line = Text("\(reference) \u{00B7} ").font(quiet).foregroundStyle(Theme.muted)
             + Text(word).font(Theme.font(14, weight: tint == nil ? .regular : .medium))
-                .foregroundStyle(tint ?? Theme.muted)
+                .foregroundStyle(tint == nil ? Theme.muted : Theme.foreground)
         if let detail, !detail.isEmpty {
             line = line + Text(" \u{00B7} \(detail)").font(quiet).foregroundStyle(Theme.muted)
         }
@@ -831,11 +821,7 @@ private struct CustomerHandBackPill: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(Theme.foreground)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background(Theme.quietFill, in: Capsule())
-            .contentShape(Capsule())
+            .paperButton(.commit, tone: .quiet, fills: true)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Hand back to technician")

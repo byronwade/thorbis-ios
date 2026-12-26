@@ -1,0 +1,160 @@
+# The screens `scripts/capture-screens.sh` photographs, one per line: the name of a
+# `--paper-preview-screen`, then any further launch arguments. `name+suffix` names a second picture
+# of the same screen. These are the places and tasks a person can reach in the alpha.
+
+# Places
+schedule
+schedule-week
+schedule-unscheduled
+my-day
+next-stop
+next-stop-active
+owner-home
+dispatch-board
+jobs
+jobs-filters
+customers
+estimates
+invoices
+payments
+payments-list
+money-estimates
+revenue
+reports
+export-report
+price-book
+attention
+notifications
+properties
+search
+search-typed
+search-empty
+search-customers
+
+# Navigation
+app-menu
+menu
+more
+create-menu
+customize-menu
+
+# A job
+job
+job+bottom --paper-preview-scroll bottom
+job+edit --paper-preview-edit-job
+job-more
+job-estimates
+job-invoice
+job-invoice-empty
+job-activity
+job-notes
+job-media
+job-closeout
+job-assign
+job-add
+job-time
+job-voice-note
+job-checklist
+job-reschedule
+job-cancel
+job-cant-start
+job-running-late
+job-contact
+job-history
+job-unpaid
+new-job
+book-job-filled
+book-job-filled+bottom --paper-preview-scroll-end
+book-job+errors --paper-preview-form-errors
+
+# A customer
+customer
+customer-details
+customer-activity
+customer-jobs
+customer-money
+customer-records
+customer-media
+new-customer
+property-detail
+
+# Estimates and invoices
+new-estimate
+estimate-detail
+estimate-detail+bottom --paper-preview-scroll bottom
+estimate-draft
+estimate-revision
+estimate-revisions
+builder-options
+builder-picker
+builder-line
+builder-text
+invoice-detail
+invoice-detail+bottom --paper-preview-scroll bottom
+invoice-editor
+invoice-editor-line
+invoice-payment
+invoice-payment-refund
+invoice-payment-refund-form
+
+# Held by the customer
+present-estimate
+present-estimate-detail
+present-estimate-review
+present-invoice
+present-invoice-pay
+customer-view
+customer-view-estimates
+customer-view-invoice
+public-estimate
+signature
+
+# Team, settings and help
+team
+team-roles
+role-editor
+member-access
+settings
+business-settings
+customer-display
+checklist-templates
+help
+whats-new
+
+# Signing in and starting out
+state-login
+state-login-error
+state-session-expired
+state-workspaces
+state-opening
+acct-intro
+acct-signup
+acct-forgot
+acct-join
+acct-profile
+acct-account
+acct-privacy
+acct-notifications
+acct-saved-work
+acct-company
+acct-hours
+acct-password
+acct-primer-location
+onboard-signup
+onboard-company
+onboard-details
+onboard-setup
+onboard-trade
+onboard-wizard
+
+# States
+state-empty
+state-errors
+state-loading
+state-sheets
+state-toasts
+state-customer
+offline
+offline-job
+bar-live
+bar-syncing

@@ -117,7 +117,7 @@ final class InvoiceRevisionsTests: XCTestCase {
         XCTAssertEqual(JobReopenFailure.of(problem(409, code: "job_canceled")), .canceled)
         XCTAssertEqual(JobReopenFailure.of(problem(409, code: "job_completion_changed")), .changed)
         XCTAssertEqual(JobReopenFailure.of(problem(400, category: "validation")), .invalid)
-        XCTAssertEqual(JobReopenFailure.of(problem(500)), .other("The server's words"))
+        XCTAssertEqual(JobReopenFailure.of(problem(500)), .other("Thorbis couldn\u{2019}t answer just now. Try again in a minute."))
         XCTAssertTrue(JobReopenFailure.changed.reloadsJob)
         XCTAssertTrue(JobReopenFailure.canceled.reloadsJob)
         XCTAssertFalse(JobReopenFailure.notAllowed.reloadsJob)
@@ -170,6 +170,7 @@ final class InvoiceRevisionsTests: XCTestCase {
         XCTAssertEqual(posts.count, 2)
         let retry = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(posts.last?.body)) as? [String: Any])
         XCTAssertEqual(retry["expectedLinesRevision"] as? Int, 5, "The retry carries the revision just read")
+        XCTAssertEqual(retry["expectedStatus"] as? String, "issued", "and the status the person was shown")
         XCTAssertEqual(adder.billed(on: try invoice()), [estimateID])
     }
 
@@ -210,6 +211,7 @@ final class InvoiceRevisionsTests: XCTestCase {
     func testEveryNamedRefusalHasPlainWords() {
         let words: [String: String] = [
             "invoice_lines_revision_stale": "This invoice changed. Check it and try again.",
+            "invoice_issued_since_read": "This invoice was sent while you had it open. Check it, then try again.",
             "estimate_already_billed": "This estimate is already on the invoice.",
             "estimate_not_approved_for_job": "Only an approved estimate for this job can be added.",
             "invoice_total_below_paid": "That would make the invoice less than what\u{2019}s been paid.",
@@ -244,7 +246,7 @@ final class InvoiceRevisionsTests: XCTestCase {
                            .message(InvoiceRevisionWords.message(code: code) ?? ""), code)
         }
         XCTAssertEqual(InvoiceEstimateAddFailure.of(problem(409, code: "unknown_code")), .message("The server's words"))
-        XCTAssertEqual(InvoiceEstimateAddFailure.of(problem(500)), .message("The server's words"))
+        XCTAssertEqual(InvoiceEstimateAddFailure.of(problem(500)), .message("Thorbis couldn\u{2019}t answer just now. Try again in a minute."))
     }
 
     func testTheOfferNeedsTheFlagAnApprovedEstimateAndALiveInvoice() throws {
@@ -348,10 +350,10 @@ final class InvoiceRevisionsTests: XCTestCase {
         let other = Problem(title: "authorization", status: 403, detail: "not permitted: invoice.edit (no_grant)",
                             code: nil, category: "authorization")
         XCTAssertEqual(InvoiceRevisionWords.lineEditMessage(other), InvoiceRevisionWords.roleRefused)
-        // A feature that is off keeps its own words.
+        // A feature that is off says that, without its name in the code.
         let off = Problem(title: "feature unavailable", status: 403, detail: "invoice_revisions is not released to this organization",
                           code: nil, category: "feature_unavailable")
-        XCTAssertEqual(InvoiceRevisionWords.lineEditMessage(off), "invoice_revisions is not released to this organization")
+        XCTAssertEqual(InvoiceRevisionWords.lineEditMessage(off), "This isn\u{2019}t turned on for your company. Ask your office.")
     }
 
     func testLineEditRefusalsReadInPlainWordsAndKeepStaleHandling() {
@@ -411,9 +413,17 @@ final class InvoiceRevisionsTests: XCTestCase {
         XCTAssertEqual(InvoiceRevisionWords.row(revision(1, kind: "created", total: 42_000, at: "2026-11-18T17:02:00Z"), timeZone: zone, locale: locale),
                        "Created \u{00B7} $420.00 \u{00B7} Nov 18, 11:02 AM")
         XCTAssertEqual(InvoiceRevisionWords.kindWord("lines_edited"), "Lines changed")
+        XCTAssertEqual(InvoiceRevisionWords.kindWord("issued"), "Issued")
         XCTAssertEqual(InvoiceRevisionWords.kindWord("something_new"), "Changed")
         XCTAssertEqual(InvoiceRevisionWords.row(revision(4, kind: "created", total: 100, at: "not a date"), timeZone: zone, locale: locale),
                        "Created \u{00B7} $1.00")
+    }
+
+    func testAnInvoiceThatWasOnlyMadeAndIssuedHasNoChanges() {
+        XCTAssertFalse(history([]).hasChanges)
+        XCTAssertFalse(history([revision(1, kind: "created"), revision(2, kind: "issued")]).hasChanges)
+        XCTAssertTrue(history([revision(1, kind: "issued"), revision(2, kind: "lines_edited")]).hasChanges)
+        XCTAssertTrue(history([revision(1, kind: "created"), revision(2, kind: "estimate_added")]).hasChanges)
     }
 
     func testTheUnsignedNoteNeedsAnEarlierSignedVersionOnAnIssuedInvoice() {

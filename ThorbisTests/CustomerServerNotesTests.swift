@@ -1,0 +1,87 @@
+import XCTest
+@testable import Thorbis
+
+/// The customer notes the whole company reads: `GET` and `POST /v1/customers/{id}/notes`.
+@MainActor
+final class CustomerServerNotesTests: XCTestCase {
+    private let customerID = "00000000-0000-4000-8000-000000000021"
+    private let ramon = "00000000-0000-4000-8000-000000000001"
+    private let jorge = "00000000-0000-4000-8000-000000000002"
+
+    private func client(_ replies: [URLProtocolFixture.Reply]) -> APIClient {
+        APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com")
+    }
+
+    private func note(_ id: String, _ body: String, by author: String, name: String? = nil) -> String {
+        let writer = name.map { #","authorName":"\#($0)""# } ?? ""
+        return #"{"id":"\#(id)","customerId":"\#(customerID)","authorUserId":"\#(author)","body":"\#(body)","createdAt":"2026-12-20T17:00:00.000Z"\#(writer)}"#
+    }
+
+    private func page(_ notes: [String]) -> String {
+        #"{"items":[\#(notes.joined(separator: ","))]}"#
+    }
+
+    func testReadsTheCompanysNotesWithTheirWriters() async {
+        let api = client([.init(200, page([note("n2", "Dog in back yard", by: jorge, name: "Jorge Alvarez"),
+                                           note("n1", "Prefers texts", by: ramon)]))])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.notes?.map(\.id), ["n2", "n1"], "Newest first, as the server sends them")
+        XCTAssertEqual(URLProtocolFixture.recorded.first?.url?.path, "/v1/customers/\(customerID)/notes")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+        let locale = Locale(identifier: "en_US")
+        let lines = (model.notes ?? []).map { CustomerNoteRules.byline($0, me: ramon, calendar: calendar, locale: locale) }
+        XCTAssertEqual(lines, ["Jorge Alvarez · Dec 20, 2026", "You · Dec 20, 2026"])
+        // A writer the server has no name for is never shown as an id.
+        let stranger = (model.notes ?? []).last.map { CustomerNoteRules.byline($0, me: jorge, calendar: calendar, locale: locale) }
+        XCTAssertEqual(stranger, "Dec 20, 2026")
+        XCTAssertEqual(CustomerNoteRules.firstLines((model.notes ?? []).map { $0.body }), "Dog in back yard · Prefers texts")
+    }
+
+    func testAddingANoteSendsTheWordsAndShowsItFirst() async throws {
+        let api = client([.init(200, page([note("n1", "Prefers texts", by: jorge)])),
+                          .init(201, note("n2", "Gate sticks", by: ramon))])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+        XCTAssertEqual(model.notes?.map(\.id), ["n2", "n1"])
+        let request = try XCTUnwrap(URLProtocolFixture.recorded.last)
+        XCTAssertEqual(request.method, "POST")
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: String]
+        XCTAssertEqual(body, ["body": "Gate sticks"], "The customer is in the address, never in the body")
+    }
+
+    func testANoteWhoseAnswerWasLostIsNotWrittenTwice() async throws {
+        let first = note("n1", "Prefers texts", by: ramon), landed = note("n2", "Gate sticks", by: ramon)
+        // The save reached the server and its answer did not; the notes read next already have it.
+        let api = client([.init(200, page([first])), .init(502, "{}"), .init(200, page([landed, first]))])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+        XCTAssertEqual(model.notes?.map(\.id), ["n2", "n1"])
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testARefusedNoteIsNotLookedFor() async {
+        let api = client([.init(200, page([])), .init(403, #"{"title":"Forbidden","status":403}"#)])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        do {
+            try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+            XCTFail("A refusal is an error")
+        } catch {}
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2, "Refused is refused: there is nothing to look for")
+        XCTAssertEqual(model.notes, [])
+    }
+
+    func testOnlyANewNoteInTheSameWordsByTheSamePersonCountsAsSaved() throws {
+        let known = try JSONDecoder().decode(CustomerNoteRecord.self, from: Data(note("n1", "Gate sticks", by: ramon).utf8))
+        let other = try JSONDecoder().decode(CustomerNoteRecord.self, from: Data(note("n2", "Gate sticks", by: jorge).utf8))
+        XCTAssertNil(CustomerNoteRules.landed("Gate sticks", by: ramon, in: [other, known], known: ["n1"]))
+        XCTAssertEqual(CustomerNoteRules.landed("Gate sticks", by: ramon, in: [other, known], known: [])?.id, "n1")
+        XCTAssertNil(CustomerNoteRules.landed("Gate sticks", by: nil, in: [known], known: []))
+    }
+}

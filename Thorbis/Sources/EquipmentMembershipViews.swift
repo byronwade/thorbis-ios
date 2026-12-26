@@ -19,7 +19,7 @@ struct CustomerEquipmentSection: View {
     @State private var opened: EquipmentRecord?
     @State private var error: String?
 
-    private var canEdit: Bool { editable && session.can("customer.edit", feature: "core_crm") }
+    private var canEdit: Bool { editable && session.can("customer.edit", feature: AlphaFeature.equipmentMemberships) }
     private var shown: [EquipmentRecord] {
         guard let onlyLocationID else { return items }
         return items.filter { $0.locationId == nil || $0.locationId == onlyLocationID }
@@ -158,11 +158,11 @@ struct EquipmentEditor: View {
                                 .textInputAutocapitalization(.characters)
                             Button { scanning = true } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: "viewfinder").font(.system(size: 14, weight: .semibold))
+                                    Image(systemName: "viewfinder").font(.system(size: 14, weight: .medium))
                                         .accessibilityHidden(true)
                                     Text("Scan data plate").lineLimit(1)
                                 }
-                                .paperButton(.compact, tone: .tinted)
+                                .paperButton(.compact, tone: .quiet)
                             }
                             .buttonStyle(PressStyle())
                             .disabled(busy)
@@ -224,7 +224,7 @@ struct EquipmentEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(busy)
             .thorbisConfirm("Remove this equipment?", isPresented: $confirmRemove,
@@ -501,6 +501,7 @@ struct MembershipPlanPicker: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .presentationDetents([.medium, .large])
+        .thorbisSheetSurface()
     }
 }
 
@@ -610,10 +611,7 @@ struct EquipmentUnitRow: View {
                          meta: serial, subtitleLines: 2) {
                 HStack(spacing: 12) {
                     if let word {
-                        Text(word)
-                            .font(Theme.font(14, weight: .medium))
-                            .foregroundStyle(expired ? Theme.muted : Theme.success)
-                            .lineLimit(1).fixedSize()
+                        StatusWord(text: word, tint: expired ? nil : Theme.success)
                     }
                     if chevron { PaperRowChevron() }
                 }
@@ -645,7 +643,9 @@ struct EquipmentDetailView: View {
 
     private var shown: EquipmentRecord { current ?? unit }
     private var customer: Customer? { store.customers.first { $0.id == shown.customerId } }
-    private var canCreateJob: Bool { session.can("job.create", feature: "jobs") }
+    private var canCreateJob: Bool {
+        session.can("job.create", feature: "jobs") && !locations.contains { $0.id == shown.locationId && !$0.isJobSite }
+    }
 
     /// "Danielle Marlowe · 412 Birchwood Ln".
     private var subtitle: String {
@@ -671,7 +671,7 @@ struct EquipmentDetailView: View {
         if let end = shown.warrantyEnd {
             let expired = end < Calendar.current.startOfDay(for: .now)
             rows.append(EquipmentFact(label: "Warranty until", value: end.formatted(date: .abbreviated, time: .omitted),
-                                      tint: expired ? Theme.muted : Theme.success))
+                                      tint: expired ? Theme.muted : Theme.foreground))
         }
         return rows
     }
@@ -725,7 +725,7 @@ struct EquipmentDetailView: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         // Paper 86A: "+ Start a job for this unit" is the page's commit, pinned at the foot.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if canCreateJob, customer != nil, !typeSize.isAccessibilitySize {
@@ -866,12 +866,12 @@ struct CompanyEquipmentBook: View {
         .task(id: session.generation) { await load() }
         .thorbisDestination(item: $opened) { unit in
             EquipmentDetailView(unit: unit, locations: [],
-                                canEdit: session.can("customer.edit", feature: "core_crm")) { await load() }
+                                canEdit: session.can("customer.edit", feature: AlphaFeature.equipmentMemberships)) { await load() }
         }
     }
 
     private func load() async {
-        guard session.can("customer.view", feature: "core_crm") else { onLoaded(false); onCount(0); return }
+        guard session.can("customer.view", feature: AlphaFeature.equipmentMemberships) else { onLoaded(false); onCount(0); return }
         do {
             let loaded = try await api.allEquipment()
             items = loaded
@@ -1039,7 +1039,7 @@ struct CompanyAgreementsBook: View {
     }
 
     private func load() async {
-        guard session.can("customer.view", feature: "core_crm") else { onLoaded(false); onCount(0); return }
+        guard session.can("customer.view", feature: AlphaFeature.equipmentMemberships) else { onLoaded(false); onCount(0); return }
         do {
             let loaded = try await api.allMemberships()
             items = loaded

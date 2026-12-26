@@ -110,6 +110,9 @@ enum PaperPreview {
     }
     /// Set once a document's Description sheet has opened; the preview's document changes wait for it.
     @MainActor static var descriptionOpened = false
+    /// Set once customer estimate browsing has moved to another estimate; under slow invalidation alone
+    /// "End sample session shortly" waits for it.
+    @MainActor static var estimateBrowsingMoved = false
     /// Set once the price book's local item sheet has opened; `--paper-preview-pricebook-from-detail` waits for it.
     @MainActor static var priceBookDetailOpened = false
     /// Set when the saved work review's discard question opens and cleared by the two sample access buttons;
@@ -326,6 +329,16 @@ enum PaperPreview {
     static var estimate: EstimateRecord {
         let json = #"{"id":"00000000-0000-4000-8000-000000002218","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000412","createdByUserId":"00000000-0000-4000-8000-000000000001","status":"sent","currentRevisionNumber":2,"title":"AC repair and compressor replacement","lines":[{"id":"00000000-0000-4000-8000-000000009211","description":"Compressor diagnostic","quantity":1,"unitPrice":{"amount":12000,"currency":"USD"},"source":{"kind":"manual","addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z"}},{"id":"00000000-0000-4000-8000-000000009212","description":"Replace compressor","quantity":1,"unitPrice":{"amount":85000,"currency":"USD"},"source":{"kind":"price_book","priceBookItemId":"00000000-0000-4000-8000-000000009201","priceBookRevision":4,"originalDescription":"Replace compressor","originalUnitPrice":{"amount":85000,"currency":"USD"},"addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z","overriddenFields":[]}}],"options":[{"id":"00000000-0000-4000-8000-000000009213","title":"Full system replacement","description":"Includes new compressor and efficiency inspection","lines":[{"id":"00000000-0000-4000-8000-000000009214","description":"System replacement","quantity":1,"unitPrice":{"amount":225000,"currency":"USD"},"source":{"kind":"manual","addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z"}}],"totalAmount":225000,"currency":"USD"}],"createdAt":"2026-07-18T12:00:00Z","updatedAt":"2026-07-20T12:00:00Z","sentAt":"2026-07-20T12:00:00Z"}"#
         let record = try! JSONDecoder().decode(EstimateRecord.self, from: Data(json.utf8))
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-saved-credit") {
+            // A historical fixed credit that differs from today's calculated percentage.
+            let lines: [[String: Any]] = [
+                ["id": "00000000-0000-4000-8000-000000009301", "description": "Repair", "quantity": 1,
+                 "unitPrice": ["amount": 100000, "currency": "USD"]],
+                ["id": "00000000-0000-4000-8000-000000009302", "description": "Discount · 10% — Loyalty", "quantity": 1,
+                 "unitPrice": ["amount": -7500, "currency": "USD"]]
+            ]
+            return changed(record, ["lines": lines, "options": NSNull()])
+        }
         guard (ProcessInfo.processInfo.arguments.contains("--paper-preview-long-catalog-sections") ||
                ProcessInfo.processInfo.arguments.contains("--paper-preview-max-catalog-sections")),
               let option = record.options?.first else { return record }
@@ -535,6 +548,14 @@ enum PaperPreview {
         return box
     }
 
+    /// `--paper-preview-update-needed`: the office wants a newer build, for the update sheet and
+    /// its row in Settings.
+    @MainActor static func updateGate() -> AppUpdateGate {
+        let gate = AppUpdateGate(defaults: defaults(), build: "100")
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-update-needed") { gate.heard("101") }
+        return gate
+    }
+
     @MainActor static func mediaStore() -> PendingMediaStore {
         let root = savedWorkRoot() ?? FileManager.default.temporaryDirectory.appendingPathComponent("ThorbisPreviewMedia", isDirectory: true)
         let args = ProcessInfo.processInfo.arguments
@@ -703,7 +724,7 @@ enum PaperPreview {
 
     @MainActor static var banner: some View {
         Text(isJobEstimateHandoff ? "LOCAL TEST · SAMPLE APPROVALS ONLY" : "DESIGN PREVIEW · SAMPLE DATA · READ ONLY")
-            .font(.system(size: 9, weight: .semibold)).tracking(0.4)
+            .font(.system(size: 9, weight: .medium)).tracking(0.4)
             .foregroundStyle(Color.orange).frame(maxWidth: .infinity).padding(.vertical, 3)
             .background(Color.black)
             .accessibilityLabel("Design preview. Sample data. Read only. No network connection.")
@@ -1454,7 +1475,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     ("organization.settings.edit", "Can edit company and billing settings", "team_and_company"),
                     ("job.assign", "Can dispatch and reassign jobs", "operations"), ("location.view", "Can view technician GPS and location", "operations"),
                     ("customer.message", "Can message customers", "operations"), ("report.export", "Can export reports and data", "operations")]
-                return ["capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
+                let grants = [["capability": "job.view", "scope": "organization"], ["capability": "job.assign", "scope": "organization"]]
+                let presets: [[String: Any]] = [
+                    ["id": "manager", "version": 3, "label": "Manager", "description": "Runs the day without owner permissions.", "grants": grants],
+                    ["id": "csr", "version": 1, "label": "CSR", "description": "Takes calls, books jobs and sends paperwork.", "grants": grants]]
+                return ["presets": presets, "capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
                                                     "allowedScopes": [["id": "organization", "label": "Everything"]], "supportedConditions": [Any]()] as [String: Any] }]
             }
         }
@@ -1478,6 +1503,29 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                 ["id": "n2", "role": "technician", "channel": "in_app", "status": "sent", "scheduledFor": soon, "currentCycle": true, "createdAt": ago],
                 ["id": "n3", "role": "customer", "channel": "email", "stage": "en_route", "status": "missing_contact", "scheduledFor": soon, "currentCycle": true,
                  "createdAt": ISO8601DateFormatter().string(from: Date())],
+            ] as [[String: Any]]]
+        }
+        // A job's audit trail: who did what, and a move on the calendar that can still be undone.
+        if path.hasPrefix("/v1/activity/job/") {
+            guard PaperPreview.screen == "job-activity" else { return ["items": [Any]()] }
+            let job = PaperPreview.jobID
+            let jorge = "00000000-0000-4000-8000-000000008801"
+            let undo: [String: Any] = [
+                "id": "job.undoReschedule", "label": "Undo reschedule", "actionClass": "undo", "command": "jobs.undoReschedule",
+                "input": ["jobId": job, "sourceAuditId": "00000000-0000-4000-8000-000000009503"],
+                "request": ["method": "POST", "path": "/v1/jobs/\(job)/reschedule/undo",
+                            "body": ["sourceAuditId": "00000000-0000-4000-8000-000000009503"]] as [String: Any],
+                "confirmation": "none", "requiresReason": false, "requiresOnline": true
+            ]
+            return ["items": [
+                ["id": "00000000-0000-4000-8000-000000009503", "action": "job.scheduled", "description": "Appointment scheduled",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 20), "related": ["job": job],
+                 "changes": [["field": "scheduledFor", "from": today(hour: 8, minute: 0), "to": today(hour: 10, minute: 30)]], "actions": [undo]],
+                ["id": "00000000-0000-4000-8000-000000009502", "action": "job.assigned", "description": "job assigned",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 10), "related": ["job": job],
+                 "changes": [["field": "assignedToUserId", "from": "", "to": jorge]]],
+                ["id": "00000000-0000-4000-8000-000000009501", "action": "job.created", "description": "job created",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 0), "related": ["job": job]]
             ] as [[String: Any]]]
         }
         // An estimate's or invoice's audit trail.
@@ -1519,11 +1567,15 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         // Company payments (payments.all): a card payment today, cash yesterday, one refunded.
         if path == "/v1/query", queryItems.contains(where: { $0.name == "resourceId" && $0.value == "payments" }) {
             let day: (Double) -> String = { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-$0 * 86_400)) }
+            // Asked for some invoices only (a customer's page): the sample payments sit on one of them.
+            if let filter = queryItems.first(where: { $0.name == "filter" })?.value, !filter.contains(PaperPreview.invoice.id.lowercased()) {
+                return ["resourceId": "payments", "items": [[String: Any]]()]
+            }
             return ["resourceId": "payments", "items": [
                 ["id": "p1", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "34000",
-                 "payments.method": "card", "payments.status": "succeeded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],
+                 "payments.method": "card", "payments.status": "recorded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],
                 ["id": "p2", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": 12000,
-                 "payments.method": "cash", "payments.status": "succeeded", "payments.refunded_amount": 0, "payments.recorded_at": day(1)]],
+                 "payments.method": "cash", "payments.status": "recorded", "payments.refunded_amount": 0, "payments.recorded_at": day(1)]],
                 ["id": "p3", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "9500",
                  "payments.method": "card", "payments.status": "refunded", "payments.refunded_amount": "9500", "payments.recorded_at": day(6)]],
             ] as [[String: Any]]]
@@ -1792,6 +1844,8 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         case "/v1/features":
             let decision = ["enabled": true, "released": true, "entitled": true]
             var enabledFeatures = ["jobs", "core_crm", "estimates", "estimate_option_signing", "invoicing", "price_book"]
+            // Design previews show the places held out of the alpha too (BYR-2004).
+            enabledFeatures += [AlphaFeature.equipmentMemberships, AlphaFeature.teamGoals, AlphaFeature.deviceBooks]
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-estimate-group-feature") { enabledFeatures.append("estimate_line_groups") }
             if PaperPreview.isPaymentRefundPreview || PaperPreview.isPaymentCollectionPreview || ["revenue", "owner-home", "payments-list"].contains(PaperPreview.screen) { enabledFeatures.append("payments") }
             if PaperPreview.screen.hasPrefix("billing") { enabledFeatures.append("progress_billing") }
@@ -1839,6 +1893,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             waiting["sentAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10 * 86_400))
             return ["items": matchingCustomer(scaledDocuments([waiting]), queryItems: queryItems)]
         case "/v1/query":
+            // Only the price book has sample rows below: a question about anything else has none.
+            if let asked = queryItems.first(where: { $0.name == "resourceId" })?.value, asked != "price_book_items" {
+                return ["schemaVersion": 1, "resourceId": asked, "purpose": "collection", "localMode": "complete",
+                        "items": [[String: Any]](), "nextCursor": NSNull(), "planId": "paper-preview", "viewId": NSNull()] as [String: Any]
+            }
             if PaperPreview.screen == "price-book", ProcessInfo.processInfo.arguments.contains("--paper-preview-pricebook-long"),
                queryItems.first(where: { $0.name == "resourceId" })?.value == "price_book_items" {
                 let id = "00000000-0000-4000-8000-000000009201"
@@ -2318,7 +2377,13 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         }
         if PaperPreview.isJobScreenPreview || PaperPreview.screen == "customer-jobs",
            let index = listed.firstIndex(where: { ($0["id"] as? String) == PaperPreview.jobID }) {
-            listed[index]["locationId"] = PaperPreview.homeLocationID
+            if ProcessInfo.processInfo.arguments.contains("--paper-preview-job-without-site") {
+                listed[index]["locationId"] = NSNull()
+            } else if ProcessInfo.processInfo.arguments.contains("--paper-preview-job-missing-site") {
+                listed[index]["locationId"] = "00000000-0000-4000-8000-000000007099"
+            } else {
+                listed[index]["locationId"] = PaperPreview.homeLocationID
+            }
             // A dispatched job's moves as the live server lists them (build 125's status sheet), so
             // the job screen's status popover and ••• show every allowed move.
             if PaperPreview.isJobScreenPreview, listed[index]["status"] as? String == "dispatched" {

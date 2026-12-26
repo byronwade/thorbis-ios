@@ -192,7 +192,11 @@ final class JobOverviewUITests: XCTestCase {
         money.tap()
         let invoices = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Invoices")).firstMatch
         XCTAssertTrue(invoices.waitForExistence(timeout: 10), "Money shows after switching while scrolled")
-        app.buttons["job-section-overview"].firstMatch.tap()
+        // Switch back immediately, even if the first section change is still animating.
+        let overview = app.buttons["job-section-overview"].firstMatch
+        overview.tap()
+        XCTAssertTrue(overview.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(invoices.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["job-title"].waitForExistence(timeout: 10), "The app still answers")
     }
 
@@ -270,6 +274,13 @@ final class JobOverviewUITests: XCTestCase {
         }
     }
 
+    /// At a fractional origin XCTest can report a 44pt target as 43.99999999999997pt.
+    /// Allow one unit of rounding in the screen coordinates, far below one device pixel.
+    private func checkCustomerTarget(_ frame: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThanOrEqual(frame.width + frame.maxX.ulp, 44, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.height + frame.maxY.ulp, 44, file: file, line: line)
+    }
+
     func testCustomerLinkIsComfortableAndOpensCustomerProfile() {
         let app = preview("job", working: true)
         // Owner 2026-11-21: the customer is the first pill of the related row under the header.
@@ -287,8 +298,7 @@ final class JobOverviewUITests: XCTestCase {
             if frame.minY <= barBottom { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
         }
         XCTAssertTrue(customer.isHittable)
-        XCTAssertGreaterThanOrEqual(customer.frame.height, 44)
-        XCTAssertGreaterThanOrEqual(customer.frame.width, 44)
+        checkCustomerTarget(customer.frame)
         XCTAssertTrue(customer.label.contains("Danielle Marlowe"))
         customer.tap()
         XCTAssertTrue(app.buttons["Customer actions"].waitForExistence(timeout: 10))
@@ -306,8 +316,7 @@ final class JobOverviewUITests: XCTestCase {
         // Danielle Marlowe. Measure once this launch's customer list has put the short name in.
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "I"), object: customer)], timeout: 15), .completed,
                        customer.label)
-        XCTAssertGreaterThanOrEqual(customer.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(customer.frame.height, 44)
+        checkCustomerTarget(customer.frame)
     }
 
     func testJobOverviewKeepsVisitActionsBeforeCustomerDetails() {
@@ -335,14 +344,14 @@ final class JobOverviewUITests: XCTestCase {
             XCTAssertTrue(title.waitForExistence(timeout: 20), "\(section) has not loaded on At this address")
         }
         let details = app.buttons["More job details"]
-        for _ in 0..<12 where !details.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0..<12 where !app.thorbisCanReach(details) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(details.frame.height, 44, "The whole details row toggles")
         details.tap()
         // The job number lives in the header's eyebrow; the details fold out when it was booked.
         let booked = app.staticTexts["Booked"]
         XCTAssertTrue(booked.waitForExistence(timeout: 5))
-        for _ in 0..<6 where !booked.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0..<6 where !app.thorbisCanReach(booked) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(booked.isHittable)
     }
 
@@ -353,7 +362,7 @@ final class JobOverviewUITests: XCTestCase {
     private func revealAboveJobBar(_ element: XCUIElement, in app: XCUIApplication) {
         let commit = app.buttons["job-commit"]
         func barTop() -> CGFloat { commit.exists ? commit.frame.minY - 12 : app.frame.maxY }
-        for _ in 0..<12 where !(element.isHittable && element.frame.maxY <= barTop()) {
+        for _ in 0..<12 where !(app.thorbisCanReach(element) && element.frame.maxY <= barTop()) {
             app.swipeUp(velocity: .slow)
         }
         XCTAssertLessThanOrEqual(element.frame.maxY, barTop(), "\(element.label) should scroll clear of the job's bar")
@@ -701,8 +710,7 @@ final class JobOverviewUITests: XCTestCase {
     private func closeSheet(_ app: XCUIApplication) {
         let close = app.buttons.matching(NSPredicate(format: "label == %@", "Close")).firstMatch
         if close.exists && close.isHittable { close.tap() } else { app.swipeDown(velocity: .fast) }
-        let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["Job actions"])
-        XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 10), .completed, "The sheet closes")
+        XCTAssertTrue(app.thorbisWaitToReach(app.buttons["Job actions"], timeout: 10), "The sheet closes")
     }
 
     private func button(startingWith title: String, in app: XCUIApplication) -> XCUIElement {

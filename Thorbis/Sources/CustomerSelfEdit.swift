@@ -205,7 +205,8 @@ struct CustomerSelfEditDraft: Codable, Equatable {
     var nameError: String? {
         let value = Self.clean(name)
         if value.isEmpty { return "Enter your name." }
-        if value.count > 200 { return "Use 200 characters or fewer." }
+        // customers.update: nameSchema trims, then counts UTF-16 units (valibot maxLength 200).
+        if !ServerTextLength.fitsUTF16(value, limit: 200) { return "Use 200 characters or fewer." }
         return nil
     }
 
@@ -214,6 +215,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
     var newContactError: String? {
         guard hasNewContact else { return nil }
         if Self.clean(newContactName).isEmpty { return "Add a name for the new contact." }
+        if let problem = Self.contactLengthProblem(name: newContactName, phone: newContactPhone) { return problem }
         return Self.emailProblem(newContactEmail)
     }
 
@@ -221,6 +223,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
         var errors: [String: String] = [:]
         for contact in contacts {
             if Self.clean(contact.name).isEmpty { errors[contact.id] = "Add a name." }
+            else if let problem = Self.contactLengthProblem(name: contact.name, phone: contact.phone) { errors[contact.id] = problem }
             else if let problem = Self.emailProblem(contact.email) { errors[contact.id] = problem }
         }
         return errors
@@ -234,7 +237,7 @@ struct CustomerSelfEditDraft: Codable, Equatable {
 
     var isValid: Bool {
         nameError == nil && emailError == nil && newContactError == nil && contactErrors.isEmpty && locationErrors.isEmpty &&
-        Self.clean(phone).count <= 30 && Self.clean(address).count <= 500
+        ServerTextLength.fitsUTF16(Self.clean(phone), limit: 30) && ServerTextLength.fitsUTF16(Self.clean(address), limit: 500)
     }
 
     private var hasNewContact: Bool {
@@ -337,6 +340,16 @@ struct CustomerSelfEditDraft: Codable, Equatable {
         }
     }
 
+    /// customers.addContact and updateContact trim, then count UTF-16 units: name 200, phone 30. The
+    /// limits live on CustomerContactDraft; this screen has no role field.
+    private static func contactLengthProblem(name: String, phone: String) -> String? {
+        switch CustomerContactDraft(name: name, role: nil, email: nil, phone: phone).tooLongField {
+        case .name?: "Use 200 characters or fewer."
+        case .phone?: "Keep the phone number to 30 characters."
+        case .role?, nil: nil
+        }
+    }
+
     private static func emailProblem(_ value: String) -> String? {
         let cleaned = clean(value)
         guard !cleaned.isEmpty else { return nil }
@@ -394,7 +407,7 @@ struct CustomerCommitButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) } else if let icon { Image(systemName: icon) }
+                if busy { ProgressView() } else if let icon { Image(systemName: icon) }
                 Text(title).font(Theme.customerFont(CustomerModeStyle.body, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -402,9 +415,7 @@ struct CustomerCommitButton: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: .infinity)
             .frame(minHeight: sizeClass == .regular ? CustomerModeStyle.regularCommitHeight : CustomerModeStyle.commitHeight)
-            // Paper v2: the commit is a brand pill with white type.
-            .foregroundStyle(Color.white)
-            .background(Theme.brand, in: Capsule())
+            .commitGround(enabled: !busy)
         }
         .disabled(busy)
     }
@@ -429,9 +440,6 @@ struct CustomerModeOwnerUnlockButton: View {
     @Environment(\.customerModeUnlock) private var unlock
     @State private var busy = false
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.unlock) { Self._printChanges() }
-        #endif
         Button {
             guard !busy, let unlock else { return }
             busy = true
@@ -484,9 +492,6 @@ struct CustomerModeContainer<Content: View>: View {
     @State private var unlocking = false
 
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.container)
-        #endif
         NavigationStack {
             Group {
                 if handingBack { handBackScreen } else { content({ handingBack = true }) }
@@ -547,7 +552,7 @@ struct CustomerModeContainer<Content: View>: View {
         VStack(spacing: 20) {
             Spacer()
             Image(systemName: "hand.wave").font(.system(size: 44)).foregroundStyle(Theme.brandText).accessibilityHidden(true)
-            Text("Thank you").font(Theme.customerFont(34, weight: .bold)).tracking(-0.85)
+            Text("Thank you").font(Theme.customerFont(34, weight: .bold)).tracking(-0.6)
                 .accessibilityAddTraits(.isHeader)
             Text("Please hand the device back to your technician.")
                 .font(Theme.customerFont(CustomerModeStyle.body)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
@@ -926,11 +931,17 @@ final class CustomerSelfEditModel: ObservableObject {
         } catch is CancellationError {
             if writeInFlight { saveNeedsReconciliation = true; saveError = "Some changes may have saved. Check the customer record before trying again." }
         } catch {
-            if writeInFlight || pendingWrite != nil {
+            let needsSignal = "Saving needs a connection. Try again when you have signal."
+            if writeInFlight, error.neverReachedServer, (try? checkpoint(current, pending: nil)) != nil {
+                // This write never left the phone, so there is nothing to look for on the record: a
+                // new contact would never be found there and could not be saved again. The edits
+                // still to send stay, and Save sends them. A timeout is not this.
+                saveError = needsSignal
+            } else if writeInFlight || pendingWrite != nil {
                 saveNeedsReconciliation = true
                 saveError = "Some changes may have saved. Check the customer record before trying again."
             } else {
-                saveError = error.isConnectivityFailure ? "Saving needs a connection. Try again when you have signal." : error.localizedDescription
+                saveError = error.isConnectivityFailure ? needsSignal : error.localizedDescription
             }
         }
     }}
@@ -1143,7 +1154,7 @@ struct CustomerSelfEditForm: View {
                     .focused($focused)
                     .accessibilityLabel(label)
                 if let error {
-                    Text(error).font(Theme.customerFont(CustomerModeStyle.smallest)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: error, font: Theme.customerFont(CustomerModeStyle.smallest))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1156,8 +1167,9 @@ struct CustomerSelfEditForm: View {
         Button(action: action) {
             Text(title).font(Theme.customerFont(CustomerModeStyle.body, weight: .medium))
                 .frame(maxWidth: .infinity).frame(height: CustomerModeStyle.commitHeight)
-                .foregroundStyle(selected ? Theme.brandText : Theme.foreground)
-                .background(selected ? Theme.brandSurface : Theme.card, in: Capsule())
+                .foregroundStyle(selected ? Theme.foreground : Theme.subtle)
+                .background(selected ? Theme.chosen : Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(selected ? Theme.borderStrong : Theme.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1189,7 +1201,7 @@ struct CustomerSelfEditReview: View {
                 Text("Check the last change").font(Theme.customerFont(24, weight: .medium))
                 Text("A previous request may have saved. Your other edits are kept on this device. Check the customer record before continuing.")
                     .font(Theme.customerFont(15)).foregroundStyle(Theme.muted)
-                if let message = model.saveError { Text(message).font(Theme.customerFont(13)).foregroundStyle(Theme.destructive) }
+                if let message = model.saveError { ProblemLine(message: message, font: Theme.customerFont(13)) }
                 if let evidence = model.recoveryEvidence {
                     Text("Current customer record").font(Theme.customerFont(17, weight: .medium))
                     Text(evidence.record.name).font(Theme.customerFont(15))
@@ -1255,7 +1267,7 @@ struct CustomerSelfEditReview: View {
         let changes = model.draft?.changeSummary ?? []
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Review changes").font(Theme.customerFont(34, weight: .bold)).tracking(-0.85)
+                Text("Review changes").font(Theme.customerFont(34, weight: .bold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
                 Text("These save to the customer's record and activity under your name.")
                     .font(Theme.customerFont(15)).foregroundStyle(Theme.muted)
@@ -1268,7 +1280,7 @@ struct CustomerSelfEditReview: View {
                 .padding(.horizontal, 16)
                 .panelBackground(cornerRadius: Theme.cardRadius)
                 if let saveError = model.saveError {
-                    Text(saveError).font(Theme.customerFont(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: saveError, font: Theme.customerFont(13))
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: 10))
                 }

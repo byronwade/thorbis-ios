@@ -90,8 +90,7 @@ extension XCUIApplication {
         waitForShell(file: file, line: line)
         let show = buttons["sidebar-show"]
         if !show.exists {
-            let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: buttons["sidebar-search"])
-            XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 30), .completed, "The docked sidebar is not reachable", file: file, line: line)
+            XCTAssertTrue(thorbisWaitToReach(buttons["sidebar-search"], timeout: 30), "The docked sidebar is not reachable", file: file, line: line)
             return
         }
         if buttons["sidebar-search"].waitForExistence(timeout: 2), buttons["sidebar-search"].isHittable { return }
@@ -171,6 +170,41 @@ extension XCUIApplication {
         return frame
     }
 
+    /// `isHittable`, but false while the element is off screen or has no frame yet. Asked then, XCTest
+    /// does not answer: it fails the test ("Failed to determine hittability … Activation point
+    /// invalid"). 11 of the 53 iPhone UI jobs that failed from 13 Nov to 25 Dec 2026 ended that way.
+    func thorbisCanReach(_ element: XCUIElement) -> Bool {
+        thorbisUsableFrame(of: element) != nil && element.isHittable
+    }
+
+    /// Waits until `thorbisCanReach`. An `NSPredicate` on `hittable` asks XCTest the same question
+    /// and fails the same way, so it must not be used for a control that can still be moving.
+    func thorbisWaitToReach(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !thorbisCanReach(element) {
+            guard Date() < deadline else { return false }
+            usleep(200_000)
+        }
+        return true
+    }
+
+    /// The first match that is enabled, has its centre inside `bounds` and ends above `foot`, with
+    /// its frame. One read counts the matches and one reads each (`snapshot()`), where asking a match
+    /// for `exists`, `isEnabled` and `frame` in turn is a read apiece, and a read takes half a second
+    /// on a busy Mac. Bound by index, for the reason `thorbisFrontButton` gives.
+    func thorbisFirstEnabled(_ query: XCUIElementQuery, in bounds: CGRect,
+                             above foot: CGFloat) -> (button: XCUIElement, frame: CGRect)? {
+        for index in 0..<query.count {
+            let button = query.element(boundBy: index)
+            guard let seen = try? button.snapshot(), seen.isEnabled else { continue }
+            let frame = seen.frame
+            guard frame.midX.isFinite, frame.midY.isFinite, frame.width > 1, frame.height > 1, frame.maxY <= foot,
+                  bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+            return (button, frame)
+        }
+        return nil
+    }
+
     /// The front-most matching button. A `ThorbisMenu` popover sits above the page, so `firstMatch`
     /// can be a row behind it with an invalid frame.
     func thorbisFrontButton(matching predicate: NSPredicate) -> XCUIElement {
@@ -224,6 +258,16 @@ extension XCUIApplication {
     /// control also reads "Done" on screen; tests must not match that one.
     var keyboardDoneButton: XCUIElement { buttons["keyboard-done"] }
 
+    /// The picker focuses its search after presentation. The text field can appear in an
+    /// earlier snapshot while the sheet is still moving.
+    func waitForPriceBookFocus(file: StaticString = #filePath, line: UInt = #line) {
+        let circle = buttons["price-book-keyboard"].firstMatch
+        XCTAssertTrue(circle.waitForExistence(timeout: 10), file: file, line: line)
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Hide keyboard"), object: circle)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed,
+                       "The search field takes focus when the picker opens", file: file, line: line)
+    }
+
     /// Waits until price-book search exists, trying both element types.
     func waitForPriceBookSearch(timeout: TimeInterval = 10) -> XCUIElement {
         let field = textFields["price-book-search"]
@@ -263,6 +307,25 @@ extension XCUIApplication {
         }
         add.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(buttons["price-book-done"].waitForExistence(timeout: 10), "Add item opens the price book", file: file, line: line)
+    }
+}
+
+extension XCUIElement {
+    /// XCTest's `waitForExistence(timeout:)`, without its first second when the element is already there.
+    ///
+    /// XCTest's own waits a second before it looks at all. In run 51846975658 that second was 48 of the
+    /// 243 minutes the iPhone UI tests took (BYR-2018). This one looks first, and hands over to XCTest's
+    /// when nothing is there yet. It has the same name on purpose: a test target's own member is chosen
+    /// over an imported one, so every test uses it without being told to.
+    ///
+    /// - It returns while a page may still be sliding in. A tap waits for the app to be idle by itself;
+    ///   a test that measures a frame waits for it with `thorbisWaitToReach` or `thorbisStableButton`.
+    /// - Look once, and only at this element. `scripts/ci_cancelled_taps.py` knows a tap the simulator
+    ///   lost by the steps "Tap", "Checking existence of X", "Waiting Ns for X to exist".
+    func waitForExistence(timeout: TimeInterval) -> Bool {
+        if exists { return true }
+        // Through `AnyObject`, which only sees Objective-C methods: XCTest's, not this one again.
+        return (self as AnyObject).waitForExistence?(timeout: timeout) ?? false
     }
 }
 

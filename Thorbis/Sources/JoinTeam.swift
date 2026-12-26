@@ -74,6 +74,12 @@ enum InvitationLink {
         // A validated id is letters, digits, "-" and "_", which the web's encodeURIComponent keeps.
         return "\(webAppBase)\(webPath)?id=\(id)"
     }
+
+    /// The address the invitation email links to, for sending by hand. Nil for an id the page refuses.
+    static func url(for id: String, origin: String?) -> URL? {
+        guard let origin, validated(id) != nil else { return nil }
+        return URL(string: origin + verificationCallback(for: id))
+    }
 }
 
 // MARK: - Server answers
@@ -160,6 +166,21 @@ enum InvitationRefusal: Equatable {
     }
 }
 
+/// Why a confirmation email was not sent, in the words of the join screens. Apart from the views so it is unit-tested.
+enum ConfirmationEmailWords {
+    static func notSent(_ error: Error) -> String {
+        // Connection words only when no answer came; then the 429 and 403 words; else what the server said.
+        if error.isConnectivityFailure { return InvitationRefusal.unreachable.message }
+        if let failure = error as? Problem, failure.status == 429 {
+            return "Too many confirmation emails were requested. Wait a few minutes, then try again."
+        }
+        if ProblemKind(error) == .forbidden {
+            return "The confirmation email could not be sent for this account. Ask whoever invited you to check the email address on the invitation."
+        }
+        return error.plainMessage()
+    }
+}
+
 /// Words for an invitation's role and dates.
 enum InvitationWords {
     /// Said for an invitation that carries no role.
@@ -217,22 +238,51 @@ extension APIClient {
 
     func sendInvitationVerificationEmail(email: String, invitationID: String?) async throws {
         struct Body: Encodable { let email: String; let callbackURL: String }
-        let _: EmptyResponse = try await send("POST", "/api/auth/send-verification-email",
-                                              body: Body(email: email, callbackURL: InvitationLink.verificationCallback(for: invitationID)),
-                                              authed: false)
+        let _: IdentityEmailReceipt = try await send(
+            "POST", "/api/auth/send-verification-email",
+            body: Body(email: email, callbackURL: InvitationLink.verificationCallback(for: invitationID)),
+            authed: false
+        )
     }
 }
 
-/// Accept, then reopen the session so the new workspace (made active by the server) is loaded.
+/// Accept once. If a connection drops while the workspace opens, retry only
+/// that second step. The invitation has already been consumed on the server.
 @MainActor
 enum InvitationJoin {
-    static func join(invitationID: String, organizationID: String, api: APIClient, session: SessionController) async throws {
-        try await api.acceptInvitation(id: invitationID)
+    struct Accepted: LocalizedError {
+        let invitationID: String
+        let organizationID: String
+        let userID: String
+        var errorDescription: String? {
+            "Your invitation was accepted. Check your connection and try opening the company again."
+        }
+    }
+
+    static func join(invitationID: String, organizationID: String, api: APIClient, session: SessionController,
+                     retry: Accepted? = nil) async throws {
+        let accepted: Accepted
+        if let retry, retry.invitationID == invitationID, retry.organizationID == organizationID {
+            accepted = retry
+        } else {
+            guard let account = session.user?.id else {
+                throw Problem(title: nil, status: 401, detail: "Log in again to join this company.")
+            }
+            let identity = session.generation
+            try await api.acceptInvitation(id: invitationID)
+            guard identity == session.generation, session.user?.id == account else { throw CancellationError() }
+            accepted = Accepted(invitationID: invitationID, organizationID: organizationID, userID: account)
+        }
+
+        guard session.user == nil || session.user?.id == accepted.userID else { throw accepted }
         await session.restore()
+        guard session.user?.id == accepted.userID else { throw accepted }
         if session.activeOrganization?.id != organizationID,
            session.organizations.contains(where: { $0.id == organizationID }) {
             await session.selectOrganization(id: organizationID)
         }
+        guard session.phase == .ready, !session.isOffline, session.user?.id == accepted.userID,
+              session.activeOrganization?.id == organizationID else { throw accepted }
     }
 }
 
@@ -272,7 +322,12 @@ struct JoinTeamFlow: View {
     @State private var email = ""
     @State private var password = ""
     @State private var showPassword = false
+    @State private var acceptedInvitation: InvitationJoin.Accepted?
     @State private var verificationSent = false
+    /// Signing out asks first only when it would delete work this phone hasn't sent.
+    @EnvironmentObject private var outbox: FieldOutbox
+    @EnvironmentObject private var pendingMedia: PendingMediaStore
+    @State private var confirmSignOut = false
 
     var body: some View {
         ScrollView {
@@ -285,6 +340,7 @@ struct JoinTeamFlow: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(Theme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .signOutConfirm(isPresented: $confirmSignOut) { Task { await signOutAndRestart() } }
         // Waits out a cold launch's session restore; never resets a step the person is on.
         .task(id: session.phase) {
             if step == .loading || step == .welcome { await start() }
@@ -361,15 +417,15 @@ struct JoinTeamFlow: View {
             closeBar
             HStack(spacing: 10) {
                 Text(InvitationWords.initial(invitation.organizationName))
-                    .font(Theme.font(17, weight: .bold)).foregroundStyle(Color.white)
+                    .font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
                     .frame(width: 36, height: 36)
-                    .background(Theme.brand, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .accessibilityHidden(true)
                 Text(invitation.organizationName).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
             }
             .padding(.top, 40)
             Text("You're invited")
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .foregroundStyle(Theme.foreground)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -397,22 +453,25 @@ struct JoinTeamFlow: View {
     private func invitationLead(_ invitation: InvitationDetails) -> Text {
         let who = Text(invitation.inviterEmail ?? "Your team")
         let lead = who + Text(" invited you to ")
-            + Text(invitation.organizationName).foregroundStyle(Theme.foreground).fontWeight(.semibold)
+            + Text(invitation.organizationName).foregroundStyle(Theme.foreground).fontWeight(.medium)
         // With no role the sentence ends at the company; the Role row below still says "Team member".
         guard InvitationWords.hasRole(invitation.role) else { return lead + Text(".") }
         return lead + Text(" as a ")
-            + Text(InvitationWords.role(invitation.role)).foregroundStyle(Theme.foreground).fontWeight(.semibold)
+            + Text(InvitationWords.role(invitation.role)).foregroundStyle(Theme.foreground).fontWeight(.medium)
             + Text(".")
     }
 
     private var confirmEmail: some View {
         VStack(alignment: .leading, spacing: 0) {
             closeBar
+            let address = session.user?.email ?? session.confirmationEmail ?? "your email"
             JoinHeading(title: "Confirm your email",
-                        message: "Before you join, confirm that \(session.user?.email ?? "your email") is yours. We will email you a link.")
+                        message: session.user == nil
+                            ? "Check \(address) for a confirmation link or request one below. Return here to log in and join your team. Already have an account? Log in below."
+                            : "Before you join, confirm that \(address) is yours. We will email you a link.")
                 .padding(.top, 40)
             if verificationSent {
-                Text("We sent a confirmation link. Open it, then come back here and join.")
+                Text("If this address needs confirmation, a new link is on its way.")
                     .font(Theme.font(15)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4).padding(.top, 16)
@@ -448,14 +507,14 @@ struct JoinTeamFlow: View {
     private func joined(_ organization: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(systemName: "checkmark")
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(Theme.success)
                 .frame(width: 64, height: 64)
                 .background(Theme.successSurface, in: Circle())
                 .accessibilityHidden(true)
                 .padding(.top, 56)
             Text(welcomeTitle)
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -567,23 +626,33 @@ struct JoinTeamFlow: View {
             case .loading:
                 EmptyView()
             case .details(let invitation):
-                commit("Accept invite", id: "join-accept") { Task { await accept(invitation) } }
+                commit(acceptedInvitation == nil ? "Accept invite" : "Open company", id: "join-accept") {
+                    Task { await accept(invitation) }
+                }
                 if let inviter = invitation.inviterEmail {
                     note("Not you? Ask \(inviter) to resend the invite.")
                 }
             case .confirmEmail:
-                commit(verificationSent ? "I've confirmed it" : "Send confirmation email", id: "join-confirm-email") {
-                    Task { if verificationSent { await lookUp() } else { await sendVerification() } }
+                if session.user == nil {
+                    commit("Log in", id: "join-confirm-login") {
+                        problem = nil
+                        verificationSent = false
+                        step = .signIn
+                    }
+                } else {
+                    commit(verificationSent ? "I've confirmed it" : "Send confirmation email", id: "join-confirm-email") {
+                        Task { if verificationSent { await lookUp() } else { await sendVerification() } }
+                    }
                 }
-                if verificationSent {
-                    quiet("Send again", id: "join-send-again") { Task { await sendVerification() } }
+                if verificationSent || session.user == nil {
+                    quiet(verificationSent ? "Send another link" : "Send confirmation email", id: "join-send-again") { Task { await sendVerification() } }
                 }
             case .refused(let refusal):
                 switch refusal {
                 case .unreachable, .other:
                     commit("Try again", id: "join-retry") { Task { await start() } }
                 case .wrongAccount, .signedOut:
-                    commit("Sign out", id: "join-sign-out") { Task { await signOutAndRestart() } }
+                    commit("Sign out", id: "join-sign-out") { askToSignOut() }
                 case .verifyEmail:
                     commit("Send confirmation email", id: "join-confirm-email") { Task { await sendVerification() } }
                 case .gone:
@@ -606,7 +675,7 @@ struct JoinTeamFlow: View {
     private func commit(_ title: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 Text(title)
             }
             .inkCommit()
@@ -678,11 +747,13 @@ struct JoinTeamFlow: View {
             nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
         }
         guard address.contains("@") else { problem = "Add the email the invitation was sent to."; return }
-        guard !password.isEmpty else { problem = "Create a password."; return }
+        guard password.count >= 8 else { problem = "Use at least 8 characters for your password."; return }
+        guard password.count <= 128 else { problem = "Use 128 characters or fewer for your password."; return }
         busy = true
         defer { busy = false }
         problem = nil
-        if let refused = await session.signUp(name: fullName, email: address, password: password) {
+        if let refused = await session.signUp(name: fullName, email: address, password: password,
+                                              invitationID: invitationID) {
             // The server refused the name: say it under the name, not again under the password.
             nameProblem = NameRule.message(refused, kind: .person); nameFocused = true; return
         }
@@ -702,6 +773,14 @@ struct JoinTeamFlow: View {
     }
 
     private func afterAccount() async {
+        if let address = session.confirmationEmail {
+            email = address
+            password = ""
+            showPassword = false
+            verificationSent = false
+            step = .confirmEmail
+            return
+        }
         guard session.user != nil else {
             problem = LoginCopy.message(for: session.error)
             return
@@ -717,8 +796,12 @@ struct JoinTeamFlow: View {
         problem = nil
         do {
             try await InvitationJoin.join(invitationID: invitation.id, organizationID: invitation.organizationId,
-                                          api: api, session: session)
+                                          api: api, session: session, retry: acceptedInvitation)
+            acceptedInvitation = nil
             step = .joined(invitation.organizationName)
+        } catch let accepted as InvitationJoin.Accepted {
+            acceptedInvitation = accepted
+            problem = accepted.errorDescription
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)
@@ -727,7 +810,7 @@ struct JoinTeamFlow: View {
     }
 
     private func sendVerification() async {
-        guard !busy, let address = session.user?.email else { return }
+        guard !busy, let address = session.user?.email ?? session.confirmationEmail else { return }
         busy = true
         defer { busy = false }
         problem = nil
@@ -735,18 +818,24 @@ struct JoinTeamFlow: View {
             try await api.sendInvitationVerificationEmail(email: address, invitationID: invitationID)
             step = .confirmEmail
             verificationSent = true
-        } catch let failure as Problem where failure.status == 429 {
-            problem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            // Connection words only when no answer came; otherwise what the server said.
-            problem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
+            problem = ConfirmationEmailWords.notSent(error)
+        }
+    }
+
+    private func askToSignOut() {
+        if SignOutLoss.warning(media: pendingMedia, outbox: outbox) == nil {
+            Task { await signOutAndRestart() }
+        } else {
+            confirmSignOut = true
         }
     }
 
     private func signOutAndRestart() async {
         busy = true
         await session.signOut()
+        acceptedInvitation = nil
         busy = false
         verificationSent = false
         step = .welcome
@@ -769,6 +858,7 @@ struct JoinWorkspaceView: View {
     @State private var linkProblem: String?
     @State private var recent: [UserInvitation] = []
     @State private var recentProblem: InvitationRefusal?
+    @State private var acceptedInvitation: InvitationJoin.Accepted?
     @State private var joining: String?
     @State private var joinProblem: String?
     @State private var verificationSent = false
@@ -781,7 +871,7 @@ struct JoinWorkspaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Join another workspace")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -799,8 +889,8 @@ struct JoinWorkspaceView: View {
                     foundCard(found).padding(.top, 10)
                     Button { Task { await join(id: found.id, organizationID: found.organizationId) } } label: {
                         HStack(spacing: 8) {
-                            if joining == found.id { ProgressView().tint(.white) }
-                            Text("Join \(found.organizationName)")
+                            if joining == found.id { ProgressView() }
+                            Text(acceptedInvitation?.invitationID == found.id ? "Open company" : "Join \(found.organizationName)")
                         }
                         .inkCommit()
                     }
@@ -851,17 +941,17 @@ struct JoinWorkspaceView: View {
         }
         .padding(.leading, 16).padding(.trailing, 6)
         .frame(minHeight: 54)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(linkFocused ? Theme.brand : Color.clear, lineWidth: 1.5))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+            .strokeBorder(linkFocused ? Theme.brand : Theme.border, lineWidth: linkFocused ? 1.5 : 1))
     }
 
     private func foundCard(_ invitation: InvitationDetails) -> some View {
         HStack(spacing: 12) {
             Text(InvitationWords.initial(invitation.organizationName))
-                .font(Theme.font(16, weight: .bold)).foregroundStyle(Theme.brandText)
+                .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                 .frame(width: 40, height: 40)
-                .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(invitation.organizationName).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
@@ -871,7 +961,7 @@ struct JoinWorkspaceView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -938,7 +1028,8 @@ struct JoinWorkspaceView: View {
                     if joining == invitation.id {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("Join").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        Text(acceptedInvitation?.invitationID == invitation.id ? "Open" : "Join")
+                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
                     }
                 }
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -996,8 +1087,13 @@ struct JoinWorkspaceView: View {
         defer { joining = nil }
         joinProblem = nil
         do {
-            try await InvitationJoin.join(invitationID: id, organizationID: organizationID, api: api, session: session)
+            try await InvitationJoin.join(invitationID: id, organizationID: organizationID,
+                                          api: api, session: session, retry: acceptedInvitation)
+            acceptedInvitation = nil
             onJoined?()
+        } catch let accepted as InvitationJoin.Accepted {
+            acceptedInvitation = accepted
+            joinProblem = accepted.errorDescription
         } catch is CancellationError {
         } catch {
             let refusal = InvitationRefusal.from(error)
@@ -1012,12 +1108,9 @@ struct JoinWorkspaceView: View {
         do {
             try await api.sendInvitationVerificationEmail(email: address, invitationID: pastedID)
             verificationSent = true
-        } catch let failure as Problem where failure.status == 429 {
-            joinProblem = "Too many confirmation emails were requested. Wait a few minutes, then try again."
         } catch is CancellationError {
         } catch {
-            // Connection words only when no answer came; otherwise what the server said.
-            joinProblem = error.isConnectivityFailure ? InvitationRefusal.unreachable.message : error.plainMessage()
+            joinProblem = ConfirmationEmailWords.notSent(error)
         }
     }
 }
@@ -1059,19 +1152,16 @@ struct InvitationLinkEntry: View {
                     Button {
                         if let pasted = UIPasteboard.general.string { link = pasted }
                     } label: {
-                        Text("Paste").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.foreground)
-                            .padding(.horizontal, 14).frame(height: 40)
-                            .background(Theme.fill, in: Capsule())
-                            .frame(minHeight: 44).contentShape(Rectangle())
+                        Text("Paste").paperButton(.compact, tone: .quiet)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("invite-link-paste")
                 }
                 .padding(.leading, 16).padding(.trailing, 6)
                 .frame(minHeight: 54)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(focused ? Theme.brand : Color.clear, lineWidth: 1.5))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                    .strokeBorder(focused ? Theme.brand : Theme.border, lineWidth: focused ? 1.5 : 1))
                 .padding(.top, 18)
                 if let problem { FieldProblem(message: problem).padding(.horizontal, 4).padding(.top, 8) }
             }
@@ -1108,7 +1198,7 @@ private struct JoinHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(Theme.heading()).tracking(-0.56)
+                .font(Theme.heading()).tracking(-0.36)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -1128,7 +1218,7 @@ private struct JoinCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 

@@ -22,6 +22,11 @@ struct NextStopPlace: Codable, Equatable {
     /// Optional, so a copy saved on this phone before it existed still reads.
     var fromCustomer: Bool?
 
+    /// A job can be moved to another site while its card or a saved copy is still on screen.
+    func matches(_ job: Job, organizationID: String?) -> Bool {
+        self.organizationID == organizationID && jobID == job.id && customerID == job.customerId && locationID == job.locationId
+    }
+
     /// The street line: what a tech reads at a glance before tapping Directions.
     var firstLine: String? { Self.firstLine(address) }
 
@@ -40,7 +45,9 @@ struct NextStopPlace: Codable, Equatable {
     mutating func setPlace(from locations: [ServiceLocationRecord], customerAddress: String?) {
         if let locationID {
             // The job's own service location only, for its own customer (JobLocationPolicy).
-            let record = locations.first { $0.id == locationID && $0.customerId == customerID && $0.organizationId == organizationID }
+            let record = locations.first {
+                $0.id == locationID && $0.customerId == customerID && $0.organizationId == organizationID && $0.kind != "billing"
+            }
             address = record?.address
             coordinates = record?.coordinates
             fromCustomer = nil
@@ -184,7 +191,7 @@ final class JobAddressBook: ObservableObject {
             }
             guard identity == key else { return }
             loaded.insert(customerID)
-            for place in places where place.customerId == customerID && place.organizationId == organizationID {
+            for place in places where place.customerId == customerID && place.organizationId == organizationID && place.kind != "billing" {
                 let line = NextStopPlace.firstLine(place.address)
                 if !place.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.places["\(customerID)|\(place.id)"] = (place.address, place.coordinates)
@@ -332,8 +339,8 @@ struct NextStopLocationNotice: View {
         }
         .padding(.leading, 12)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        // Paper v2: an inner tile on a radius-20 card is radius 14.
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        // An inner tile steps down one radius from its card.
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("next-stop-location-off")
     }

@@ -116,8 +116,7 @@ final class CommsInboxUITests: XCTestCase {
         menu.tap()
         let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", row, "inbox-more-menu")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
-        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: item)
-        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.thorbisWaitToReach(item, timeout: 5), app.debugDescription)
         item.tap()
         _ = item.waitForNonExistence(timeout: 5)
     }

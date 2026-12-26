@@ -161,10 +161,9 @@ final class OfficeSlotQueueTests: XCTestCase {
         XCTAssertEqual(scope.message(rowsListed: false), noAccess)
         XCTAssertEqual(scope.message(rowsListed: true), noAccess)
         XCTAssertFalse(scope.offersRetry(offline: false))
-        // A server error, a paging bound and a repeated cursor: the read-failed words with the
-        // server's own, and Try again.
+        // A paging bound and a repeated cursor: the read-failed words with the server's own, and
+        // Try again.
         let cases: [(Error, String)] = [
-            (Problem(title: "Internal Server Error", status: 500, detail: nil), "Internal Server Error"),
             (Problem(title: "conflict", status: 409, detail: "office review pagination exceeded its scan bound", category: "conflict"),
              "office review pagination exceeded its scan bound"),
             (Problem(title: "conflict", status: 409, detail: "office review pagination did not advance", category: "conflict"),
@@ -183,9 +182,17 @@ final class OfficeSlotQueueTests: XCTestCase {
             // With no connection nothing can be sent, so nothing is offered.
             XCTAssertFalse(problem.offersRetry(offline: true), detail)
         }
-        // A detail that already ends a sentence keeps its own stop.
-        let stopped = OfficeSlotListProblem(Problem(title: "Unavailable", status: 503, detail: "Try again in a minute."))
-        XCTAssertEqual(stopped.message(rowsListed: true), "\(readAgain) Try again in a minute. \(lastRead)")
+        // A server error is said in plain words, which end as a sentence already.
+        let outage = "Thorbis couldn\u{2019}t answer just now. Try again in a minute."
+        for stopped in [Problem(title: "Internal Server Error", status: 500, detail: nil), Problem(title: "Unavailable", status: 503, detail: "pool exhausted")] {
+            let problem = OfficeSlotListProblem(stopped)
+            XCTAssertEqual(problem.kind, .failed)
+            XCTAssertEqual(problem.detail, outage)
+            XCTAssertEqual(problem.message(rowsListed: false), "\(loadFailed) \(outage)")
+            XCTAssertEqual(problem.message(rowsListed: true), "\(readAgain) \(outage) \(lastRead)")
+            XCTAssertTrue(problem.offersRetry(offline: false))
+            XCTAssertFalse(problem.offersRetry(offline: true))
+        }
         let lost = OfficeSlotListProblem(URLError(.networkConnectionLost))
         XCTAssertEqual(lost.kind, .failed)
         XCTAssertTrue(lost.message(rowsListed: false).hasPrefix(loadFailed))
@@ -207,7 +214,7 @@ final class OfficeSlotQueueTests: XCTestCase {
         ]), baseURL: "https://app.thorbis.com")
         let queue = OfficeSlotQueue()
         let failed = OfficeSlotListNotice(kind: .failed,
-                                          message: "Could not load the follow-ups waiting for a slot. Internal Server Error",
+                                          message: "Could not load the follow-ups waiting for a slot. Thorbis couldn\u{2019}t answer just now. Try again in a minute.",
                                           offersRetry: true)
 
         // A first read that fails, with nothing listed yet: said, not silence that reads as nothing waiting.
@@ -232,7 +239,7 @@ final class OfficeSlotQueueTests: XCTestCase {
         XCTAssertEqual(queue.reviews.count, 1)
         XCTAssertEqual(queue.notice(offline: false),
                        OfficeSlotListNotice(kind: .failed,
-                                            message: "Could not read the list again. Internal Server Error. The rows below are from the last read.",
+                                            message: "Could not read the list again. Thorbis couldn\u{2019}t answer just now. Try again in a minute. The rows below are from the last read.",
                                             offersRetry: true))
         XCTAssertNil(queue.notice(offline: true))
 

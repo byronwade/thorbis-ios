@@ -2,11 +2,17 @@ import Foundation
 
 struct StaffNotice: Decodable, Identifiable {
     let id: String
+    /// Empty on a notice about an estimate, which names `estimateId` instead.
     let jobId: String
     let title: String
     let meta: String
     let at: String?
     let read: Bool
+    /// A customer asked for changes to this estimate.
+    var estimateId: String? = nil
+
+    var route: PaperRoute { estimateId.map(PaperRoute.estimate) ?? .job(jobId) }
+    var opens: String { estimateId == nil ? "Opens the job" : "Opens the estimate" }
 }
 
 enum StaffUnreadState: String, Decodable { case present, none, unknown }
@@ -72,8 +78,7 @@ enum PriceBookLoadError {
             if problem.title == "Invalid API response" || problem.title == "Invalid Price Book response" {
                 return friendly
             }
-            if let detail = problem.detail, !detail.isEmpty { return detail }
-            if let title = problem.title, !title.isEmpty { return title }
+            return problem.localizedDescription
         }
         let raw = error.localizedDescription
         if raw.contains("correct format") || raw.contains("couldn’t be read") || raw.contains("couldn't be read") {

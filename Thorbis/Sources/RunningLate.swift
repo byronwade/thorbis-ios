@@ -210,24 +210,24 @@ struct RunningLateSheet: View {
 
     private func chip(_ value: RunningLateChoice, label: String, symbol: String?) -> some View {
         let isOn = choice == value
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return Button {
             choice = value
             problem = nil
         } label: {
             HStack(spacing: 5) {
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
+                    Image(systemName: symbol).font(.system(size: 13, weight: .medium)).accessibilityHidden(true)
                 }
                 Text(label)
-                    .font(Theme.font(symbol == nil ? 15 : 14, weight: .semibold))
+                    .font(Theme.font(symbol == nil ? 15 : 13, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(isOn ? Theme.brandText : Theme.foreground)
+            .foregroundStyle(isOn ? Theme.foreground : Theme.subtle)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(isOn ? Theme.brandSurface : Theme.field, in: shape)
-            .overlay { if isOn { shape.strokeBorder(Theme.brand, lineWidth: 1.5) } }
+            .background(isOn ? Theme.chosen : Theme.field, in: shape)
+            .overlay { shape.strokeBorder(isOn ? Theme.borderStrong : Theme.border, lineWidth: 1) }
             .contentShape(shape)
         }
         .buttonStyle(PressStyle())
@@ -246,7 +246,7 @@ struct RunningLateSheet: View {
                 .accessibilityIdentifier("running-late-time")
         }
         .padding(.horizontal, 16).frame(minHeight: 52)
-        .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     // MARK: Reason
@@ -262,7 +262,7 @@ struct RunningLateSheet: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     // MARK: The text
@@ -279,7 +279,7 @@ struct RunningLateSheet: View {
                 .lineLimit(3...10)
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.brandSurface,
+                .background(Theme.fill,
                             in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18,
                                                        bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous))
                 .accessibilityLabel("Text to the customer")

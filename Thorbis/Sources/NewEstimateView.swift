@@ -13,8 +13,11 @@ struct NewEstimateView: View {
     @State private var customerID: String
     @State private var lines: [EstimateRevisionLineDraft] = []
     @State private var busy = false
+    /// The last Save never left the phone: nothing was created, so it can be pressed again.
+    @State private var notSent = false
     @State private var error: String?
     @State private var picker: EstimateBuilderTarget?
+    @State private var discountTarget: EstimateBuilderTarget?
     /// Paper 30/32/33: Add materials (Scan, Paste) and the price book are one set of segments. Two
     /// sheets can't overlap, so the one being left names the next and it opens after the close.
     @State private var showMaterials = false
@@ -36,6 +39,9 @@ struct NewEstimateView: View {
     @State private var acceptedGroupLoss = false
     @State private var confirmGroupLoss = false
     @State private var createOutcomeUncertain = false
+    /// This form's one key (`NewRecordKey`): a create that reaches the server twice makes one
+    /// estimate. An older server ignores it, so an answer that never came still holds the form.
+    @State private var createKey = TimeOrderedUUID.string()
     @State private var memberPricing: MemberPricing?
     /// Shown after Save is pressed (validate on commit): what is missing, under its place.
     @State private var titleProblem: String?
@@ -45,6 +51,9 @@ struct NewEstimateView: View {
     /// Paper 35: "Present to customer" saves, then opens the saved estimate handing it to the customer.
     @State private var presentAfterSave = false
     @State private var presenting: PresentedEstimate?
+    /// "Offer options" saves the draft, then opens it in the estimate editor, where options are written.
+    @State private var optionsAfterSave = false
+    @State private var offering: EstimateRecord?
     @State private var opened = Date.now
     /// "Copy a past estimate": the picker, and the one-line note shown once something was copied.
     @State private var showCopy = false
@@ -69,6 +78,17 @@ struct NewEstimateView: View {
     /// EB-13: the workspace stores line groups and the materials switch.
     private var storesLineGroups: Bool { session.isFeatureOn("estimate_line_groups") }
     private var total: Int? { lines.isEmpty ? nil : lines.subtotal() }
+    private var canDiscount: Bool { session.can("estimate.discount", feature: "estimates") }
+    /// What the discounts take off, below zero; 0 without one.
+    private var credits: Int { lines.filter { Self.isCredit($0) }.subtotal() ?? 0 }
+    private static func isCredit(_ line: EstimateRevisionLineDraft) -> Bool {
+        (EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0) < 0
+    }
+    /// Good, better and best, for a workspace that has them and someone who can open the saved draft.
+    private var canOfferOptions: Bool {
+        created == nil && recovery.canEdit && !lines.isEmpty && session.can("estimate.create", feature: "estimate_option_signing")
+            && session.can("estimate.view", feature: "estimates")
+    }
     private var editableLines: Binding<[EstimateRevisionLineDraft]> {
         Binding(get: { lines }, set: { proposed in
             guard recovery.canEdit else { return }
@@ -87,19 +107,23 @@ struct NewEstimateView: View {
             let canView = session.can("estimate.view", feature: "estimates")
             return jobID == nil ? canView : canView && session.can("job.edit", feature: "jobs")
         }
-        return session.can("estimate.create", feature: "estimates")
+        return session.can("estimate.create", feature: "estimates") && !lines.contains(where: \.needsDiscountCorrection)
     }
     private var recovery: EstimateCreationRecovery {
         .init(isSaving: busy, savedEstimateID: created?.id, createOutcomeUncertain: createOutcomeUncertain)
     }
 
     var valid: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !customerID.isEmpty && !lines.isEmpty &&
-        lines.allSatisfy { line in
-            line.estimateDescriptionProblem == nil &&
-            (Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)).map { (1...100_000).contains($0) } ?? false) &&
-            MoneyInput.cents(line.unitPrice) != nil
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !customerID.isEmpty, !lines.isEmpty else { return false }
+        let mayCredit = canDiscount
+        let linesAreComplete = lines.allSatisfy { line in
+            guard line.estimateDescriptionProblem == nil,
+                  let quantity = Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)), (1...100_000).contains(quantity),
+                  let price = EstimateRevisionEditorState.parsePrice(line.unitPrice) else { return false }
+            // Only a discount goes below zero.
+            return price >= 0 || mayCredit
         }
+        return linesAreComplete && total.map { $0 >= 0 } == true
     }
 
     var body: some View {
@@ -227,6 +251,12 @@ struct NewEstimateView: View {
             .task(id: PriceBookCatalogLoad(context: PriceBookCatalogContext(organizationID: session.activeOrganization?.id, sessionGeneration: session.generation, authority: session.priceBookAuthority),
                                            verification: session.verificationRevision)) { await refreshCatalog() }
             .onChange(of: customerID) { _, _ in customerProblem = nil }
+            // Never on a save still waiting for its answer: that is sent again word for word.
+            .onChange(of: lines) { old, _ in
+                if recovery.canEdit {
+                    lines.settlePercentDiscounts(after: old, storesGroups: storesLineGroups, memberPricing: memberPricing)
+                }
+            }
             .onChange(of: lines.count) { _, _ in
                 linesProblem = nil
                 if descriptionProblem != nil { refreshDescriptionProblem() }
@@ -263,6 +293,12 @@ struct NewEstimateView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.gutter)
             }
+            // Beside the buttons, not under the items: a long estimate hides what is under them.
+            if notSent {
+                FieldProblem(message: EstimateCreationRecovery.notSent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.gutter)
+            }
             commitBar
         }
         // The floating keyboard accessory is ~44pt plus chrome and otherwise sits over Save.
@@ -271,11 +307,13 @@ struct NewEstimateView: View {
     }
 
     private var commitDisabledReason: String? {
-        canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
+        if created == nil && lines.contains(where: \.needsDiscountCorrection) { return EstimateDiscount.correction }
+        return canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
     }
 
-    private func commit(present: Bool) {
+    private func commit(present: Bool, options: Bool = false) {
         presentAfterSave = present
+        optionsAfterSave = options
         if requiresGroupDisclosure && !acceptedGroupLoss { confirmGroupLoss = true }
         else if showProblems() { Task { await save() } }
     }
@@ -289,8 +327,8 @@ struct NewEstimateView: View {
             HStack(spacing: 8) {
                 Button { commit(present: !recovering) } label: {
                     HStack(spacing: 7) {
-                        if busy { ProgressView().tint(.white) }
-                        else if !recovering { PaperIcon(.shieldCheck, size: 15, color: .white) }
+                        if busy { ProgressView() }
+                        else if !recovering { PaperIcon(.shieldCheck, size: 15, color: Theme.onInk) }
                         Text(recovering ? commitTitle : "Present to customer").font(Theme.font(16, weight: .semibold))
                     }
                     .inkCommit(enabled: canCommit)
@@ -320,7 +358,7 @@ struct NewEstimateView: View {
             }
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 10).padding(.bottom, 8)
-        .background(Theme.background)
+        .background(Theme.canvas)
     }
 
     /// What Paper keeps behind "…": scanning or pasting a parts list, and leaving without saving.
@@ -353,9 +391,10 @@ struct NewEstimateView: View {
                 Spacer(minLength: 8)
                 PaperRowChevron()
             }
-            .padding(.horizontal, 12).frame(minHeight: 48)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .padding(.top, 4)
@@ -420,9 +459,7 @@ struct NewEstimateView: View {
                     .accessibilityLabel("Estimate title")
                     .disabled(!recovery.canEdit)
                     .onChange(of: title) { _, _ in titleProblem = nil }
-                    .padding(.horizontal, 12).padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .fieldWell()
                 if let titleProblem { FieldProblem(message: titleProblem) }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
@@ -432,16 +469,14 @@ struct NewEstimateView: View {
                         PaperIcon(.statusHalf, size: 14, color: Theme.muted)
                         Text("Draft").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                     }
-                    .padding(.leading, 10).padding(.trailing, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Status, Draft")
                     HStack(spacing: 6) {
                         PaperIcon(.clockPill, size: 14, color: Theme.muted)
                         Text("Today \u{00B7} \(opened.tradeTime)").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                     }
-                    .padding(.leading, 10).padding(.trailing, 12).frame(minHeight: 40)
-                    .background(Theme.card, in: Capsule())
+                    .factChip()
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Started today at \(opened.tradeTime)")
                     ThorbisMenu(items: store.customers.filter { $0.archived != true }.map { customer in
@@ -461,6 +496,7 @@ struct NewEstimateView: View {
                     lines: editableLines, disabled: !recovery.canEdit, focus: $focus, expandedLine: $expandedLine,
                     showTotal: false, materialsSwitch: storesLineGroups, lineActionsLeading: keyboardUp,
                     addItem: { picker = EstimateBuilderTarget() },
+                    addDiscount: canDiscount ? { discountTarget = EstimateBuilderTarget() } : nil,
                     removed: { line, index in withAnimation { removed = RemovedLine(line: line, index: index, optionID: nil) } },
                     addItemAbove: true, addItemNote: canUsePriceBook ? "Price book or custom" : "Custom item"
                 )
@@ -486,11 +522,49 @@ struct NewEstimateView: View {
                         .padding(.horizontal, 4).padding(.top, 8)
                 }
                 if !lines.isEmpty { totalsCard }
+                if canOfferOptions { offerOptionsRow }
                 if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 22)
         }
         .padding(.bottom, 28)
+        .sheet(item: $discountTarget) { _ in SheetSurface {
+            EstimateDiscountSheet(target: "this estimate", lines: lines, storesGroups: storesLineGroups,
+                                  memberPricing: memberPricing, beforeTax: chargesSalesTax) { label, cents in
+                guard recovery.canEdit else { return }
+                withAnimation(EstimateLineGroupsEditor.spring) {
+                    _ = lines.addCreditLine(label, cents: cents, storesGroups: storesLineGroups)
+                }
+            }
+        } }
+        // The saved draft in the estimate editor; closing it closes the builder, since the estimate
+        // now lives on its own page.
+        .sheet(item: $offering, onDismiss: { dismiss() }) { saved in SheetSurface {
+            EstimateRevisionEditorView(estimate: saved) { onCreated($0) }
+        } }
+    }
+
+    /// A quiet row under the totals, like "Copy a past estimate".
+    private var offerOptionsRow: some View {
+        Button { commit(present: false, options: true) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.stack").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
+                    .frame(width: 18).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Offer options").font(Theme.font(16)).foregroundStyle(Theme.foreground)
+                    Text("Saves this draft, then add good, better and best").font(Theme.font(13)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                PaperRowChevron()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 56)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+        .disabled(busy || !canCommit)
+        .accessibilityIdentifier("estimate-offer-options")
     }
 
     /// The customer as Paper 35's pill: their initials on the brand surface and the name; before
@@ -503,18 +577,17 @@ struct NewEstimateView: View {
                     .padding(.leading, 4)
                 Text("Choose customer").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
             } else {
-                Text(initials(store.customerName(customerID))).font(Theme.font(11, weight: .semibold))
-                    .foregroundStyle(Theme.brandText)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.brandSurface, in: Circle())
+                Text(String(initials(store.customerName(customerID)).prefix(1))).font(Theme.font(12, weight: .medium))
+                .foregroundStyle(Theme.subtle)
+                .frame(width: 20, height: 20)
+                .background(Theme.fill, in: Circle())
                     .dynamicTypeSize(...DynamicTypeSize.large)
                     .accessibilityHidden(true)
                 Text(shortCustomer(store.customerName(customerID))).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
                     .lineLimit(1)
             }
         }
-        .padding(.leading, 6).padding(.trailing, 12).frame(minHeight: 40)
-        .background(Theme.card, in: Capsule())
+        .factChip(leading: 4)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -526,19 +599,31 @@ struct NewEstimateView: View {
         return "\(words[0]) \(last)."
     }
 
+    /// The company's papers carry sales tax. The server adds this one's when it is saved, so the
+    /// total here is named for what it is.
+    private var chargesSalesTax: Bool { SalesTaxSeen.charged(by: session.activeOrganization?.id) }
+
     /// Paper 35's totals card: the subtotal, then the total at 34 Bold, and a member's price under it.
     private var totalsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Subtotal").font(Theme.font(15)).foregroundStyle(Theme.subtle)
                 Spacer(minLength: 8)
-                Text(total.map { money($0, currency: "USD") } ?? "\u{2014}").font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+                Text(total.map { money($0 - credits, currency: "USD") } ?? "\u{2014}").font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+            }
+            if credits < 0 {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Discount").font(Theme.font(15)).foregroundStyle(Theme.subtle)
+                    Spacer(minLength: 8)
+                    Text("\u{2212}\(money(-credits, currency: "USD"))").font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+                }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                Text(chargesSalesTax ? "Total before sales tax" : "Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(total.map { money($0, currency: "USD") } ?? "\u{2014}")
-                    .font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.56)
+                    .font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.36)
                     .foregroundStyle(Theme.foreground)
                     .contentTransition(.numericText())
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -548,9 +633,17 @@ struct NewEstimateView: View {
                 Text(memberLine).font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            if chargesSalesTax {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "lock").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+                    Text(SalesTaxSeen.newDocumentNote).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 18)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -624,6 +717,7 @@ struct NewEstimateView: View {
             revealProblem += 1
         } else {
             linesProblem = valid || titleProblem != nil || customerProblem != nil ? nil
+                : (total ?? 0) < 0 ? "The discount is more than the items. Make it smaller to save."
                 : "Each item needs a description, a quantity from 1 to 100,000 and a price like 145.00."
         }
         return valid
@@ -631,20 +725,14 @@ struct NewEstimateView: View {
 
     /// Carry the job location into the estimate so the server can link matching records.
     /// The link command remains authoritative if the job has changed since this form opened.
-    func creationRequest() -> FieldEstimateCreate {
+    func creationRequest(storesGroups: Bool) -> FieldEstimateCreate {
         FieldEstimateCreate(
             customerId: customerID,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            lines: lines.map { line in
-                let presentation = lines.storedPresentation(of: line, storesGroups: storesLineGroups)
-                return .init(description: line.description.trimmingCharacters(in: .whitespacesAndNewlines),
-                             quantity: Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1,
-                             unitPrice: .init(amount: MoneyInput.cents(line.unitPrice) ?? 0, currency: "USD"),
-                             source: line.source ?? .manual,
-                             group: presentation.group, showToCustomer: presentation.showToCustomer)
-            },
+            lines: lines.creationLines(storesGroups: storesGroups),
             locationId: jobLocationID,
-            // This editor never sends `options`, so a job's estimate always names its job.
+            // Options go on the saved draft ("Offer options"), never in this create, so a job's
+            // estimate always names its job.
             jobId: FieldEstimateCreate.linkedJobID(jobID: jobID, customerID: customerID, jobCustomerID: jobCustomerID, hasOptions: false))
     }
 
@@ -661,6 +749,7 @@ struct NewEstimateView: View {
         }
         focus = nil
         removed = nil
+        notSent = false
         busy = true
         defer { busy = false }
         var createStarted = false
@@ -703,9 +792,9 @@ struct NewEstimateView: View {
                     error = "Your role can't create estimates. Ask your office."
                     return
                 }
-                let submitted = creationRequest()
+                let submitted = creationRequest(storesGroups: storesLineGroups)
                 createStarted = true
-                estimate = try await api.createFieldEstimate(submitted)
+                estimate = try await api.createFieldEstimate(submitted, key: createKey)
                 createStarted = false
                 guard UUID(uuidString: estimate.id) != nil, estimate.organizationId == scope.organizationID,
                       estimate.customerId == customerID,
@@ -791,6 +880,14 @@ struct NewEstimateView: View {
                 presenting = PresentedEstimate(id: estimate.id)
                 return
             }
+            if optionsAfterSave {
+                optionsAfterSave = false
+                // Adding it to a job can touch the estimate; the editor starts from the latest one.
+                let latest = try? await api.fieldEstimate(estimate.id, requireFresh: true)
+                guard creationScope == scope else { return }
+                offering = latest ?? estimate
+                return
+            }
             dismiss()
         } catch {
             // A timeout, cancellation or malformed success may follow a committed create.
@@ -798,10 +895,16 @@ struct NewEstimateView: View {
             let uncertain = createStarted && !EstimateCreationRecovery.isDefinitiveRejection(error)
             if uncertain { createOutcomeUncertain = true }
             guard creationScope == scope else { return }
+            if createStarted, error.neverReachedServer {
+                notSent = true
+                self.error = nil
+                return
+            }
             if uncertain {
                 self.error = "The save could not be confirmed. Check Estimates or ask your office before starting another. Your text is still here."
             } else if !(error is CancellationError) {
-                self.error = EstimateCreationRecovery.refusalMessage(error, creating: createStarted)
+                // A refused discount has its own reason (past what this person may take off).
+                self.error = EstimateCreationRecovery.refusalMessage(error, creating: createStarted && credits == 0)
             }
         }
     }

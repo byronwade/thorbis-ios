@@ -130,8 +130,7 @@ final class InvoicePaymentUITests: XCTestCase {
         menu.tap()
         let bank = app.buttons["Bank transfer (ACH) received"]
         XCTAssertTrue(bank.waitForExistence(timeout: 10))
-        let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: bank)
-        XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 10), .completed, "Bank transfer can be reached once the menu is up")
+        XCTAssertTrue(app.thorbisWaitToReach(bank, timeout: 10), "Bank transfer can be reached once the menu is up")
         bank.tap()
         let record = button("Record $340.00 bank transfer received", in: app)
         XCTAssertTrue(record.waitForExistence(timeout: 10))
@@ -195,6 +194,11 @@ final class InvoicePaymentUITests: XCTestCase {
     func testExpiredLinkOffersRecoveryWithoutAnActiveQRCodeOrShare() {
         continueAfterFailure = false
         let app = linkPreview(expired: true)
+        // The sheet opens first. Only after checking the invoice does it show the expired link.
+        let check = app.buttons["check-invoice-payment-status"]
+        XCTAssertTrue(check.waitForExistence(timeout: 30), "The payment link page opens")
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: check)
+        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 15), .completed, "The invoice check finishes")
         XCTAssertTrue(app.staticTexts["Payment link expired"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.images["invoice-payment-qr"].exists)
         XCTAssertFalse(app.buttons["share-invoice-payment-link"].exists)

@@ -41,6 +41,34 @@ final class WhatsNewTests: XCTestCase {
         }
     }
 
+    // BYR-2016: a note is one file. A file the app cannot read is left out of the sheet without a
+    // word, so every file in the build is read here.
+    func testEveryNoteFileIsReadAndNamedAfterItsId() throws {
+        let files = try XCTUnwrap(Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "ReleaseNotes"))
+        XCTAssertFalse(files.isEmpty, "The build carries no note files")
+        let ids = Set(ReleaseNotes.added().map(\.id))
+        XCTAssertEqual(ids, Set(files.map { $0.deletingPathExtension().lastPathComponent }))
+        XCTAssertTrue(ids.isSubset(of: Set(ReleaseNotes.all.map(\.id))))
+    }
+
+    func testNotesFromFilesAndTheArchiveShowNewestFirst() {
+        func dated(_ id: String, _ date: String) -> ReleaseNote {
+            ReleaseNote(id: id, date: date, highlights: [.init(symbol: "sparkles", title: "Change", detail: "Detail.")])
+        }
+        let sorted = ReleaseNotes.newestFirst([
+            dated("file-new", "2026-12-25"), dated("file-old", "2026-12-08"),
+            dated("archive-a", "2026-12-09"), dated("archive-b", "2026-12-09"), dated("archive-c", "2026-12-08"),
+        ])
+        XCTAssertEqual(sorted.map(\.id), ["file-new", "archive-a", "archive-b", "file-old", "archive-c"])
+    }
+
+    func testANoteFileWithoutFixesCountsNone() throws {
+        let json = #"{"id":"2026-12-25-a","date":"2026-12-25","highlights":[{"symbol":"bolt","title":"T","detail":"D."}]}"#
+        let note = try JSONDecoder().decode(ReleaseNote.self, from: Data(json.utf8))
+        XCTAssertEqual(note, ReleaseNote(id: "2026-12-25-a", date: "2026-12-25",
+                                         highlights: [.init(symbol: "bolt", title: "T", detail: "D.")]))
+    }
+
     // MA-19: a fresh install (signed in through the sign-in screen) never sees the sheet.
     func testFreshInstallMarksEverythingSeen() {
         let store = defaults()

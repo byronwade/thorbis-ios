@@ -148,10 +148,14 @@ struct FieldInvoiceLinesRequest: Encodable {
     let expectedLinesRevision: Int
     let lines: [FieldInvoiceLineInput]
     let priceBookOverrideReason: String?
+    /// The status the person was shown. The server refuses a change that was made to a draft and
+    /// arrives after the invoice was issued, instead of changing paper the customer holds.
+    let expectedStatus: String?
 
     init(expectedLinesRevision: Int, lines: [FieldInvoiceLineInput],
-         priceBookOverrideReason: String? = nil) {
+         priceBookOverrideReason: String? = nil, expectedStatus: String? = nil) {
         self.expectedLinesRevision = expectedLinesRevision
+        self.expectedStatus = InvoiceRevisionWords.revisableStatus(expectedStatus)
         self.lines = lines
         self.priceBookOverrideReason = priceBookOverrideReason
     }
@@ -219,13 +223,16 @@ struct FieldInvoiceLineInput: Encodable, Hashable {
     let quantity: Int
     let unitPrice: FieldMoney
     let source: FieldInvoiceLineSourceInput?
+    /// Sent only when the saved line said it, so a server without sales tax never sees the field.
+    let taxable: Bool?
 
     init(description: String, quantity: Int, unitPrice: FieldMoney,
-         source: FieldInvoiceLineSourceInput? = nil) {
+         source: FieldInvoiceLineSourceInput? = nil, taxable: Bool? = nil) {
         self.description = description
         self.quantity = quantity
         self.unitPrice = unitPrice
         self.source = source
+        self.taxable = taxable
     }
 }
 
@@ -320,6 +327,14 @@ struct FieldPaymentRecord: Codable, Identifiable {
     let refundedAmount: Int?
     let netAmount: FieldMoney?
     let refundedAt: String?
+
+    /// Some of it went back to the customer, and some was kept.
+    var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
+
+    /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
+    func statusWord(kept: String) -> String {
+        status == .refunded ? "Refunded" : isPartlyRefunded ? "Partly refunded" : kept
+    }
 }
 
 struct FieldRecordPaymentRequest: Codable {
@@ -332,6 +347,29 @@ struct FieldRecordPaymentRequest: Codable {
 private struct FinancialItems<T: Decodable>: Decodable {
     let items: [T]
     let nextCursor: String?
+}
+
+/// A refund reason is 3 to 2,000 code points after trimming, the way the server counts it
+/// (domains/payments/src/schemas.ts counts `Array.from(text).length`), so an emoji counts once.
+/// The refund request, the refund model (InvoicePaymentRefundModel) and the refund screen's
+/// words and counter (InvoicePaymentCollection) all count from here.
+enum FieldRefundReason {
+    static let codePoints = 3...2_000
+
+    /// The reason's length the way the server counts it: code points after trimming.
+    static func codePointCount(_ reason: String) -> Int {
+        reason.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+    }
+
+    static func fits(_ reason: String) -> Bool {
+        codePoints.contains(codePointCount(reason))
+    }
+
+    /// The number the refund screen shows under the reason: the draft as typed (not trimmed),
+    /// in code points, so an emoji counts once.
+    static func typedCodePointCount(_ draft: String) -> Int {
+        draft.unicodeScalars.count
+    }
 }
 
 /// The key one "Email to customer" send keeps until the server confirms it. After a timeout or a dropped
@@ -371,10 +409,12 @@ extension APIClient {
         return "\(base)/\(id)\(suffix)"
     }
 
-    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int) async throws -> EstimateRecord {
-        struct Body: Encodable { let expectedRevisionNumber: Int }
+    /// `expectedUpdatedAt` is the draft as this phone shows it: a draft someone changed since then is
+    /// refused (409 `stale_draft`) instead of issued unseen.
+    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int, expectedUpdatedAt: String? = nil) async throws -> EstimateRecord {
+        struct Body: Encodable { let expectedRevisionNumber: Int; let expectedUpdatedAt: String? }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/send"),
-                              body: Body(expectedRevisionNumber: expectedRevisionNumber))
+                              body: Body(expectedRevisionNumber: expectedRevisionNumber, expectedUpdatedAt: expectedUpdatedAt))
     }
 
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }
@@ -417,7 +457,8 @@ extension APIClient {
     }
 
     func reviseFieldEstimate(_ id: String, request: FieldEstimateReviseRequest) async throws -> EstimateRecord {
-        try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/revise"), body: request)
+        try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/revise"),
+                       body: request, excludesAutomaticTaxLines: true)
     }
 
     /// One sent version of an estimate, exactly as it went out. Versions are numbered from 1 up to
@@ -430,7 +471,8 @@ extension APIClient {
     }
 
     func replaceFieldInvoiceLines(_ id: String, request: FieldInvoiceLinesRequest) async throws -> InvoiceRecord {
-        try await send("POST", financialPath("/v2/invoices", id: id, suffix: "/lines"), body: request)
+        try await send("POST", financialPath("/v2/invoices", id: id, suffix: "/lines"),
+                       body: request, excludesAutomaticTaxLines: true)
     }
 
     func issueFieldInvoice(_ id: String, expectedLinesRevision: Int) async throws -> InvoiceRecord {
@@ -441,10 +483,16 @@ extension APIClient {
 
     /// Web parity (invoice-detail): a draft takes a discount as one negative "Discount — reason" line.
     /// The server refuses a sent invoice, a discount above the total, or one past the role's limit.
-    func discountFieldInvoice(_ id: String, amountCents: Int, reason: String) async throws -> InvoiceRecord {
-        struct Body: Encodable { let description: String; let amount: FieldMoney }
+    /// - Parameters:
+    ///   - lineID: the new line's id, made once when the form opens (BYR-1285). Sending the same one
+    ///     again after a lost answer takes the discount once.
+    ///   - expectedLinesRevision: the lines on screen. The server refuses the discount when they
+    ///     changed since, so one saved from a form that was closed is not taken again.
+    func discountFieldInvoice(_ id: String, lineID: UUID, expectedLinesRevision: Int, amountCents: Int, reason: String) async throws -> InvoiceRecord {
+        struct Body: Encodable { let lineId: String; let expectedLinesRevision: Int; let description: String; let amount: FieldMoney }
         return try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/discount"),
-                              body: Body(description: reason, amount: FieldMoney(amount: amountCents, currency: "USD")))
+                              body: Body(lineId: lineID.uuidString.lowercased(), expectedLinesRevision: expectedLinesRevision,
+                                         description: reason, amount: FieldMoney(amount: amountCents, currency: "USD")))
     }
 
     func fieldPayments(_ invoiceID: String) async throws -> [FieldPaymentRecord] {
@@ -505,7 +553,7 @@ extension APIClient {
         struct Body: Encodable { let reason: String }
 
         let normalizedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (3...2_000).contains(normalizedReason.utf16.count) else {
+        guard FieldRefundReason.fits(normalizedReason) else {
             throw Problem(title: "Invalid refund reason", status: nil,
                           detail: "Enter a reason between 3 and 2,000 characters.")
         }

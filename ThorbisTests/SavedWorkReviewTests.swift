@@ -32,9 +32,9 @@ final class SavedWorkReviewTests: XCTestCase {
     private func photo(_ id: String? = nil, job: String? = nil, date: Double = 10) -> PendingMedia {
         .init(id: id ?? itemID, jobID: job ?? jobA, filename: "before.jpg", tags: ["Before"], capturedAt: Date(timeIntervalSince1970: date), kind: "photo", mime: "image/jpeg")
     }
-    private func snapshot(entries: [OutboxEntry] = [], media: [PendingMedia] = [], errors: [String: String] = [:], unverified: Set<String> = [], uploading: String? = nil, syncing: Bool = false, warning: String? = nil) throws -> SavedWorkSnapshot {
+    private func snapshot(entries: [OutboxEntry] = [], media: [PendingMedia] = [], errors: [String: String] = [:], unverified: Set<String> = [], uploading: String? = nil, syncing: Bool = false, warning: String? = nil, photosToSend: [String: Int] = [:]) throws -> SavedWorkSnapshot {
         .make(scope: try scope(mediaStore()), entries: entries, media: media, mediaErrors: errors, unverifiedMediaIDs: unverified,
-              uploadingMediaID: uploading, commandsSyncing: syncing, jobs: [], listingWarning: warning)
+              uploadingMediaID: uploading, commandsSyncing: syncing, jobs: [], listingWarning: warning, photosToSend: photosToSend)
     }
     private func ready(expiry: Date? = nil) async -> (SessionController, APIClient, PendingMediaStore, FieldOutbox) {
         let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -66,6 +66,24 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(state.groups.flatMap(\.rows).map(\.id), ["command:own"])
         XCTAssertEqual(state.totalCount, 1)
     }
+    func testACompletionSaysHowManyPhotosItWaitsFor() throws {
+        func completion(_ id: String, state: OutboxEntry.State = .pending) -> OutboxEntry {
+            .init(id: id, deviceId: "device", actorId: actor, organizationId: org, policyVersion: 1,
+                  createdAt: Date(timeIntervalSince1970: 10), action: .complete(.init(jobId: jobA)), state: state)
+        }
+        func row(_ entries: [OutboxEntry], _ id: String, photos: [String: Int]) throws -> SavedWorkRow {
+            try XCTUnwrap(snapshot(entries: entries, photosToSend: photos).groups.flatMap(\.rows).first { $0.originalID == id })
+        }
+        let waiting = try row([completion("done"), command("note")], "done", photos: [jobA: 2])
+        XCTAssertEqual(waiting.state, .waitingForPhotos(2))
+        XCTAssertEqual(waiting.state.title, "Waiting to sync")
+        XCTAssertEqual(waiting.state.reason, "Waiting for 2 photos to send")
+        XCTAssertFalse(waiting.state.needsReview)
+        XCTAssertEqual(try row([completion("done")], "done", photos: [jobA: 1]).state.reason, "Waiting for 1 photo to send")
+        XCTAssertEqual(try row([completion("done"), command("note")], "note", photos: [jobA: 2]).state, .waitingToSync, "Only the completion waits")
+        XCTAssertEqual(try row([completion("done")], "done", photos: [jobB: 2]).state, .waitingToSync)
+        XCTAssertEqual(try row([completion("done", state: .rejected("No"))], "done", photos: [jobA: 2]).state, .rejected("No"))
+    }
     func testMediaSendingDoesNotRelabelEveryCommand() throws {
         let state = try snapshot(entries: [command("own")], media: [photo()], errors: [itemID: "Old error"], uploading: itemID, syncing: true)
         let rows = state.groups.flatMap(\.rows)
@@ -84,6 +102,17 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(rows["command:held"], .held)
         XCTAssertEqual(rows["media:\(itemID)"], .needsChecking)
         XCTAssertEqual(state.attentionCount, 3)
+    }
+    func testAChangeTheServerKeepsFailingOnShowsItsReasonAndCanBeSentAgainOrDiscarded() async throws {
+        var failing = command("failing"), retry = OutboxRetry(at: Date(timeIntervalSince1970: 0))
+        retry.failedAgain(at: Date(timeIntervalSince1970: 60)); failing.retry = retry
+        XCTAssertEqual(try snapshot(entries: [failing]).groups.first?.rows.first?.state, .waitingToSync, "A short outage only waits")
+        retry.failedAgain(at: Date(timeIntervalSince1970: 1800)); failing.retry = retry
+        let state = try XCTUnwrap(try snapshot(entries: [failing]).groups.first?.rows.first?.state)
+        XCTAssertEqual(state, .stuck(retry.reason))
+        XCTAssertTrue(state.needsReview); XCTAssertTrue(state.canRecover); XCTAssertFalse(state.isRefused)
+        XCTAssertEqual(state.title, "Not sent yet")
+        XCTAssertEqual(try snapshot(entries: [failing]).attentionCount, 1)
     }
     func testEmptyMetadataWithListingWarningNeverClaimsSyncedOrExposesFilename() throws {
         let state = try snapshot(warning: "Foreign customer private-photo.jpg")

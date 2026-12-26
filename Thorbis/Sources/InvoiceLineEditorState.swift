@@ -44,11 +44,19 @@ struct InvoiceLineDraft: Identifiable, Equatable {
     var source: FieldInvoiceLineSourceInput?
     var priceBookBaselineDescription: String?
     var priceBookBaselinePrice: FieldMoney?
+    /// What the saved line said about sales tax, sent back as it was. Nil when it said nothing.
+    var taxable: Bool?
+    /// The price book sells this item without sales tax. The server applies that itself; here it only
+    /// keeps the expected tax right.
+    var untaxedInPriceBook = false
+
+    /// Counts toward the sales tax shown while editing.
+    var countsForSalesTax: Bool { taxable ?? !untaxedInPriceBook }
 
     init(id: UUID = UUID(), originalLineID: String? = nil, description: String,
          quantity: String, unitPrice: String, unitLabel: String? = nil,
          source: FieldInvoiceLineSourceInput? = nil, priceBookBaselineDescription: String? = nil,
-         priceBookBaselinePrice: FieldMoney? = nil) {
+         priceBookBaselinePrice: FieldMoney? = nil, taxable: Bool? = nil, untaxedInPriceBook: Bool = false) {
         self.id = id
         self.originalLineID = originalLineID
         self.description = description
@@ -58,6 +66,8 @@ struct InvoiceLineDraft: Identifiable, Equatable {
         self.source = source
         self.priceBookBaselineDescription = priceBookBaselineDescription
         self.priceBookBaselinePrice = priceBookBaselinePrice
+        self.taxable = taxable
+        self.untaxedInPriceBook = untaxedInPriceBook
     }
 }
 
@@ -71,10 +81,11 @@ struct InvoiceLineEditorState: Equatable {
     /// Lines can change: a draft always, an issued or paid invoice only when `revisable`.
     var isEditable: Bool { InvoiceRevisionWords.linesEditable(status: invoice.status, flagOn: revisable) }
 
+    /// The sales tax lines are never drafts: they are the server's, shown by `salesTax`.
     init(invoice: InvoiceRecord, revisable: Bool = false) {
         self.invoice = invoice
         self.revisable = revisable
-        self.lines = invoice.lines.map { line in
+        self.lines = invoice.lines.charges.map { line in
             let source: FieldInvoiceLineSourceInput?
             let unitLabel: String?
             switch line.source?.kind {
@@ -87,7 +98,7 @@ struct InvoiceLineEditorState: Equatable {
                     unitLabel = nil
                     return InvoiceLineDraft(originalLineID: line.id, description: line.description,
                         quantity: String(line.quantity), unitPrice: Self.priceText(line.unitPrice.amount),
-                        source: source)
+                        source: source, taxable: line.taxable)
                 }
                 source = .retainedPriceBook(snapshot)
                 unitLabel = snapshot.originalUnit
@@ -99,7 +110,7 @@ struct InvoiceLineEditorState: Equatable {
                     unitLabel = nil
                     return InvoiceLineDraft(originalLineID: line.id, description: line.description,
                         quantity: String(line.quantity), unitPrice: Self.priceText(line.unitPrice.amount),
-                        source: source)
+                        source: source, taxable: line.taxable)
                 }
                 source = .estimate(id: estimateID, revision: snapshot.estimateRevisionNumber,
                                    lineID: lineID, snapshot: snapshot.estimateLineSource)
@@ -113,12 +124,41 @@ struct InvoiceLineEditorState: Equatable {
             }
             return InvoiceLineDraft(originalLineID: line.id, description: line.description,
                 quantity: String(line.quantity), unitPrice: Self.priceText(line.unitPrice.amount),
-                unitLabel: unitLabel, source: source)
+                unitLabel: unitLabel, source: source, taxable: line.taxable)
         }
     }
 
+    /// The lines' sum in cents, before sales tax; nil while a line has no valid price or quantity.
+    var subtotal: Int? {
+        var sum = 0
+        for line in lines {
+            guard let cents = Self.priceCents(line.unitPrice),
+                  let quantity = Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+            let (amount, overflow) = cents.multipliedReportingOverflow(by: quantity)
+            let (next, overflowSum) = sum.addingReportingOverflow(amount)
+            guard !overflow, !overflowSum else { return nil }
+            sum = next
+        }
+        return sum
+    }
+
+    /// The locked sales tax under the lines. Empty when the saved invoice has none.
+    var salesTax: [SalesTaxRow] {
+        guard !lines.isEmpty else { return [] }
+        var priced: [(cents: Int, quantity: Int, taxable: Bool)]? = []
+        for line in lines {
+            guard let cents = Self.priceCents(line.unitPrice),
+                  let quantity = Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) else { priced = nil; break }
+            priced?.append((cents: cents, quantity: quantity, taxable: line.countsForSalesTax))
+        }
+        return SalesTax.rows(saved: invoice.lines, taxable: priced.flatMap { SalesTax.taxableAmount($0) })
+    }
+
+    /// What the customer owes for these lines, sales tax included.
+    var total: Int? { SalesTax.total(subtotal, salesTax) }
+
     var needsPriceBookOverrideReason: Bool {
-        for original in invoice.lines {
+        for original in invoice.lines.charges {
             guard let source = original.source, source.kind == "price_book" else { continue }
             guard let draft = lines.first(where: { $0.originalLineID == original.id }) else { return true }
             guard case .retainedPriceBook(let retained)? = draft.source,
@@ -150,8 +190,9 @@ struct InvoiceLineEditorState: Equatable {
     }
 
     var hasChanges: Bool {
-        guard lines.count == invoice.lines.count else { return true }
-        for (draft, original) in zip(lines, invoice.lines) {
+        let originals = invoice.lines.charges
+        guard lines.count == originals.count else { return true }
+        for (draft, original) in zip(lines, originals) {
             guard draft.originalLineID == original.id,
                   draft.description.trimmingCharacters(in: .whitespacesAndNewlines) == original.description,
                   Int(draft.quantity) == original.quantity,
@@ -230,7 +271,8 @@ struct InvoiceLineEditorState: Equatable {
             description: item.description, quantity: "1", unitPrice: Self.priceText(item.sellPrice.amount),
             unitLabel: item.unit,
             source: .priceBookSelection(itemID: item.id, revision: item.revision),
-            priceBookBaselineDescription: item.description, priceBookBaselinePrice: item.sellPrice
+            priceBookBaselineDescription: item.description, priceBookBaselinePrice: item.sellPrice,
+            untaxedInPriceBook: item.taxClassification == "non_taxable"
         ))
     }
 
@@ -276,7 +318,8 @@ struct InvoiceLineEditorState: Equatable {
                 throw InvoiceLineEditorError.unsupportedLineSource
             }
             return FieldInvoiceLineInput(description: description, quantity: quantity,
-                unitPrice: FieldMoney(amount: unitPrice, currency: invoice.currency), source: draft.source ?? .manual)
+                unitPrice: FieldMoney(amount: unitPrice, currency: invoice.currency), source: draft.source ?? .manual,
+                taxable: draft.taxable)
         }
 
         let overrideReason: String?
@@ -290,7 +333,8 @@ struct InvoiceLineEditorState: Equatable {
             overrideReason = nil
         }
         return FieldInvoiceLinesRequest(expectedLinesRevision: invoice.linesRevision,
-                                        lines: encodedLines, priceBookOverrideReason: overrideReason)
+                                        lines: encodedLines, priceBookOverrideReason: overrideReason,
+                                        expectedStatus: invoice.status)
     }
 
     private func requireDraft() throws {

@@ -193,6 +193,8 @@ struct EstimateDetailView: View {
     @State private var record: EstimateRecord?
     /// The copy this phone last read, on screen until the live one lands. Looked at, never acted on.
     @State private var savedCopy: EstimateRecord?
+    /// A stale-draft refusal removes the old lines from all actions until a live read succeeds.
+    @State private var staleDraft: EstimateRecord?
     @State private var error: String?
     @State private var busy = false
     /// "Show customer" in flight; leaving the estimate cancels its job lookup.
@@ -214,6 +216,12 @@ struct EstimateDetailView: View {
     /// Whether the header has scrolled under the bar (the title joins the bar).
     @State private var headerCollapsed = false
     @State private var showRevisions = false
+    /// Who approved it from the emailed link, and which option they chose.
+    @State private var accepted: JobEstimateAccepted?
+    /// The jobs and invoices made from this estimate, for people who may open them.
+    @State private var madeJobs: [RelatedRecord] = []
+    @State private var madeInvoices: [RelatedRecord] = []
+    @State private var openedRoute: PaperRoute?
     /// Paper 35C: the reference and status pill, the customer at 28 Bold, what it's for and its total;
     /// then (16 from the edges) the progress card, the lines on one card, Edit, and the activity.
     private var scrollContent: some View {
@@ -224,7 +232,7 @@ struct EstimateDetailView: View {
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
-                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .padding(.top, 8)
                 }
                 if let emailedTo, error == nil {
                     Label("Emailed to \(emailedTo). They can review and approve it from the link.", systemImage: "envelope")
@@ -238,7 +246,11 @@ struct EstimateDetailView: View {
                     estimateHeader(record, currency: currency)
                     VStack(alignment: .leading, spacing: 12) {
                         estimateTimeline(record)
-                        if let signature = record.approvalSignature { SignatureBadge(label: "Approved by", signature: signature) }
+                        if let signature = record.approvalSignature {
+                            SignatureBadge(label: "Approved by", signature: signature)
+                        } else if let accepted, accepted.matches(record), let signer = accepted.signerName {
+                            acceptedNote(accepted, signer: signer, record: record)
+                        }
                         if isLive, let jobID { EstimateAddToInvoiceCard(estimate: record, jobID: jobID) }
                         // The estimate's own lines. With options they are listed apart and honestly labelled;
                         // the customer approves an option's lines, not these.
@@ -250,7 +262,7 @@ struct EstimateDetailView: View {
                                       memberLine: memberLine(record.lines, currency: currency))
                         }
                         ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                            LinesCard(label: "Option \(index + 1) · \(option.title)", note: option.description,
+                            LinesCard(label: optionLabel(index, option: option, record: record), note: option.description,
                                       lines: option.lines, totalLabel: "Option total",
                                       total: option.totalAmount, currency: option.currency,
                                       memberLine: memberLine(option.lines, currency: option.currency))
@@ -266,7 +278,7 @@ struct EstimateDetailView: View {
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
                 } else if error == nil {
-                    SkeletonRows(count: 5, leading: false, inset: 0).padding(.horizontal, Theme.gutter).padding(.top, 12)
+                    SkeletonPanel(count: 5).paperCardMargin().padding(.top, 12)
                 }
             }
             .padding(.bottom, 28)
@@ -280,6 +292,37 @@ struct EstimateDetailView: View {
     private func canEdit(_ record: EstimateRecord) -> Bool {
         guard session.can("estimate.create", feature: "estimates") else { return false }
         return record.status == "draft" || record.status == "sent" || record.status == "declined"
+    }
+
+    /// "Option 2 · Heat pump", and "· Approved" on the one the customer chose, so it is plain which
+    /// one to install.
+    private func optionLabel(_ index: Int, option: FieldEstimateOption, record: EstimateRecord) -> String {
+        let name = "Option \(index + 1) · \(option.title)"
+        guard let accepted, accepted.matches(record), accepted.optionId == option.id else { return name }
+        return name + " · Approved"
+    }
+
+    /// Who approved it from the emailed link, when, and the option they chose.
+    private func acceptedNote(_ accepted: JobEstimateAccepted, signer: String, record: EstimateRecord) -> some View {
+        let when = JobFiltering.date(accepted.acceptedAt).map { " · " + $0.stampLabel() } ?? ""
+        let index = (record.options ?? []).firstIndex { $0.id == accepted.optionId }
+        let title = accepted.optionTitle ?? index.flatMap { record.options?[$0].title }
+        return Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Approved by \(signer)\(when)")
+                if let index, let title { Text("Chose option \(index + 1) · \(title)") }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "signature")
+        }
+        .font(Theme.font(13, weight: .medium))
+        .foregroundStyle(Theme.success)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelBackground(cornerRadius: Theme.cardRadius)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("estimate-accepted")
     }
 
     /// The shared record header: "EST-004F2A  [Sent]", what the estimate is for, then its price.
@@ -314,6 +357,22 @@ struct EstimateDetailView: View {
                 // An estimate knows its job only when it was opened from it: the job is one step back.
                 dismiss()
             })
+        }
+        // Opened from the list: the jobs it became, then its invoices, as on the web.
+        if session.can("job.view", feature: "jobs"), !presentsOnOpen {
+            for job in madeJobs where job.id != jobID {
+                let title = store.jobs.first(where: { $0.id == job.id })?.title ?? job.label
+                links.append(RelatedLink(id: "estimate-job-\(job.id)", title: "JOB-\(RecordReference.tail(job.id))", detail: title, hint: "Opens the job") {
+                    openedRoute = .job(job.id)
+                })
+            }
+        }
+        if session.can("invoice.view", feature: "invoicing"), !presentsOnOpen {
+            for invoice in madeInvoices {
+                links.append(RelatedLink(id: "estimate-invoice-\(invoice.id)", title: "INV-\(RecordReference.tail(invoice.id))", hint: "Opens the invoice") {
+                    openedRoute = .invoice(invoice.id)
+                })
+            }
         }
         return links
     }
@@ -358,7 +417,7 @@ struct EstimateDetailView: View {
         }
         .padding(.vertical, 14).padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -386,7 +445,7 @@ struct EstimateDetailView: View {
             .accessibilityHidden(true)
             VStack(spacing: 0) {
                 Text(step.label).font(Theme.font(13, weight: .semibold))
-                    .foregroundStyle(isCurrent ? Theme.brandText : reached ? Theme.foreground : Theme.muted)
+                    .foregroundStyle(isCurrent || reached ? Theme.foreground : Theme.muted)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text(step.date.map { documentWeekday($0) } ?? "Not yet")
                     .font(Theme.font(12)).foregroundStyle(step.date == nil ? Theme.subtleForeground : Theme.muted)
@@ -398,7 +457,7 @@ struct EstimateDetailView: View {
 
     /// Paper 35C's lines card: each line's name and amount (15), a hairline between, then the total
     /// in 16 Bold over a stronger rule. Invoices use the same card. A label above it only when there
-    /// is more than one card (an estimate's options).
+    /// is more than one card (an estimate's options). Sales tax sits between the items and the total.
     struct LinesCard: View {
         var label: String? = nil
         var note: String = ""
@@ -421,9 +480,16 @@ struct EstimateDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 12)
                     }
-                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    ForEach(Array(lines.charges.enumerated()), id: \.element.id) { index, line in
                         lineRow(line)
                             .overlay(alignment: .top) { if index > 0 || !note.isEmpty { WellDivider(leading: 0) } }
+                    }
+                    if !lines.salesTaxLines.isEmpty, let subtotal = paperLinesTotal(lines.charges) {
+                        totalRow("Subtotal", money(subtotal, currency: currency), strong: false)
+                            .overlay(alignment: .top) { WellDivider(leading: 0) }
+                        ForEach(lines.salesTaxLines) { line in
+                            totalRow(line.description, paperLinesTotal([line]).map { money($0, currency: currency) } ?? "\u{2014}", strong: false)
+                        }
                     }
                     if lines.isEmpty {
                         Text("No line items yet.").font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -439,7 +505,7 @@ struct EstimateDetailView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 if let memberLine {
                     Text(memberLine).font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -573,6 +639,7 @@ struct EstimateDetailView: View {
             CommercialDocumentView(path: "/v1/estimates/\(id)/document").toolbar(.visible, for: .navigationBar)
         }
         .thorbisDestination(item: $openCustomer) { CustomerDetailView(customer: $0) }
+        .thorbisDestination(item: $openedRoute) { PaperRouteView(route: $0).tabletReadable() }
         .thorbisDestination(isPresented: $showRevisions) {
             if let record {
                 EstimateRevisionsView(estimate: record, customerName: store.customerName(record.customerId),
@@ -659,13 +726,33 @@ struct EstimateDetailView: View {
                          approveEstimate: session.can("estimate.approve", feature: "estimates"))
     }
 
+    /// Issues the draft on screen. If someone changed it since, the new lines are shown and nothing is sent.
+    private func sendDraft(_ current: EstimateRecord) async throws -> EstimateRecord {
+        do {
+            return try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0,
+                                                   expectedUpdatedAt: current.updatedAt)
+        } catch let problem as Problem where problem.code == "stale_draft" {
+            staleDraft = current
+            record = nil
+            savedCopy = current
+            // Let a failed reload reach the banner, with Try again. The old copy is read-only.
+            do { try await readEstimate() }
+            catch {
+                if !error.isConnectivityFailure { savedCopy = nil }
+                throw error
+            }
+            throw Problem(title: "Estimate changed", status: problem.status,
+                          detail: "Someone changed this estimate since you opened it. Check it, then send it again.")
+        }
+    }
+
     /// Issues a draft (the revision the customer signs is frozen first), then opens customer mode.
     private func handToCustomer() async {
         guard let current = record else { return }
         if current.status == "draft" {
             busy = true
             defer { busy = false }
-            do { record = try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0) }
+            do { record = try await sendDraft(current) }
             catch is CancellationError { return } catch { self.error = error.localizedDescription; return }
         }
         await presentToCustomer()
@@ -721,7 +808,7 @@ struct EstimateDetailView: View {
         defer { busy = false }
         do {
             switch action {
-            case "Send": record = try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0)
+            case "Send": record = try await sendDraft(current)
             case "Approve":
                 guard let revision = current.currentRevisionNumber else { return }
                 record = try await api.approveFieldEstimate(id, revisionNumber: revision)
@@ -754,20 +841,66 @@ struct EstimateDetailView: View {
                 : error.localizedDescription
         }
     }
-    private func load() async {
-        do {
-            let loaded = try await api.fieldEstimate(id)
-            record = loaded
-            savedCopy = nil
-            JobDetailCache.save(estimate: loaded)
-            error = nil
-            if let customer = record?.customerId { memberPricing = try? await api.memberPricing(customer) }
+    static func reloadedDraft(_ stale: EstimateRecord, api: APIClient) async throws -> EstimateRecord {
+        let latest = try await api.liveFieldEstimate(stale.id)
+        guard latest.id == stale.id, latest.organizationId == stale.organizationId, latest.customerId == stale.customerId,
+              latest.updatedAt != stale.updatedAt || latest.currentRevisionNumber != stale.currentRevisionNumber ||
+                  latest.status != stale.status else {
+            throw Problem(title: "Estimate changed", status: 409,
+                          detail: "We couldn\u{2019}t check the new estimate. Try again before sending it.")
         }
+        return latest
+    }
+
+    private func readEstimate() async throws {
+        let generation = session.generation
+        let loaded: EstimateRecord
+        if let staleDraft { loaded = try await Self.reloadedDraft(staleDraft, api: api) }
+        else { loaded = try await api.fieldEstimate(id) }
+        guard !Task.isCancelled, session.generation == generation, loaded.id == id,
+              loaded.organizationId == session.activeOrganization?.id else { throw CancellationError() }
+        record = loaded
+        staleDraft = nil
+        savedCopy = nil
+        JobDetailCache.save(estimate: loaded)
+        error = nil
+        await loadAround(loaded)
+    }
+
+    private func load() async {
+        do { try await readEstimate() }
         catch is CancellationError {} catch {
             // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
             if !error.isConnectivityFailure { savedCopy = nil }
             self.error = error.localizedDescription
         }
+    }
+
+    /// What sits around the estimate: member pricing, who approved it, and the jobs and invoices it
+    /// became. Each is optional; one that can't be read is simply left out.
+    private func loadAround(_ estimate: EstimateRecord) async {
+        async let pricingRead = try? await api.memberPricing(estimate.customerId)
+        async let acceptedRead = api.jobEstimateAccepted(estimate)
+        let mayViewJobs = session.can("job.view", feature: "jobs")
+        let mayViewInvoices = session.can("invoice.view", feature: "invoicing")
+        async let jobsRead = mayViewJobs ? (try? await api.relatedRecords("jobs", field: "jobs.estimate_id", id: estimate.id)) : nil
+        async let invoicesRead = mayViewInvoices
+            ? (try? await api.relatedRecords("invoices", field: "invoices.source_estimate_id", id: estimate.id)) : nil
+        let (pricing, receipt, jobs, invoices) = await (pricingRead, acceptedRead, jobsRead, invoicesRead)
+        guard !Task.isCancelled, record?.id == estimate.id else { return }
+        memberPricing = pricing
+        accepted = receipt
+        if let jobs { madeJobs = jobs }
+        if let invoices { madeInvoices = invoices }
+    }
+}
+
+/// How long an unpaid invoice has waited, by the rule behind the company's "overdue 30+ days" figure
+/// on the server: more than 30 days since it was issued.
+enum InvoiceAge {
+    static func isOver30Days(_ record: InvoiceRecord, now: Date = .now) -> Bool {
+        guard record.status == "issued", let issued = JobFiltering.date(record.issuedAt) else { return false }
+        return now.timeIntervalSince(issued) > 30 * 86_400
     }
 }
 
@@ -816,15 +949,15 @@ struct InvoicesView: View {
         activeFilter == nil ? visible.filter { Self.bucket($0.status) == currentTab } : visible
     }
 
-    /// Paper 20F: overdue invoices sit on their own card under a red "Overdue", the rest under
-    /// "Unpaid". Only when the server says some are overdue (there is no due date to work it out
-    /// from); otherwise the tab is one unlabelled card.
-    private var groups: [(label: String?, overdue: Bool, rows: [InvoiceRecord])] {
+    /// Paper 20F's late card: unpaid invoices issued more than 30 days ago sit on their own card
+    /// under a red "Over 30 days", the rest under "Unpaid". An invoice has no due date, so it never
+    /// says "Overdue". With none that old, the tab is one unlabelled card.
+    private var groups: [(label: String?, late: Bool, rows: [InvoiceRecord])] {
         let rows = shown
-        let late = rows.filter { $0.status == "overdue" }
+        let late = rows.filter { InvoiceAge.isOver30Days($0) }
         guard activeFilter == nil, currentTab == "Unpaid", !late.isEmpty else { return rows.isEmpty ? [] : [(nil, false, rows)] }
-        let rest = rows.filter { $0.status != "overdue" }
-        return [("Overdue", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
+        let rest = rows.filter { !InvoiceAge.isOver30Days($0) }
+        return [("Over 30 days", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
     }
 
     /// "Unpaid · 5", "Paid", "Drafts": only the unpaid tab carries its count, as in Paper.
@@ -859,7 +992,7 @@ struct InvoicesView: View {
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                     if let label = group.label {
                         Text(label).font(Theme.font(13, weight: .semibold))
-                            .foregroundStyle(group.overdue ? StatusTone.attention.text : Theme.muted)
+                            .foregroundStyle(group.late ? StatusTone.attention.text : Theme.muted)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 16).padding(.bottom, 8)
                     }
@@ -870,7 +1003,7 @@ struct InvoicesView: View {
                             // MF-04: an unpaid invoice's row shows what's owed now, and says so.
                             RecordListRow(title: store.customerName(record.customerId), detail: invoiceLine(record),
                                           trailing: invoiceAmount(record).map { .amount($0) } ?? .none,
-                                          quiet: ["void", "voided"].contains(record.status), urgent: record.status == "overdue")
+                                          quiet: ["void", "voided"].contains(record.status), urgent: group.late)
                                 .overlay(alignment: .top) { if index > 0 { WellDivider(leading: 16) } }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel([store.customerName(record.customerId), invoiceLine(record), invoiceAmount(record)]
@@ -981,6 +1114,8 @@ struct InvoiceDetailView: View {
     @State private var emailing = false
     @State private var emailKey = DocumentEmailKey()
     @State private var showDiscount = false
+    /// A discount was sent and no clear answer came back.
+    @State private var discountUnsure = false
     @State private var openCustomer: Customer?
     /// The related row's job and estimate pills, and whether the header has scrolled under the bar.
     @State private var openJob: Job?
@@ -1053,7 +1188,7 @@ struct InvoiceDetailView: View {
                 if record == nil, savedCopy != nil, error == nil { CheckingForChangesNote() }
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
-                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .padding(.top, 8)
                 }
                 if let emailedTo, error == nil {
                     let payable = (record ?? savedCopy).map(canBePaid) ?? false
@@ -1130,7 +1265,7 @@ struct InvoiceDetailView: View {
                     }
                     .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
                 } else if error == nil {
-                    SkeletonRows(count: 5, leading: false, inset: 0).padding(.horizontal, Theme.gutter).padding(.top, 12)
+                    SkeletonPanel(count: 5).paperCardMargin().padding(.top, 12)
                 }
             }
             .padding(.bottom, 28)
@@ -1166,9 +1301,19 @@ struct InvoiceDetailView: View {
         .thorbisDestination(item: $openCustomer) { CustomerDetailView(customer: $0) }
         .thorbisDestination(item: $openJob) { JobDetailView(jobId: $0.id) }
         .thorbisDestination(item: $openEstimateID) { EstimateDetailView(id: $0) }
-        .sheet(isPresented: $showDiscount) { SheetSurface {
-            if let record, canDiscountInvoice(record) {
-                InvoiceDiscountSheet(invoice: record, canApply: { canDiscountInvoice(record) }) { updated in _ = accept(updated) }
+        // After a press that failed, the lines on screen may be old: the server can have saved the discount.
+        .sheet(isPresented: $showDiscount, onDismiss: {
+            guard discountUnsure else { return }
+            discountUnsure = false
+            Task { await load() }
+        }) { SheetSurface {
+            // The form stays when the signal goes: closing it would lose the id that keeps the discount single.
+            if let record {
+                InvoiceDiscountSheet(invoice: record, canApply: { canDiscountInvoice(record) },
+                                     failed: { discountUnsure = true }) { updated in
+                    discountUnsure = false
+                    _ = accept(updated)
+                }
             }
         } }
         .sheet(isPresented: $showSignature) { SheetSurface {
@@ -1239,7 +1384,7 @@ struct InvoiceDetailView: View {
                paymentInvoice.id == record.id, invoiceAmounts(record) != nil, invoiceAmounts(paymentInvoice) != nil,
                session.can("invoice.payment.create", feature: "payments") {
                 InvoicePaymentCollectionSheet(model: paymentModel, invoice: record, invoiceReference: displayReference(record))
-                    .thorbisSheetSurface()
+                    .paperPageGround()
                     .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
@@ -1301,21 +1446,19 @@ struct InvoiceDetailView: View {
     }
 
     /// Paper 40C's balance card: what's owed now (or the total, or what was paid) in the 28 Bold
-    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided. Red
-    /// only when the server says overdue.
+    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided.
     @ViewBuilder private func balanceCard(_ record: InvoiceRecord, total: Int?, due: Int?) -> some View {
         // A total that can't be worked out safely reads "Unavailable" instead of a wrong figure.
         let paidInFull = due == 0 && record.amountPaid > 0
         let label = record.status == "draft" ? "Total" : paidInFull ? "Paid in full" : "Balance due"
         let cents: Int? = paidInFull ? record.amountPaid : record.status == "draft" ? total : due
-        let overdue = record.status == "overdue"
         let date = invoiceDate(record)
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(label).font(Theme.font(13, weight: .semibold))
-                    .foregroundStyle(overdue ? StatusTone.attention.text : Theme.muted)
+                    .foregroundStyle(Theme.muted)
                 Text(cents.map { money($0, currency: record.currency) } ?? "Unavailable")
-                    .font(Font.custom("Inter-Regular", size: 30, relativeTo: .largeTitle).weight(.bold)).tracking(-0.75)
+                    .font(Theme.font(30, weight: .medium)).tracking(-0.6)
                     .accessibilityIdentifier(cents == nil ? "invoice-invalid-total" : "document-figure")
                     .foregroundStyle(cents == 0 ? Theme.muted : Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -1334,8 +1477,7 @@ struct InvoiceDetailView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(overdue ? Theme.destructiveSurface : Theme.card,
-                    in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// When it was paid, voided, issued or created, as ("Issued", "Jul 18").
@@ -1357,7 +1499,7 @@ struct InvoiceDetailView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
         }
     }
@@ -1409,8 +1551,6 @@ struct InvoiceDetailView: View {
         }.environmentObject(api)
     }
 
-    /// On a job, the invoice opens in that job's Customer view, with its payments and balance beside
-    /// the job's other documents. Without a verified job it stays a single document.
     /// Online only: the server decides the send against current authority and email setup.
     private func emailToCustomer() async {
         guard !emailing else { return }
@@ -1430,6 +1570,9 @@ struct InvoiceDetailView: View {
                 : error.localizedDescription
         }
     }
+
+    /// On a job, the invoice opens in that job's Customer view, with its payments and balance beside
+    /// the job's other documents. Without a verified job it stays a single document.
     private func presentToCustomer() async {
         guard let record else { return }
         guard let fallbackAuthority = CustomerHandoffExitAuthority.capture(api: api, session: session),
@@ -1778,7 +1921,7 @@ struct DocumentCardRow: View {
     /// Paper 54 and 54A's money rows (Payments, Get paid): the name in 16 Medium, the line under it
     /// in 14, 11 above and below. Paper 20E/20F's document rows keep the default.
     var compact = false
-    /// The amount's colour; a refund reads in the destructive text colour.
+    /// The amount's colour; money that went back reads muted.
     var amountTint: Color = Theme.foreground
     /// Compact rows only: a 13 Medium word under the amount ("Balance due").
     var amountNote: String? = nil
@@ -1803,7 +1946,7 @@ struct DocumentCardRow: View {
                              : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                Text(title).font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1818,8 +1961,13 @@ struct DocumentCardRow: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 if let amountNote {
-                    Text(amountNote).font(Theme.font(13, weight: .medium)).foregroundStyle(amountNoteTint)
-                        .lineLimit(1)
+                    // A dot carries the hue; the word stays quiet.
+                    HStack(spacing: 6) {
+                        if amountNoteTint != Theme.muted {
+                            Circle().fill(amountNoteTint).frame(width: 6, height: 6)
+                        }
+                        Text(amountNote).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    }
                 }
             }
             .fixedSize(horizontal: !stacked, vertical: true)
@@ -1852,9 +2000,7 @@ struct DocumentCardRow: View {
             if chip != nil || note != nil {
                 HStack(spacing: 6) {
                     if let chip {
-                        Text(chip.word).font(Theme.font(12, weight: .semibold)).foregroundStyle(chip.tone.text)
-                            .padding(.horizontal, 8).padding(.vertical, 2)
-                            .background(chip.tone.surface, in: Capsule())
+                        StatusWord(text: chip.word, tint: chip.tone.hue)
                     }
                     if let note {
                         Text(note).font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
@@ -1898,9 +2044,13 @@ enum InvoiceDiscountReason {
 struct InvoiceDiscountSheet: View {
     let invoice: InvoiceRecord
     let canApply: () -> Bool
+    let failed: () -> Void
     let applied: (InvoiceRecord) -> Void
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
     @Environment(\.dismiss) private var dismiss
+    /// The new line's id for as long as this sheet is open, so pressing Add again never takes it off twice.
+    @State private var lineID = UUID()
     @State private var amount = ""
     @State private var reason = ""
     @State private var amountProblem: String?
@@ -1909,7 +2059,10 @@ struct InvoiceDiscountSheet: View {
     @State private var busy = false
     @FocusState private var amountFocused: Bool
 
-    private var total: Int? { CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)?.total }
+    /// What a discount comes off: the lines before sales tax. The server works the tax out again on
+    /// what is left.
+    private var total: Int? { CustomerDocumentAmounts(lines: invoice.lines.charges, currency: invoice.currency)?.total }
+    private var beforeTax: Bool { !invoice.lines.salesTaxLines.isEmpty }
 
     /// "150", "150.5", "$1,250.00" → cents; nil when it isn't a plain amount.
     private var cents: Int? {
@@ -1974,7 +2127,7 @@ struct InvoiceDiscountSheet: View {
             if let off = cents, let total, off <= total {
                 newTotalCard(off, total: total)
             }
-            if let error { ErrorBanner(message: error).padding(.horizontal, -Theme.gutter) }
+            if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
         }
         .onAppear { amountFocused = true }
         .interactiveDismissDisabled(busy || !amount.isEmpty || !reason.isEmpty)
@@ -1984,39 +2137,49 @@ struct InvoiceDiscountSheet: View {
     private func newTotalCard(_ off: Int, total: Int) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("New total").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.success)
+                Text(beforeTax ? "New total before sales tax" : "New total").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Was \(money(total, currency: invoice.currency))").font(Theme.font(14))
                     .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(money(total - off, currency: invoice.currency))
-                .font(Theme.font(24, weight: .bold)).tracking(-0.4)
+                .font(Theme.font(24, weight: .bold)).tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.successSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
+
+    /// The answer can be lost after the server saved the discount, so this never says it wasn't.
+    private static let noSignal = "No signal. Press Add again when you\u{2019}re back online. The discount is only taken off once."
 
     /// Validate on commit: say what's missing under the field instead of locking the button.
     private func press() async {
         guard !busy else { return }
+        guard !session.isOffline else { error = Self.noSignal; return }
         guard canApply(), let total else { error = "Invoice total unavailable. Refresh before applying a discount."; return }
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let cents else { amountProblem = "Enter an amount, like 50.00."; return }
-        guard cents <= total else { amountProblem = "A discount can\u{2019}t be more than the invoice total."; return }
+        guard cents <= total else {
+            amountProblem = beforeTax ? "A discount can\u{2019}t be more than \(money(total, currency: invoice.currency)), the total before sales tax."
+                                      : "A discount can\u{2019}t be more than the invoice total."
+            return
+        }
         guard !trimmed.isEmpty else { reasonProblem = "Add a reason the customer will see, like Loyalty."; return }
         guard !InvoiceDiscountReason.isTooLong(trimmed) else { reasonProblem = InvoiceDiscountReason.tooLongMessage; return }
         busy = true
         defer { busy = false }
         do {
-            let updated = try await api.discountFieldInvoice(invoice.id, amountCents: cents, reason: trimmed)
+            let updated = try await api.discountFieldInvoice(invoice.id, lineID: lineID, expectedLinesRevision: invoice.linesRevision,
+                                                             amountCents: cents, reason: trimmed)
             applied(updated)
             dismiss()
         } catch {
-            self.error = error.isConnectivityFailure ? "No signal. The discount wasn\u{2019}t applied; try again when you\u{2019}re back online."
-                                                     : error.localizedDescription
+            failed()
+            self.error = error.isConnectivityFailure ? Self.noSignal : error.localizedDescription
         }
     }
 }
@@ -2036,11 +2199,12 @@ struct EstimateRevisionChange: Identifiable, Equatable {
 
     /// `lines` against `other`: matched by line id, then by wording. A line only in `lines` is
     /// removed; lines only in `other` come last as added. Display only: amounts are the same
-    /// quantity times unit price the lines card shows.
+    /// quantity times unit price the lines card shows. Sales tax follows the lines, so it is not a
+    /// change of its own.
     static func compare(_ lines: [FieldLine], with other: [FieldLine]) -> [EstimateRevisionChange] {
-        var remaining = other
+        var remaining = other.charges
         var changes: [EstimateRevisionChange] = []
-        for line in lines {
+        for line in lines.charges {
             let amount = paperLinesTotal([line]) ?? 0
             let name = LineText(line.description).name
             let byID = remaining.firstIndex(where: { $0.id == line.id })
@@ -2129,12 +2293,11 @@ struct EstimateRevisionsView: View {
                                 .buttonStyle(RowPressStyle())
                         }
                     }
-                    .background(Theme.card, in: card)
+                    .background(Theme.panel, in: card)
                     .clipShape(card)
                     .padding(.horizontal, PaperCardMetrics.margin)
                 } else if loading {
-                    SkeletonRows(count: 3, leading: false, inset: 0)
-                        .padding(.horizontal, Theme.gutter).padding(.top, 22)
+                    SkeletonPanel(count: 3).paperCardMargin().padding(.top, 22)
                 }
                 if let newest, let before = previous(of: newest), comparable(newest, before) {
                     whatChanged(newest, since: before)
@@ -2166,7 +2329,7 @@ struct EstimateRevisionsView: View {
     }
 
     /// Paper 35B's row: "Revision 3 · $340.00" in 16 Medium, when it was sent and what it changed in
-    /// 14, and where it stands at the trailing edge (the newest in the brand tone, older ones
+    /// 14, and where it stands at the trailing edge (the newest with its status dot, older ones
     /// "Replaced").
     private func row(_ revision: EstimateRevisionRecord, divided: Bool) -> some View {
         let isNewest = revision.revisionNumber == newest?.revisionNumber
@@ -2175,7 +2338,7 @@ struct EstimateRevisionsView: View {
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Revision \(revision.revisionNumber) \u{00B7} \(money(revision.totalAmount, currency: revision.currency))")
-                    .font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    .font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if !words.isEmpty {
@@ -2184,9 +2347,7 @@ struct EstimateRevisionsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(state).font(Theme.font(14, weight: .medium))
-                .foregroundStyle(isNewest ? Theme.brandText : Theme.muted)
-                .fixedSize()
+            StatusWord(text: state, tint: isNewest ? StatusWord.documentTint(revision.status) : nil)
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 11)
         .frame(minHeight: 64)
@@ -2246,7 +2407,7 @@ struct EstimateRevisionsView: View {
                     changeRow(change, currency: revision.currency, divided: index > 0)
                 }
             }
-            .background(Theme.card, in: card)
+            .background(Theme.panel, in: card)
             .clipShape(card)
             .padding(.horizontal, PaperCardMetrics.margin)
         }
@@ -2272,12 +2433,12 @@ struct EstimateRevisionsView: View {
         }
         let sign: String = delta > 0 ? "+" : (delta < 0 ? "\u{2212}" : "")
         return HStack(alignment: .center, spacing: 12) {
-            Text("\(verb) \(change.name)").font(Theme.font(16, weight: .medium)).tracking(-0.16)
+            Text("\(verb) \(change.name)").font(Theme.font(16, weight: .medium))
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(sign)\(money(abs(delta), currency: currency))").font(Theme.font(16, weight: .medium))
-                .foregroundStyle(delta > 0 ? Theme.success : Theme.foreground)
+                .foregroundStyle(Theme.foreground)
                 .lineLimit(1).fixedSize()
         }
         .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 8)
@@ -2474,7 +2635,7 @@ struct EstimateRevisionDetailView: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.muted.opacity(0.5)).frame(height: 1) }
             .accessibilityElement(children: .combine)
         }
-        .background(Theme.card, in: card)
+        .background(Theme.panel, in: card)
         .clipShape(card)
     }
 

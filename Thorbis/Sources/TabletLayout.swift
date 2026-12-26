@@ -73,12 +73,12 @@ extension EnvironmentValues {
     @Entry var paperReadableWidth: CGFloat? = nil
 }
 
-/// The selection fill for a chosen row: the one blue, inset inside the row's sheet.
+/// The selection fill for a chosen row: the neutral step, inset inside the row's sheet.
 private struct SplitSelectedFill: ViewModifier {
     let selected: Bool
     func body(content: Content) -> some View {
         content.background {
-            if selected { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.brandSurface).padding(3) }
+            if selected { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.chosen).padding(3) }
         }
     }
 }
@@ -867,7 +867,7 @@ struct TabletSidebar: View {
                         Image(systemName: "plus").font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .frame(width: 44, height: 44)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Create")
@@ -911,8 +911,8 @@ struct TabletSidebar: View {
             Button(action: settings) {
                 HStack(spacing: 10) {
                     Text(personName.split(separator: " ").prefix(2).map { String($0.prefix(1)) }.joined().uppercased())
-                        .font(Theme.font(12, weight: .semibold)).foregroundStyle(Theme.brandText)
-                        .frame(width: 34, height: 34).background(Theme.brandSurface, in: Circle())
+                        .font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
+                        .frame(width: 34, height: 34).background(Theme.fill, in: Circle())
                     VStack(alignment: .leading, spacing: 0) {
                         Text(personName).font(Theme.font(15, weight: .semibold)).lineLimit(1)
                         Text(roleWord).font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -945,7 +945,6 @@ struct TabletSidebar: View {
             .accessibilityIdentifier("sidebar-settings")
         }
         .padding(.horizontal, 6).padding(.top, 12)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
     }
 
     private var roleWord: String {
@@ -960,9 +959,9 @@ struct TabletSidebar: View {
         Button(action: workspace) {
             HStack(spacing: 10) {
                 Text(String((session.activeOrganization?.name ?? "W").prefix(1)).uppercased())
-                    .font(Theme.font(14, weight: .bold)).foregroundStyle(.white)
+                    .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                     .frame(width: 28, height: 28)
-                    .background(Theme.brand, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
                 Text(session.activeOrganization?.name ?? "Workspace")
                     .font(Theme.font(17, weight: .semibold)).lineLimit(1)
@@ -1018,7 +1017,7 @@ struct TabletSearchField: View {
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: compact ? 44 : 42)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(PressStyle())
@@ -1039,33 +1038,55 @@ struct TabletWeekBoard: View {
     @Binding var range: String
     @ObservedObject var addresses: JobAddressBook
     let open: (Job) -> Void
+    /// A day in the week on screen.
+    @State private var anchor = Date.now
+    @State private var pickingDay: PlaceDatePick?
+
+    private var week: DateInterval? { Calendar.current.dateInterval(of: .weekOfYear, for: anchor) }
+    private var isThisWeek: Bool { week?.contains(.now) ?? true }
 
     private var days: [Date] {
         let calendar = Calendar.current
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: Date()) else { return [] }
+        guard let week else { return [] }
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
     }
 
+    /// This week and the ones ahead list what is still to do; a week gone by also lists what was done.
     private var jobs: [Job] {
-        guard session.can("job.view", feature: "jobs") else { return [] }
-        return JobFiltering.schedule(store.jobs, range: .week)
+        guard session.can("job.view", feature: "jobs"), let week else { return [] }
+        let booked = JobFiltering.booked(store.jobs, in: week)
+        return week.end <= .now ? booked : booked.filter { $0.status != "completed" }
     }
 
     private var subtitle: String {
         guard let first = days.first, let last = days.last else { return "" }
         let span = "\(first.formatted(.dateTime.month(.abbreviated).day())) – \(last.formatted(.dateTime.month(.abbreviated).day()))"
-        return "\(span) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs") this week"
+        return "\(span) · \(jobs.count) \(jobs.count == 1 ? "job" : "jobs")\(isThisWeek ? " this week" : "")"
+    }
+
+    private var weekWords: String {
+        if isThisWeek { return "This week" }
+        guard let first = days.first else { return "Week" }
+        return "Week of \(first.formatted(.dateTime.month(.abbreviated).day()))"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Schedule").font(Theme.font(34, weight: .bold)).tracking(-0.68)
+                    Text("Schedule").font(Theme.font(34, weight: .bold)).tracking(-0.36)
                         .accessibilityAddTraits(.isHeader)
                     Text(subtitle).font(Theme.font(15)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
+                ScheduleStepBar(title: weekWords, back: "Week before", forward: "Week after",
+                                step: { weeks in
+                                    if let next = Calendar.current.date(byAdding: .day, value: weeks * 7, to: anchor) { anchor = next }
+                                },
+                                pick: {
+                                    pickingDay = PlaceDatePick(id: "schedule-week", title: "Pick a week", date: anchor) { anchor = $0 }
+                                })
+                    .frame(maxWidth: 260)
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 12).padding(.bottom, 12)
             // Paper's segments: the card track with the raised pill, as in the Today column.
@@ -1092,6 +1113,7 @@ struct TabletWeekBoard: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .refreshable { await store.refresh(api) }
+        .placeDatePicker($pickingDay)
     }
 
     private func dayColumn(_ day: Date) -> some View {

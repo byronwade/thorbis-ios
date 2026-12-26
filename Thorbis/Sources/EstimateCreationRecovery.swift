@@ -14,17 +14,27 @@ struct EstimateCreationRecovery {
     }
 
     /// These client/server input or authorization rejections are definitive; other responses
-    /// can follow a commit and must not enable another creation in this editor.
+    /// can follow a commit and must not enable another creation in this editor. A request that
+    /// never left the phone (`neverReachedServer`) created nothing either. A timeout or a dropped
+    /// connection is not that: the server may have it.
     static func isDefinitiveRejection(_ error: Error) -> Bool {
+        if error.neverReachedServer { return true }
         guard let status = (error as? Problem)?.status else { return false }
         return [400, 403, 404, 409, 413, 422].contains(status)
     }
 
     static let createRefused = "You can\u{2019}t create estimates yet. Your office needs to turn this on."
 
-    /// What to show when saving fails for sure. A 403 on the create itself gets plain words
-    /// instead of the server's; everything else keeps its own message.
+    /// Beside the buttons when the create never left the phone. They stay on.
+    static let notSent = "No connection, so nothing was saved. Your estimate is still here. Try again when you\u{2019}re back online."
+
+    /// What to show when saving fails for sure. A price book price typed lower counts as a discount,
+    /// with or without a discount line, so a refused discount is told apart first. Any other 403 on
+    /// the create itself gets plain words instead of the server's; everything else keeps its own message.
     static func refusalMessage(_ error: Error, creating: Bool) -> String {
+        if let problem = error as? Problem, problem.status == 403, problem.detail?.contains("estimate.discount") == true {
+            return EstimateSaveFailure.discountOverLimitMessage
+        }
         if creating, let problem = error as? Problem, problem.status == 403 { return createRefused }
         return error.localizedDescription
     }
@@ -32,12 +42,14 @@ struct EstimateCreationRecovery {
     var canEdit: Bool { !isSaving && savedEstimateID == nil }
 
     /// Verify the create response against the submitted scope and money, allowing the server
-    /// to add line IDs, capture timestamps and original price-book snapshot metadata.
+    /// to add line IDs, capture timestamps and original price-book snapshot metadata. The sales
+    /// tax line is the server's own: it was never submitted, so it is not a difference.
     static func matchesSubmittedTerms(_ request: FieldEstimateCreate, created: EstimateRecord) -> Bool {
+        let savedLines = created.lines.charges
         guard created.customerId == request.customerId, created.title == request.title,
               created.status == "draft", (created.options ?? []).isEmpty,
-              created.lines.count == request.lines.count else { return false }
-        return zip(request.lines, created.lines).allSatisfy { requested, saved in
+              savedLines.count == request.lines.count else { return false }
+        return zip(request.lines, savedLines).allSatisfy { requested, saved in
             guard requested.description == saved.description, requested.quantity == saved.quantity,
                   requested.unitPrice == saved.unitPrice || isMemberPriced(requested, saved: saved) else { return false }
             if (requested.showToCustomer ?? true) != (saved.showToCustomer ?? true) { return false }
@@ -66,9 +78,10 @@ struct EstimateCreationRecovery {
     enum GroupResult { case preserved, missing, conflicting }
 
     static func groupResult(_ request: FieldEstimateCreate, created: EstimateRecord) -> GroupResult {
-        guard request.lines.count == created.lines.count else { return .conflicting }
+        let savedLines = created.lines.charges
+        guard request.lines.count == savedLines.count else { return .conflicting }
         var missing = false
-        for (requested, saved) in zip(request.lines, created.lines) {
+        for (requested, saved) in zip(request.lines, savedLines) {
             guard let group = requested.group else { continue }
             guard let actual = saved.group else { missing = true; continue }
             if actual != group { return .conflicting }
@@ -77,15 +90,29 @@ struct EstimateCreationRecovery {
     }
 
     /// A fresh read must preserve the saved terms and identity. Storage can normalize record
-    /// timestamps without changing what was saved, so those two metadata fields are excluded.
+    /// timestamps without changing what was saved, so those two metadata fields are excluded. So is
+    /// the sales tax line: the server leaves it out of its answer to a create and shows it in a read.
     static func matchesSavedEstimate(_ saved: EstimateRecord, latest: EstimateRecord) -> Bool {
         saved.id == latest.id && saved.organizationId == latest.organizationId &&
         saved.customerId == latest.customerId && saved.createdByUserId == latest.createdByUserId &&
         saved.locationId == latest.locationId && saved.status == latest.status &&
         saved.currentRevisionNumber == latest.currentRevisionNumber && saved.title == latest.title &&
-        saved.lines == latest.lines && saved.options == latest.options && saved.sentAt == latest.sentAt &&
+        saved.lines.charges == latest.lines.charges && optionsMatch(saved.options, latest.options) &&
+        saved.sentAt == latest.sentAt &&
         saved.approvedAt == latest.approvedAt && saved.declinedAt == latest.declinedAt &&
         saved.approvalSignature == latest.approvalSignature
+    }
+
+    /// Each option as it was written. Its total carries the sales tax, so the lines are compared
+    /// and the total only when neither side has any.
+    private static func optionsMatch(_ saved: [FieldEstimateOption]?, _ latest: [FieldEstimateOption]?) -> Bool {
+        guard let saved, let latest else { return saved == nil && latest == nil }
+        guard saved.count == latest.count else { return false }
+        return zip(saved, latest).allSatisfy { old, new in
+            old.id == new.id && old.title == new.title && old.description == new.description &&
+            old.currency == new.currency && old.lines.charges == new.lines.charges &&
+            (old.totalAmount == new.totalAmount || !(old.lines + new.lines).salesTaxLines.isEmpty)
+        }
     }
 
     static func isExpectedLink(_ link: JobEstimateLink, jobID: String, estimateID: String) -> Bool {

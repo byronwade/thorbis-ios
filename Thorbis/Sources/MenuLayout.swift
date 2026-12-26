@@ -196,7 +196,7 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         case .priceBook: session.can("pricebook.view", feature: "price_book")
         case .money: session.can("invoice.view", feature: "invoicing") && session.can("invoice.view", feature: "payments")
         case .reports: session.can("estimate.view", feature: "estimates") || session.can("job.view", feature: "jobs")
-        case .scorecard: session.can("job.view", feature: "jobs")
+        case .scorecard: session.can("job.view", feature: "jobs") && session.isFeatureOn(AlphaFeature.teamGoals)
         case .team: session.can("organization.members.manage") || session.can("organization.permissions.manage")
         case .notices: session.can("organization.settings.edit", feature: "job_booking_notices")
             || PushNotifications.receivesMorningDigest(session)
@@ -204,10 +204,13 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         // Paper 58N: the owner's menu ends on Business settings (61N).
         case .businessSettings: session.can("organization.settings.edit")
         // Kept on this phone: anyone who works jobs has a clock, receipts, a truck and training.
-        case .timeClock, .receipts, .truckStock, .training: session.can("job.view", feature: "jobs")
+        // These books are out of the alpha (BYR-2004) until the company has device_books.
+        case .timeClock, .receipts, .truckStock, .training:
+            session.can("job.view", feature: "jobs") && session.isFeatureOn(AlphaFeature.deviceBooks)
         case .pipeline: session.can("customer.view", feature: "core_crm") && WorkRole(session) != .technician
-        case .vendors: WorkRole(session) != .technician
-        case .marketing: session.can("organization.settings.edit")
+            && session.isFeatureOn(AlphaFeature.deviceBooks)
+        case .vendors: WorkRole(session) != .technician && session.isFeatureOn(AlphaFeature.deviceBooks)
+        case .marketing: session.can("organization.settings.edit") && session.isFeatureOn(AlphaFeature.deviceBooks)
         }
     }
 }
@@ -268,6 +271,9 @@ final class MenuLayout: ObservableObject {
     private var companyJobTabs: [String] = []
     private var applying = false
     private var pendingUpload: Task<Void, Never>?
+    /// Why the company layout on screen is not saved for everyone yet. Cleared once it is saved, or
+    /// the saved one is read again.
+    @Published private(set) var saveProblem: Error?
     weak var api: APIClient?
 
     private struct Stored: Codable {
@@ -376,6 +382,28 @@ final class MenuLayout: ObservableObject {
 
     /// Owners editing the company layout: every change is saved for everyone after a short pause.
     func uploadCompanyLayout() {
+        guard source == .company, api != nil else { return }
+        pendingUpload?.cancel()
+        pendingUpload = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.sendCompanyLayout()
+        }
+    }
+
+    /// "Try again" after a save that didn't go through: sends the layout as it is on screen now.
+    func retryCompanySave() async {
+        pendingUpload?.cancel()
+        let send = Task { [weak self] in
+            guard let self else { return }
+            await self.sendCompanyLayout()
+        }
+        pendingUpload = send
+        await send.value
+    }
+
+    /// A save that fails leaves the changes on screen and says why. A newer change cancels this one.
+    private func sendCompanyLayout() async {
         guard source == .company, let api else { return }
         let body = CompanyMobileLayout(tabs: tabs.filter(MenuItem.companyTabs.contains).map(\.serverID) + ["more"],
                                        hiddenTabs: [],
@@ -385,13 +413,13 @@ final class MenuLayout: ObservableObject {
                                            .init(id: $0.serverID, hidden: hidden.contains($0))
                                        },
                                        jobTabs: companyJobTabs, version: nil, updatedAt: nil, updatedBy: nil)
-        pendingUpload?.cancel()
-        pendingUpload = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
+        do {
+            let saved: CompanyMobileLayout = try await api.send("POST", "/v1/organization/mobile-layout", body: body)
             guard !Task.isCancelled else { return }
-            if let saved: CompanyMobileLayout = try? await api.send("POST", "/v1/organization/mobile-layout", body: body) {
-                self?.apply(saved)
-            }
+            apply(saved)
+        } catch {
+            guard !Task.isCancelled else { return }
+            saveProblem = error
         }
     }
 
@@ -405,6 +433,7 @@ final class MenuLayout: ObservableObject {
         menuOrder = (layout.moreMenu ?? []).compactMap { MenuItem(serverTab: $0.id) }
         companyJobTabs = layout.jobTabs ?? []
         source = .company
+        saveProblem = nil
     }
 
     private func restorePhoneLayout() {
@@ -415,6 +444,7 @@ final class MenuLayout: ObservableObject {
         hidden = Set(stored?.hidden.compactMap(MenuItem.init(rawValue:)) ?? [])
         menuOrder = stored?.menu?.compactMap(MenuItem.init(rawValue:)) ?? []
         source = .phone
+        saveProblem = nil
     }
 
     private func changed() {
@@ -479,7 +509,7 @@ struct CustomizeMenuView: View {
                 phoneList
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .thorbisDestination(isPresented: $showingWhatsNew) { WhatsNewHistoryView() }
         .thorbisDestination(isPresented: $showingNavigation) { NavigationChoiceView() }
@@ -509,7 +539,6 @@ struct CustomizeMenuView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
@@ -531,14 +560,12 @@ struct CustomizeMenuView: View {
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
                 .scrollContentBackground(.hidden)
                 List {
                     menuSection
                 }
                 .listStyle(.insetGrouped)
                 .listSectionSpacing(20)
-                .listRowSeparatorTint(Theme.hairline)
                 .environment(\.editMode, .constant(editable ? .active : .inactive))
                 .scrollContentBackground(.hidden)
             }
@@ -547,7 +574,15 @@ struct CustomizeMenuView: View {
 
     private var titleBlock: some View {
         // The list row places the block (its own insets); the shared title draws the words.
-        PaperPageTitle(title: "Menu and start screen", subtitle: "Make the menu yours", columnInset: Theme.gutter, top: 0)
+        VStack(alignment: .leading, spacing: 12) {
+            PaperPageTitle(title: "Menu and start screen", subtitle: "Make the menu yours", columnInset: Theme.gutter, top: 0)
+            if let problem = layout.saveProblem {
+                // Trying a refused permission again only refuses again.
+                let retry = ErrorBanner.Action(title: "Try again") { await layout.retryCompanySave() }
+                ErrorBanner(message: "This menu isn't saved for your company yet. \(problem.plainMessage())",
+                            action: ProblemKind(problem) == .forbidden ? nil : retry, outer: 0)
+            }
+        }
     }
 
     /// What the start-screen control shows as chosen: a place this role lost falls back to Automatic.
@@ -568,6 +603,7 @@ struct CustomizeMenuView: View {
                 .moveDisabled(true)
                 .deleteDisabled(true)
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(Self.rowInsets)
             } header: {
                 sectionLabel("Open the app to")
@@ -621,6 +657,7 @@ struct CustomizeMenuView: View {
             .moveDisabled(!editable)
             .deleteDisabled(true)
             .listRowBackground(Theme.card)
+            .listRowSeparator(.hidden)
             .listRowInsets(Self.rowInsets)
         } header: {
             sectionLabel("Your menu")
@@ -657,6 +694,7 @@ struct CustomizeMenuView: View {
                 .moveDisabled(true)
                 .deleteDisabled(true)
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(Self.rowInsets)
             }
             // A button, not a link: the phone's list is in edit mode, where row links don't open.
@@ -673,6 +711,7 @@ struct CustomizeMenuView: View {
             .moveDisabled(true)
             .deleteDisabled(true)
             .listRowBackground(Theme.card)
+            .listRowSeparator(.hidden)
             .listRowInsets(Self.rowInsets)
         } header: {
             sectionLabel("More")
@@ -724,6 +763,7 @@ struct NavigationChoiceView: View {
                     row(style)
                 }
                 .listRowBackground(Theme.card)
+                .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             } footer: {
                 Text("The bottom bar keeps your main places one tap away; More opens the full menu. The sidebar opens from the menu button at the top of each place.")
@@ -732,12 +772,11 @@ struct NavigationChoiceView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(22)
-        .listRowSeparatorTint(Theme.hairline)
         .contentMargins(.horizontal, PaperCardMetrics.margin, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 56)
         .scrollContentBackground(.hidden)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("navigation-choice")
     }

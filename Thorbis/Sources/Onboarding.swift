@@ -60,6 +60,99 @@ struct InlineProblem: View {
     var body: some View { FieldProblem(message: message) }
 }
 
+/// The confirmation link may open on a different device. Only logging in
+/// here can establish this iPhone's session. Never keep the submitted password.
+struct AccountConfirmationView: View {
+    @EnvironmentObject private var api: APIClient
+    let email: String
+    let registered: Bool
+    let onLogin: () -> Void
+    @State private var sending = false
+    @State private var sent = false
+    @State private var problem: String?
+    @AccessibilityFocusState private var headingFocused: Bool
+
+    private var instructions: String {
+        if registered {
+            return "If \(email) is new to Thorbis, open the link in your email. Then come back and log in on this iPhone. Already have an account? Log in below."
+        }
+        return "Confirm \(email) before you log in. Open the link in your inbox or request one below, then return to this iPhone."
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                AccountBrandTile()
+                    .padding(.horizontal, 4)
+                Text(registered ? "Check your email" : "Confirm your email")
+                    .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($headingFocused)
+                    .accessibilityIdentifier("account-confirmation-title")
+                    .padding(.horizontal, 4).padding(.top, 20)
+                Text(instructions)
+                    .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4).padding(.top, 12)
+
+                Button(action: onLogin) {
+                    Text("Back to log in").inkCommit()
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("account-back-to-login")
+                .padding(.top, 24)
+
+                Button { Task { await resend() } } label: {
+                    HStack(spacing: 8) {
+                        if sending { ProgressView() }
+                        Text(sending ? "Sending…" : (sent || registered ? "Send another link" : "Send confirmation email"))
+                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(sending)
+                .accessibilityIdentifier("account-resend")
+                .padding(.top, 8)
+                if let problem {
+                    FieldProblem(message: problem).padding(.top, 8)
+                } else if sent {
+                    Text("If the address needs confirmation, a new link is on its way.")
+                        .font(Theme.font(15)).foregroundStyle(Theme.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
+            }
+            .padding(.horizontal, PaperCardMetrics.margin).padding(.vertical, 32)
+            .frame(maxWidth: 430, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .foregroundStyle(Theme.foreground)
+        .background(Theme.canvas)
+        .onAppear { headingFocused = true }
+    }
+
+    private func resend() async {
+        guard !sending else { return }
+        sending = true
+        problem = nil
+        sent = false
+        defer { sending = false }
+        do {
+            try await api.sendInvitationVerificationEmail(email: email, invitationID: nil)
+            sent = true
+        } catch let failure as Problem where failure.status == 429 {
+            problem = "Wait a few minutes before asking for another link."
+        } catch is CancellationError {
+        } catch {
+            problem = "We couldn’t send another link. Check your connection and try again."
+        }
+    }
+}
+
 // MARK: - Create account
 
 /// Step one for a new owner: name, email, password. The company comes next.
@@ -78,7 +171,18 @@ struct SignUpView: View {
 
     private enum Field { case name, email, password }
 
-    init(initialEmail: String = "") { _email = State(initialValue: initialEmail) }
+    @State private var confirming: String?
+    private let onLogin: (String) -> Void
+
+    init(initialEmail: String = "", onLogin: @escaping (String) -> Void = { _ in }) {
+        _email = State(initialValue: initialEmail)
+        self.onLogin = onLogin
+    }
+
+    private func backToLogin() {
+        onLogin(confirming ?? trimmedEmail)
+        dismiss()
+    }
 
     /// The name as it is sent: tidied as the web tidies it (NameRule.tidy).
     private var nameToSend: String { NameRule.tidy(name) }
@@ -86,14 +190,22 @@ struct SignUpView: View {
     private var dirty: Bool { !nameToSend.isEmpty || !password.isEmpty }
 
     var body: some View {
+        if let confirming {
+            AccountConfirmationView(email: confirming, registered: true, onLogin: backToLogin)
+        } else {
+            registration
+        }
+    }
+
+    private var registration: some View {
         NavigationStack {
-            ScrollView {
+            AccountFormScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     // Paper 05: the mark, the 34 Bold title and one muted line, 20 from the edge.
                     VStack(alignment: .leading, spacing: 0) {
                         AccountBrandTile()
                         Text("Create your account")
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 20)
                             .accessibilityAddTraits(.isHeader)
@@ -106,6 +218,8 @@ struct SignUpView: View {
                     fieldLabel("Full name").padding(.top, 28)
                     TextField("First and last name", text: $name, prompt: .placeholder("First and last name"))
                         .textContentType(.name)
+                        .accessibilityLabel("Full name")
+                        .accessibilityIdentifier("signup-name")
                         .textInputAutocapitalization(.words)
                         .submitLabel(.next)
                         .focused($focused, equals: .name)
@@ -116,6 +230,8 @@ struct SignUpView: View {
                     fieldLabel("Email").padding(.top, 16)
                     TextField("Email", text: $email, prompt: .placeholder("you@company.com"))
                         .textContentType(.username)
+                        .accessibilityLabel("Email")
+                        .accessibilityIdentifier("signup-email")
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -136,6 +252,8 @@ struct SignUpView: View {
                             }
                         }
                         .textContentType(.newPassword)
+                        .accessibilityLabel("Password")
+                        .accessibilityIdentifier("signup-password")
                         .submitLabel(.go)
                         .focused($focused, equals: .password)
                         .onSubmit { Task { await create() } }
@@ -163,7 +281,7 @@ struct SignUpView: View {
                     // Paper 05: Create account sits under the fields; only "Log in" stays at the bottom.
                     Button { Task { await create() } } label: {
                         HStack(spacing: 8) {
-                            if busy { ProgressView().tint(.white) }
+                            if busy { ProgressView() }
                             Text("Create account")
                         }
                         .inkCommit()
@@ -176,13 +294,9 @@ struct SignUpView: View {
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16).padding(.bottom, 20)
                 .frame(maxWidth: 430, alignment: .leading)
                 .frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Theme.canvas)
-            .foregroundStyle(Theme.foreground)
-            .safeAreaInset(edge: .bottom) {
+            } footer: {
                 VStack(spacing: 0) {
-                    Button { dismiss() } label: {
+                    Button(action: backToLogin) {
                         HStack(spacing: 5) {
                             Text("Already have an account?").font(Theme.font(14)).foregroundStyle(Theme.muted)
                             Text("Log in").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
@@ -203,8 +317,8 @@ struct SignUpView: View {
                 // Paper 05: the 44pt back circle at the leading edge.
                 ThorbisToolbarItem(placement: .topBarLeading) { ThorbisBackButton() }
             }
+            .foregroundStyle(Theme.foreground)
             .interactiveDismissDisabled(dirty || busy)
-            .onAppear { focused = .name }
         }
     }
 
@@ -223,8 +337,14 @@ struct SignUpView: View {
         busy = true
         defer { busy = false }
         error = nil
-        let refused = await session.signUp(name: toSend, email: trimmedEmail, password: password)
-        if let refused {
+        let address = trimmedEmail
+        let refused = await session.signUp(name: toSend, email: address, password: password)
+        if let pending = session.confirmationEmail, pending == address {
+            focused = nil
+            password = ""
+            showPassword = false
+            confirming = pending
+        } else if let refused {
             error = NameRule.message(refused, kind: .person); errorField = .name; focused = .name
         } else if session.phase == .failed || session.phase == .signedOut {
             error = Self.message(for: session.error)
@@ -236,7 +356,7 @@ struct SignUpView: View {
         guard let raw, !raw.isEmpty else { return "Your account was not created. Try again." }
         let lower = raw.lowercased()
         if lower.contains("already exists") || lower.contains("user_already_exists") {
-            return "That email already has an account. Log in instead, or reset the password."
+            return "Check your email for a confirmation link or try logging in."
         }
         if lower.contains("password") && lower.contains("short") { return "Use at least 8 characters for your password." }
         if lower.contains("password") && lower.contains("long") { return "Use 128 characters or fewer for your password." }
@@ -265,8 +385,7 @@ struct WorkspaceGateView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         if session.phase != .ready {
                             VStack(alignment: .leading, spacing: 6) {
-                                Image("ThorbisMark").resizable().scaledToFit().frame(width: 36, height: 36)
-                                    .accessibilityHidden(true)
+                                AccountBrandTile().accessibilityHidden(true)
                                 Text(session.user?.email.map { "You’re logged in as \($0). Pick the company to open." } ?? "Pick the company to open.")
                                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                                     .padding(.top, 10)
@@ -274,7 +393,7 @@ struct WorkspaceGateView: View {
                             .padding(.horizontal, 4)
                         }
                         if let error = session.error, !error.isEmpty {
-                            ErrorBanner(message: error).padding(.horizontal, -Theme.gutter).padding(.top, -8)
+                            ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin).padding(.top, -8)
                         }
                         // Paper 29A: one panel. Each company leads with its initial on a 28pt tile (the
                         // open one in brand blue with the check), then a hairline, then the actions.
@@ -290,7 +409,7 @@ struct WorkspaceGateView: View {
                                         if opening == organization.id {
                                             ProgressView().controlSize(.small)
                                         } else if current {
-                                            Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold))
+                                            Image(systemName: "checkmark").font(.system(size: 17, weight: .medium))
                                                 .foregroundStyle(Theme.brandText)
                                                 .accessibilityLabel("Current")
                                         }
@@ -338,8 +457,7 @@ struct WorkspaceGateView: View {
                         ThorbisToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                     }
                 }
-                .thorbisConfirm("Sign out of Thorbis?", isPresented: $confirmSignOut,
-                                actions: [ThorbisConfirmAction("Sign out", role: .destructive) { Task { await session.signOut() } }])
+                .signOutConfirm(isPresented: $confirmSignOut) { Task { await session.signOut() } }
             }
         }
     }
@@ -354,10 +472,10 @@ private struct WorkspaceChoiceRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
-                .font(Theme.font(14, weight: .bold))
-                .foregroundStyle(current ? Color.white : Theme.foreground)
+                .font(Theme.font(13, weight: .medium))
+                .foregroundStyle(Theme.foreground)
                 .frame(width: 28, height: 28)
-                .background(current ? Theme.brand : Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityHidden(true)
             Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .lineLimit(2)
@@ -401,6 +519,8 @@ struct CreateCompanyForm: View {
     @State private var error: String?
     @State private var confirmSignOut = false
     @FocusState private var focused: Bool
+    @EnvironmentObject private var api: APIClient
+    @State private var linkRequested = false
 
     /// The name as it is sent: tidied as the web tidies a name (NameRule.tidy).
     private var nameToSend: String { NameRule.tidy(name) }
@@ -412,13 +532,13 @@ struct CreateCompanyForm: View {
                     if firstCompany {
                         StepLabel(step: 2, of: 3)
                         Text(greeting)
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 6)
                             .accessibilityAddTraits(.isHeader)
                     } else {
                         Text("New company")
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                             .accessibilityAddTraits(.isHeader)
                     }
                     Text("What’s your company called? Customers see this name on estimates and invoices. You can change it later.")
@@ -431,6 +551,8 @@ struct CreateCompanyForm: View {
                 fieldLabel("Company name").padding(.top, 28)
                 TextField("Wade Plumbing & Heating", text: $name, prompt: .placeholder("Wade Plumbing & Heating"))
                     .textContentType(.organizationName)
+                    .accessibilityLabel("Company name")
+                    .accessibilityIdentifier("company-name")
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
                     .focused($focused)
@@ -439,6 +561,24 @@ struct CreateCompanyForm: View {
                     .authField().padding(.top, 8)
 
                 if let error { InlineProblem(message: error).padding(.top, 12) }
+                if let address = session.confirmationEmail, address == session.user?.email {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(linkRequested
+                             ? "Check \(address) for a link. After confirming, tap Create company again."
+                             : "Confirm \(address) before you create your company.")
+                            .font(Theme.font(15)).foregroundStyle(Theme.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button { Task { await sendConfirmation(to: address) } } label: {
+                            Text(linkRequested ? "Send another link" : "Send confirmation email")
+                                .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .disabled(busy)
+                        .accessibilityIdentifier("company-confirm-email")
+                    }
+                    .padding(.horizontal, 4).padding(.top, 12)
+                }
 
                 if firstCompany {
                     VStack(alignment: .leading, spacing: 6) {
@@ -469,7 +609,7 @@ struct CreateCompanyForm: View {
         .safeAreaInset(edge: .bottom) {
             Button { Task { await create() } } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text("Create company")
                 }
                 .inkCommit()
@@ -483,8 +623,23 @@ struct CreateCompanyForm: View {
         .toolbar(firstCompany ? .hidden : .automatic, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = true }
-        .thorbisConfirm("Sign out of Thorbis?", isPresented: $confirmSignOut,
-                        actions: [ThorbisConfirmAction("Sign out", role: .destructive) { Task { await session.signOut() } }])
+        .signOutConfirm(isPresented: $confirmSignOut) { Task { await session.signOut() } }
+    }
+
+    private func sendConfirmation(to email: String) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await api.sendInvitationVerificationEmail(email: email, invitationID: nil)
+            linkRequested = true
+        } catch let failure as Problem where failure.status == 429 {
+            self.error = "Wait a few minutes before asking for another link."
+        } catch is CancellationError {
+        } catch {
+            self.error = "We couldn’t send the link. Check your connection and try again."
+        }
     }
 
     private var greeting: String {
@@ -505,7 +660,10 @@ struct CreateCompanyForm: View {
             try await session.createCompany(name: toSend)
         } catch is CancellationError {
         } catch {
-            if let problem = (error as? Problem)?.nameRefusal(.company) {
+            if session.confirmationEmail != nil, (error as? Problem)?.status == 403 {
+                focused = false
+                linkRequested = false
+            } else if let problem = (error as? Problem)?.nameRefusal(.company) {
                 self.error = NameRule.message(problem, kind: .company)
                 focused = true
             } else {
@@ -717,7 +875,9 @@ final class CompanyDetailsModel: ObservableObject {
                 }
             } catch {
                 allSaved = false
-                fieldErrors[entry.factKey] = error.plainMessage(subject: "company details")
+                // The server's words for the value, as the web shows them under the field.
+                fieldErrors[entry.factKey] = (error as? Problem)?.message(for: "value")
+                    ?? error.plainMessage(subject: "company details")
             }
         }
         // Offline: keep what is on screen rather than reloading into an error.
@@ -784,7 +944,7 @@ struct CompanyDetailsForm: View {
                 VStack(spacing: 6) {
                     Button { Task { await save() } } label: {
                         HStack(spacing: 8) {
-                            if model.saving { ProgressView().tint(.white) }
+                            if model.saving { ProgressView() }
                             Text("Save details")
                         }
                         .inkCommit(enabled: model.dirty && !model.saving)
@@ -979,7 +1139,7 @@ struct CompanyFeaturesView: View {
                         Spacer()
                         Text(decision.enabled ? "On" : "Off")
                             .font(Theme.font(13, weight: .medium))
-                            .foregroundStyle(decision.enabled ? Theme.success : Theme.muted)
+                            .foregroundStyle(decision.enabled ? Theme.foreground : Theme.muted)
                     }
                     .frame(minHeight: 44)
                     .accessibilityElement(children: .combine)
@@ -1158,7 +1318,7 @@ struct BusinessSetupView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if presented { StepLabel(step: 3, of: 3).padding(.bottom, 4) }
                     Text(presented ? "Set up \(session.activeOrganization?.name ?? "your business")" : "Business settings")
-                        .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                        .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if presented {
@@ -1172,8 +1332,9 @@ struct BusinessSetupView: View {
                     }
                     if presented && current && model.unavailable.isEmpty && !steps.isEmpty {
                         HStack(spacing: 4) {
-                            ForEach(steps) { step in
-                                Capsule().fill(model.done.contains(step) ? Theme.statusDone : Theme.card).frame(height: 4)
+                            // How far along, filled from the left whichever step was done first.
+                            ForEach(steps.indices, id: \.self) { index in
+                                Capsule().fill(index < doneCount ? Theme.statusDone : Theme.fill).frame(height: 4)
                             }
                         }
                         .padding(.top, 14)
@@ -1300,7 +1461,8 @@ struct BusinessSetupView: View {
             var rows: [BusinessPlace] = []
             if steps.contains(.team) || MenuItem.team.permitted(session) { rows.append(.team) }
             // Team goals open from Team; someone who sets goals but cannot open Team keeps the row.
-            if session.can("organization.performance.view"), !MenuItem.team.permitted(session) { rows.append(.goals) }
+            if session.can("organization.performance.view"), session.isFeatureOn(AlphaFeature.teamGoals),
+               !MenuItem.team.permitted(session) { rows.append(.goals) }
             return rows
         }
         VStack(alignment: .leading, spacing: 22) {
@@ -1427,9 +1589,8 @@ private struct BusinessSetupPrompt: ViewModifier {
         content
             .task(id: session.generation) {
                 guard session.startBusinessSetup, session.phase == .ready else { return }
-                session.startBusinessSetup = false
                 try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled, session.can("organization.settings.edit") else { return }
+                guard !Task.isCancelled, session.consumeBusinessSetup() else { return }
                 showing = true
             }
             .fullScreenCover(isPresented: $showing) {

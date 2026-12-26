@@ -159,6 +159,11 @@ enum OfficeSlotRules {
         ("manual_follow_up", "Handled another way")
     ]
 
+    /// The reason a review was closed with, in words; a code this app doesn't know reads as words.
+    static func noActionReason(_ code: String) -> String {
+        noActionReasons.first { $0.code == code }?.title ?? code.replacingOccurrences(of: "_", with: " ").capitalizedFirst
+    }
+
     /// "Wed, Nov 18, 1:00 PM – 2:00 PM", in the phone's time zone; nil when a time cannot be read.
     static func windowLabel(_ window: OfficeSlotWindow?, calendar: Calendar = .current, locale: Locale = .current) -> String? {
         guard let window, let start = JobFiltering.date(window.startsAt), let end = JobFiltering.date(window.endsAt) else { return nil }

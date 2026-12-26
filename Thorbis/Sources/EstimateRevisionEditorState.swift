@@ -47,7 +47,7 @@ enum EstimateRevisionEditorError: Error, LocalizedError, Equatable {
         case .optionTitleRequired: "Enter a title for each option package."
         case .optionTitleTooLong: "Option package titles can contain up to 200 characters."
         case .optionDescriptionTooLong: "Option descriptions can contain up to 500 characters."
-        case .unsupportedLineSource: "This estimate contains line provenance this app cannot safely preserve. Review it in Thorbis web before revising."
+        case .unsupportedLineSource: "This version of Thorbis can't change some of these lines. Update the app to revise this estimate."
         case .optionFeatureRequired: "This estimate includes option packages. Your account needs estimate option signing access to create a replacement draft without dropping them."
         case .discountCapabilityRequired: "Your account cannot add credit lines to estimate revisions."
         }
@@ -73,11 +73,23 @@ struct EstimateRevisionLineDraft: Identifiable, Equatable {
     /// True once the person drags or moves this line to a group, so a move on a line saved
     /// before groups were stored still counts as a change to save.
     var movedByPerson = false
+    /// What the saved line said about sales tax, sent back as it was. Nil when it said nothing.
+    var taxable: Bool?
+    /// The price book sells this item without sales tax. The server applies that itself; here it only
+    /// keeps the expected tax right.
+    var untaxedInPriceBook = false
+    /// These belong to the open editor only. Requests still carry just the agreed dollar amount.
+    var savedCredit: EstimateDiscount.SavedCredit?
+    var automaticCreditPrice: String?
+
+    /// Counts toward the sales tax shown while editing.
+    var countsForSalesTax: Bool { taxable ?? !untaxedInPriceBook }
 
     init(id: UUID = UUID(), originalLineID: String? = nil, description: String,
          quantity: String, unitPrice: String, source: FieldEstimateLineSourceInput? = nil,
          group: EstimateLineGroup = .work, priceBookOriginal: PriceBookLineOriginal? = nil,
-         groupSettled: Bool = true, showToCustomer: Bool = true) {
+         groupSettled: Bool = true, showToCustomer: Bool = true,
+         taxable: Bool? = nil, untaxedInPriceBook: Bool = false) {
         self.id = id
         self.originalLineID = originalLineID
         self.description = description
@@ -88,6 +100,8 @@ struct EstimateRevisionLineDraft: Identifiable, Equatable {
         self.priceBookOriginal = priceBookOriginal
         self.groupSettled = groupSettled
         self.showToCustomer = showToCustomer
+        self.taxable = taxable
+        self.untaxedInPriceBook = untaxedInPriceBook
     }
 }
 
@@ -105,17 +119,20 @@ struct EstimateRevisionEditorState: Equatable {
     var options: [EstimateRevisionOptionDraft]
     /// The workspace stores each line's group and the materials switch (`estimate_line_groups`).
     var storesLineGroups = false
+    /// The rate on an older version being restored, when the estimate itself has no tax to go by.
+    private var restoredTaxRate: Double?
 
+    /// The sales tax lines are never drafts: they are the server's, shown by `salesTax(optionID:)`.
     init(estimate: EstimateRecord) {
         self.estimate = estimate
         title = estimate.title
-        lines = estimate.lines.map(Self.draftLine)
+        lines = estimate.lines.charges.map(Self.draftLine)
         options = (estimate.options ?? []).map { option in
             EstimateRevisionOptionDraft(
                 id: option.id,
                 title: option.title,
                 description: option.description,
-                lines: option.lines.map(Self.draftLine)
+                lines: option.lines.charges.map(Self.draftLine)
             )
         }
     }
@@ -127,15 +144,34 @@ struct EstimateRevisionEditorState: Equatable {
     init(estimate: EstimateRecord, restoring revision: EstimateRevisionRecord) {
         self.estimate = estimate
         title = revision.title
-        lines = revision.lines.map(Self.draftLine)
+        lines = revision.lines.charges.map(Self.draftLine)
         options = (revision.options ?? []).map { option in
             EstimateRevisionOptionDraft(
                 id: option.id,
                 title: option.title,
                 description: option.description,
-                lines: option.lines.map(Self.draftLine)
+                lines: option.lines.charges.map(Self.draftLine)
             )
         }
+        restoredTaxRate = SalesTax.ratePercent(revision.lines + (revision.options ?? []).flatMap(\.lines))
+    }
+
+    /// The locked sales tax under the estimate's own lines, or under one option's. Empty when the
+    /// saved estimate has no sales tax.
+    func salesTax(optionID: String? = nil) -> [SalesTaxRow] {
+        let drafts = optionID.map { id in options.first { $0.id == id }?.lines ?? [] } ?? lines
+        guard !drafts.isEmpty else { return [] }
+        let saved = optionID.map { id in estimate.options?.first { $0.id == id }?.lines ?? [] } ?? estimate.lines
+        return SalesTax.rows(
+            saved: saved, taxable: drafts.taxableAmount(),
+            fallbackRate: SalesTax.ratePercent(estimate.lines + (estimate.options ?? []).flatMap(\.lines)) ?? restoredTaxRate
+        )
+    }
+
+    /// What the customer would pay: the lines and their sales tax. Nil while a line is unfinished.
+    func total(optionID: String? = nil) -> Int? {
+        let drafts = optionID.map { id in options.first { $0.id == id }?.lines ?? [] } ?? lines
+        return SalesTax.total(drafts.subtotal(), salesTax(optionID: optionID))
     }
 
     var canRevise: Bool {
@@ -149,8 +185,23 @@ struct EstimateRevisionEditorState: Equatable {
         }
     }
 
+    /// Percent discounts follow the work, in the shared lines and in each option on its own.
+    mutating func settlePercentDiscounts(after old: EstimateRevisionEditorState, memberPricing: MemberPricing? = nil) {
+        lines.settlePercentDiscounts(after: old.lines, storesGroups: storesLineGroups, memberPricing: memberPricing)
+        for index in options.indices {
+            let id = options[index].id
+            // A copied option starts with the exact amounts that were copied.
+            guard let before = old.options.first(where: { $0.id == id }) else { continue }
+            options[index].lines.settlePercentDiscounts(after: before.lines, storesGroups: storesLineGroups, memberPricing: memberPricing)
+        }
+    }
+
     var hasCreditLines: Bool {
         (lines + options.flatMap(\.lines)).contains { (Self.parsePrice($0.unitPrice) ?? 0) < 0 }
+    }
+
+    var needsDiscountCorrection: Bool {
+        lines.contains(where: \.needsDiscountCorrection) || options.contains { $0.lines.contains(where: \.needsDiscountCorrection) }
     }
 
     var hasChanges: Bool {
@@ -367,7 +418,8 @@ struct EstimateRevisionEditorState: Equatable {
             priceBookOriginal: original,
             // A stored group is the person's choice; only lines saved before groups get sorted.
             groupSettled: storedGroup != nil,
-            showToCustomer: line.showToCustomer ?? true
+            showToCustomer: line.showToCustomer ?? true,
+            taxable: line.taxable
         )
     }
 
@@ -401,13 +453,15 @@ struct EstimateRevisionEditorState: Equatable {
                 unitPrice: FieldMoney(amount: amount, currency: "USD"),
                 source: draft.source ?? .manual,
                 group: presentation.group,
-                showToCustomer: presentation.showToCustomer
+                showToCustomer: presentation.showToCustomer,
+                taxable: draft.taxable
             )
         }
     }
 
-    private static func linesMatch(_ drafts: [EstimateRevisionLineDraft], originals: [FieldLine],
+    private static func linesMatch(_ drafts: [EstimateRevisionLineDraft], originals saved: [FieldLine],
                                    storesGroups: Bool) -> Bool {
+        let originals = saved.charges
         guard drafts.count == originals.count else { return false }
         for (draft, original) in zip(drafts, originals) {
             let presentation = drafts.storedPresentation(of: draft, storesGroups: storesGroups)

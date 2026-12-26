@@ -11,11 +11,20 @@ struct CompanyPayment: Identifiable, Hashable {
     let recordedAt: String
 
     var refunded: Bool { status == "refunded" || refundedAmount > 0 }
+    /// What went back: the recorded refund, or the whole payment when it is marked refunded without
+    /// an amount.
+    var wentBack: Int { refundedAmount > 0 ? refundedAmount : (status == "refunded" ? amount : 0) }
+    /// All of it went back to the customer.
+    var fullyRefunded: Bool { refunded && amount > 0 && wentBack >= amount }
     /// What this payment still brings in: a part refund counts what is left, as on the web.
     var net: Int { status == "recorded" ? max(0, amount - refundedAmount) : 0 }
     /// Money collected across payments, net of refunds.
     static func collected(_ payments: [CompanyPayment]) -> Int { payments.reduce(0) { $0 + $1.net } }
-    var isCard: Bool { method.contains("card") || method.contains("tap") }
+    /// What is left of it once refunds are out, whatever its status.
+    var kept: Int { max(0, amount - refundedAmount) }
+    /// Paid through the card processor and still kept: cards, Tap to Pay and bank transfers, the
+    /// web's "Card & ACH".
+    var isCardOrBank: Bool { status == "recorded" && (method.contains("card") || method.contains("tap") || method == "ach") }
     var isCash: Bool { method == "cash" }
     /// The method as the shared money word table names it (contracts/design/money-and-flow.md in
     /// the web repo): "Card", "Bank transfer (ACH)", never a raw value.
@@ -61,6 +70,18 @@ private struct PaymentsQueryPage: Decodable {
     }
     let items: [Item]
     let nextCursor: String?
+
+    var payments: [CompanyPayment] {
+        items.map { item in
+            CompanyPayment(id: item.id,
+                           invoiceID: item.fields["payments.invoice_id"]?.text ?? "",
+                           amount: item.fields["payments.amount"]?.cents ?? 0,
+                           refundedAmount: item.fields["payments.refunded_amount"]?.cents ?? 0,
+                           method: item.fields["payments.method"]?.text ?? "",
+                           status: item.fields["payments.status"]?.text ?? "",
+                           recordedAt: item.fields["payments.recorded_at"]?.text ?? "")
+        }
+    }
 }
 
 extension APIClient {
@@ -75,15 +96,7 @@ extension APIClient {
                 URLQueryItem(name: "viewId", value: "payments.all"),
                 URLQueryItem(name: "limit", value: "100"),
             ], cursor: cursor)
-            all += page.items.map { item in
-                CompanyPayment(id: item.id,
-                               invoiceID: item.fields["payments.invoice_id"]?.text ?? "",
-                               amount: item.fields["payments.amount"]?.cents ?? 0,
-                               refundedAmount: item.fields["payments.refunded_amount"]?.cents ?? 0,
-                               method: item.fields["payments.method"]?.text ?? "",
-                               status: item.fields["payments.status"]?.text ?? "",
-                               recordedAt: item.fields["payments.recorded_at"]?.text ?? "")
-            }
+            all += page.payments
             guard let next = page.nextCursor, !next.isEmpty, seen.insert(next).inserted else {
                 return (all.sorted { $0.recordedAt > $1.recordedAt }, true)
             }
@@ -91,9 +104,22 @@ extension APIClient {
         }
         return (all.sorted { $0.recordedAt > $1.recordedAt }, false)
     }
+
+    /// The payments on these invoices, newest first, and whether that is every one of them. The
+    /// server takes 32 invoices in one question, so pass the newest first.
+    func payments(onInvoices ids: [String]) async throws -> (payments: [CompanyPayment], complete: Bool) {
+        guard let filter = Self.relationFilter("payments.invoice_id", ids: Array(ids.prefix(32))) else { return ([], true) }
+        let page: PaymentsQueryPage = try await send("GET", "/v1/query", queryItems: [
+            URLQueryItem(name: "resourceId", value: "payments"),
+            URLQueryItem(name: "viewId", value: "payments.all"),
+            URLQueryItem(name: "limit", value: "100"),
+            URLQueryItem(name: "filter", value: filter),
+        ])
+        return (page.payments.sorted { $0.recordedAt > $1.recordedAt }, ids.count <= 32 && (page.nextCursor ?? "").isEmpty)
+    }
 }
 
-/// Web parity (payments.tsx): every payment collected, with All / Card / Cash / Refunded. There is
+/// Web parity (payments.tsx): every payment collected, with All / Card and bank / Cash and check / Refunds. There is
 /// no "New payment" here on purpose: money is collected on an invoice. A row opens its invoice.
 struct CompanyPaymentsView: View {
     @EnvironmentObject private var api: APIClient
@@ -129,12 +155,12 @@ struct CompanyPaymentsView: View {
     }
 
     /// Paper 54A's segments. "Cash and check" holds the money handed over in person.
-    private static let tabs = ["All", "Card", "Cash and check", "Refunds"]
+    private static let tabs = ["All", "Card and bank", "Cash and check", "Refunds"]
 
     private var shown: [CompanyPayment] {
         let scope = inPeriod
         let byTab: [CompanyPayment] = switch tab {
-        case "Card": scope.filter(\.isCard)
+        case "Card and bank": scope.filter(\.isCardOrBank)
         case "Cash and check": scope.filter { $0.isCash || $0.method == "check" }
         case "Refunds": scope.filter(\.refunded)
         default: scope
@@ -286,13 +312,13 @@ struct CompanyPaymentsView: View {
             ForEach(Array(day.payments.enumerated()), id: \.element.id) { index, payment in
                 Button { openInvoice = payment.invoiceID } label: {
                     // Paper 54A: 16 Medium name, 16 Semibold amount, the 14 muted line; money that
-                    // went back in full reads "−$60.00" in the destructive text colour.
+                    // went back in full reads "−$60.00" in the muted colour.
                     DocumentCardRow(title: invoiceCustomers[payment.invoiceID] ?? "Payment",
                                     amount: amountText(payment),
                                     subtitle: subtitle(payment),
                                     divider: index > 0,
                                     compact: true,
-                                    amountTint: wentBack(payment) ? Theme.destructive : Theme.foreground)
+                                    amountTint: payment.fullyRefunded ? Theme.muted : Theme.foreground)
                 }
                 .buttonStyle(RowPressStyle())
                 .disabled(payment.invoiceID.isEmpty)
@@ -302,7 +328,7 @@ struct CompanyPaymentsView: View {
         }
     }
 
-    /// Paper T54A's top row: the search field, then All / Card / Cash and check / Refunds as chips
+    /// Paper T54A's top row: the search field, then the method tabs as chips
     /// (40 tall, the chosen one brand-tinted).
     private var wideBar: some View {
         HStack(alignment: .center, spacing: 0) {
@@ -331,7 +357,7 @@ struct CompanyPaymentsView: View {
         let scope = summaryPayments
         let kept = scope.filter { $0.net > 0 }
         let collectedCents = CompanyPayment.collected(scope)
-        let refundCents = scope.reduce(0) { $0 + refundedCents($1) }
+        let refundCents = scope.reduce(0) { $0 + $1.wentBack }
         let refundText = refundCents > 0 ? "\u{2212}\(money(refundCents, currency: "USD"))" : money(0, currency: "USD")
         return VStack(alignment: .leading, spacing: 0) {
             Text(weekCovered ? "This week" : "Latest \(payments.count) payments")
@@ -340,14 +366,14 @@ struct CompanyPaymentsView: View {
                 .padding(.horizontal, 4).padding(.top, 20).padding(.bottom, 8)
             VStack(spacing: 0) {
                 summaryRow("Collected", money(collectedCents, currency: "USD"), tint: Theme.foreground, divider: false)
-                summaryRow("Refunds", refundText, tint: refundCents > 0 ? Theme.destructive : Theme.foreground, divider: true)
+                summaryRow("Refunds", refundText, tint: Theme.foreground, divider: true)
                 if !kept.isEmpty {
                     summaryRow("Average payment", money(collectedCents / kept.count, currency: "USD"),
                                tint: Theme.foreground, divider: true)
                 }
             }
             .padding(.horizontal, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
 
@@ -364,22 +390,10 @@ struct CompanyPaymentsView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// What went back on one payment: the recorded refund, or the whole payment when it is marked
-    /// refunded without an amount.
-    private func refundedCents(_ payment: CompanyPayment) -> Int {
-        payment.refundedAmount > 0 ? payment.refundedAmount : (payment.status == "refunded" ? payment.amount : 0)
-    }
-
-    /// The whole payment went back to the customer (a part refund keeps its amount and says so in
-    /// the line under the name).
-    private func wentBack(_ payment: CompanyPayment) -> Bool {
-        payment.refunded && refundedCents(payment) >= payment.amount && payment.amount > 0
-    }
-
-    /// "$340.00", or "−$60.00" for a payment refunded in full (Paper 54A).
+    /// "$340.00", or "−$60.00" for a payment refunded in full (Paper 54A). A part refund shows what
+    /// was kept, so the rows add up to the day's total.
     private func amountText(_ payment: CompanyPayment) -> String {
-        let text = money(payment.amount, currency: "USD")
-        return wentBack(payment) ? "\u{2212}\(text)" : text
+        payment.fullyRefunded ? "\u{2212}\(money(payment.amount, currency: "USD"))" : money(payment.kept, currency: "USD")
     }
 
     private struct OpenedID: Identifiable, Hashable { let id: String }
@@ -399,7 +413,7 @@ struct CompanyPaymentsView: View {
     private func subtitle(_ payment: CompanyPayment) -> String {
         // Paper 54A: "INV-008819 · Refund to Visa ending 7302". The record carries the method, not
         // the card or who took it, so a full refund reads "Refund to card".
-        if wentBack(payment) {
+        if payment.fullyRefunded {
             let to = payment.method.isEmpty ? "Refund" : "Refund to \(payment.methodPhrase)"
             return [reference(payment), to].compactMap { $0 }.joined(separator: " \u{00B7} ")
         }

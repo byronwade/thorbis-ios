@@ -30,11 +30,10 @@ struct JobVoiceNoteSheet: View {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Circle().fill(Theme.destructive).frame(width: 8, height: 8).accessibilityHidden(true)
-                    Text(dictation.isListening ? "Recording" : "Stopped").font(Theme.font(13, weight: .semibold))
-                        .foregroundStyle(Theme.destructive)
+                    Text(dictation.isListening ? "Recording" : "Stopped").font(Theme.font(13, weight: .medium))
+                        .foregroundStyle(Theme.foreground)
                 }
-                .padding(.horizontal, 12).frame(minHeight: 28)
-                .background(Theme.destructiveSurface, in: Capsule())
+                .frame(minHeight: 28)
                 .accessibilityElement(children: .combine)
                 TimelineView(.periodic(from: started, by: 1)) { context in
                     let seconds = max(0, Int(context.date.timeIntervalSince(started)))
@@ -50,8 +49,7 @@ struct JobVoiceNoteSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Live transcript").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.ai)
                     if let problem = dictation.problem {
-                        Text(problem.message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ProblemLine(message: problem.message, font: Theme.font(15))
                     } else {
                         Text(heard.isEmpty ? (dictation.isListening ? "Listening\u{2026}" : "Nothing heard yet.") : heard)
                             .font(Theme.font(17, weight: .medium))
@@ -61,7 +59,7 @@ struct JobVoiceNoteSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .padding(.top, 20)
                 .accessibilityElement(children: .combine)
                 ZStack {
@@ -102,7 +100,8 @@ struct JobVoiceNoteSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
+        .thorbisSheetSurface()
+        .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("voice-note-sheet")
     }
 }

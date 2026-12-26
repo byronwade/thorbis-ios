@@ -79,7 +79,7 @@ struct JobPanelLabel: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let mark {
                     Image(systemName: mark)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(markTint)
                         .accessibilityHidden(true)
                 }
@@ -419,8 +419,8 @@ struct JobAccessBanner: View {
                         .frame(width: 28)
                         .accessibilityHidden(true)
                     Text(notes)
-                        .font(Theme.font(17, weight: .semibold))
-                        .foregroundStyle(Theme.warning)
+                        .font(Theme.font(15, weight: .medium))
+                        .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -459,13 +459,6 @@ struct JobAccessBanner: View {
                             }
                             .padding(.horizontal, 16).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-                            .overlay(alignment: .top) {
-                                if row.id != rows.first?.id {
-                                    Rectangle().fill(Theme.hairline).frame(height: 1)
-                                        .padding(.leading, 56)
-                                        .accessibilityHidden(true)
-                                }
-                            }
                         }
                     }
                     .panelBackground(cornerRadius: Theme.cardRadius)
@@ -580,6 +573,7 @@ func jobShortMoney(_ cents: Int, currency: String) -> String {
 
 /// An invoice's lines as design.thorbis.com draws them: the line, its quantity and its amount in
 /// tabular columns, two decimals always ("Service call   1   $186.00"). One VoiceOver item per line.
+/// Sales tax is in the totals under them, not a line.
 struct JobInvoiceLineRows: View {
     let lines: [FieldLine]
     let currency: String
@@ -592,7 +586,7 @@ struct JobInvoiceLineRows: View {
     }
 
     var body: some View {
-        ForEach(lines) { line in
+        ForEach(lines.charges) { line in
             let amount = Self.amount(line).map { money($0, currency: line.unitPrice.currency) }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                                                       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
@@ -675,14 +669,14 @@ struct JobEstimateSummaryCard: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private func figure(_ label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(value).font(Theme.font(22, weight: .bold)).tracking(-0.44).monospacedDigit()
+            Text(value).font(Theme.font(22, weight: .bold)).tracking(-0.2).monospacedDigit()
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.6)
         }
@@ -691,10 +685,9 @@ struct JobEstimateSummaryCard: View {
     }
 }
 
-/// Paper 24's totals under an invoice's lines: Subtotal (and credits, when there are any) at 15,
-/// a hairline, then Total at 22 Bold; what has been paid and what is left once money has come in.
-/// Lines carry no separate tax, so no Tax row is drawn. Nothing shows when the lines can't be
-/// added up safely.
+/// Paper 24's totals under an invoice's lines: Subtotal, credits and sales tax (when there are any)
+/// at 15, a hairline, then Total at 22 Bold; what has been paid and what is left once money has come
+/// in. Nothing shows when the lines can't be added up safely.
 struct JobInvoiceTotals: View {
     let invoice: InvoiceRecord
 
@@ -702,20 +695,18 @@ struct JobInvoiceTotals: View {
         if let amounts = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency,
                                                  amountPaid: max(0, invoice.amountPaid)) {
             VStack(alignment: .leading, spacing: 8) {
-                if amounts.credits != 0 {
-                    row("Subtotal", amounts.subtotal)
-                    row("Credits", amounts.credits)
-                }
+                if amounts.credits != 0 || !amounts.taxes.isEmpty { row("Subtotal", amounts.subtotal) }
+                if amounts.credits != 0 { row("Credits", amounts.credits) }
+                ForEach(Array(amounts.taxes.enumerated()), id: \.offset) { row($0.element.label, $0.element.amount) }
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                     Spacer(minLength: 8)
                     Text(money(amounts.total, currency: invoice.currency))
-                        .font(Theme.font(22, weight: .bold)).tracking(-0.44).monospacedDigit()
+                        .font(Theme.font(22, weight: .bold)).tracking(-0.2).monospacedDigit()
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .padding(.top, 8)
-                .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
                 .accessibilityElement(children: .combine)
                 if amounts.paid > 0 {
                     row("Paid", amounts.paid)
@@ -773,15 +764,13 @@ struct JobInvoiceBalanceHeader: View {
                 HStack(spacing: 6) {
                     StatusGlyph(tone: tone, label: "", size: 12)
                         .accessibilityHidden(true)
-                    Text(statusWord).font(Theme.font(13, weight: .semibold)).foregroundStyle(tone.text)
+                    Text(statusWord).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                 }
-                .padding(.leading, 8).padding(.trailing, 10)
-                .frame(minHeight: 26)
-                .background(tone.surface, in: Capsule())
+                .frame(minHeight: 24)
                 .fixedSize()
             }
             Text(amount)
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85).monospacedDigit()
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6).monospacedDigit()
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.5)
         }
@@ -796,7 +785,7 @@ struct JobInvoiceBalanceHeader: View {
 
 /// What kind of thing happened, for the timeline's glyph. Decorative: the row's words say it.
 struct JobActivityGlyph: View {
-    /// `ActivityFeedSubject.kind`: note, status, estimate, call, media.
+    /// `ActivityFeedSubject.kind`: note, status, schedule, assign, estimate, invoice, payment, call, media.
     let kind: String
     /// The entry's title; a status entry's word picks its status glyph ("Dispatched", "Arrived").
     let title: String
@@ -823,6 +812,10 @@ struct JobActivityGlyph: View {
         case "media": return ("camera", Theme.muted)
         case "estimate": return ("doc.text", Theme.muted)
         case "call": return ("phone", Theme.muted)
+        case "invoice": return ("doc.plaintext", Theme.muted)
+        case "payment": return ("creditcard", Theme.muted)
+        case "schedule": return ("calendar", Theme.muted)
+        case "assign": return ("person", Theme.muted)
         default: return ("circle.fill", Theme.muted)
         }
     }

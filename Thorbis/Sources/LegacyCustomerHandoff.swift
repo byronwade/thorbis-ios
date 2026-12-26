@@ -86,16 +86,6 @@ final class LegacyCustomerPresenter: ObservableObject {
     private weak var api: APIClient?
     private weak var session: SessionController?
     #if DEBUG
-    private var testRetiring: (LegacyCustomerHandoff, LegacyCustomerHandoff.Exit)?
-    // State-machine tests do not own a UIWindowScene; mounted tests exercise the actual host.
-    func present(_ handoff: LegacyCustomerHandoff) -> Bool {
-        guard active == nil, testRetiring == nil else { return false }
-        active = handoff
-        return true
-    }
-    #endif
-
-    #if DEBUG
     private func traceScene(_ event: String) {
         guard PaperPreview.enabled, ProcessInfo.processInfo.arguments.contains("--paper-preview-legacy-handoff-test") else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-scene-events.log")
@@ -147,7 +137,6 @@ final class LegacyCustomerPresenter: ObservableObject {
         guard let handoff = active, handoff.lease === lease else { return }
         #if DEBUG
         traceScene("exit-request")
-        if overlay == nil { testRetiring = (handoff, exit); active = nil; return }
         #endif
         guard let window = overlay else { return }
         guard window.windowScene?.activationState == .foregroundActive, privacyShield == nil else {

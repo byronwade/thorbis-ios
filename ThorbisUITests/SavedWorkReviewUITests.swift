@@ -206,8 +206,7 @@ final class SavedWorkReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Discard"].waitForNonExistence(timeout: 3), "The stale question must retire with the review")
         XCTAssertTrue(app.discardQuestion.waitForNonExistence(timeout: 1))
         XCTAssertFalse(app.buttons["saved-work-summary"].exists)
-        let originalScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.scheduleTitle)
-        XCTAssertEqual(XCTWaiter.wait(for: [originalScreen], timeout: 5), .completed, "The entire modal must retire, not leave a blank blocking sheet")
+        XCTAssertTrue(app.thorbisWaitToReach(app.scheduleTitle, timeout: 5), "The entire modal must retire, not leave a blank blocking sheet")
         capture(app, "Workspace change retires review and stale confirmation")
     }
     func testExistingAuthorityDeadlineRetiresReview() {
@@ -280,8 +279,7 @@ private extension XCUIApplication {
     /// Schedule is reachable again. The review sheet slides away after Done or a retirement, so a
     /// single read can land mid-slide (CI 41ac2c7, shard 3); wait for it, as the workspace-change test does.
     func waitForSchedule(timeout: TimeInterval = 5) -> Bool {
-        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: scheduleTitle)
-        return XCTWaiter.wait(for: [shown], timeout: timeout) == .completed
+        thorbisWaitToReach(scheduleTitle, timeout: timeout)
     }
     /// The review's list has left the tree, waited for directly after a tap on Done. The simulator can
     /// cancel that tap (run 45558161330, shard 3: "unknown digitizer" 30 ms in, the sheet stayed), and

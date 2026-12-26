@@ -24,6 +24,9 @@ targets:
       - path: Thorbis/Resources/Fonts
       - path: Thorbis/Resources/Assets.xcassets
       - path: Thorbis/Resources/PrivacyInfo.xcprivacy
+      # One What's new note per file. A folder, so the app finds them all without a list.
+      - path: Thorbis/Resources/ReleaseNotes
+        type: folder
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.thorbis.field
