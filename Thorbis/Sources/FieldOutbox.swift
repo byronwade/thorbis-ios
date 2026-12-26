@@ -20,6 +20,17 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case followUp(FollowUpPayload)
         /// The job's title or notes, changed in Edit job (`jobs.update`).
         case edit(EditPayload)
+        /// Records made on this phone (OutboxRecords.swift). The entry's id is the record's id.
+        case newCustomer(NewCustomerPayload)
+        case newProperty(NewPropertyPayload)
+        case newContact(NewContactPayload)
+        case newJob(NewJobPayload)
+        /// A visit's time and its tech. The time has no offline command (REST only).
+        case schedule(SchedulePayload)
+        case assign(AssignPayload)
+        /// A customer's own details (`customers.update`), and a note about one (`customers.addNote`).
+        case customerEdit(CustomerEditPayload)
+        case customerNote(CustomerNotePayload)
     }
 
     /// `jobs.progress` input (domains/jobs progressJobInputSchema, a strict object).
@@ -119,7 +130,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     let organizationId: String
     let policyVersion: Int
     let createdAt: Date
-    let action: Action
+    var action: Action
     var state: State = .pending
     /// Set when the command endpoint answered policy_superseded, or refused a whole batch: the
     /// change is resent through the REST route, which authorizes against current policy itself.
@@ -127,7 +138,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     /// What the person saw when they made it, for Review ("Confirmed: Area cleaned up").
     var label: String? = nil
     /// Set before a send that may have reached the server without an answer; the next send of
-    /// a follow-up or a note then checks the server first, since those routes cannot dedupe on their own.
+    /// a follow-up, a note or a new record through REST then checks the server first, since those
+    /// routes cannot dedupe on their own.
     var attempted: Bool? = nil
     /// When the first of those sends started. The check accepts only a note or follow-up made from
     /// then on (less `clockAllowance` for the phone's clock), so the same words saved minutes
@@ -156,8 +168,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         attemptedSince.map { $0.addingTimeInterval(-Self.clockAllowance) } ?? createdAt.addingTimeInterval(-Self.legacyLookback)
     }
 
-    /// The record whose changes land in order (OF-06): the job, or the invoice for a payment
-    /// on an invoice with no job.
+    /// The record whose changes land in order (OF-06): the job, the customer for work on a customer,
+    /// or the invoice for a payment on an invoice with no job. A new record is its own.
     var jobID: String {
         switch action {
         case .progress(let payload): payload.jobId
@@ -169,6 +181,13 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .organizationFact: Self.organizationRecord
         case .followUp(let payload): payload.jobId
         case .edit(let payload): payload.jobId
+        case .newCustomer, .newJob: id
+        case .newProperty(let payload): payload.customerId
+        case .newContact(let payload): payload.customerId
+        case .schedule(let payload): payload.jobId
+        case .assign(let payload): payload.jobId
+        case .customerEdit(let payload): payload.customerId
+        case .customerNote(let payload): payload.customerId
         }
     }
 
@@ -183,18 +202,24 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .acknowledgeCheck: "jobs.acknowledgeCheck"
         case .complete: "jobs.complete"
         case .edit: "jobs.update"
+        case .newCustomer: "customers.create"
+        case .newJob: "jobs.create"
+        case .assign: "jobs.assign"
+        case .customerEdit: "customers.update"
+        case .customerNote: "customers.addNote"
         // Follow-ups are never sent to /v1/commands (restOnly).
-        case .invoiceSignature, .payment, .organizationFact, .followUp: nil
+        case .invoiceSignature, .payment, .organizationFact, .followUp, .newProperty, .newContact, .schedule: nil
         }
     }
 
     var viaCommand: Bool { command != nil && restOnly != true }
 
-    /// Payments and signatures have no other copy once their sheet closes, so they must reach disk.
+    /// Payments, signatures and new records have no other copy once their sheet closes, so they must
+    /// reach disk.
     var isDurableOnly: Bool {
         switch action {
         case .invoiceSignature, .payment: true
-        default: false
+        default: creates
         }
     }
 
@@ -225,6 +250,14 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .followUp(let payload): payload.kind == FieldFollowUpRequest.Kind.officeScheduling.rawValue
             ? "Follow-up for scheduling" : "Notify office"
         case .edit: "Job details"
+        case .newCustomer(let payload): "New customer \(payload.name)"
+        case .newProperty(let payload): "New property \(payload.location.address)"
+        case .newContact(let payload): "New contact \(payload.contact.name)"
+        case .newJob(let payload): "New job \(payload.title)"
+        case .schedule(let payload): payload.words
+        case .assign(let payload): payload.userId == nil ? "Tech taken off the job" : label.map { "Tech: \($0)" } ?? "Tech for the job"
+        case .customerEdit: "Customer details"
+        case .customerNote: "Customer note"
         }
     }
 }
@@ -247,11 +280,35 @@ struct OutboxOutcome: Decodable {
     let status: String
     let category: String?
     let detail: String?
+    /// The id of the record the command made, when its result is a record.
+    let recordID: String?
+
+    private enum CodingKeys: String, CodingKey { case commandId, status, category, detail, result }
+    private struct Made: Decodable { let id: String }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        commandId = try fields.decode(String.self, forKey: .commandId)
+        status = try fields.decode(String.self, forKey: .status)
+        category = try fields.decodeIfPresent(String.self, forKey: .category)
+        detail = try fields.decodeIfPresent(String.self, forKey: .detail)
+        recordID = (try? fields.decode(Made.self, forKey: .result))?.id
+    }
+
+    /// The server doesn't take this command from the queue: an older one has never heard of it
+    /// (validateEnvelope, "unknown command jobs.create"). The change itself was not looked at, so it
+    /// goes through the ordinary route instead.
+    var isUnknownCommand: Bool {
+        guard status == "rejected", category == "validation", let detail else { return false }
+        return detail.hasPrefix("unknown command") || detail.contains("may not be queued offline")
+    }
 }
 
 @MainActor
 final class FieldOutbox: ObservableObject {
-    @Published private(set) var entries: [OutboxEntry] = []
+    @Published private(set) var entries: [OutboxEntry] = [] { didSet { readWaitingRecords() } }
+    /// The records those changes make and change, for the lists and screens that show them.
+    @Published private(set) var waitingRecords = WaitingRecords()
     @Published private(set) var syncing = false
     /// True while the queue on disk is behind what is held in memory.
     @Published private(set) var storageFailed = false
@@ -282,6 +339,15 @@ final class FieldOutbox: ObservableObject {
             ? "Jobs and customers saved on this phone are removed. You can sign back in at any time."
             : "\(waiting) change\(waiting == 1 ? "" : "s") on this phone \(waiting == 1 ? "hasn't" : "haven't") synced yet. Signing out deletes \(waiting == 1 ? "it" : "them")."
     }
+
+    /// Told what waits here each time it changes, so every read and list shows it (App.swift).
+    var onWaitingRecords: ((WaitingRecords) -> Void)?
+    /// Told when a record made here is on the server, before it leaves the queue: the id it had here
+    /// and the id the server keeps it under, nearly always the same.
+    var onRecordSent: ((_ id: String, _ sentAs: String) -> Void)?
+    /// Records the server keeps under another id than this phone gave them, by the id they had here.
+    private var sentAs: [String: String] = [:] { didSet { readWaitingRecords() } }
+    private weak var media: PendingMediaStore?
 
     private let directory: URL
     private var identity: (actorID: String, organizationID: String)?
@@ -330,6 +396,17 @@ final class FieldOutbox: ObservableObject {
     /// against the older saved invoice copy.
     private var recordedFile: URL? { file?.deletingPathExtension().appendingPathExtension("recorded") }
 
+    /// The other ids, kept on disk: a photo or a screen can still name a record by the old one.
+    private var sentAsFile: URL? { file?.deletingPathExtension().appendingPathExtension("sent-as") }
+
+    private func readWaitingRecords() {
+        let next = WaitingRecords(entries, sentAs: sentAs, steps: learnedTransitions["scheduled"])
+        guard next != waitingRecords else { return }
+        waitingRecords = next
+        media?.jobsNotSent = Set(next.jobs.map(\.id))
+        onWaitingRecords?(next)
+    }
+
     private func persistRecorded() {
         guard let recordedFile else { return }
         try? JSONEncoder().encode(recordedPayments)
@@ -362,12 +439,14 @@ final class FieldOutbox: ObservableObject {
             binding = UUID(); activeDrain = nil; syncing = false; lastSyncSent = 0
             identity = nil
             entries = []
+            sentAs = [:]
             recordedPayments = []
             return
         }
         guard identity?.actorID != actorID || identity?.organizationID != organizationID else { return }
         binding = UUID(); activeDrain = nil; syncing = false; lastSyncSent = 0
         identity = (actorID, organizationID)
+        sentAs = sentAsFile.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         if let file, let data = try? Data(contentsOf: file) {
             if let saved = try? JSONDecoder().decode([OutboxEntry].self, from: data) {
                 entries = saved
@@ -392,6 +471,8 @@ final class FieldOutbox: ObservableObject {
     /// and hold their job's Complete, and `sendHeld` runs when a send of files, started by any
     /// screen, leaves a Complete free to go.
     func follow(_ media: PendingMediaStore, sendHeld: @escaping @MainActor () async -> Void) {
+        self.media = media
+        media.jobsNotSent = Set(waitingRecords.jobs.map(\.id))
         mediaLink = media.$items.combineLatest(media.$setAside).sink { [weak self] items, setAside in
             self?.notePendingMedia(items, setAside: setAside)
         }
@@ -418,6 +499,7 @@ final class FieldOutbox: ObservableObject {
         binding = UUID(); activeDrain = nil; syncing = false; lastSyncSent = 0
         identity = nil
         entries = []
+        sentAs = [:]
         recordedPayments = []
         waitingPhotos = 0
         photosToSend = [:]
@@ -450,10 +532,19 @@ final class FieldOutbox: ObservableObject {
     ///   no lookup. A note goes through /v1/commands when offline sync is on, which dedupes on the
     ///   entry id, and otherwise through REST. A follow-up has no command, so it always goes
     ///   through REST. A REST send is marked attempted first, so a retry after it looks on the
-    ///   server before sending again.
+    ///   server before sending again. A new record is treated the way a note is.
+    /// - Parameter id: a new record's id, the key its form sends on every try (`NewRecordKey`), so an
+    ///   online try and this one can only ever make one record. Everything else gets an id here.
+    /// - Returns: the change as it waits, or nil when it could not be kept. An edit to something that
+    ///   waits here itself goes into it (`OutboxEntry.taking`), and that change is what comes back.
     @discardableResult
-    func enqueue(_ action: OutboxEntry.Action, policyVersion: Int, label: String? = nil, attemptedSince: Date? = nil) -> OutboxEntry? {
+    func enqueue(_ named: OutboxEntry.Action, policyVersion: Int, label: String? = nil, attemptedSince: Date? = nil, id: String? = nil) -> OutboxEntry? {
         guard let identity else { return nil }
+        // An open screen can still name a record by the id it had before it was sent.
+        var action = named.naming(sentAs)
+        // The same form saved twice is one record.
+        if let id, let existing = entries.first(where: { $0.id == id.lowercased() }) { return existing }
+        if let changed = putInto(action, label: label) { return changed }
         // A second tap on the same collected payment is the same payment, not another one.
         if case .payment(let payment) = action,
            let existing = entries.first(where: { if case .payment(let other) = $0.action { other.idempotencyKey == payment.idempotencyKey } else { false } }) {
@@ -465,10 +556,28 @@ final class FieldOutbox: ObservableObject {
                 if case .organizationFact(let other) = $0.action { other.factKey == fact.factKey && $0.state == .pending } else { false }
             }
         }
-        var entry = OutboxEntry(id: UUID().uuidString.lowercased(), deviceId: deviceID, actorId: identity.actorID,
+        // A time or tech still on its way is what the job will have by the time this one is sent.
+        if case .schedule(var visit) = action, let before = waitingRecords.visits[visit.jobId]?.schedule {
+            visit.expected = before.scheduledFor.map(FieldExpectedSchedule.at) ?? .unscheduled
+            action = .schedule(visit)
+        }
+        if case .assign(var tech) = action, let before = waitingRecords.visits[tech.jobId]?.assign {
+            tech.expected = before.userId.map(FieldExpectedAssignee.user) ?? .unassigned
+            action = .assign(tech)
+        }
+        let isRecord = OutboxEntry.isRecord(action)
+        var entry = OutboxEntry(id: id?.lowercased() ?? (isRecord ? TimeOrderedUUID.string() : UUID().uuidString.lowercased()),
+                                deviceId: deviceID, actorId: identity.actorID,
                                 organizationId: identity.organizationID, policyVersion: policyVersion,
                                 createdAt: Date(), action: action)
         entry.label = label
+        if isRecord, let attemptedSince {
+            entry.restOnly = true
+            entry.attempted = true
+            entry.attemptedSince = attemptedSince
+        }
+        // Work on a record the server refused waits with it, so the review can say why.
+        if entries.contains(where: { $0.creates && $0.state != .pending && entry.needs.contains($0.id) }) { entry.state = .held }
         if case .followUp = action {
             entry.restOnly = true
             entry.attempted = attemptedSince == nil ? nil : true
@@ -476,7 +585,8 @@ final class FieldOutbox: ObservableObject {
         }
         // A note queued after an online send that may have arrived could already be on the server.
         // Replay it through REST, which looks for it first, so it is never posted twice.
-        if case .note = action, let attemptedSince {
+        let isNote = switch action { case .note, .customerNote: true; default: false }
+        if isNote, let attemptedSince {
             entry.restOnly = true
             entry.attempted = true
             entry.attemptedSince = attemptedSince
@@ -488,6 +598,26 @@ final class FieldOutbox: ObservableObject {
             return nil
         }
         return entry
+    }
+
+    /// Puts a change into the one it belongs to while that still waits here. Not while a sync runs:
+    /// what is being sent right now would arrive without it.
+    private func putInto(_ change: OutboxEntry.Action, label: String?) -> OutboxEntry? {
+        guard !syncing, let index = entries.firstIndex(where: { $0.taking(in: change) != nil }),
+              let next = entries[index].taking(in: change) else { return nil }
+        let before = entries
+        entries[index].action = next
+        if let label { entries[index].label = label }
+        // Correcting what the server refused is how the person answers it, so it is sent again.
+        if entries[index].isRefused {
+            entries[index].state = .pending
+            releaseHeld()
+        }
+        guard persist() || !entries[index].isDurableOnly else {
+            entries = before
+            return nil
+        }
+        return entries[index]
     }
 
     /// A company detail saved online wins over an older value still waiting here.
@@ -533,8 +663,9 @@ final class FieldOutbox: ObservableObject {
     }
 
     /// Checklist items confirmed on this phone and not yet on the server.
-    func waitingChecks(jobID: String) -> Set<String> {
-        Set(pending.compactMap { if case .acknowledgeCheck(let check) = $0.action, check.jobId == jobID { check.checkKey } else { nil } })
+    func waitingChecks(jobID id: String) -> Set<String> {
+        let jobID = waitingRecords.current(id)
+        return Set(pending.compactMap { if case .acknowledgeCheck(let check) = $0.action, check.jobId == jobID { check.checkKey } else { nil } })
     }
 
     func learn(_ job: JobRecord) {
@@ -546,10 +677,13 @@ final class FieldOutbox: ObservableObject {
     /// Steps this phone may queue for a job whose last known status is `status`.
     func offlineSteps(from status: String) -> [String] { learnedTransitions[status] ?? [] }
 
-    /// Drops a refused change; the job's held changes go back in the queue.
+    /// Drops a refused change, with what only makes sense together with it; the job's held changes go
+    /// back in the queue.
     func dismiss(_ entry: OutboxEntry) {
-        finish(entry.id)
-        release(jobID: entry.jobID)
+        let gone = [entry] + entries.goingWith(entry)
+        for id in gone.map(\.id) { finish(id) }
+        media?.discard(jobs: Set(gone.compactMap { if case .newJob = $0.action { $0.id } else { nil } }))
+        releaseHeld()
         persist()
     }
 
@@ -559,14 +693,21 @@ final class FieldOutbox: ObservableObject {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         entries[index].state = .pending
         entries[index].retry = nil
-        release(jobID: entry.jobID)
+        releaseHeld()
         persist()
     }
 
-    private func release(jobID: String) {
-        guard !entries.contains(where: { $0.jobID == jobID && { if case .rejected = $0.state { true } else { false } }($0) }) else { return }
-        for index in entries.indices where entries[index].jobID == jobID && entries[index].state == .held {
-            entries[index].state = .pending
+    /// Puts back in the queue whatever no refused change stands in front of any more.
+    private func releaseHeld() {
+        let refused = Set(entries.filter(\.isRefused).map(\.jobID))
+        var missing = Set(entries.filter { $0.creates && $0.isRefused }.map(\.id))
+        // A record is always queued before the work on it, so one pass in order is enough.
+        for index in entries.indices where entries[index].state == .held {
+            if refused.contains(entries[index].jobID) || !entries[index].needs.isDisjoint(with: missing) {
+                if entries[index].creates { missing.insert(entries[index].id) }
+            } else {
+                entries[index].state = .pending
+            }
         }
     }
 
@@ -592,34 +733,48 @@ final class FieldOutbox: ObservableObject {
             applied = (try? await api.fieldPayments(payload.invoiceId))?.contains { $0.idempotencyKey == payload.idempotencyKey } == true
         case .organizationFact(let payload):
             applied = (try? await api.organizationProfile())?.value(payload.factKey) == payload.value
-        case .note, .followUp, .edit:
+        case .schedule(let payload):
+            guard let job = try? await api.fieldJob(payload.jobId) else { return false }
+            applied = JobFiltering.date(job.scheduledFor) == JobFiltering.date(payload.scheduledFor)
+        case .assign(let payload):
+            guard let job = try? await api.fieldJob(payload.jobId) else { return false }
+            applied = job.assignedToUserId == payload.userId
+        case .note, .followUp, .edit, .newCustomer, .newProperty, .newContact, .newJob, .customerEdit, .customerNote:
             return false
         }
         return applied && current()
     }
 
     /// The status this phone expects a job to have once its queued changes land.
-    func pendingStatus(for jobID: String) -> String? {
-        pending.last { $0.jobID == jobID && $0.expectedStatus != nil }?.expectedStatus
+    func pendingStatus(for id: String) -> String? {
+        let jobID = waitingRecords.current(id)
+        return pending.last { $0.jobID == jobID && $0.expectedStatus != nil }?.expectedStatus
     }
 
-    /// The job with the edits this phone still holds, so a title typed without signal does not read
-    /// as lost. A refused edit is left out; it waits in Review.
-    func applyingEdits(to job: JobRecord) -> JobRecord {
-        entries.reduce(job) { current, entry in
-            guard case .edit(let payload) = entry.action, payload.jobId == job.id else { return current }
-            if case .rejected = entry.state { return current }
-            return current.applying(payload.update)
+    /// The job with the words, time and tech this phone still holds, so a title typed without signal
+    /// does not read as lost. A refused change is left out; it waits in Review.
+    func applyingEdits(to job: JobRecord) -> JobRecord { waitingRecords.showing(job) }
+
+    /// An edit of this job is waiting to be sent.
+    func holdsEdit(of id: String) -> Bool {
+        let jobID = waitingRecords.current(id)
+        return pending.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
+    }
+
+    /// A new time, or a new tech, for this job is waiting to be sent.
+    func holdsVisit(of id: String) -> Bool {
+        let jobID = waitingRecords.current(id)
+        return pending.contains { entry in
+            switch entry.action {
+            case .schedule, .assign: entry.jobID == jobID
+            default: false
+            }
         }
     }
 
-    /// An edit of this job is waiting to be sent.
-    func holdsEdit(of jobID: String) -> Bool {
-        pending.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
-    }
-
     /// Why a saved completion is still here, when it waits for this job's photos.
-    func completionHold(for jobID: String) -> String? {
+    func completionHold(for id: String) -> String? {
+        let jobID = waitingRecords.current(id)
         guard let count = photosToSend[jobID], pendingStatus(for: jobID) == "completed" else { return nil }
         return Self.photoHoldWords(count)
     }
@@ -628,8 +783,9 @@ final class FieldOutbox: ObservableObject {
         count == 1 ? String(localized: "Waiting for 1 photo to send") : String(localized: "Waiting for \(count) photos to send")
     }
 
-    func pendingNotes(for jobID: String) -> [OutboxEntry] {
-        entries.filter { $0.jobID == jobID && { if case .note = $0.action { true } else { false } }($0) }
+    func pendingNotes(for id: String) -> [OutboxEntry] {
+        let jobID = waitingRecords.current(id)
+        return entries.filter { $0.jobID == jobID && { if case .note = $0.action { true } else { false } }($0) }
     }
 
     /// When the next held change may be tried again, so the app can sync then without waiting for
@@ -644,7 +800,19 @@ final class FieldOutbox: ObservableObject {
                canUpload: @MainActor () -> Bool, canSend: @MainActor () -> Bool = { true }, storageSession: URLSession? = nil) async {
         await media.drain(api: api, jobID: jobID, canUpload: canUpload, storageSession: storageSession)
         notePendingMedia(media.items, setAside: media.setAside)
+        let waitedForTheirJob = media.jobsNotSent
         await drain(api: api, useCommandEndpoint: useCommandEndpoint, askNow: askNow, canSend: canSend)
+        // Photos of a job this pass made could only go now, and what waits for them after that.
+        guard waitedForTheirJob.contains(where: { id in
+            !media.jobsNotSent.contains(id) && media.items.contains { $0.jobID == waitingRecords.current(id) }
+        }) else { return }
+        await media.drain(api: api, canUpload: canUpload, storageSession: storageSession)
+        notePendingMedia(media.items, setAside: media.setAside)
+        guard !pending.isEmpty else { return }
+        let sent = lastSyncSent
+        lastSyncSent = 0
+        await drain(api: api, useCommandEndpoint: useCommandEndpoint, askNow: askNow, canSend: canSend)
+        lastSyncSent += sent
     }
 
     /// Sends queued changes oldest first, in order (OF-06). Runs of offline commands go to the
@@ -653,6 +821,9 @@ final class FieldOutbox: ObservableObject {
     ///
     /// Each job keeps its own order. A change the server fails on holds back only the later changes
     /// to its own job, and the other jobs' work, cash included, still goes (`OutboxSendFailure`).
+    /// A record made on this phone goes before everything that names it: a job waits for its new
+    /// customer, and work on a new job for that job. They never share a batch, because an older
+    /// server gives the record an id of its own, and what follows must name that one.
     /// - Parameters:
     ///   - retryNow: the person asked (Send now), so a held change is tried without its wait.
     ///   - askNow: the same, for a completion that waits for photos only: whatever else just failed
@@ -687,9 +858,10 @@ final class FieldOutbox: ObservableObject {
         var heldJobs = Set<String>()
         var queue: [OutboxEntry] {
             var held = heldJobs
+            let notMade = waitingRecords.ids
             return pending.filter { entry in
                 if staysForPhotos.contains(entry.id), waitsOnPhotos(entry) { held.insert(entry.jobID) }
-                return !held.contains(entry.jobID)
+                return !held.contains(entry.jobID) && entry.needs.isDisjoint(with: notMade)
             }
         }
         // Set once the server failed on a batch: it does not say which change it failed on, so the
@@ -724,7 +896,8 @@ final class FieldOutbox: ObservableObject {
                     break sending
                 }
             } else {
-                switch await sendREST(first, api: api, current: current) {
+                let result = await WaitingRecords.$serverOnly.withValue(true, operation: { await sendREST(first, api: api, current: current) })
+                switch result {
                 case .sent: sent += 1
                 case .refused: continue
                 case .failed:
@@ -811,9 +984,23 @@ final class FieldOutbox: ObservableObject {
                 case .acknowledgeCheck(let payload): try payload.encode(to: encoder)
                 case .complete(let payload): try payload.encode(to: encoder)
                 case .edit(let payload): try payload.encode(to: encoder)
-                case .invoiceSignature, .payment, .organizationFact, .followUp: break // Never batched: `command` is nil.
+                case .newCustomer(let payload): try payload.encode(to: encoder)
+                case .newJob(let payload): try payload.encode(to: encoder)
+                case .assign(let payload):
+                    try payload.request.encode(to: encoder)
+                    var fields = encoder.container(keyedBy: Target.self)
+                    try fields.encode(payload.jobId, forKey: .jobId)
+                case .customerEdit(let payload):
+                    try payload.update.encode(to: encoder)
+                    var fields = encoder.container(keyedBy: Target.self)
+                    try fields.encode(payload.customerId, forKey: .customerId)
+                    try fields.encodeIfPresent(payload.expected, forKey: .expected)
+                case .customerNote(let payload): try payload.encode(to: encoder)
+                // Never batched: `command` is nil.
+                case .invoiceSignature, .payment, .organizationFact, .followUp, .newProperty, .newContact, .schedule: break
                 }
             }
+            private enum Target: String, CodingKey { case jobId, customerId, expected }
         }
         struct Batch: Encodable { let commands: [Envelope] }
         struct Result: Decodable { let outcomes: [OutboxOutcome] }
@@ -827,6 +1014,9 @@ final class FieldOutbox: ObservableObject {
             }
         }
         var sent = 0
+        // The answer can get lost on the way back. The command id covers a repeat of the command, but
+        // not a later try through the ordinary route on a server that doesn't know that id there.
+        for entry in batch where entry.creates { markAttempted(entry.id) }
         do {
             guard current() else { return .stop }
             let result: Result = try await api.send("POST", "/v1/commands", body: Batch(commands: envelopes))
@@ -838,10 +1028,16 @@ final class FieldOutbox: ObservableObject {
                 guard current() else { return .stop }
                 guard let outcome = outcomes[entry.id] else { keep(entry); continue }
                 if outcome.status == "applied" || outcome.status == "duplicate" {
-                    finish(entry.id)
+                    // A record whose new id didn't come back is looked for before anything names it.
+                    if entry.creates, outcome.recordID == nil {
+                        sendThroughREST(entry.id)
+                        continue
+                    }
+                    landed(entry, as: outcome.recordID)
                     sent += 1
-                } else if outcome.category == "policy_superseded" {
-                    if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].restOnly = true }
+                } else if outcome.category == "policy_superseded" || outcome.isUnknownCommand {
+                    noneMade(entry)
+                    sendThroughREST(entry.id)
                 } else if waitingJobs.contains(entry.jobID) || !OutboxSendFailure.isRefusal(category: outcome.category) {
                     // The server failed on this change, or on an earlier one of the same job that this
                     // one needs ("Arrived" is refused while "On my way" is missing). Neither is an
@@ -857,6 +1053,7 @@ final class FieldOutbox: ObservableObject {
                         finish(entry.id)
                         sent += 1
                     } else {
+                        noneMade(entry)
                         reject(entry.id, reason: ServerWords.plain(category: outcome.category, detail: outcome.detail))
                     }
                 }
@@ -874,10 +1071,13 @@ final class FieldOutbox: ObservableObject {
                 entries[index].restOnly = true
                 // An earlier batch holding this note may have reached the server before its answer
                 // was lost. The note route cannot spot a repeat, so it looks for the note first.
-                if case .note = entries[index].action {
+                let isNote = switch entries[index].action { case .note, .customerNote: true; default: false }
+                if isNote {
                     entries[index].attempted = true
                     if entries[index].attemptedSince == nil { entries[index].attemptedSince = entries[index].createdAt }
                 }
+                // A new record keeps what was known of it before this batch.
+                noneMade(entry)
             }
             persist()
             return .answered(applied: 0, waiting: [])
@@ -887,6 +1087,22 @@ final class FieldOutbox: ObservableObject {
             guard current() else { return .stop }
             return Self.failure(error) == .stopsEverything ? .stop : .failed
         }
+    }
+
+    private func sendThroughREST(_ id: String) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].restOnly = true
+        persist()
+    }
+
+    /// The server said this send of a new record made nothing. What was known before it (`entry` as it
+    /// was read from the queue) still counts. A send with no answer is never taken for one that did
+    /// not arrive: a second customer is worse than one more look.
+    private func noneMade(_ entry: OutboxEntry) {
+        guard entry.creates, entry.attempted != true, let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        entries[index].attempted = nil
+        entries[index].attemptedSince = nil
+        persist()
     }
 
     /// A server answer that refuses the change itself: any 4xx except 401 (the session ended),
@@ -913,7 +1129,9 @@ final class FieldOutbox: ObservableObject {
 
     /// What a look on the server for an earlier send of a note or follow-up found.
     private enum EarlierSend {
-        case found, notFound
+        /// With the id the server keeps it under, for a new record.
+        case found(String?)
+        case notFound
         /// No live answer for want of signal, 401, 408, 429, or only the copy saved on this phone.
         case unknown
         /// The server failed on this look (5xx), so nobody can say yet whether the change is there.
@@ -935,10 +1153,9 @@ final class FieldOutbox: ObservableObject {
         switch earlier {
         case .notFound:
             return nil
-        case .found:
+        case .found(let id):
             // An earlier send reached the server; it is done.
-            finish(entry.id)
-            persist()
+            landed(entry, as: id)
             return .sent
         case .unknown:
             // Keep it queued rather than risk sending it twice.
@@ -982,8 +1199,34 @@ final class FieldOutbox: ObservableObject {
 
     private func sendREST(_ entry: OutboxEntry, api: APIClient, current: @MainActor () -> Bool) async -> RESTResult {
         guard current() else { return .stop }
+        // The id the server keeps a new record under.
+        var made: String?
         do {
             switch entry.action {
+            case .newCustomer, .newProperty, .newContact, .newJob:
+                // A try that got no answer may have made the record. Look for it first, so a server
+                // that doesn't know this phone's ids never makes a second one.
+                if entry.attempted == true {
+                    let earlier = await recordExists(entry, api: api)
+                    guard current() else { return .stop }
+                    if let result = settle(entry, after: earlier) { return result }
+                }
+                markAttempted(entry.id)
+                made = try await makeRecord(entry, api: api)
+            case .schedule(let payload):
+                _ = try await api.scheduleFieldJob(payload.jobId, request: payload.request)
+            case .assign(let payload):
+                _ = try await api.assignFieldJob(payload.jobId, request: payload.request)
+            case .customerEdit(let payload):
+                _ = try await api.saveCustomerEdit(payload.customerId, request: payload.update, expected: payload.expected)
+            case .customerNote(let payload):
+                if entry.attempted == true {
+                    let earlier = await customerNoteExists(payload, since: entry.lookupStart, actorID: entry.actorId, api: api)
+                    guard current() else { return .stop }
+                    if let result = settle(entry, after: earlier) { return result }
+                }
+                markAttempted(entry.id)
+                _ = try await api.addCustomerNote(payload.customerId, body: payload.body)
             case .progress(let payload):
                 let request = Self.replayRequest(for: payload, capturedAt: entry.createdAt)
                 _ = try await api.progressFieldJob(payload.jobId, request: request)
@@ -1045,13 +1288,14 @@ final class FieldOutbox: ObservableObject {
                     amount: .init(amount: payload.amountCents, currency: "USD"), method: method, idempotencyKey: payload.idempotencyKey))
             }
             guard current() else { return .stop }
-            landed(entry)
+            landed(entry, as: made)
             return .sent
         } catch is CancellationError {
             return .stop
         } catch {
             guard current() else { return .stop }
             let failure = Self.failure(error)
+            if failure == .refused { noneMade(entry) }
             if let problem = error as? Problem, failure == .refused {
                 let applied = problem.status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
                 guard current() else { return .stop }
@@ -1067,7 +1311,49 @@ final class FieldOutbox: ObservableObject {
         }
     }
 
-    /// Marks a note or follow-up as about to be sent, keeping the start of its first such send.
+    /// Sends a new record through the route its form uses, with its id as the key, and gives back the
+    /// id the server keeps it under.
+    private func makeRecord(_ entry: OutboxEntry, api: APIClient) async throws -> String? {
+        switch entry.action {
+        case .newCustomer(let payload): try await api.createCustomer(payload, key: entry.id).id
+        case .newProperty(let payload): try await api.createFieldLocation(payload.customerId, request: payload.location).id
+        case .newContact(let payload): try await api.createFieldContact(payload.customerId, request: payload.contact).id
+        case .newJob(let payload): try await api.createFieldJob(payload.request, key: entry.id).id
+        default: nil
+        }
+    }
+
+    /// Whether an earlier try already made this record: under the id this phone gave it, or, on a
+    /// server that gives its own, one that says the same and was made since that try.
+    private func recordExists(_ entry: OutboxEntry, api: APIClient) async -> EarlierSend {
+        func underThisID(_ read: () async throws -> String) async throws -> String? {
+            do { return try await read() } catch let problem as Problem where problem.status == 404 { return nil }
+        }
+        let since = entry.lookupStart
+        func isNew(_ createdAt: String) -> Bool { JobFiltering.date(createdAt).map { $0 >= since } ?? true }
+        do {
+            let found: String?
+            switch entry.action {
+            case .newCustomer(let payload):
+                if let id = try await underThisID({ try await api.fieldCustomer(entry.id, requireFresh: true).id }) { return .found(id) }
+                found = try await api.customersMade(since: since).first { isNew($0.createdAt) && payload.matches($0) }?.id
+            case .newJob(let payload):
+                if let id = try await underThisID({ try await api.fieldJob(entry.id, requireFresh: true).id }) { return .found(id) }
+                found = try await api.jobsMade(for: payload.customerId, since: since).first { isNew($0.createdAt) && payload.request.matches($0) }?.id
+            case .newProperty(let payload):
+                found = try await api.allLocationsForRecovery(payload.customerId, currentAuthority: { true })
+                    .last { isNew($0.createdAt) && payload.matches($0) }?.id
+            case .newContact(let payload):
+                found = try await api.allContactsForRecovery(payload.customerId, currentAuthority: { true })
+                    .last { isNew($0.createdAt) && payload.matches($0) }?.id
+            default:
+                return .notFound
+            }
+            return found.map { .found($0) } ?? .notFound
+        } catch { return EarlierSend(lookupError: error) }
+    }
+
+    /// Marks a note, follow-up or new record as about to be sent, keeping the start of its first such send.
     private func markAttempted(_ id: String) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].attempted = true
@@ -1077,7 +1363,24 @@ final class FieldOutbox: ObservableObject {
 
     /// The server has this change. Money keeps counting on its invoice until that screen has read it
     /// back, also when the person discarded the payment while it was being recorded.
-    private func landed(_ entry: OutboxEntry) {
+    ///
+    /// A new record may be kept under another id by a server that doesn't take this phone's. Everything
+    /// still waiting that names it then names the new one, its photos too, and open screens are followed
+    /// by `WaitingRecords.sentAs`.
+    private func landed(_ entry: OutboxEntry, as recordID: String? = nil) {
+        if entry.creates, let id = recordID?.lowercased() {
+            onRecordSent?(entry.id, id)
+            if id != entry.id {
+                sentAs[entry.id] = id
+                // Ids sort by when they were made, so the oldest go first.
+                if sentAs.count > 200 { sentAs = sentAs.filter { sentAs.keys.sorted().suffix(200).contains($0.key) } }
+                if let sentAsFile {
+                    try? JSONEncoder().encode(sentAs).write(to: sentAsFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                }
+                for index in entries.indices where entries[index].id != entry.id { entries[index].action = entries[index].action.naming([entry.id: id]) }
+                media?.move(jobID: entry.id, to: id)
+            }
+        }
         if case .payment(let payment) = entry.action, !recordedPayments.contains(where: { $0.idempotencyKey == payment.idempotencyKey }) {
             recordedPayments.append(payment)
             persistRecorded()
@@ -1107,7 +1410,7 @@ final class FieldOutbox: ObservableObject {
             record.kind == payload.kind && record.reason == payload.reason && record.nextAction == payload.nextAction &&
                 record.createdByUserId == actorID && (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
         }
-        return found ? .found : .notFound
+        return found ? .found(nil) : .notFound
     }
 
     /// Whether the job already has this note from this person, written at or after `earliest`
@@ -1122,24 +1425,41 @@ final class FieldOutbox: ObservableObject {
             record.body == payload.body && record.authorUserId == actorID &&
                 (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
         }
-        return found ? .found : .notFound
+        return found ? .found(nil) : .notFound
     }
 
-    func pendingFollowUps(for jobID: String) -> [OutboxEntry] {
-        entries.filter { $0.jobID == jobID && { if case .followUp = $0.action { true } else { false } }($0) }
+    /// Whether the customer already has this note from this person, written at or after `earliest`.
+    private func customerNoteExists(_ payload: CustomerNotePayload, since earliest: Date, actorID: String, api: APIClient) async -> EarlierSend {
+        let records: [CustomerNoteRecord]
+        do { records = try await SavedCopies.$liveOnly.withValue(true, operation: { try await api.customerNotes(payload.customerId) }) }
+        catch { return EarlierSend(lookupError: error) }
+        guard api.savedCopyDate("/v1/customers/\(payload.customerId)/notes") == nil else { return .unknown }
+        let found = records.contains { record in
+            record.body == payload.body && record.authorUserId == actorID && (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
+        }
+        return found ? .found(nil) : .notFound
+    }
+
+    func pendingFollowUps(for id: String) -> [OutboxEntry] {
+        let jobID = waitingRecords.current(id)
+        return entries.filter { $0.jobID == jobID && { if case .followUp = $0.action { true } else { false } }($0) }
     }
 
     #if DEBUG
     func markRejectedForTesting(_ id: String, reason: String) { reject(id, reason: reason) }
     #endif
 
-    /// A refused change holds every later change to the same job for review.
+    /// A refused change holds every later change to the same job for review. A refused record also
+    /// holds everything made for it: its jobs, and the work on those.
     private func reject(_ id: String, reason: String) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].state = .rejected(reason)
         let jobID = entries[index].jobID
-        for later in entries.indices where later > index && entries[later].jobID == jobID && entries[later].state == .pending {
+        var missing: Set<String> = entries[index].creates ? [id] : []
+        for later in entries.indices where later > index && entries[later].state == .pending
+            && (entries[later].jobID == jobID || !entries[later].needs.isDisjoint(with: missing)) {
             entries[later].state = .held
+            if entries[later].creates { missing.insert(entries[later].id) }
         }
     }
 }

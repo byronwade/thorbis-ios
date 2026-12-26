@@ -91,7 +91,7 @@ struct FieldCompleteRequest: Encodable {
 }
 
 /// Distinguishes omitted preconditions from an explicit expected nil assignee.
-enum FieldExpectedAssignee {
+enum FieldExpectedAssignee: Codable, Equatable {
     case omitted
     case unassigned
     case user(String)
@@ -120,13 +120,13 @@ struct FieldAssignRequest: Encodable {
     }
 }
 
-enum FieldExpectedSchedule {
+enum FieldExpectedSchedule: Codable, Equatable {
     case omitted
     case unscheduled
     case at(String)
 }
 
-enum FieldArrivalWindow {
+enum FieldArrivalWindow: Codable, Equatable {
     case preserve
     case pointTime
     case endsAt(String)

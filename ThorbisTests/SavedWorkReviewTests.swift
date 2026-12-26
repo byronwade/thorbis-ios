@@ -61,6 +61,31 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(state.groups.last?.rows.map(\.id), ["command:z", "media:33333333-3333-4333-8333-333333333333"])
         XCTAssertEqual(state.groups.first?.title, "Job")
     }
+    func testRecordsMadeHereAreNamedInPlainWords() throws {
+        let customerID = "019f0000-0000-7000-8000-0000000000c1", known = "019f0000-0000-7000-8000-0000000000c2"
+        func entry(_ id: String, _ action: OutboxEntry.Action, date: Double, state: OutboxEntry.State = .pending) -> OutboxEntry {
+            .init(id: id, deviceId: "device", actorId: actor, organizationId: org, policyVersion: 1, createdAt: Date(timeIntervalSince1970: date), action: action, state: state)
+        }
+        let entries = [
+            entry(customerID, .newCustomer(NewCustomerPayload(NewCustomerRequest(name: "Daniele Marlowe"))), date: 1, state: .rejected("Enter a phone number.")),
+            entry(jobB, .newJob(NewJobPayload(FieldJobCreate(customerId: customerID, title: "AC not cooling"))), date: 2, state: .held),
+            entry("n", .note(.init(jobId: jobB, body: "Gate code")), date: 3, state: .held),
+            entry("c", .customerNote(.init(customerId: known, body: "Pays by check")), date: 4),
+        ]
+        let state = SavedWorkSnapshot.make(scope: try scope(mediaStore()), entries: entries, media: [], mediaErrors: [:], unverifiedMediaIDs: [],
+                                           uploadingMediaID: nil, commandsSyncing: false, jobs: [],
+                                           customers: [Customer(id: known, name: "Omar Haddad", archived: false, createdAt: nil)], listingWarning: nil)
+        XCTAssertEqual(state.groups.map(\.title), ["Daniele Marlowe", "AC not cooling", "Omar Haddad"])
+        XCTAssertEqual(state.groups.map(\.kind), [.customer, .job, .customer])
+        XCTAssertEqual(state.groups.map(\.shortReference), ["Customer", "New job", "Customer"])
+        let rows = state.groups.flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.title), ["New customer Daniele Marlowe", "New job AC not cooling", "Note", "Customer note"])
+        XCTAssertEqual(rows[1].reason, "Waiting for New customer Daniele Marlowe, which was not accepted.")
+        XCTAssertEqual(rows[2].reason, "Waiting for New customer Daniele Marlowe, which was not accepted.", "The one that needs the person, not the one in between")
+        XCTAssertEqual(state.names, "New customer Daniele Marlowe and 3 more")
+        XCTAssertNil(try snapshot().names)
+        XCTAssertEqual(try snapshot(entries: [command("note")]).names, "Note")
+    }
     func testForeignActorOrWorkspaceCommandsAreAbsent() throws {
         let state = try snapshot(entries: [command("own"), command("foreign-actor", actor: "other"), command("foreign-org", org: "other")])
         XCTAssertEqual(state.groups.flatMap(\.rows).map(\.id), ["command:own"])

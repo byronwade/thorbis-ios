@@ -113,10 +113,19 @@ struct SavedWorkRow: Identifiable, Equatable {
     let state: SavedWorkRowState
     let isMedia: Bool
     let symbol: String
+    /// Why it waits, when that is another change: "Waiting for New customer Daniele Marlowe".
+    var waitsFor: String? = nil
+
+    var reason: String? { waitsFor ?? state.reason }
 }
 struct SavedWorkGroup: Identifiable, Equatable {
+    /// What the rows are about, which decides where the group's link goes.
+    enum Kind: Equatable { case job, customer, company }
+
     var id: String { jobID }
+    /// The job's id, or the customer's.
     let jobID: String
+    var kind = Kind.job
     let title: String
     let shortReference: String
     let rows: [SavedWorkRow]
@@ -132,10 +141,27 @@ struct SavedWorkSnapshot: Equatable {
     let hasListingWarning: Bool
     var hasPendingWork: Bool { totalCount > 0 || isSending || hasListingWarning }
 
+    /// What waits, in plain words, for the one sync line: "New customer Daniele Marlowe and 2 more".
+    /// The first thing that needs the person is named before what sends by itself.
+    var names: String? {
+        let rows = groups.flatMap(\.rows)
+        guard let first = rows.first(where: \.state.needsReview) ?? rows.first else { return nil }
+        return rows.count == 1 ? first.title : String(localized: "\(first.title) and \(rows.count - 1) more")
+    }
+
     @MainActor
-    static func make(scope: SavedWorkScope, entries: [OutboxEntry], media: [PendingMedia], mediaErrors: [String: String], unverifiedMediaIDs: Set<String>, uploadingMediaID: String?, commandsSyncing: Bool, jobs: [Job], listingWarning: String?, photosToSend: [String: Int] = [:]) -> SavedWorkSnapshot {
+    static func make(scope: SavedWorkScope, entries: [OutboxEntry], media: [PendingMedia], mediaErrors: [String: String], unverifiedMediaIDs: Set<String>, uploadingMediaID: String?, commandsSyncing: Bool, jobs: [Job], customers: [Customer] = [], listingWarning: String?, photosToSend: [String: Int] = [:]) -> SavedWorkSnapshot {
         var rowsByJob: [String: [SavedWorkRow]] = [:]
-        for entry in entries where entry.actorId == scope.actorID && entry.organizationId == scope.organizationID {
+        let entries = entries.filter { $0.actorId == scope.actorID && $0.organizationId == scope.organizationID }
+        // The customer's name, as it is typed here or as the list has it.
+        let customerNames = Dictionary(customers.map { ($0.id, $0.name) } + entries.compactMap { entry in
+            if case .newCustomer(let customer) = entry.action { (entry.id, customer.name) } else { nil }
+        }, uniquingKeysWith: { _, typed in typed })
+        let customerWork = Set(entries.filter(\.isAboutACustomer).map(\.jobID))
+        let newJobs = Dictionary(entries.compactMap { entry in
+            if case .newJob(let job) = entry.action { (entry.id, job.title) } else { nil }
+        }, uniquingKeysWith: { _, typed in typed })
+        for entry in entries {
             // A completion says which photos it waits for.
             var photos: Int?
             if case .complete = entry.action { photos = photosToSend[entry.jobID] }
@@ -154,9 +180,17 @@ struct SavedWorkSnapshot: Equatable {
             case .invoiceSignature: "signature"
             case .payment: "dollarsign.circle"
             case .organizationFact: "building.2"
+            case .newCustomer, .customerEdit: "person"
+            case .newContact: "person.crop.circle"
+            case .newProperty: "house"
+            case .newJob: "briefcase"
+            case .schedule: "calendar"
+            case .assign: "person.badge.plus"
+            case .customerNote: "note.text"
             }
             rowsByJob[entry.jobID, default: []].append(.init(id: "command:\(entry.id)", originalID: entry.id,
-                title: entry.summary, date: entry.createdAt, state: state, isMedia: false, symbol: symbol))
+                title: entry.summary, date: entry.createdAt, state: state, isMedia: false, symbol: symbol,
+                waitsFor: entries.inFront(of: entry).map { String(localized: "Waiting for \($0.summary), which was not accepted.") }))
         }
         for item in media {
             let state: SavedWorkRowState
@@ -171,12 +205,17 @@ struct SavedWorkSnapshot: Equatable {
         let groups = rowsByJob.map { jobID, rows -> SavedWorkGroup in
             // Company details typed offline share one group; they belong to no job.
             if jobID == OutboxEntry.organizationRecord {
-                return .init(jobID: jobID, title: String(localized: "Company details"), shortReference: String(localized: "Company"),
+                return .init(jobID: jobID, kind: .company, title: String(localized: "Company details"), shortReference: String(localized: "Company"),
                              rows: rows.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date })
             }
-            let title = jobs.first(where: { $0.id == jobID })?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if customerWork.contains(jobID) {
+                return .init(jobID: jobID, kind: .customer, title: customerNames[jobID] ?? String(localized: "Customer"),
+                             shortReference: String(localized: "Customer"),
+                             rows: rows.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date })
+            }
+            let title = (newJobs[jobID] ?? jobs.first(where: { $0.id == jobID })?.title)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return .init(jobID: jobID, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Job"),
-                         shortReference: "JOB-" + RecordReference.tail(jobID),
+                         shortReference: newJobs[jobID] == nil ? "JOB-" + RecordReference.tail(jobID) : String(localized: "New job"),
                          rows: rows.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date })
         }.sorted { lhs, rhs in
             let first = lhs.rows.first?.date ?? .distantFuture, second = rhs.rows.first?.date ?? .distantFuture

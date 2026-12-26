@@ -242,7 +242,7 @@ struct JobPhotoRecord: Codable, Identifiable, Hashable, Sendable {
     let createdAt: String
 }
 
-struct FieldContactCreate: Encodable {
+struct FieldContactCreate: Codable, Equatable {
     let name: String
     let role: String?
     let email: String?
@@ -264,6 +264,8 @@ enum FieldContactPatch<Value> {
     case clear
     case value(Value)
 }
+
+extension FieldContactPatch: Equatable where Value: Equatable {}
 
 struct FieldContactUpdate: Encodable {
     let name: String?
@@ -432,7 +434,7 @@ struct CustomerContactCollectionState {
     }
 }
 
-struct FieldLocationCreate: Encodable {
+struct FieldLocationCreate: Codable, Equatable {
     let label: String
     let kind: String
     let address: String
@@ -1095,6 +1097,28 @@ extension APIClient {
     /// - Parameter key: the open form's `NewRecordKey`, the same on every try.
     func createFieldJob(_ request: FieldJobCreate, key: String? = nil) async throws -> JobRecord {
         try await send("POST", "/v1/jobs", body: request, idempotencyKey: key)
+    }
+    /// The newest customers, or one customer's newest jobs, back to `earliest`: where the queue looks
+    /// for a record a try with no answer may have made. The server lists the newest first.
+    func customersMade(since earliest: Date) async throws -> [CustomerRecord] {
+        try await newest("/v1/customers", since: earliest, madeAt: \.createdAt)
+    }
+    func jobsMade(for customerID: String, since earliest: Date) async throws -> [JobRecord] {
+        try await newest("/v1/jobs", queryItems: [URLQueryItem(name: "customerId", value: customerID)], since: earliest, madeAt: \.createdAt)
+    }
+    private func newest<T: Decodable>(_ path: String, queryItems: [URLQueryItem] = [], since earliest: Date, madeAt: KeyPath<T, String>) async throws -> [T] {
+        var items: [T] = []
+        var cursor: String?
+        var seen = Set<String>()
+        repeat {
+            try Task.checkCancellation()
+            let page: FieldPage<T> = try await send("GET", path, queryItems: queryItems, cursor: cursor, requireFresh: true)
+            items += page.items
+            let last = page.items.last.flatMap { JobFiltering.date($0[keyPath: madeAt]) }
+            cursor = last.map { $0 >= earliest } == true ? page.nextCursor : nil
+            if let cursor, cursor.isEmpty || !seen.insert(cursor).inserted { break }
+        } while cursor != nil
+        return items
     }
     func fieldCustomers(includeArchived: Bool = false) async throws -> [CustomerRecord] {
         let query = includeArchived ? [URLQueryItem(name: "includeArchived", value: "true")] : []

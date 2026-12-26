@@ -38,6 +38,11 @@ struct PendingMedia: Codable, Identifiable, Hashable, Sendable {
     /// What a waiting completion waits for: a photo the closeout counts that can still be sent.
     func holdsCompletion(setAside: Set<String>) -> Bool { isJobPhoto && !setAside.contains(id) }
 
+    /// The same file on the job's id at the server.
+    fileprivate func on(job id: String) -> PendingMedia {
+        PendingMedia(id: self.id, jobID: id, filename: filename, tags: tags, capturedAt: capturedAt, kind: kind, mime: mime, caption: caption)
+    }
+
     var title: String { kind == "document" ? filename : caption ?? (kind == "video" ? "Video clip" : tags.first.map { "\($0) photo" } ?? "Photo") }
 }
 
@@ -63,6 +68,9 @@ final class PendingMediaStore: ObservableObject {
     @Published private(set) var setAside: Set<String> = []
     /// How far each big file has got, by item. Kept beside the file, so it is here after a restart.
     @Published private(set) var progress: [String: MediaUploadProgress] = [:]
+    /// Jobs made on this phone that the server doesn't have yet (`FieldOutbox`): their files wait for
+    /// the job, because the server would say there is no such job.
+    var jobsNotSent: Set<String> = []
     /// Called when a drain ends, whichever screen started it (`FieldOutbox.follow`).
     var onDrainEnded: (@MainActor () -> Void)?
     /// Said once when a big clip had to be swapped for its 8 MB copy on a server that can't take
@@ -371,6 +379,43 @@ final class PendingMediaStore: ObservableObject {
         recount()
     }
 
+    /// The server keeps a job made here under another id: its files go to that one from now on.
+    func move(jobID old: String, to new: String) {
+        guard let scope else { return }
+        for item in items where item.jobID == old {
+            guard let path = try? unit(item, scope: scope) else { continue }
+            if validated.remove(item) != nil { validated.insert(item.on(job: new)) }
+            rename(path.appendingPathComponent("metadata.json"), Envelope.self) {
+                Envelope(scope: $0.scope, media: $0.media.on(job: new), size: $0.size, hash: $0.hash)
+            }
+            rename(path.appendingPathComponent("fallback.json"), FallbackEnvelope.self) {
+                FallbackEnvelope(media: $0.media.on(job: new), size: $0.size, hash: $0.hash, trimmedSeconds: $0.trimmedSeconds)
+            }
+        }
+        reload()
+    }
+
+    private func rename<Note: Codable>(_ file: URL, _ type: Note.Type, _ change: (Note) -> Note) {
+        guard let data = try? Data(contentsOf: file), let note = try? JSONDecoder().decode(type, from: data),
+              let next = try? JSONEncoder().encode(change(note)) else { return }
+        try? next.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? protect(file)
+    }
+
+    /// Files of jobs the person discarded before they were ever sent. Only the saved-work review calls
+    /// this, after it said how many files go.
+    func discard(jobs: Set<String>) {
+        guard let scope, !jobs.isEmpty else { return }
+        for item in items where jobs.contains(item.jobID) {
+            guard let path = try? unit(item, scope: scope) else { continue }
+            try? FileManager.default.removeItem(at: path)
+            errors[item.id] = nil
+            waitingForConnection.remove(item.id)
+            setAside.remove(item.id)
+        }
+        reload()
+    }
+
     private func recount() {
         do {
             legacyCount = 0
@@ -446,7 +491,8 @@ final class PendingMediaStore: ObservableObject {
         }
         reload()
         var tried = Set<String>()
-        while let item = items.first(where: { !tried.contains($0.id) && (asked.contains(nil) || asked.contains($0.jobID)) }) {
+        while let item = items.first(where: { !tried.contains($0.id) && !jobsNotSent.contains($0.jobID)
+                                              && (asked.contains(nil) || asked.contains($0.jobID)) }) {
             tried.insert(item.id)
             guard current() else { return }
             uploadingID = item.id

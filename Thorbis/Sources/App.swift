@@ -136,6 +136,12 @@ struct ThorbisApp: App {
             case .customer(let id): store?.requestedRecord = .customer(id)
             }
         }
+        // What waits on this phone shows in every list and opens like any other record.
+        outbox.onWaitingRecords = { [weak store, weak api] waiting in
+            api?.waiting = waiting
+            store?.show(waiting)
+        }
+        outbox.onRecordSent = { [weak store] id, sentAs in store?.recordSent(id, as: sentAs) }
         outbox.follow(pendingMedia) { [weak session, weak api, weak outbox, weak store] in
             guard let session, let api, let outbox, session.phase == .ready, !session.isOffline, !outbox.syncing else { return }
             await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
@@ -433,6 +439,12 @@ final class Store: ObservableObject {
     /// Called with the server's lists after a refresh applied for the bound identity (Spotlight).
     var onRefreshed: (([Job], [Customer]) -> Void)?
 
+    /// The lists as the server sent them. What is shown is these with what waits on this phone.
+    private var listed: (jobs: [Job], customers: [Customer]) = ([], [])
+    /// Records made here that the server has now, until a refresh brings its own row for them.
+    private var justSent: (jobs: [Job], customers: [Customer]) = ([], [])
+    private(set) var waiting = WaitingRecords()
+
     private var generation = UUID()
     private var cacheIdentity: (actorID: String, organizationID: String)?
     var cache = WorkspaceCache()
@@ -481,22 +493,55 @@ final class Store: ObservableObject {
         nameFill?.cancel()
         nameFill = nil
         let known = Set(customers.map(\.id))
-        let order = CustomerNameLookup.order(jobs)
+        let order = CustomerNameLookup.order(listed.jobs)
         let missing = order.open.filter { !fresh.contains($0) } + order.finished.filter { !known.contains($0) }
         guard !missing.isEmpty, let lookUpNames else { return }
         let currentGeneration = generation
         nameFill = Task { [weak self] in
             for start in stride(from: 0, to: missing.count, by: Self.nameBatch) {
                 let ids = Array(missing[start..<min(start + Self.nameBatch, missing.count)])
-                let found = await lookUpNames(api, ids)
+                let found = await WaitingRecords.$serverOnly.withValue(true) { await lookUpNames(api, ids) }
                 guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
-                let updated = CustomerNameLookup.keepingRead(self.customers, read: ids.compactMap { found[$0] })
-                if updated != self.customers { self.customers = updated }
+                let updated = CustomerNameLookup.keepingRead(self.listed.customers, read: ids.compactMap { found[$0] })
+                if updated != self.listed.customers {
+                    self.listed.customers = updated
+                    self.showLists()
+                }
             }
             guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
-            self.cache.save(.init(savedAt: Date(), jobs: self.jobs, customers: self.customers),
+            self.cache.save(.init(savedAt: Date(), jobs: self.listed.jobs, customers: self.listed.customers),
                             actorID: identity.actorID, organizationID: identity.organizationID)
         }
+    }
+
+    /// Shows what this phone has made or changed and not sent yet over the server's lists.
+    func show(_ waiting: WaitingRecords) {
+        guard waiting != self.waiting else { return }
+        self.waiting = waiting
+        showLists()
+    }
+
+    /// A record made here reached the server: its row stays, under the id the server keeps it by,
+    /// until the next refresh brings the server's own.
+    func recordSent(_ id: String, as sentAs: String) {
+        if let job = waiting.jobs.first(where: { $0.id == id }) {
+            let row = Job(job)
+            justSent.jobs.append(Job(id: sentAs, customerId: row.customerId, title: row.title, status: row.status, createdAt: row.createdAt,
+                                     updatedAt: row.updatedAt, allowedTransitions: row.allowedTransitions, scheduledFor: row.scheduledFor,
+                                     assignedToUserId: row.assignedToUserId, locationId: row.locationId))
+        }
+        if let customer = waiting.customers.first(where: { $0.id == id }) {
+            justSent.customers.append(Customer(id: sentAs, name: customer.name, archived: false, createdAt: customer.createdAt, address: customer.address))
+        }
+    }
+
+    private func showLists() {
+        let sentJobs = justSent.jobs.filter { sent in !listed.jobs.contains { $0.id == sent.id } }
+        let sentCustomers = justSent.customers.filter { sent in !listed.customers.contains { $0.id == sent.id } }
+        let nextJobs = waiting.showing(sentJobs.reversed() + listed.jobs)
+        let nextCustomers = waiting.showing(sentCustomers.reversed() + listed.customers)
+        if nextJobs != jobs { jobs = nextJobs }
+        if nextCustomers != customers { customers = nextCustomers }
     }
 
     /// Lets a test wait for the names that are read after the jobs show.
@@ -507,6 +552,8 @@ final class Store: ObservableObject {
         nameFill = nil
         generation = UUID()
         refreshID = UUID()
+        listed = ([], [])
+        justSent = ([], [])
         jobs = []
         customers = []
         error = nil
@@ -523,11 +570,11 @@ final class Store: ObservableObject {
             return
         }
         cacheIdentity = (actorID, organizationID)
-        if jobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
-            jobs = cached.jobs
-            customers = cached.customers
+        if listed.jobs.isEmpty && listed.customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
+            listed = (cached.jobs, cached.customers)
             cachedAt = cached.savedAt
         }
+        showLists()
     }
 
     @discardableResult
@@ -538,21 +585,27 @@ final class Store: ObservableObject {
         loading = true
         defer { if refreshID == requestID { loading = false } }
         do {
+            let sentBefore = Set(justSent.jobs.map(\.id) + justSent.customers.map(\.id))
             // The schedule's own refresh always asks the server (never a read from moments ago).
             let (newJobs, newCustomers) = try await PerfProbe.measure("store-refresh") {
-                try await SavedCopies.$liveOnly.withValue(true) { try await fetch(api) }
+                try await SavedCopies.$liveOnly.withValue(true) {
+                    try await WaitingRecords.$serverOnly.withValue(true) { try await fetch(api) }
+                }
             }
             guard generation == currentGeneration, refreshID == requestID else { return .superseded }
-            let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: customers)
-            jobs = newJobs
-            customers = named
+            let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: listed.customers)
+            listed = (newJobs, named)
+            // One sent while this was being read may not be in it yet.
+            justSent.jobs.removeAll { sentBefore.contains($0.id) }
+            justSent.customers.removeAll { sentBefore.contains($0.id) }
+            showLists()
             error = nil
             cachedAt = nil
             onServerReached?()
             if let identity = cacheIdentity {
                 cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named),
                            actorID: identity.actorID, organizationID: identity.organizationID)
-                onRefreshed?(newJobs, named)
+                onRefreshed?(jobs, customers)
             }
             fillNames(api, fresh: Set(newCustomers.map(\.id)))
             return .applied

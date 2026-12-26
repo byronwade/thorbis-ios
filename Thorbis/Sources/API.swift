@@ -320,7 +320,10 @@ final class APIClient: ObservableObject {
     @Published private(set) var savedCopyPaths: [String: Date] = [:]
     /// Called when a saved copy answered for lack of signal, so the session can re-check.
     var onSavedCopyServed: (() -> Void)?
-    func savedCopyDate(_ path: String) -> Date? { savedCopyPaths[path] }
+    func savedCopyDate(_ path: String) -> Date? { savedCopyPaths[waiting.asSent(path)] }
+    /// Records made on this phone that are still on their way (`FieldOutbox.waitingRecords`): reads
+    /// answer with them, and nothing about them is asked of a server that has never seen them.
+    var waiting = WaitingRecords()
 
     /// The last few requests that failed for the person signed in, newest first: what a support
     /// report carries. Kept in memory only, and dropped when the person or the company changes.
@@ -443,6 +446,10 @@ final class APIClient: ObservableObject {
     }
     func createCustomer(_ request: NewCustomerRequest) async throws -> Customer {
         try await send("POST", "/v1/customers", body: request)
+    }
+    /// A customer that waited on this phone, with the id it has here as the key.
+    func createCustomer(_ customer: NewCustomerPayload, key: String) async throws -> Customer {
+        try await send("POST", "/v1/customers", body: customer, idempotencyKey: key)
     }
 
     struct EmptyResponse: Decodable { init(from decoder: Decoder) throws {} }
@@ -691,7 +698,7 @@ final class APIClient: ObservableObject {
     }
 
     private struct DataResponse {
-        let data: Data
+        var data: Data
         let status: Int
         let contentType: String?
         let provenance: APIReadProvenance
@@ -702,6 +709,23 @@ final class APIClient: ObservableObject {
         let generation = requestGeneration
         guard var origin = Self.validatedOrigin(baseURL), path.hasPrefix("/"), !path.hasPrefix("//") else {
             throw Problem(title: "Bad API URL", status: nil, detail: nil)
+        }
+        // Records this phone still has to send, and those the server keeps under another id
+        // (`WaitingRecords`). Both are empty nearly always, and then nothing here changes a thing.
+        let waiting = waiting
+        var sentBody = raw == nil ? try body.map { try JSONEncoder().encode($0) } : nil
+        let askedPath = path
+        let askedText = waiting.sentAs.isEmpty ? "" : ([path] + queryItems.compactMap(\.value) + [sentBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""]).joined(separator: "\n")
+        let path = waiting.asSent(path)
+        let queryItems = waiting.sentAs.isEmpty ? queryItems : queryItems.map { URLQueryItem(name: $0.name, value: $0.value.map(waiting.asSent)) }
+        if !waiting.sentAs.isEmpty, let text = sentBody.flatMap({ String(data: $0, encoding: .utf8) }) { sentBody = Data(waiting.asSent(text).utf8) }
+        /// The answer as the screen that asked gets it.
+        func shown(_ response: DataResponse) -> DataResponse {
+            guard !waiting.isEmpty, authed, accept == "application/json", !requireFresh || !waiting.sentAs.isEmpty else { return response }
+            var response = response
+            if method.uppercased() == "GET", !requireFresh { response.data = waiting.adding(to: response.data, path, query: queryItems, cursor: cursor) }
+            response.data = waiting.asAsked(response.data, asked: askedText)
+            return response
         }
         origin.path = ""
         guard let requestOrigin = origin.url?.absoluteString else {
@@ -732,7 +756,19 @@ final class APIClient: ObservableObject {
         let copyScopeRevision = savedCopyScopeRevision
         func provenance(_ source: APIReadProvenance.Source) -> APIReadProvenance {
             APIReadProvenance(origin: requestOrigin, savedCopyScope: copyScope, savedCopyScopeRevision: copyScopeRevision, generation: generation,
-                              path: path, cursor: cursor, source: source)
+                              path: askedPath, cursor: cursor, source: source)
+        }
+        // A record that is only on this phone never reaches the server.
+        if authed, let answer = waiting.answer(method.uppercased(), path, query: queryItems, fresh: requireFresh, body: sentBody) {
+            switch answer {
+            case .refused(let problem):
+                throw problem
+            case .saved(let data, let made):
+                guard accept == "application/json" else { throw WaitingRecords.notSent }
+                if savedCopyPaths[path] != made { savedCopyPaths[path] = made }
+                PerfProbe.request(method, path, note: "waiting here")
+                return shown(DataResponse(data: data, status: 200, contentType: "application/json", provenance: provenance(.savedCopy(made))))
+            }
         }
         let reuseKey = readKey.flatMap { Self.reusesRecentRead(path, query: requestQueryItems) ? $0 : nil }
         if let reuseKey, !SavedCopies.liveOnly, let recent = recentReads[reuseKey], recent.epoch == epoch,
@@ -742,8 +778,8 @@ final class APIClient: ObservableObject {
             let reused = APIReadProvenance(origin: original.origin, savedCopyScope: original.savedCopyScope, savedCopyScopeRevision: original.savedCopyScopeRevision,
                                            generation: original.generation, path: original.path,
                                            cursor: original.cursor, source: .recentResponse)
-            return DataResponse(data: recent.response.data, status: recent.response.status,
-                                contentType: recent.response.contentType, provenance: reused)
+            return shown(DataResponse(data: recent.response.data, status: recent.response.status,
+                                      contentType: recent.response.contentType, provenance: reused))
         }
         let keptKey = isJSONRead && copyScope != nil && SavedCopies.isKept(path, query: pageQuery) ? readKey : nil
         func savedCopy() -> DataResponse? {
@@ -754,7 +790,7 @@ final class APIClient: ObservableObject {
             return DataResponse(data: copy.data, status: 200, contentType: "application/json",
                                 provenance: provenance(.savedCopy(copy.savedAt)))
         }
-        if keptKey != nil, knownOffline, !SavedCopies.liveOnly, let copy = savedCopy() { return copy }
+        if keptKey != nil, knownOffline, !SavedCopies.liveOnly, let copy = savedCopy() { return shown(copy) }
         if let copyScope, let keptKey, SavedCopyStore.shared.exists(scope: copyScope, key: keptKey) {
             // A weak signal should not hold the screen for a minute when a copy is on the phone.
             req.timeoutInterval = 15
@@ -769,9 +805,9 @@ final class APIClient: ObservableObject {
         if let raw {
             req.setValue(raw.contentType, forHTTPHeaderField: "content-type")
             req.httpBody = raw.data
-        } else if let body {
+        } else if let sentBody {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
-            req.httpBody = try JSONEncoder().encode(body)
+            req.httpBody = sentBody
         }
         #if DEBUG
         if authed, isLoopback, case let .devHeaders(user, org, roles) = auth {
@@ -790,7 +826,7 @@ final class APIClient: ObservableObject {
                                                .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff]
             if let urlError = error as? URLError, offline.contains(urlError.code), keptKey != nil, let copy = savedCopy() {
                 onSavedCopyServed?()
-                return copy
+                return shown(copy)
             }
             // A change says plainly that it needs signal; changes that can wait are kept by their
             // screens (FieldOutbox, PendingMediaStore) before this message is ever shown.
@@ -837,7 +873,7 @@ final class APIClient: ObservableObject {
            response.contentType?.lowercased().hasPrefix("application/json") != false {
             SavedCopyStore.shared.write(data, scope: copyScope, key: keptKey)
         }
-        return response
+        return shown(response)
     }
 }
 

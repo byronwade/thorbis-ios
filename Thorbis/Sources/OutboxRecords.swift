@@ -1,0 +1,344 @@
+import Foundation
+
+// Records made on this phone and changes to a customer, a visit's time or its tech, as the queue
+// (`FieldOutbox`) keeps them. `OutboxEntry.id` is the id of the record a change makes: the server
+// takes a version 7 id for its own (services/api create-once.ts), so everything queued on that
+// record names the right one from the start. A server that gives it another id is followed too
+// (`FieldOutbox.landed`).
+
+/// `customers.create` input (createCustomerInputSchema, a strict object).
+struct NewCustomerPayload: Codable, Equatable {
+    var name: String
+    var phone: String? = nil
+    var email: String? = nil
+    var address: String? = nil
+    var accountType: String? = nil
+    var preferredContact: String? = nil
+    var industry: String? = nil
+    var billingTerms: String? = nil
+    var taxExempt: Bool? = nil
+    var taxExemptId: String? = nil
+    var referralSource: String? = nil
+    var website: String? = nil
+    var creditLimit: Int? = nil
+
+    init(_ request: NewCustomerRequest, referralSource: String? = nil) {
+        name = request.name
+        phone = request.phone
+        email = request.email
+        address = request.address
+        accountType = request.accountType
+        preferredContact = request.preferredContact
+        industry = request.industry
+        billingTerms = request.billingTerms
+        taxExempt = request.taxExempt
+        taxExemptId = request.taxExemptId
+        self.referralSource = referralSource
+    }
+
+    /// The customer as the edit leaves it, for one that has not been sent yet.
+    func applying(_ edit: EditCustomerUpdate) -> NewCustomerPayload {
+        var next = self
+        if let name = edit.name { next.name = name }
+        edit.email.apply(to: &next.email)
+        edit.phone.apply(to: &next.phone)
+        edit.address.apply(to: &next.address)
+        edit.referralSource.apply(to: &next.referralSource)
+        edit.preferredContact.apply(to: &next.preferredContact)
+        edit.accountType.apply(to: &next.accountType)
+        edit.industry.apply(to: &next.industry)
+        edit.website.apply(to: &next.website)
+        edit.billingTerms.apply(to: &next.billingTerms)
+        edit.creditLimit.apply(to: &next.creditLimit)
+        if let exempt = edit.taxExempt { next.taxExempt = exempt }
+        edit.taxExemptId.apply(to: &next.taxExemptId)
+        return next
+    }
+}
+
+/// `POST /v1/customers/{id}/locations`. There is no offline command for it and the route can't tell
+/// a repeat, so it goes through REST only and looks for an earlier try first.
+struct NewPropertyPayload: Codable, Equatable {
+    var customerId: String
+    let location: FieldLocationCreate
+}
+
+/// `POST /v1/customers/{id}/contacts`, sent the same way as a property.
+struct NewContactPayload: Codable, Equatable {
+    var customerId: String
+    let contact: FieldContactCreate
+}
+
+/// `jobs.create` input (createJobInputSchema).
+struct NewJobPayload: Codable, Equatable {
+    var customerId: String
+    var title: String
+    var locationId: String? = nil
+    var teamId: String? = nil
+    var notes: String? = nil
+
+    init(_ request: FieldJobCreate) {
+        customerId = request.customerId
+        title = request.title
+        locationId = request.locationId
+        teamId = request.teamId
+        notes = request.notes
+    }
+
+    var request: FieldJobCreate {
+        FieldJobCreate(customerId: customerId, title: title, locationId: locationId, teamId: teamId, notes: notes)
+    }
+
+    func applying(_ edit: FieldJobUpdate) -> NewJobPayload {
+        var next = self
+        if let title = edit.title { next.title = title }
+        if let notes = edit.notes { next.notes = notes.isEmpty ? nil : notes }
+        if let locationId = edit.locationId { next.locationId = locationId }
+        return next
+    }
+}
+
+/// `POST /v1/jobs/{id}/schedule`. No offline command exists for it. Sending the same time twice
+/// leaves the job where it is, and `expected` refuses it when the office moved the visit meanwhile.
+struct SchedulePayload: Codable, Equatable {
+    var jobId: String
+    var scheduledFor: String?
+    var timeZone: String? = nil
+    var window: FieldArrivalWindow = .preserve
+    var expected: FieldExpectedSchedule = .omitted
+
+    init(jobId: String, request: FieldScheduleRequest) {
+        self.jobId = jobId
+        scheduledFor = request.scheduledFor
+        timeZone = request.timeZone
+        window = request.arrivalWindow
+        expected = request.expectedPrior
+    }
+
+    /// "Visit Tue, Jan 6, 9:00 AM", or that the time comes off.
+    var words: String {
+        guard let time = JobFiltering.date(scheduledFor) else { return "Visit time taken off" }
+        return "Visit \(time.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))"
+    }
+
+    var request: FieldScheduleRequest {
+        FieldScheduleRequest(scheduledFor: scheduledFor, timeZone: timeZone, arrivalWindow: window, expectedPrior: expected)
+    }
+}
+
+/// `jobs.assign` input (assignJobInputSchema, a strict object). A nil `userId` takes the tech off.
+struct AssignPayload: Codable, Equatable {
+    var jobId: String
+    var userId: String?
+    var expected: FieldExpectedAssignee = .omitted
+
+    var request: FieldAssignRequest { FieldAssignRequest(userId: userId, expected: expected) }
+}
+
+/// `customers.update` input (updateCustomerInputSchema, a strict object): only what changed, with
+/// what this phone showed before in `expected`, so a change the office made meanwhile is never
+/// written over.
+struct CustomerEditPayload: Codable, Equatable {
+    var customerId: String
+    let update: EditCustomerUpdate
+    var expected: CustomerEditExpectation? = nil
+}
+
+/// The fields `customers.update` can compare first. A nil value was empty on this phone.
+struct CustomerEditExpectation: Codable, Equatable {
+    var name: String?? = nil
+    var email: String?? = nil
+    var phone: String?? = nil
+    var address: String?? = nil
+    var preferredContact: String?? = nil
+
+    private enum CodingKeys: String, CodingKey { case name, email, phone, address, preferredContact }
+
+    init(name: String?? = nil, email: String?? = nil, phone: String?? = nil, address: String?? = nil, preferredContact: String?? = nil) {
+        self.name = name
+        self.email = email
+        self.phone = phone
+        self.address = address
+        self.preferredContact = preferredContact
+    }
+
+    /// Only the fields the edit touches: a change to anything else is not this person's business.
+    init(changing update: EditCustomerUpdate, of customer: CustomerRecord) {
+        if update.name != nil { name = .some(customer.name) }
+        if update.email != .unchanged { email = .some(customer.email) }
+        if update.phone != .unchanged { phone = .some(customer.phone) }
+        if update.address != .unchanged { address = .some(customer.address) }
+        if update.preferredContact != .unchanged { preferredContact = .some(customer.preferredContact) }
+    }
+
+    var isEmpty: Bool { name == nil && email == nil && phone == nil && address == nil && preferredContact == nil }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        func read(_ key: CodingKeys) throws -> String?? {
+            guard fields.contains(key) else { return nil }
+            return .some(try fields.decodeNil(forKey: key) ? nil : fields.decode(String.self, forKey: key))
+        }
+        self.init(name: try read(.name), email: try read(.email), phone: try read(.phone),
+                  address: try read(.address), preferredContact: try read(.preferredContact))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        func write(_ value: String??, _ key: CodingKeys) throws {
+            guard let value else { return }
+            if let value { try fields.encode(value, forKey: key) } else { try fields.encodeNil(forKey: key) }
+        }
+        try write(name, .name)
+        try write(email, .email)
+        try write(phone, .phone)
+        try write(address, .address)
+        try write(preferredContact, .preferredContact)
+    }
+}
+
+/// `customers.addNote` input (addCustomerNoteInputSchema).
+struct CustomerNotePayload: Codable, Equatable {
+    var customerId: String
+    let body: String
+}
+
+/// What an earlier try may have saved, compared by what the person typed.
+private func sameWords(_ left: String?, _ right: String?) -> Bool {
+    func words(_ value: String?) -> String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    return words(left) == words(right)
+}
+
+extension NewCustomerPayload {
+    func matches(_ saved: CustomerRecord) -> Bool {
+        sameWords(saved.name, name) && sameWords(saved.email, email) && sameWords(saved.address, address)
+            && (saved.phone ?? "").filter(\.isNumber) == (phone ?? "").filter(\.isNumber)
+    }
+}
+
+extension NewPropertyPayload {
+    func matches(_ saved: ServiceLocationRecord) -> Bool {
+        sameWords(saved.address, location.address) && sameWords(saved.label, location.label) && saved.kind == location.kind
+    }
+}
+
+extension NewContactPayload {
+    func matches(_ saved: CustomerContactRecord) -> Bool {
+        sameWords(saved.name, contact.name) && sameWords(saved.email, contact.email)
+            && (saved.phone ?? "").filter(\.isNumber) == (contact.phone ?? "").filter(\.isNumber)
+    }
+}
+
+extension FieldContactPatch {
+    /// Puts the change into a value that is still on this phone.
+    func apply(to value: inout Value?) {
+        switch self {
+        case .unchanged: break
+        case .clear: value = nil
+        case .value(let next): value = next
+        }
+    }
+}
+
+extension OutboxEntry {
+    /// This change makes a record, and `id` is that record's id.
+    var creates: Bool { Self.isRecord(action) }
+
+    static func isRecord(_ action: Action) -> Bool {
+        switch action {
+        case .newCustomer, .newProperty, .newContact, .newJob: true
+        default: false
+        }
+    }
+
+    /// Every record this change names, itself left out. One that still waits on this phone has to
+    /// reach the server first.
+    var needs: Set<String> {
+        var named: Set<String?> = [jobID]
+        switch action {
+        case .newJob(let payload): named.formUnion([payload.customerId, payload.locationId])
+        default: break
+        }
+        return Set(named.compactMap { $0 }).subtracting([id])
+    }
+
+    /// A change that goes into one still waiting here, so the server gets it once, as the person left
+    /// it. Nil when it can't: the record may already have reached the server as it was.
+    func taking(in change: Action) -> Action? {
+        let open = attempted != true || isRefused
+        switch (action, change) {
+        case (.newCustomer(let customer), .customerEdit(let edit)) where edit.customerId == id && open:
+            return .newCustomer(customer.applying(edit.update))
+        case (.newJob(let job), .edit(let edit)) where edit.jobId == id && open:
+            return .newJob(job.applying(edit.update))
+        case (.schedule(let before), .schedule(var after)) where before.jobId == after.jobId && state == .pending:
+            after.expected = before.expected
+            return .schedule(after)
+        case (.assign(let before), .assign(var after)) where before.jobId == after.jobId && state == .pending:
+            after.expected = before.expected
+            return .assign(after)
+        default:
+            return nil
+        }
+    }
+
+    var isRefused: Bool { if case .rejected = state { true } else { false } }
+
+    /// The change is about a customer, not a job.
+    var isAboutACustomer: Bool {
+        switch action {
+        case .newCustomer, .newProperty, .newContact, .customerEdit, .customerNote: true
+        default: false
+        }
+    }
+}
+
+extension [OutboxEntry] {
+    /// The refused change a held one waits for: one to the same job or customer, or the record it
+    /// was made for.
+    func inFront(of entry: OutboxEntry) -> OutboxEntry? {
+        guard entry.state == .held else { return nil }
+        if let refused = first(where: { $0.isRefused && $0.jobID == entry.jobID }) { return refused }
+        guard let missing = first(where: { $0.creates && $0.state != .pending && entry.needs.contains($0.id) }) else { return nil }
+        return missing.isRefused ? missing : inFront(of: missing)
+    }
+
+    /// What goes with a change the person discards: a record that never reached the server takes
+    /// everything made for it along, since none of it could ever be sent.
+    func goingWith(_ entry: OutboxEntry) -> [OutboxEntry] {
+        guard entry.creates else { return [] }
+        var gone: Set<String> = [entry.id]
+        return filter { other in
+            guard other.id != entry.id, !other.needs.isDisjoint(with: gone) else { return false }
+            if other.creates { gone.insert(other.id) }
+            return true
+        }
+    }
+
+    /// The question before a refused change goes.
+    /// - Parameter files: photos and documents saved for a job that goes.
+    func discardWords(_ entry: OutboxEntry, files: Int = 0) -> String {
+        guard entry.creates else {
+            return entry.isRefused
+                ? "Only this phone\u{2019}s refused change is removed. The server stays unchanged; later eligible changes can retry."
+                : OutboxRetry.discardWarning
+        }
+        let words = goingWith(entry).map(\.summary)
+        var with = words.count > 3 ? [String](words.prefix(2)) + ["\(words.count - 2) more changes"] : words
+        if files > 0 { with.append(files == 1 ? "1 photo or file" : "\(files) photos and files") }
+        let start = entry.isRefused ? "\(entry.summary) was never saved in Thorbis and is removed from this phone."
+            : "Thorbis may already have this, so check before you add it again."
+        return with.isEmpty ? start : "\(start) What you saved for it goes too: \(with.count == 1 ? with[0] : with.dropLast().joined(separator: ", ") + " and " + with[with.count - 1])."
+    }
+}
+
+extension OutboxEntry.Action {
+    /// The same change with records named as the server knows them (`WaitingRecords.sentAs`). Ids are
+    /// UUIDs, so replacing the text can't touch anything else.
+    func naming(_ sent: [String: String]) -> OutboxEntry.Action {
+        guard !sent.isEmpty, let data = try? JSONEncoder().encode(self), let text = String(data: data, encoding: .utf8),
+              sent.keys.contains(where: text.contains) else { return self }
+        let renamed = sent.reduce(text) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
+        return (try? JSONDecoder().decode(OutboxEntry.Action.self, from: Data(renamed.utf8))) ?? self
+    }
+}

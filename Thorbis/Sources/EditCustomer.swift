@@ -11,7 +11,7 @@ import SwiftUI
 
 /// `customers.update` body for this screen. Omitted leaves a field alone, null clears it
 /// (updateCustomerInputSchema is nullish). Only what changed is sent.
-struct EditCustomerUpdate: Encodable {
+struct EditCustomerUpdate: Encodable, Equatable {
     var name: String? = nil
     var email: FieldContactPatch<String> = .unchanged
     var phone: FieldContactPatch<String> = .unchanged
@@ -70,15 +70,45 @@ struct EditCustomerUpdate: Encodable {
     }
 }
 
+/// Read back from the queue on this phone, where an edit made without signal waits: a field that is
+/// not there was left alone, and one that is null was cleared.
+extension EditCustomerUpdate: Decodable {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func patch<Value: Decodable>(_ key: CodingKeys) throws -> FieldContactPatch<Value> {
+            guard container.contains(key) else { return .unchanged }
+            return try container.decodeNil(forKey: key) ? .clear : .value(container.decode(Value.self, forKey: key))
+        }
+        self.init(name: try container.decodeIfPresent(String.self, forKey: .name),
+                  email: try patch(.email), phone: try patch(.phone), address: try patch(.address),
+                  referralSource: try patch(.referralSource), preferredContact: try patch(.preferredContact),
+                  accountType: try patch(.accountType), industry: try patch(.industry), website: try patch(.website),
+                  billingTerms: try patch(.billingTerms), creditLimit: try patch(.creditLimit),
+                  taxExempt: try container.decodeIfPresent(Bool.self, forKey: .taxExempt), taxExemptId: try patch(.taxExemptId))
+    }
+}
+
 @MainActor
 extension APIClient {
     /// `POST /v1/customers/{id}` (customers.update, customer.edit). The server keeps the change set
     /// in the customer's audit log.
-    func saveCustomerEdit(_ customerID: String, request: EditCustomerUpdate) async throws -> CustomerRecord {
+    /// - Parameter expected: what the changed fields held on this phone, for an edit that waited: the
+    ///   server refuses it when someone changed them meanwhile.
+    func saveCustomerEdit(_ customerID: String, request: EditCustomerUpdate, expected: CustomerEditExpectation? = nil) async throws -> CustomerRecord {
+        struct Body: Encodable {
+            let request: EditCustomerUpdate
+            let expected: CustomerEditExpectation?
+            private enum Fields: String, CodingKey { case expected }
+            func encode(to encoder: Encoder) throws {
+                try request.encode(to: encoder)
+                var fields = encoder.container(keyedBy: Fields.self)
+                try fields.encodeIfPresent(expected, forKey: .expected)
+            }
+        }
         guard UUID(uuidString: customerID) != nil else {
             throw Problem(title: "Invalid record ID", status: nil, detail: customerID)
         }
-        return try await send("POST", "/v1/customers/\(customerID)", body: request)
+        return try await send("POST", "/v1/customers/\(customerID)", body: Body(request: request, expected: expected))
     }
 }
 
