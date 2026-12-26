@@ -411,13 +411,14 @@ enum LiveRefresh {
     ) async throws -> (items: [Row], next: String?) {
         var rows: [Row] = []
         var known = Set<Row.ID>()
+        var cursors = Set<String>()
         var cursor: String?
         repeat {
             let page = try await read(cursor)
             try Task.checkCancellation()
             for row in page.items where known.insert(row.id).inserted { rows.append(row) }
-            guard page.next == nil || page.next != cursor else {
-                throw Problem(title: "Paging stopped", status: nil, detail: "The server repeated its cursor.")
+            if let next = page.next, next.isEmpty || !cursors.insert(next).inserted {
+                throw Problem(title: "Paging stopped", status: nil, detail: "The server returned an empty or repeated cursor.")
             }
             cursor = page.next
         } while cursor != nil && rows.count < count

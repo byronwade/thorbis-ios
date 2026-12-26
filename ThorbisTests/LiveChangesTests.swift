@@ -123,6 +123,47 @@ final class LiveChangesTests: XCTestCase {
         XCTAssertEqual(started, 2)
     }
 
+    // MARK: Paged lists
+
+    private struct LiveRow: Identifiable {
+        let id: Int
+    }
+
+    func testAPagedRefreshStopsBeforeFollowingACursorTwice() async {
+        var requested: [String?] = []
+        do {
+            _ = try await LiveRefresh.pages(covering: 3) { cursor in
+                requested.append(cursor)
+                // A finite trail keeps the test bounded even when the reader misses the loop.
+                let next = [1: "a", 2: "b", 3: "a"][requested.count]
+                return ([LiveRow(id: 1)], next)
+            }
+            XCTFail("A cursor loop cannot replace what is on screen with a partial list.")
+        } catch {
+            XCTAssertEqual((error as? Problem)?.title, "Paging stopped")
+        }
+        XCTAssertEqual(requested, [nil, "a", "b"])
+    }
+
+    func testAPagedRefreshRejectsAnEmptyContinuationEvenAtTheEndOfTheScreen() async {
+        do {
+            _ = try await LiveRefresh.pages(covering: 1) { _ in ([LiveRow(id: 1)], "") }
+            XCTFail("A blank cursor cannot continue a list.")
+        } catch {
+            XCTAssertEqual((error as? Problem)?.title, "Paging stopped")
+        }
+    }
+
+    func testAPagedRefreshCoversTheScreenAcrossOverlappingPages() async throws {
+        let (rows, next) = try await LiveRefresh.pages(covering: 3) { cursor in
+            if cursor == nil { return ([LiveRow(id: 1), LiveRow(id: 2)], "second") }
+            XCTAssertEqual(cursor, "second")
+            return ([LiveRow(id: 2), LiveRow(id: 3)], "third")
+        }
+        XCTAssertEqual(rows.map(\.id), [1, 2, 3])
+        XCTAssertEqual(next, "third")
+    }
+
     // MARK: The line
 
     func testTheLineReopensAtOnceWithTheLastTimeItHeard() async {
