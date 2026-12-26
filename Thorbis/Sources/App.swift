@@ -150,6 +150,7 @@ struct ThorbisApp: App {
         live.onNews = { [weak api, weak session, weak store] news in
             api?.serverChanged()
             if news.concerns(.any(.customer)) { store?.customerChanges += 1 }
+            if news.concerns(.any(.priceBook)) { PriceBookCatalog.shared.serverChanged() }
             // A role or a permission changed: read this person's own session and features again.
             if news.concerns(.any(.access)) { Task { await session?.revalidate() } }
         }

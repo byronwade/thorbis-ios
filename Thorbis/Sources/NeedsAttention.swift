@@ -118,7 +118,8 @@ struct NeedsAttentionView: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .task { await load() }
-        .refreshable { await load() }
+        // Jobs without a time come from the shared list.
+        .liveRefreshable([.any(.invoice), .any(.payment), .any(.estimate)]) { await load() }
         .thorbisDestination(isPresented: $showsAllWaiting) { DispatchBoardView(waitingOnly: true) }
     }
 
@@ -150,6 +151,7 @@ struct NeedsAttentionView: View {
             error = nil
         } catch is CancellationError {
         } catch {
+            if LiveRefresh.quiet { return }
             self.error = error.localizedDescription
         }
         loaded = true

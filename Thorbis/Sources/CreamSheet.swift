@@ -370,10 +370,16 @@ final class DayMoney: ObservableObject {
     @Published private(set) var dueByJob: [String: Int] = [:]
     @Published private(set) var totalDue: Int?
     private var identity = ""
+    /// An invoice or a payment changed since the total was read.
+    var changed = false
 
     func load(api: APIClient, organizationID: String?, identity: String) async {
+        changed = false
         if identity != self.identity { self.identity = identity; dueByJob = [:]; totalDue = nil }
-        guard let organizationID, let invoices = try? await api.fieldInvoices(), identity == self.identity else { return }
+        guard let organizationID, let invoices = try? await api.fieldInvoices(), identity == self.identity else {
+            changed = true
+            return
+        }
         let mine = invoices.filter { $0.organizationId == organizationID }
         let byJob = Dictionary(grouping: mine.filter { $0.jobId != nil }) { $0.jobId ?? "" }
         dueByJob = byJob.compactMapValues { InvoiceBalance.due($0) }.filter { $0.value > 0 }
@@ -382,7 +388,7 @@ final class DayMoney: ObservableObject {
 
     /// Reads once per identity; `load` reads again (a pull to refresh).
     func loadIfNeeded(api: APIClient, organizationID: String?, identity: String) async {
-        guard identity != self.identity || totalDue == nil else { return }
+        guard identity != self.identity || totalDue == nil || changed else { return }
         await load(api: api, organizationID: organizationID, identity: identity)
     }
 

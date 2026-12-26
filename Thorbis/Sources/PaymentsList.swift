@@ -286,7 +286,7 @@ struct CompanyPaymentsView: View {
         }
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .liveRefreshable([.any(.payment), .any(.invoice)]) { await load() }
         .task(id: session.generation) { await load() }
         .thorbisDestination(item: Binding(get: { openInvoice.map(OpenedID.init) }, set: { openInvoice = $0?.id })) {
             InvoiceDetailView(id: $0.id).thorbisBackButton()
@@ -428,16 +428,18 @@ struct CompanyPaymentsView: View {
         do {
             let page = try await api.companyPayments()
             // Payments carry no customer; names join from the invoice book, as on the web.
-            let invoices = (try? await api.fieldInvoices()) ?? []
+            let book = try? await api.fieldInvoices()
             guard session.generation == generation else { return }
             payments = page.payments
             complete = page.complete
-            invoiceCustomers = Dictionary(invoices.map { ($0.id, store.customerName($0.customerId)) }, uniquingKeysWith: { first, _ in first })
+            if book != nil || !LiveRefresh.quiet {
+                invoiceCustomers = Dictionary((book ?? []).map { ($0.id, store.customerName($0.customerId)) }, uniquingKeysWith: { first, _ in first })
+            }
             loaded = true
             error = nil
         } catch is CancellationError {
         } catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !LiveRefresh.quiet else { return }
             self.error = error.localizedDescription
         }
     }

@@ -203,6 +203,11 @@ struct OwnerHomeView: View {
             _ = await store.refresh(api)
             await SavedCopies.$liveOnly.withValue(true) { await load() }
         }
+        // The jobs come from the shared list, which refreshes by itself.
+        .onLiveChange([.any(.invoice), .any(.payment), .any(.estimate)]) { await load() }
+        .onLiveChange([.any(.job)]) {
+            if isOwner, canEstimates { operations = (try? await api.operationsReport()) ?? operations }
+        }
         .sheet(item: $reviewScope) { value in SheetSurface { SavedWorkReviewView(scope: value) } }
     }
 
@@ -584,6 +589,7 @@ struct OwnerHomeView: View {
         } catch is CancellationError {
             return
         } catch {
+            if LiveRefresh.quiet { return }
             self.error = error.localizedDescription
         }
         loaded = true
@@ -658,6 +664,15 @@ struct OwnerHomeListView: View {
         }
     }
 
+    /// What the invoices or estimates here follow. Job lists come from the shared list.
+    private var documentKinds: [LiveInterest] {
+        switch list {
+        case .unpaid, .invoicedToday: [.any(.invoice), .any(.payment)]
+        case .estimatesWaiting: [.any(.estimate)]
+        default: []
+        }
+    }
+
     private var isJobList: Bool {
         switch list {
         case .jobs, .tech, .unscheduled, .techs: true
@@ -693,6 +708,7 @@ struct OwnerHomeListView: View {
         .refreshable {
             if isJobList { _ = await store.refresh(api) } else { await SavedCopies.$liveOnly.withValue(true) { await load() } }
         }
+        .onLiveChange(documentKinds) { await load() }
         .task(id: "addr|\(rows.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)") {
             guard isJobList, session.can("customer.view", feature: "core_crm") else { return }
             await addresses.load(rows, api: api, organizationID: session.activeOrganization?.id,
@@ -857,6 +873,7 @@ struct OwnerHomeListView: View {
         } catch is CancellationError {
             return
         } catch {
+            if LiveRefresh.quiet { return }
             self.error = error.localizedDescription
         }
         loaded = true

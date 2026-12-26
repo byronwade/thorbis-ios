@@ -82,6 +82,12 @@ struct RootView: View {
         GeometryReader { geometry in
             navigation(wide: usesTabletLayout(width: geometry.size.width))
                 .background(Theme.canvas)
+                .onLiveChange(LiveInterest.records) { await refreshInboxDot() }
+                .onLiveChange([.any(.invoice), .any(.payment)]) {
+                    // Money's count: read now while the drawer shows it, else when it opens next.
+                    DayMoney.shared.changed = true
+                    if drawerOpen { await refreshDayMoney() }
+                }
         }
         #if DEBUG
         .modifier(PreviewLandscape())

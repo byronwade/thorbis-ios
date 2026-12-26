@@ -71,6 +71,9 @@ enum LiveInterest: Equatable, Sendable {
     case any(LiveChangeType)
     /// One record. With no id yet, any of its kind.
     case one(LiveChangeType, String?)
+
+    /// Everything a notice, a total or an activity list may be about.
+    static let records: [LiveInterest] = [.any(.job), .any(.customer), .any(.estimate), .any(.invoice), .any(.payment)]
 }
 
 /// What the app hands to its screens.
@@ -363,6 +366,26 @@ enum LiveRefresh {
         await SavedCopies.$liveOnly.withValue(true) {
             await LiveRefresh.$quiet.withValue(true) { await read() }
         }
+    }
+
+    /// Reads a paged list again as far as it is shown, so a list someone scrolled does not shrink.
+    /// The caller puts the rows in at once.
+    @MainActor static func pages<Row: Identifiable>(
+        covering count: Int, read: @MainActor (_ cursor: String?) async throws -> (items: [Row], next: String?)
+    ) async throws -> (items: [Row], next: String?) {
+        var rows: [Row] = []
+        var known = Set<Row.ID>()
+        var cursor: String?
+        repeat {
+            let page = try await read(cursor)
+            try Task.checkCancellation()
+            for row in page.items where known.insert(row.id).inserted { rows.append(row) }
+            guard page.next == nil || page.next != cursor else {
+                throw Problem(title: "Paging stopped", status: nil, detail: "The server repeated its cursor.")
+            }
+            cursor = page.next
+        } while cursor != nil && rows.count < count
+        return (rows, cursor)
     }
 }
 
