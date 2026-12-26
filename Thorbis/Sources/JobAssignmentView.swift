@@ -49,8 +49,12 @@ enum JobAssignmentRefusal {
     static let completed = "This job is completed, so it can\u{2019}t be assigned."
     static let canceled = "This job was canceled, so it can\u{2019}t be assigned."
 
+    /// Taking the tech off (`userId: null`) is refused once they were sent.
+    static let underway = "The tech is already on this job. Assign someone else, or pause or cancel it."
+
     static func message(for problem: Problem) -> String {
         if problem.code == "dispatch_changed" { return assignmentChanged }
+        if problem.code == "job_underway" { return underway }
         if problem.code == nil {
             switch problem.detail?.trimmingCharacters(in: .whitespacesAndNewlines) {
             case "cannot assign job in status completed"?: return completed
@@ -98,6 +102,8 @@ struct JobAssignmentView: View {
     @State private var assignees: [FieldAssignee] = []
     @State private var loadedGeneration: UUID?
     @State private var selectedUserID: String?
+    /// "No one for now" is picked: saving takes the tech off the job.
+    @State private var takesOff = false
     @State private var loading = false
     @State private var loadID = UUID()
     @State private var saving = false
@@ -136,6 +142,7 @@ struct JobAssignmentView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     VStack(alignment: .leading, spacing: 8) {
+                        if canTakeOff(job) { noOneRow(job) }
                         if assignees.isEmpty {
                             Text("No one can be assigned right now. Ask your office to add a tech.").font(Theme.font(15)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -151,10 +158,10 @@ struct JobAssignmentView: View {
                             }
                             VStack(spacing: 0) {
                                 ForEach(sorted) { person in
-                                    let chosen = selectedUserID == person.userId
+                                    let chosen = !takesOff && selectedUserID == person.userId
                                     let detail = rowDetail(person, job: job, load: load)
                                     if person.userId != sorted.first?.userId { WellDivider(leading: PaperCardMetrics.inset + 36) }
-                                    Button { selectedUserID = person.userId; missing = nil } label: {
+                                    Button { selectedUserID = person.userId; takesOff = false; missing = nil } label: {
                                         HStack(spacing: 12) {
                                             AssigneeRadio(selected: chosen)
                                             VStack(alignment: .leading, spacing: 0) {
@@ -196,6 +203,35 @@ struct JobAssignmentView: View {
         .refreshable { await load() }
     }
 
+    /// The server takes a tech off only before they are sent; after that someone else gets the job.
+    private func canTakeOff(_ job: JobRecord) -> Bool {
+        job.assignedToUserId != nil && job.status == "scheduled"
+    }
+
+    /// "No one for now": the job goes back to the unassigned list. Same row as a tech's, on its own card.
+    private func noOneRow(_ job: JobRecord) -> some View {
+        Button { takesOff = true; missing = nil } label: {
+            HStack(spacing: 12) {
+                AssigneeRadio(selected: takesOff)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("No one for now").font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text("The job goes back to unassigned").font(Theme.font(14)).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 11)
+            .frame(minHeight: 56)
+            .background(takesOff ? Theme.brand.opacity(0.12) : Color.clear)
+            .background(Theme.fill)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityLabel("No one for now, the job goes back to unassigned")
+        .accessibilityAddTraits(takesOff ? .isSelected : [])
+        .accessibilityIdentifier("assign-no-one")
+    }
+
     /// Paper 53A: "Drain backup · 214 Maple St · Today, 1:00 p.m." under the title; the street once
     /// it is read, the time once the job has one.
     private var jobLine: String? {
@@ -229,6 +265,10 @@ struct JobAssignmentView: View {
 
     /// Paper 53A: "Assign Dana Reyes" once someone is picked.
     private var commitTitle: String {
+        if takesOff {
+            guard let current = job?.assignedToUserId, let person = assignees.first(where: { $0.userId == current }) else { return "Take the tech off" }
+            return "Take \(person.displayName) off"
+        }
         guard let selectedUserID, let person = assignees.first(where: { $0.userId == selectedUserID }) else { return "Save assignment" }
         return "Assign \(person.displayName)"
     }
@@ -236,6 +276,11 @@ struct JobAssignmentView: View {
     /// Press first, then say what is missing under the list.
     private func attemptSave() {
         guard let job else { return }
+        if takesOff {
+            missing = nil
+            Task { await save() }
+            return
+        }
         guard let selectedUserID else {
             missing = "Pick a tech to assign this job."
             return
@@ -256,6 +301,7 @@ struct JobAssignmentView: View {
         job = nil
         assignees = []
         selectedUserID = nil
+        takesOff = false
         loadedGeneration = nil
         street = nil
         guard session.can("job.assign", feature: "jobs"),
@@ -301,9 +347,15 @@ struct JobAssignmentView: View {
     }
 
     private func save() async {
-        guard isCurrent, let job, let selectedUserID,
-              assignees.contains(where: { $0.userId == selectedUserID }),
-              !saving else { return }
+        guard isCurrent, let job, !saving else { return }
+        let next: String?
+        if takesOff {
+            guard canTakeOff(job) else { return }
+            next = nil
+        } else {
+            guard let selectedUserID, assignees.contains(where: { $0.userId == selectedUserID }) else { return }
+            next = selectedUserID
+        }
         let generation = session.generation
         let organizationID = job.organizationId
         saving = true
@@ -311,7 +363,7 @@ struct JobAssignmentView: View {
         do {
             let expected: FieldExpectedAssignee = job.assignedToUserId.map(FieldExpectedAssignee.user) ?? .unassigned
             _ = try await api.assignFieldJob(jobID,
-                                             request: .init(userId: selectedUserID, expected: expected))
+                                             request: .init(userId: next, expected: expected))
             guard generation == session.generation,
                   session.can("job.assign", feature: "jobs"),
                   session.activeOrganization?.id == organizationID else { return }

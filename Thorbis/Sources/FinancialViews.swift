@@ -209,10 +209,19 @@ struct EstimateDetailView: View {
     /// "Email to customer" result: who it went to, shown under the header.
     @State private var emailedTo: String?
     @State private var emailing = false
+    /// One key for this revision's email until the server answers it, so a second tap after a
+    /// timeout can't send the customer the same estimate twice.
+    @State private var emailKey = RetryKey<Int>()
     @State private var openCustomer: Customer?
     /// Whether the header has scrolled under the bar (the title joins the bar).
     @State private var headerCollapsed = false
     @State private var showRevisions = false
+    /// Who approved it from the emailed link, and which option they chose.
+    @State private var accepted: JobEstimateAccepted?
+    /// The jobs and invoices made from this estimate, for people who may open them.
+    @State private var madeJobs: [RelatedRecord] = []
+    @State private var madeInvoices: [RelatedRecord] = []
+    @State private var openedRoute: PaperRoute?
     /// Paper 35C: the reference and status pill, the customer at 28 Bold, what it's for and its total;
     /// then (16 from the edges) the progress card, the lines on one card, Edit, and the activity.
     private var scrollContent: some View {
@@ -237,7 +246,11 @@ struct EstimateDetailView: View {
                     estimateHeader(record, currency: currency)
                     VStack(alignment: .leading, spacing: 12) {
                         estimateTimeline(record)
-                        if let signature = record.approvalSignature { SignatureBadge(label: "Approved by", signature: signature) }
+                        if let signature = record.approvalSignature {
+                            SignatureBadge(label: "Approved by", signature: signature)
+                        } else if let accepted, accepted.matches(record), let signer = accepted.signerName {
+                            acceptedNote(accepted, signer: signer, record: record)
+                        }
                         if isLive, let jobID { EstimateAddToInvoiceCard(estimate: record, jobID: jobID) }
                         // The estimate's own lines. With options they are listed apart and honestly labelled;
                         // the customer approves an option's lines, not these.
@@ -249,7 +262,7 @@ struct EstimateDetailView: View {
                                       memberLine: memberLine(record.lines, currency: currency))
                         }
                         ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                            LinesCard(label: "Option \(index + 1) · \(option.title)", note: option.description,
+                            LinesCard(label: optionLabel(index, option: option, record: record), note: option.description,
                                       lines: option.lines, totalLabel: "Option total",
                                       total: option.totalAmount, currency: option.currency,
                                       memberLine: memberLine(option.lines, currency: option.currency))
@@ -279,6 +292,37 @@ struct EstimateDetailView: View {
     private func canEdit(_ record: EstimateRecord) -> Bool {
         guard session.can("estimate.create", feature: "estimates") else { return false }
         return record.status == "draft" || record.status == "sent" || record.status == "declined"
+    }
+
+    /// "Option 2 · Heat pump", and "· Approved" on the one the customer chose, so it is plain which
+    /// one to install.
+    private func optionLabel(_ index: Int, option: FieldEstimateOption, record: EstimateRecord) -> String {
+        let name = "Option \(index + 1) · \(option.title)"
+        guard let accepted, accepted.matches(record), accepted.optionId == option.id else { return name }
+        return name + " · Approved"
+    }
+
+    /// Who approved it from the emailed link, when, and the option they chose.
+    private func acceptedNote(_ accepted: JobEstimateAccepted, signer: String, record: EstimateRecord) -> some View {
+        let when = JobFiltering.date(accepted.acceptedAt).map { " · " + $0.stampLabel() } ?? ""
+        let index = (record.options ?? []).firstIndex { $0.id == accepted.optionId }
+        let title = accepted.optionTitle ?? index.flatMap { record.options?[$0].title }
+        return Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Approved by \(signer)\(when)")
+                if let index, let title { Text("Chose option \(index + 1) · \(title)") }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "signature")
+        }
+        .font(Theme.font(13, weight: .medium))
+        .foregroundStyle(Theme.success)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelBackground(cornerRadius: Theme.cardRadius)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("estimate-accepted")
     }
 
     /// The shared record header: "EST-004F2A  [Sent]", what the estimate is for, then its price.
@@ -313,6 +357,22 @@ struct EstimateDetailView: View {
                 // An estimate knows its job only when it was opened from it: the job is one step back.
                 dismiss()
             })
+        }
+        // Opened from the list: the jobs it became, then its invoices, as on the web.
+        if session.can("job.view", feature: "jobs"), !presentsOnOpen {
+            for job in madeJobs where job.id != jobID {
+                let title = store.jobs.first(where: { $0.id == job.id })?.title ?? job.label
+                links.append(RelatedLink(id: "estimate-job-\(job.id)", title: "JOB-\(RecordReference.tail(job.id))", detail: title, hint: "Opens the job") {
+                    openedRoute = .job(job.id)
+                })
+            }
+        }
+        if session.can("invoice.view", feature: "invoicing"), !presentsOnOpen {
+            for invoice in madeInvoices {
+                links.append(RelatedLink(id: "estimate-invoice-\(invoice.id)", title: "INV-\(RecordReference.tail(invoice.id))", hint: "Opens the invoice") {
+                    openedRoute = .invoice(invoice.id)
+                })
+            }
         }
         return links
     }
@@ -572,6 +632,7 @@ struct EstimateDetailView: View {
             CommercialDocumentView(path: "/v1/estimates/\(id)/document").toolbar(.visible, for: .navigationBar)
         }
         .thorbisDestination(item: $openCustomer) { CustomerDetailView(customer: $0) }
+        .thorbisDestination(item: $openedRoute) { PaperRouteView(route: $0).tabletReadable() }
         .thorbisDestination(isPresented: $showRevisions) {
             if let record {
                 EstimateRevisionsView(estimate: record, customerName: store.customerName(record.customerId),
@@ -658,13 +719,25 @@ struct EstimateDetailView: View {
                          approveEstimate: session.can("estimate.approve", feature: "estimates"))
     }
 
+    /// Issues the draft on screen. If someone changed it since, the new lines are shown and nothing is sent.
+    private func sendDraft(_ current: EstimateRecord) async throws -> EstimateRecord {
+        do {
+            return try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0,
+                                                   expectedUpdatedAt: current.updatedAt)
+        } catch let problem as Problem where problem.code == "stale_draft" {
+            await load()
+            throw Problem(title: "Estimate changed", status: problem.status,
+                          detail: "Someone changed this estimate since you opened it. Check it, then send it again.")
+        }
+    }
+
     /// Issues a draft (the revision the customer signs is frozen first), then opens customer mode.
     private func handToCustomer() async {
         guard let current = record else { return }
         if current.status == "draft" {
             busy = true
             defer { busy = false }
-            do { record = try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0) }
+            do { record = try await sendDraft(current) }
             catch is CancellationError { return } catch { self.error = error.localizedDescription; return }
         }
         await presentToCustomer()
@@ -720,7 +793,7 @@ struct EstimateDetailView: View {
         defer { busy = false }
         do {
             switch action {
-            case "Send": record = try await api.sendFieldEstimate(id, expectedRevisionNumber: current.currentRevisionNumber ?? 0)
+            case "Send": record = try await sendDraft(current)
             case "Approve":
                 guard let revision = current.currentRevisionNumber else { return }
                 record = try await api.approveFieldEstimate(id, revisionNumber: revision)
@@ -739,11 +812,13 @@ struct EstimateDetailView: View {
         emailing = true
         defer { emailing = false }
         do {
-            let sent = try await api.emailEstimate(id, revisionNumber: revision)
+            let sent = try await api.emailEstimate(id, revisionNumber: revision, idempotencyKey: emailKey.key(for: revision))
+            emailKey.settle(after: nil)
             emailedTo = sent.recipientAddress
             error = nil
             succeeded += 1
         } catch is CancellationError {} catch {
+            emailKey.settle(after: error)
             emailedTo = nil
             self.error = error.isConnectivityFailure
                 ? "Emailing needs a connection. Try again when you're back online."
@@ -757,13 +832,40 @@ struct EstimateDetailView: View {
             savedCopy = nil
             JobDetailCache.save(estimate: loaded)
             error = nil
-            if let customer = record?.customerId { memberPricing = try? await api.memberPricing(customer) }
+            await loadAround(loaded)
         }
         catch is CancellationError {} catch {
             // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
             if !error.isConnectivityFailure { savedCopy = nil }
             self.error = error.localizedDescription
         }
+    }
+
+    /// What sits around the estimate: member pricing, who approved it, and the jobs and invoices it
+    /// became. Each is optional; one that can't be read is simply left out.
+    private func loadAround(_ estimate: EstimateRecord) async {
+        async let pricingRead = try? await api.memberPricing(estimate.customerId)
+        async let acceptedRead = api.jobEstimateAccepted(estimate)
+        let mayViewJobs = session.can("job.view", feature: "jobs")
+        let mayViewInvoices = session.can("invoice.view", feature: "invoicing")
+        async let jobsRead = mayViewJobs ? (try? await api.relatedRecords("jobs", field: "jobs.estimate_id", id: estimate.id)) : nil
+        async let invoicesRead = mayViewInvoices
+            ? (try? await api.relatedRecords("invoices", field: "invoices.source_estimate_id", id: estimate.id)) : nil
+        let (pricing, receipt, jobs, invoices) = await (pricingRead, acceptedRead, jobsRead, invoicesRead)
+        guard !Task.isCancelled, record?.id == estimate.id else { return }
+        memberPricing = pricing
+        accepted = receipt
+        if let jobs { madeJobs = jobs }
+        if let invoices { madeInvoices = invoices }
+    }
+}
+
+/// How long an unpaid invoice has waited, by the rule behind the company's "overdue 30+ days" figure
+/// on the server: more than 30 days since it was issued.
+enum InvoiceAge {
+    static func isOver30Days(_ record: InvoiceRecord, now: Date = .now) -> Bool {
+        guard record.status == "issued", let issued = JobFiltering.date(record.issuedAt) else { return false }
+        return now.timeIntervalSince(issued) > 30 * 86_400
     }
 }
 
@@ -812,15 +914,15 @@ struct InvoicesView: View {
         activeFilter == nil ? visible.filter { Self.bucket($0.status) == currentTab } : visible
     }
 
-    /// Paper 20F: overdue invoices sit on their own card under a red "Overdue", the rest under
-    /// "Unpaid". Only when the server says some are overdue (there is no due date to work it out
-    /// from); otherwise the tab is one unlabelled card.
-    private var groups: [(label: String?, overdue: Bool, rows: [InvoiceRecord])] {
+    /// Paper 20F's late card: unpaid invoices issued more than 30 days ago sit on their own card
+    /// under a red "Over 30 days", the rest under "Unpaid". An invoice has no due date, so it never
+    /// says "Overdue". With none that old, the tab is one unlabelled card.
+    private var groups: [(label: String?, late: Bool, rows: [InvoiceRecord])] {
         let rows = shown
-        let late = rows.filter { $0.status == "overdue" }
+        let late = rows.filter { InvoiceAge.isOver30Days($0) }
         guard activeFilter == nil, currentTab == "Unpaid", !late.isEmpty else { return rows.isEmpty ? [] : [(nil, false, rows)] }
-        let rest = rows.filter { $0.status != "overdue" }
-        return [("Overdue", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
+        let rest = rows.filter { !InvoiceAge.isOver30Days($0) }
+        return [("Over 30 days", true, late)] + (rest.isEmpty ? [] : [("Unpaid", false, rest)])
     }
 
     /// "Unpaid · 5", "Paid", "Drafts": only the unpaid tab carries its count, as in Paper.
@@ -855,7 +957,7 @@ struct InvoicesView: View {
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                     if let label = group.label {
                         Text(label).font(Theme.font(13, weight: .semibold))
-                            .foregroundStyle(group.overdue ? StatusTone.attention.text : Theme.muted)
+                            .foregroundStyle(group.late ? StatusTone.attention.text : Theme.muted)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 16).padding(.bottom, 8)
                     }
@@ -866,7 +968,7 @@ struct InvoicesView: View {
                             // MF-04: an unpaid invoice's row shows what's owed now, and says so.
                             RecordListRow(title: store.customerName(record.customerId), detail: invoiceLine(record),
                                           trailing: invoiceAmount(record).map { .amount($0) } ?? .none,
-                                          quiet: ["void", "voided"].contains(record.status), urgent: record.status == "overdue")
+                                          quiet: ["void", "voided"].contains(record.status), urgent: group.late)
                                 .overlay(alignment: .top) { if index > 0 { WellDivider(leading: 16) } }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel([store.customerName(record.customerId), invoiceLine(record), invoiceAmount(record)]
@@ -1278,19 +1380,17 @@ struct InvoiceDetailView: View {
     }
 
     /// Paper 40C's balance card: what's owed now (or the total, or what was paid) in the 28 Bold
-    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided. Red
-    /// only when the server says overdue.
+    /// heading (Paper draws 30), and on the trailing side when it was issued, paid or voided.
     @ViewBuilder private func balanceCard(_ record: InvoiceRecord, total: Int?, due: Int?) -> some View {
         // A total that can't be worked out safely reads "Unavailable" instead of a wrong figure.
         let paidInFull = due == 0 && record.amountPaid > 0
         let label = record.status == "draft" ? "Total" : paidInFull ? "Paid in full" : "Balance due"
         let cents: Int? = paidInFull ? record.amountPaid : record.status == "draft" ? total : due
-        let overdue = record.status == "overdue"
         let date = invoiceDate(record)
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(label).font(Theme.font(13, weight: .semibold))
-                    .foregroundStyle(overdue ? StatusTone.attention.text : Theme.muted)
+                    .foregroundStyle(Theme.muted)
                 Text(cents.map { money($0, currency: record.currency) } ?? "Unavailable")
                     .font(Font.custom("Inter-Regular", size: 30, relativeTo: .largeTitle).weight(.bold)).tracking(-0.75)
                     .accessibilityIdentifier(cents == nil ? "invoice-invalid-total" : "document-figure")
@@ -1311,8 +1411,7 @@ struct InvoiceDetailView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(overdue ? Theme.destructiveSurface : Theme.card,
-                    in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// When it was paid, voided, issued or created, as ("Issued", "Jul 18").

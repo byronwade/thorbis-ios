@@ -320,6 +320,14 @@ struct FieldPaymentRecord: Codable, Identifiable {
     let refundedAmount: Int?
     let netAmount: FieldMoney?
     let refundedAt: String?
+
+    /// Some of it went back to the customer, and some was kept.
+    var isPartlyRefunded: Bool { status != .refunded && (refundedAmount ?? 0) > 0 }
+
+    /// "Refunded", "Partly refunded", else `kept`: the word a screen uses for money still here.
+    func statusWord(kept: String) -> String {
+        status == .refunded ? "Refunded" : isPartlyRefunded ? "Partly refunded" : kept
+    }
 }
 
 struct FieldRecordPaymentRequest: Codable {
@@ -348,17 +356,20 @@ extension APIClient {
         return "\(base)/\(id)\(suffix)"
     }
 
-    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int) async throws -> EstimateRecord {
-        struct Body: Encodable { let expectedRevisionNumber: Int }
+    /// `expectedUpdatedAt` is the draft as this phone shows it: a draft someone changed since then is
+    /// refused (409 `stale_draft`) instead of issued unseen.
+    func sendFieldEstimate(_ id: String, expectedRevisionNumber: Int, expectedUpdatedAt: String? = nil) async throws -> EstimateRecord {
+        struct Body: Encodable { let expectedRevisionNumber: Int; let expectedUpdatedAt: String? }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/send"),
-                              body: Body(expectedRevisionNumber: expectedRevisionNumber))
+                              body: Body(expectedRevisionNumber: expectedRevisionNumber, expectedUpdatedAt: expectedUpdatedAt))
     }
 
     struct EstimateEmailSent: Decodable { let id: String; let status: String; let recipientAddress: String }
 
     /// POST /v1/estimates/{id}/email: the customer gets the estimate with a link to review and approve it.
-    /// One key per tap, so a retried request replays the recorded send instead of emailing twice.
-    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String = UUID().uuidString) async throws -> EstimateEmailSent {
+    /// The caller keeps the key until the send is answered (`RetryKey`), so asking again after a
+    /// timeout replays the recorded send instead of emailing the customer twice.
+    func emailEstimate(_ id: String, revisionNumber: Int, idempotencyKey: String) async throws -> EstimateEmailSent {
         struct Body: Encodable { let idempotencyKey: String; let revisionNumber: Int }
         return try await send("POST", financialPath("/v1/estimates", id: id, suffix: "/email"),
                               body: Body(idempotencyKey: idempotencyKey, revisionNumber: revisionNumber))

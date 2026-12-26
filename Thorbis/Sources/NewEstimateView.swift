@@ -15,6 +15,7 @@ struct NewEstimateView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var picker: EstimateBuilderTarget?
+    @State private var discountTarget: EstimateBuilderTarget?
     /// Paper 30/32/33: Add materials (Scan, Paste) and the price book are one set of segments. Two
     /// sheets can't overlap, so the one being left names the next and it opens after the close.
     @State private var showMaterials = false
@@ -48,6 +49,9 @@ struct NewEstimateView: View {
     /// Paper 35: "Present to customer" saves, then opens the saved estimate handing it to the customer.
     @State private var presentAfterSave = false
     @State private var presenting: PresentedEstimate?
+    /// "Offer options" saves the draft, then opens it in the estimate editor, where options are written.
+    @State private var optionsAfterSave = false
+    @State private var offering: EstimateRecord?
     @State private var opened = Date.now
     /// "Copy a past estimate": the picker, and the one-line note shown once something was copied.
     @State private var showCopy = false
@@ -72,6 +76,17 @@ struct NewEstimateView: View {
     /// EB-13: the workspace stores line groups and the materials switch.
     private var storesLineGroups: Bool { session.isFeatureOn("estimate_line_groups") }
     private var total: Int? { lines.isEmpty ? nil : lines.subtotal() }
+    private var canDiscount: Bool { session.can("estimate.discount", feature: "estimates") }
+    /// What the discounts take off, below zero; 0 without one.
+    private var credits: Int { lines.filter { Self.isCredit($0) }.subtotal() ?? 0 }
+    private static func isCredit(_ line: EstimateRevisionLineDraft) -> Bool {
+        (EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0) < 0
+    }
+    /// Good, better and best, for a workspace that has them and someone who can open the saved draft.
+    private var canOfferOptions: Bool {
+        created == nil && recovery.canEdit && !lines.isEmpty && session.can("estimate.create", feature: "estimate_option_signing")
+            && session.can("estimate.view", feature: "estimates")
+    }
     private var editableLines: Binding<[EstimateRevisionLineDraft]> {
         Binding(get: { lines }, set: { proposed in
             guard recovery.canEdit else { return }
@@ -97,12 +112,16 @@ struct NewEstimateView: View {
     }
 
     var valid: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !customerID.isEmpty && !lines.isEmpty &&
-        lines.allSatisfy { line in
-            line.estimateDescriptionProblem == nil &&
-            (Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)).map { (1...100_000).contains($0) } ?? false) &&
-            MoneyInput.cents(line.unitPrice) != nil
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !customerID.isEmpty, !lines.isEmpty else { return false }
+        let mayCredit = canDiscount
+        let linesAreComplete = lines.allSatisfy { line in
+            guard line.estimateDescriptionProblem == nil,
+                  let quantity = Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)), (1...100_000).contains(quantity),
+                  let price = EstimateRevisionEditorState.parsePrice(line.unitPrice) else { return false }
+            // Only a discount goes below zero.
+            return price >= 0 || mayCredit
         }
+        return linesAreComplete && (total ?? 0) >= 0
     }
 
     var body: some View {
@@ -277,8 +296,9 @@ struct NewEstimateView: View {
         canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
     }
 
-    private func commit(present: Bool) {
+    private func commit(present: Bool, options: Bool = false) {
         presentAfterSave = present
+        optionsAfterSave = options
         if requiresGroupDisclosure && !acceptedGroupLoss { confirmGroupLoss = true }
         else if showProblems() { Task { await save() } }
     }
@@ -464,6 +484,7 @@ struct NewEstimateView: View {
                     lines: editableLines, disabled: !recovery.canEdit, focus: $focus, expandedLine: $expandedLine,
                     showTotal: false, materialsSwitch: storesLineGroups, lineActionsLeading: keyboardUp,
                     addItem: { picker = EstimateBuilderTarget() },
+                    addDiscount: canDiscount ? { discountTarget = EstimateBuilderTarget() } : nil,
                     removed: { line, index in withAnimation { removed = RemovedLine(line: line, index: index, optionID: nil) } },
                     addItemAbove: true, addItemNote: canUsePriceBook ? "Price book or custom" : "Custom item"
                 )
@@ -489,11 +510,46 @@ struct NewEstimateView: View {
                         .padding(.horizontal, 4).padding(.top, 8)
                 }
                 if !lines.isEmpty { totalsCard }
+                if canOfferOptions { offerOptionsRow }
                 if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 22)
         }
         .padding(.bottom, 28)
+        .sheet(item: $discountTarget) { _ in SheetSurface {
+            EstimateDiscountSheet(target: "this estimate", subtotal: total) { label, cents in
+                guard recovery.canEdit else { return }
+                withAnimation(EstimateLineGroupsEditor.spring) { _ = lines.addCreditLine(label, cents: cents) }
+            }
+        } }
+        // The saved draft in the estimate editor; closing it closes the builder, since the estimate
+        // now lives on its own page.
+        .sheet(item: $offering, onDismiss: { dismiss() }) { saved in SheetSurface {
+            EstimateRevisionEditorView(estimate: saved) { onCreated($0) }
+        } }
+    }
+
+    /// A quiet row under the totals, like "Copy a past estimate".
+    private var offerOptionsRow: some View {
+        Button { commit(present: false, options: true) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.stack").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
+                    .frame(width: 18).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Offer options").font(Theme.font(16)).foregroundStyle(Theme.foreground)
+                    Text("Saves this draft, then add good, better and best").font(Theme.font(13)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                PaperRowChevron()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 56)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+        .disabled(busy || !canCommit)
+        .accessibilityIdentifier("estimate-offer-options")
     }
 
     /// The customer as Paper 35's pill: their initials on the brand surface and the name; before
@@ -535,7 +591,14 @@ struct NewEstimateView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Subtotal").font(Theme.font(15)).foregroundStyle(Theme.subtle)
                 Spacer(minLength: 8)
-                Text(total.map { money($0, currency: "USD") } ?? "\u{2014}").font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+                Text(total.map { money($0 - credits, currency: "USD") } ?? "\u{2014}").font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+            }
+            if credits < 0 {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Discount").font(Theme.font(15)).foregroundStyle(Theme.subtle)
+                    Spacer(minLength: 8)
+                    Text("\u{2212}\(money(-credits, currency: "USD"))").font(Theme.monoFont(15)).foregroundStyle(Theme.subtle)
+                }
             }
             HStack(alignment: .firstTextBaseline) {
                 Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
@@ -627,6 +690,7 @@ struct NewEstimateView: View {
             revealProblem += 1
         } else {
             linesProblem = valid || titleProblem != nil || customerProblem != nil ? nil
+                : (total ?? 0) < 0 ? "The discount is more than the items. Make it smaller to save."
                 : "Each item needs a description, a quantity from 1 to 100,000 and a price like 145.00."
         }
         return valid
@@ -642,12 +706,13 @@ struct NewEstimateView: View {
                 let presentation = lines.storedPresentation(of: line, storesGroups: storesLineGroups)
                 return .init(description: line.description.trimmingCharacters(in: .whitespacesAndNewlines),
                              quantity: Int(line.quantity.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1,
-                             unitPrice: .init(amount: MoneyInput.cents(line.unitPrice) ?? 0, currency: "USD"),
+                             unitPrice: .init(amount: EstimateRevisionEditorState.parsePrice(line.unitPrice) ?? 0, currency: "USD"),
                              source: line.source ?? .manual,
                              group: presentation.group, showToCustomer: presentation.showToCustomer)
             },
             locationId: jobLocationID,
-            // This editor never sends `options`, so a job's estimate always names its job.
+            // Options go on the saved draft ("Offer options"), never in this create, so a job's
+            // estimate always names its job.
             jobId: FieldEstimateCreate.linkedJobID(jobID: jobID, customerID: customerID, jobCustomerID: jobCustomerID, hasOptions: false))
     }
 
@@ -794,6 +859,14 @@ struct NewEstimateView: View {
                 presenting = PresentedEstimate(id: estimate.id)
                 return
             }
+            if optionsAfterSave {
+                optionsAfterSave = false
+                // Adding it to a job can touch the estimate; the editor starts from the latest one.
+                let latest = try? await api.fieldEstimate(estimate.id, requireFresh: true)
+                guard creationScope == scope else { return }
+                offering = latest ?? estimate
+                return
+            }
             dismiss()
         } catch {
             // A timeout, cancellation or malformed success may follow a committed create.
@@ -804,7 +877,8 @@ struct NewEstimateView: View {
             if uncertain {
                 self.error = "The save could not be confirmed. Check Estimates or ask your office before starting another. Your text is still here."
             } else if !(error is CancellationError) {
-                self.error = EstimateCreationRecovery.refusalMessage(error, creating: createStarted)
+                // A refused discount has its own reason (past what this person may take off).
+                self.error = EstimateCreationRecovery.refusalMessage(error, creating: createStarted && credits == 0)
             }
         }
     }

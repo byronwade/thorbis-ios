@@ -20,6 +20,14 @@ final class InvitationShapeTests: XCTestCase {
         XCTAssertEqual(InvitationLink.verificationCallback(for: "../../etc"), "/app/")
     }
 
+    func testTheSharedLinkIsTheOneInTheEmailAndOpensInTheApp() throws {
+        let link = try XCTUnwrap(InvitationLink.url(for: invitationID, origin: "https://thorbis.com"))
+        XCTAssertEqual(link.absoluteString, "https://thorbis.com/app/accept-invitation?id=\(invitationID)")
+        XCTAssertEqual(InvitationLink.id(from: link), invitationID)
+        XCTAssertNil(InvitationLink.url(for: "../../etc", origin: "https://thorbis.com"))
+        XCTAssertNil(InvitationLink.url(for: invitationID, origin: nil))
+    }
+
     @MainActor
     func testConfirmEmailRequestAlwaysCarriesTheCallback() async throws {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, #"{"status":true}"#)]), baseURL: "https://app.thorbis.com")

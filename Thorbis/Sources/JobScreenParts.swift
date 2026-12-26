@@ -796,7 +796,7 @@ struct JobInvoiceBalanceHeader: View {
 
 /// What kind of thing happened, for the timeline's glyph. Decorative: the row's words say it.
 struct JobActivityGlyph: View {
-    /// `ActivityFeedSubject.kind`: note, status, estimate, call, media.
+    /// `ActivityFeedSubject.kind`: note, status, schedule, assign, estimate, invoice, payment, call, media.
     let kind: String
     /// The entry's title; a status entry's word picks its status glyph ("Dispatched", "Arrived").
     let title: String
@@ -823,6 +823,10 @@ struct JobActivityGlyph: View {
         case "media": return ("camera", Theme.muted)
         case "estimate": return ("doc.text", Theme.muted)
         case "call": return ("phone", Theme.muted)
+        case "invoice": return ("doc.plaintext", Theme.muted)
+        case "payment": return ("creditcard", Theme.muted)
+        case "schedule": return ("calendar", Theme.muted)
+        case "assign": return ("person", Theme.muted)
         default: return ("circle.fill", Theme.muted)
         }
     }

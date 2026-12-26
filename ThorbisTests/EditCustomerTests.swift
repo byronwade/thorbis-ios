@@ -48,6 +48,77 @@ final class EditCustomerTests: XCTestCase {
         XCTAssertNil(body["address"])
     }
 
+    private func business(limit: Int? = 500_000, exempt: Bool? = nil) -> CustomerRecord {
+        CustomerRecord(id: "00000000-0000-4000-8000-000000000001", organizationId: "org", name: "Blue Ridge Diner", locationId: nil,
+                       email: nil, phone: nil, address: nil, accountType: "commercial", industry: "Restaurant",
+                       referralSource: nil, website: "blueridgediner.com", preferredContact: nil, billingTerms: "net_30",
+                       creditLimit: limit, taxExempt: exempt, taxExemptId: nil, archived: false,
+                       archiveCycleAuditId: nil, createdAt: "2022-03-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z")
+    }
+
+    func testABusinessOpensWithNothingToSave() {
+        let draft = EditCustomerDraft(record: business(), locations: [])
+        XCTAssertTrue(draft.showsBusinessFields)
+        XCTAssertEqual(draft.creditLimit, "5000")
+        XCTAssertFalse(draft.hasChanges)
+        XCTAssertTrue(draft.isValid)
+        XCTAssertFalse(EditCustomerDraft(record: record(), locations: []).showsBusinessFields)
+    }
+
+    func testTheAccountsBillingAndTaxAreSavedAsTheServerKeepsThem() throws {
+        var draft = EditCustomerDraft(record: business(), locations: [])
+        draft.accountType = "residential"
+        XCTAssertTrue(draft.showsBusinessFields, "What is already stored stays in reach")
+        draft.industry = ""
+        draft.website = " blueridge.example "
+        draft.billingTerms = "net_60"
+        draft.creditLimit = "$7,500.50"
+        draft.taxExempt = true
+        draft.taxExemptId = "EX-4471"
+        let body = try json(draft.customerUpdate)
+        XCTAssertEqual(body["accountType"] as? String, "residential")
+        XCTAssertTrue(body["industry"] is NSNull)
+        XCTAssertEqual(body["website"] as? String, "blueridge.example")
+        XCTAssertEqual(body["billingTerms"] as? String, "net_60")
+        XCTAssertEqual(body["creditLimit"] as? Int, 750_050)
+        XCTAssertEqual(body["taxExempt"] as? Bool, true)
+        XCTAssertEqual(body["taxExemptId"] as? String, "EX-4471")
+        XCTAssertNil(body["name"])
+    }
+
+    func testTermsAndCreditLimitCanBeTakenAway() throws {
+        var draft = EditCustomerDraft(record: business(exempt: true), locations: [])
+        draft.billingTerms = ""
+        draft.creditLimit = " "
+        draft.taxExempt = false
+        let body = try json(draft.customerUpdate)
+        XCTAssertEqual(Set(body.keys), ["billingTerms", "creditLimit", "taxExempt"])
+        XCTAssertTrue(body["billingTerms"] is NSNull)
+        XCTAssertTrue(body["creditLimit"] is NSNull)
+        XCTAssertEqual(body["taxExempt"] as? Bool, false)
+    }
+
+    func testACreditLimitThatIsNotAnAmountIsNotSaved() {
+        var draft = EditCustomerDraft(record: business(), locations: [])
+        draft.creditLimit = "lots"
+        XCTAssertNotNil(draft.creditLimitError)
+        XCTAssertFalse(draft.isValid)
+        draft.creditLimit = "21474836.47"
+        XCTAssertNil(draft.creditLimitError)
+        draft.creditLimit = "21474836.48"
+        XCTAssertNotNil(draft.creditLimitError, "One cent over the server's largest")
+        XCTAssertEqual(CustomerCreditLimit.text(500_005), "5000.05")
+        XCTAssertEqual(CustomerCreditLimit.text(nil), "")
+    }
+
+    func testTheWordsMatchTheWeb() {
+        XCTAssertEqual("net_30".statusLabel, "Net 30")
+        XCTAssertEqual("due_on_receipt".statusLabel, "Due on receipt")
+        for option in CustomerBillingTerms.options.dropFirst() { XCTAssertEqual(option.label, option.value.statusLabel) }
+        XCTAssertEqual(EditCustomerDraft.contactLabel("sms"), "Text")
+        XCTAssertEqual(EditCustomerDraft.contactLabel("phone"), "Call")
+    }
+
     func testClearingHowTheyFoundUsSendsNull() throws {
         var draft = EditCustomerDraft(record: record(referral: "Google"), locations: [])
         draft.referralSource = "   "
@@ -103,11 +174,37 @@ final class EditCustomerTests: XCTestCase {
         XCTAssertNil(try json(draft.customerUpdate)["address"])
     }
 
-    func testSeparateBillingAddressIsSaved() throws {
-        var draft = EditCustomerDraft(record: record(address: nil), locations: [location()])
+    func testASeparateBillingAddressGetsItsOwnLocation() throws {
+        var draft = EditCustomerDraft(record: record(address: "412 Birchwood Ln"), locations: [location()])
         draft.billingSameAsService = false
+        XCTAssertNil(draft.newBillingAddress, "Nothing typed yet")
         draft.billingAddress = "PO Box 1180"
-        XCTAssertEqual(try json(draft.customerUpdate)["address"] as? String, "PO Box 1180")
+        XCTAssertEqual(draft.newBillingAddress, "PO Box 1180")
+        XCTAssertNil(try json(draft.customerUpdate)["address"], "Techs are sent to the customer's own address")
+        XCTAssertTrue(draft.hasChanges)
+        let saved = draft.rebased(location: location("b1", kind: "billing", address: "PO Box 1180", notes: nil))
+        XCTAssertNil(saved.newBillingAddress, "A retry doesn't make it twice")
+        XCTAssertFalse(saved.hasChanges)
+    }
+
+    func testABillingAddressKeptOnTheCustomerMovesOffWhenItChanges() throws {
+        var draft = EditCustomerDraft(record: record(address: "PO Box 1180"), locations: [location()])
+        XCTAssertFalse(draft.billingSameAsService)
+        XCTAssertFalse(draft.hasChanges, "An unchanged one is left alone")
+        draft.billingAddress = "PO Box 2200"
+        XCTAssertEqual(try json(draft.customerUpdate)["address"] as? String, "412 Birchwood Ln")
+        let rebased = draft.rebased(record: record(address: "412 Birchwood Ln"))
+        XCTAssertEqual(rebased.newBillingAddress, "PO Box 2200")
+        XCTAssertTrue(rebased.customerUpdate.isEmpty)
+    }
+
+    func testTheCustomersAddressFollowsAMovedServiceAddress() throws {
+        let billing = location("b1", kind: "billing", address: "PO Box 1180", notes: nil)
+        var draft = EditCustomerDraft(record: record(address: "412 Birchwood Ln"), locations: [location(), billing])
+        draft.serviceAddress = "9 Elm St"
+        XCTAssertEqual(try json(draft.customerUpdate)["address"] as? String, "9 Elm St")
+        XCTAssertNil(draft.billingLocationEdit)
+        XCTAssertNil(draft.newBillingAddress)
     }
 
     func testABillingLocationTakesTheBillingAddress() throws {

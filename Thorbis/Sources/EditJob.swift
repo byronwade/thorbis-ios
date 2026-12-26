@@ -1,0 +1,227 @@
+import SwiftUI
+
+/// When "Edit job" shows, what it sends and what it says when the server refuses.
+enum EditJob {
+    static let titleLimit = 200
+    static let notesLimit = 10_000
+
+    /// The server refuses a finished or canceled job: its title is on the paperwork by then.
+    static func canOffer(status: String, canEdit: Bool) -> Bool {
+        canEdit && !["completed", "canceled", "cancelled"].contains(status)
+    }
+
+    /// Why the address can't change here; nil when it can.
+    static func addressLock(estimateID: String?, hasEstimates: Bool, hasInvoices: Bool, isOffline: Bool) -> String? {
+        if estimateID != nil || hasEstimates || hasInvoices { return onPaper }
+        return isOffline ? needsSignal : nil
+    }
+
+    static let onPaper = "The address is on this job\u{2019}s estimate or invoice, so it stays. Book a new job for another address."
+    static let needsSignal = "Changing the address needs signal."
+
+    static func refusal(_ problem: Problem) -> String {
+        switch problem.code {
+        case "job_closed": "This job is finished or canceled, so it can\u{2019}t be edited."
+        case "job_address_on_paper": onPaper
+        default: problem.localizedDescription
+        }
+    }
+}
+
+/// The three answers on the Edit job sheet, and what changed from the job as it was opened.
+struct EditJobDraft: Equatable {
+    var title: String
+    var notes: String
+    var locationID: String?
+    private let before: Before
+
+    private struct Before: Equatable {
+        let title: String
+        let notes: String
+        let locationID: String?
+    }
+
+    init(job: JobRecord) {
+        title = job.title
+        notes = job.notes ?? ""
+        locationID = job.locationId
+        before = Before(title: job.title, notes: job.notes ?? "", locationID: job.locationId)
+    }
+
+    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var titleProblem: String? {
+        if trimmedTitle.isEmpty { return "Give the job a title." }
+        return trimmedTitle.count > EditJob.titleLimit ? "Keep the job title to 200 characters." : nil
+    }
+
+    var notesProblem: String? { notes.count > EditJob.notesLimit ? "Keep notes to 10,000 characters." : nil }
+
+    /// Only what changed, so a save never writes over someone else's change to another field.
+    var update: FieldJobUpdate {
+        FieldJobUpdate(title: trimmedTitle == before.title ? nil : trimmedTitle,
+                       notes: notes == before.notes ? nil : notes.trimmingCharacters(in: .whitespacesAndNewlines),
+                       locationId: locationID == before.locationID ? nil : locationID)
+    }
+
+    var isChanged: Bool { !update.isEmpty }
+}
+
+extension JobRecord {
+    /// The job as it reads with a change this phone still holds.
+    func applying(_ update: FieldJobUpdate) -> JobRecord {
+        var shownNotes = notes
+        if let changed = update.notes { shownNotes = changed.isEmpty ? nil : changed }
+        return JobRecord(id: id, organizationId: organizationId, customerId: customerId, estimateId: estimateId,
+                  estimateRevisionNumber: estimateRevisionNumber, locationId: update.locationId ?? locationId, teamId: teamId,
+                  title: update.title ?? title, notes: shownNotes, status: status,
+                  assignedToUserId: assignedToUserId, scheduledFor: scheduledFor, createdAt: createdAt, updatedAt: updatedAt,
+                  dispatchedAt: dispatchedAt, enRouteAt: enRouteAt, arrivedAt: arrivedAt, arrivalMethod: arrivalMethod,
+                  startedAt: startedAt, pausedAt: pausedAt, pauseReason: pauseReason, pauseNextAction: pauseNextAction,
+                  pauseOwnerUserId: pauseOwnerUserId, pauseCycleAuditId: pauseCycleAuditId, lastResumeAuditId: lastResumeAuditId,
+                  scheduleCycleAuditId: scheduleCycleAuditId, completedAt: completedAt, canceledAt: canceledAt,
+                  allowedTransitions: allowedTransitions)
+    }
+}
+
+/// "Edit job" from the job's ••• menu: what it is called, what the crew should know and which of the
+/// customer's addresses it is at. The tech and the time keep their own sheets. Without signal the
+/// title and notes are saved on the phone and sent in order.
+struct EditJobSheet: View {
+    let job: JobRecord
+    /// The customer's addresses this phone has read; empty hides the address.
+    let locations: [ServiceLocationRecord]
+    /// The job has an estimate or an invoice, as this screen last read them.
+    let hasEstimates: Bool
+    let hasInvoices: Bool
+    let onSaved: (JobRecord) -> Void
+
+    @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var store: Store
+    @EnvironmentObject private var outbox: FieldOutbox
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: EditJobDraft
+    @State private var titleProblem: String?
+    @State private var problem: String?
+    @State private var busy = false
+
+    init(job: JobRecord, locations: [ServiceLocationRecord], hasEstimates: Bool, hasInvoices: Bool,
+         onSaved: @escaping (JobRecord) -> Void) {
+        self.job = job
+        self.locations = locations
+        self.hasEstimates = hasEstimates
+        self.hasInvoices = hasInvoices
+        self.onSaved = onSaved
+        _draft = State(initialValue: EditJobDraft(job: job))
+    }
+
+    private var addressLock: String? {
+        EditJob.addressLock(estimateID: job.estimateId, hasEstimates: hasEstimates, hasInvoices: hasInvoices,
+                            isOffline: session.isOffline)
+    }
+
+    var body: some View {
+        ThorbisModalSheet(title: "Edit job", subtitle: "JOB-\(RecordReference.tail(job.id))", closeLabel: "Cancel",
+                          onClose: busy ? nil : { dismiss() }, detents: [.large], commitTitle: "Save changes", busy: busy,
+                          commitIdentifier: "edit-job-save", commit: { attemptSave() }) {
+            ThorbisSheetField(label: "Job title", error: titleProblem) {
+                TextField("Job title", text: $draft.title, prompt: .placeholder("Water heater leaking"), axis: .vertical)
+                    .font(Theme.font(17, weight: .medium)).lineLimit(1...3)
+                    .fieldWell()
+                    .onChange(of: draft.title) { _, _ in titleProblem = nil }
+                    .accessibilityLabel("Job title")
+                    .accessibilityIdentifier("edit-job-title")
+            }
+            ThorbisSheetField(label: "Description", error: draft.notesProblem) {
+                TextField("Description", text: $draft.notes,
+                          prompt: .placeholder("What\u{2019}s the problem, where, anything the tech should know"), axis: .vertical)
+                    .font(Theme.font(17)).lineLimit(3...10)
+                    .fieldWell()
+                    .accessibilityLabel("Description")
+                    .accessibilityIdentifier("edit-job-notes")
+            }
+            if !locations.isEmpty { address }
+            if let problem { FieldProblem(message: problem) }
+        }
+        .interactiveDismissDisabled(busy || draft.isChanged)
+    }
+
+    /// One row per address on file. Locked, it shows the one the job is at and says why it stays.
+    private var address: some View {
+        ThorbisSheetField(label: "Address", help: addressLock) {
+            ThorbisSheetGroup {
+                let shown = addressLock == nil ? locations : locations.filter { $0.id == job.locationId }
+                if shown.isEmpty {
+                    PaperListRow(title: "No address on this job", subtitle: nil) { EmptyView() }
+                }
+                ForEach(shown) { place in
+                    let chosen = draft.locationID == place.id
+                    if place.id != shown.first?.id { ThorbisSheetDivider() }
+                    Button { draft.locationID = place.id } label: {
+                        PaperListRow(title: place.address, subtitle: place.label) {
+                            if chosen {
+                                Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(Theme.brandText).accessibilityHidden(true)
+                            }
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .disabled(busy || addressLock != nil)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func attemptSave() {
+        titleProblem = draft.titleProblem
+        guard titleProblem == nil, draft.notesProblem == nil, !busy else { return }
+        let update = draft.update
+        guard !update.isEmpty else { dismiss(); return }
+        if session.isOffline { keep(update); return }
+        // An edit of this job still waiting here goes first, so the later words win.
+        if outbox.holdsEdit(of: job.id) {
+            if update.locationId == nil { keep(update) } else { problem = "Your last change to this job is still sending. Try again in a moment." }
+            return
+        }
+        Task { await save(update) }
+    }
+
+    private func save(_ update: FieldJobUpdate) async {
+        let generation = session.generation
+        busy = true
+        defer { busy = false }
+        do {
+            let updated = try await api.updateFieldJob(job.id, request: update)
+            guard session.generation == generation, updated.id == job.id else { return }
+            onSaved(updated)
+            _ = await store.refresh(api)
+            dismiss()
+        } catch is CancellationError {
+        } catch let refused as Problem where refused.status == 409 {
+            problem = EditJob.refusal(refused)
+        } catch {
+            guard session.generation == generation else { return }
+            // Sending the same values twice changes nothing, so a lost answer is safe to resend.
+            if error.isConnectivityFailure { keep(update) } else { problem = error.localizedDescription }
+        }
+    }
+
+    /// Saves the change on the phone. An address waits for signal: only the server knows whether
+    /// it is on paper, and a refusal later would hold back everything else done on the job.
+    private func keep(_ update: FieldJobUpdate) {
+        guard update.locationId == nil else {
+            problem = "\(EditJob.needsSignal) Nothing was saved."
+            return
+        }
+        let payload = OutboxEntry.EditPayload(jobId: job.id, title: update.title, notes: update.notes)
+        guard outbox.enqueue(.edit(payload), policyVersion: session.policyVersion ?? 0) != nil else {
+            problem = "These changes couldn\u{2019}t be saved on this phone. Try again when you have signal."
+            return
+        }
+        onSaved(job.applying(update))
+        if !session.isOffline { Task { await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync")) } }
+        dismiss()
+    }
+}

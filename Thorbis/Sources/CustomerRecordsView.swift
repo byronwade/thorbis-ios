@@ -602,13 +602,13 @@ struct CustomerMoneyRow: Identifiable {
     }
 }
 
-private struct LegacyCustomerPhoto: Identifiable, Hashable {
+struct LegacyCustomerPhoto: Identifiable, Hashable {
     let record: JobPhotoRecord
     let jobID: String
     var id: String { "\(jobID):\(record.id)" }
 }
 
-private struct LegacyCustomerPhotoDetail: View {
+struct LegacyCustomerPhotoDetail: View {
     let photo: LegacyCustomerPhoto
     var body: some View {
         ScrollView {
@@ -622,7 +622,7 @@ private struct LegacyCustomerPhotoDetail: View {
     }
 }
 
-private struct LegacyCustomerThumbnail: View {
+struct LegacyCustomerThumbnail: View {
     let record: JobPhotoRecord
     let jobID: String
     var body: some View {

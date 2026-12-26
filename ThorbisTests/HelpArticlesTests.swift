@@ -90,8 +90,9 @@ final class HelpArticlesTests: XCTestCase {
         XCTAssertEqual(HelpCatalog.related(to: article).map(\.id), ["payment-link", "offline"])
     }
 
-    func testHelpNeverNamesASupportContact() {
-        // The app defines no support address or number, so no article may promise one.
+    func testArticlesLeaveTheSupportContactToHelpItself() {
+        // Help ends with one way to email support (SupportReport.address); there is no number to
+        // call, so no article may promise one or carry its own copy of the address.
         for article in HelpCatalog.articles {
             let words = article.shareText.lowercased()
             XCTAssertFalse(words.contains("support@"), article.id)

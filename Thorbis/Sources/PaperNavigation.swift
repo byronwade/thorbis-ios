@@ -1425,6 +1425,8 @@ enum PaperRoute: Hashable {
     case note(jobID: String, noteID: String)
     case contact(customerID: String, contactID: String)
     case location(customerID: String, locationID: String)
+    /// A property known only by its own id (a search result).
+    case property(String)
 }
 
 private struct PaperDestinations: ViewModifier {
@@ -1501,6 +1503,7 @@ struct PaperRouteView: View {
         case .note(let jobID, let noteID): JobNoteDetailView(jobID: jobID, noteID: noteID)
         case .contact(let customerID, let contactID): CustomerContactDetailView(customerID: customerID, contactID: contactID)
         case .location(let customerID, let locationID): ServiceLocationDetailView(customerID: customerID, locationID: locationID)
+        case .property(let id): PropertyPage(locationID: id)
         case .local(let section):
             if let actor = session.user?.id, let org = session.activeOrganization?.id {
                 LocalWorkspaceView(section: section, actorID: actor, organizationID: org)

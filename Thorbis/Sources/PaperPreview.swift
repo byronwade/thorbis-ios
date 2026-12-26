@@ -1454,7 +1454,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     ("organization.settings.edit", "Can edit company and billing settings", "team_and_company"),
                     ("job.assign", "Can dispatch and reassign jobs", "operations"), ("location.view", "Can view technician GPS and location", "operations"),
                     ("customer.message", "Can message customers", "operations"), ("report.export", "Can export reports and data", "operations")]
-                return ["capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
+                let grants = [["capability": "job.view", "scope": "organization"], ["capability": "job.assign", "scope": "organization"]]
+                let presets: [[String: Any]] = [
+                    ["id": "manager", "version": 3, "label": "Manager", "description": "Runs the day without owner permissions.", "grants": grants],
+                    ["id": "csr", "version": 1, "label": "CSR", "description": "Takes calls, books jobs and sends paperwork.", "grants": grants]]
+                return ["presets": presets, "capabilities": rows.map { ["id": $0.0, "label": $0.1, "description": $0.1, "resource": $0.2, "offlineLabel": NSNull(),
                                                     "allowedScopes": [["id": "organization", "label": "Everything"]], "supportedConditions": [Any]()] as [String: Any] }]
             }
         }
@@ -1478,6 +1482,29 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                 ["id": "n2", "role": "technician", "channel": "in_app", "status": "sent", "scheduledFor": soon, "currentCycle": true, "createdAt": ago],
                 ["id": "n3", "role": "customer", "channel": "email", "stage": "en_route", "status": "missing_contact", "scheduledFor": soon, "currentCycle": true,
                  "createdAt": ISO8601DateFormatter().string(from: Date())],
+            ] as [[String: Any]]]
+        }
+        // A job's audit trail: who did what, and a move on the calendar that can still be undone.
+        if path.hasPrefix("/v1/activity/job/") {
+            guard PaperPreview.screen == "job-activity" else { return ["items": [Any]()] }
+            let job = PaperPreview.jobID
+            let jorge = "00000000-0000-4000-8000-000000008801"
+            let undo: [String: Any] = [
+                "id": "job.undoReschedule", "label": "Undo reschedule", "actionClass": "undo", "command": "jobs.undoReschedule",
+                "input": ["jobId": job, "sourceAuditId": "00000000-0000-4000-8000-000000009503"],
+                "request": ["method": "POST", "path": "/v1/jobs/\(job)/reschedule/undo",
+                            "body": ["sourceAuditId": "00000000-0000-4000-8000-000000009503"]] as [String: Any],
+                "confirmation": "none", "requiresReason": false, "requiresOnline": true
+            ]
+            return ["items": [
+                ["id": "00000000-0000-4000-8000-000000009503", "action": "job.scheduled", "description": "Appointment scheduled",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 20), "related": ["job": job],
+                 "changes": [["field": "scheduledFor", "from": today(hour: 8, minute: 0), "to": today(hour: 10, minute: 30)]], "actions": [undo]],
+                ["id": "00000000-0000-4000-8000-000000009502", "action": "job.assigned", "description": "job assigned",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 10), "related": ["job": job],
+                 "changes": [["field": "assignedToUserId", "from": "", "to": jorge]]],
+                ["id": "00000000-0000-4000-8000-000000009501", "action": "job.created", "description": "job created",
+                 "actorUserId": actor, "actorType": "user", "occurredAt": today(hour: 8, minute: 0), "related": ["job": job]]
             ] as [[String: Any]]]
         }
         // An estimate's or invoice's audit trail.
@@ -1519,11 +1546,15 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         // Company payments (payments.all): a card payment today, cash yesterday, one refunded.
         if path == "/v1/query", queryItems.contains(where: { $0.name == "resourceId" && $0.value == "payments" }) {
             let day: (Double) -> String = { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-$0 * 86_400)) }
+            // Asked for some invoices only (a customer's page): the sample payments sit on one of them.
+            if let filter = queryItems.first(where: { $0.name == "filter" })?.value, !filter.contains(PaperPreview.invoice.id.lowercased()) {
+                return ["resourceId": "payments", "items": [[String: Any]]()]
+            }
             return ["resourceId": "payments", "items": [
                 ["id": "p1", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "34000",
-                 "payments.method": "card", "payments.status": "succeeded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],
+                 "payments.method": "card", "payments.status": "recorded", "payments.refunded_amount": "0", "payments.recorded_at": day(0)]],
                 ["id": "p2", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": 12000,
-                 "payments.method": "cash", "payments.status": "succeeded", "payments.refunded_amount": 0, "payments.recorded_at": day(1)]],
+                 "payments.method": "cash", "payments.status": "recorded", "payments.refunded_amount": 0, "payments.recorded_at": day(1)]],
                 ["id": "p3", "resourceId": "payments", "fields": ["payments.invoice_id": PaperPreview.invoice.id, "payments.amount": "9500",
                  "payments.method": "card", "payments.status": "refunded", "payments.refunded_amount": "9500", "payments.recorded_at": day(6)]],
             ] as [[String: Any]]]
@@ -1839,6 +1870,11 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             waiting["sentAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10 * 86_400))
             return ["items": matchingCustomer(scaledDocuments([waiting]), queryItems: queryItems)]
         case "/v1/query":
+            // Only the price book has sample rows below: a question about anything else has none.
+            if let asked = queryItems.first(where: { $0.name == "resourceId" })?.value, asked != "price_book_items" {
+                return ["schemaVersion": 1, "resourceId": asked, "purpose": "collection", "localMode": "complete",
+                        "items": [[String: Any]](), "nextCursor": NSNull(), "planId": "paper-preview", "viewId": NSNull()] as [String: Any]
+            }
             if PaperPreview.screen == "price-book", ProcessInfo.processInfo.arguments.contains("--paper-preview-pricebook-long"),
                queryItems.first(where: { $0.name == "resourceId" })?.value == "price_book_items" {
                 let id = "00000000-0000-4000-8000-000000009201"

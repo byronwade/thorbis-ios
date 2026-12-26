@@ -1,9 +1,21 @@
 import Foundation
 
 // Paper 48N "Notes": the last row of the customer's card ("Prefers texts · dog in back yard").
-// The server has no note on a customer (only on their locations, equipment and memberships), so
-// these are kept on this phone for the workspace: anyone who signs in to this workspace on this
-// phone reads them, and nobody else does. Each note says who wrote it and when.
+// Where the server keeps customer notes (`customer_notes`), a new note goes there and the whole
+// company reads it. Without it, notes are kept on this phone for the workspace: anyone who signs
+// in to this workspace on this phone reads them, and nobody else does. Each note says who wrote it
+// and when.
+
+/// A note about a customer as the company keeps it. It is never edited or deleted.
+struct CustomerNoteRecord: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let customerId: String
+    let authorUserId: String
+    let body: String
+    let createdAt: String
+    /// Who wrote it. Missing right after adding one, and when the writer's account is gone.
+    var authorName: String? = nil
+}
 
 /// A note about a customer, written on this phone.
 struct CustomerPhoneNote: Codable, Identifiable, Equatable {
@@ -27,10 +39,30 @@ struct CustomerPhoneNote: Codable, Identifiable, Equatable {
 enum CustomerNoteRules {
     static let limit = 2_000
 
+    /// Whether the server keeps this company's customer notes and this person may read them.
+    @MainActor static func isShared(_ session: SessionController) -> Bool {
+        session.can("customer.view", feature: ServerFlag.customerNotes.rawValue)
+    }
+
     /// The words as they are kept: trimmed. Nil when there is nothing to keep or it is too long.
     static func clean(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty || trimmed.count > limit ? nil : trimmed
+    }
+
+    /// The first line of each of the newest notes ("Prefers texts · Dog in back yard").
+    static func firstLines(_ bodies: [String], limit: Int = 2) -> String? {
+        let lines = bodies.prefix(limit).compactMap { body in
+            body.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) }
+        }.filter { !$0.isEmpty }
+        return lines.isEmpty ? nil : lines.joined(separator: " · ")
+    }
+
+    /// The note a save whose answer was lost left on the server: the same words, by the same person,
+    /// that this phone had not seen before.
+    static func landed(_ body: String, by authorID: String?, in notes: [CustomerNoteRecord], known: Set<String>) -> CustomerNoteRecord? {
+        guard let authorID else { return nil }
+        return notes.first { $0.body == body && $0.authorUserId == authorID && !known.contains($0.id) }
     }
 
     /// Newest first; notes saved in the same second keep a steady order.
@@ -47,25 +79,34 @@ enum CustomerNoteRules {
 
     /// The hub row's line: the newest notes' first lines ("Prefers texts · dog in back yard").
     static func summary(_ notes: [CustomerPhoneNote], limit: Int = 2) -> String? {
-        let lines = newestFirst(notes).prefix(limit).compactMap { note in
-            note.body.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) }
-        }.filter { !$0.isEmpty }
-        return lines.isEmpty ? nil : lines.joined(separator: " · ")
+        firstLines(newestFirst(notes).map { $0.body }, limit: limit)
     }
 
     /// "Ramon Mendez · Nov 17, 2026" and "edited" when it was.
     static func byline(_ note: CustomerPhoneNote, calendar: Calendar = .current, locale: Locale = .current) -> String {
         var parts = [note.authorName.isEmpty ? "Someone on this phone" : note.authorName]
-        if let date = JobFiltering.date(note.createdAt) {
-            let formatter = DateFormatter()
-            formatter.calendar = calendar
-            formatter.timeZone = calendar.timeZone
-            formatter.locale = locale
-            formatter.setLocalizedDateFormatFromTemplate("MMMdyyyy")
-            parts.append(formatter.string(from: date))
-        }
+        if let day = dayLabel(note.createdAt, calendar: calendar, locale: locale) { parts.append(day) }
         if note.editedAt != nil { parts.append("edited") }
         return parts.joined(separator: " · ")
+    }
+
+    /// "Ramon Mendez · Nov 17, 2026" for a note the company keeps: "You" for the reader's own, and
+    /// only the date when the server has no name for the writer.
+    static func byline(_ note: CustomerNoteRecord, me: String?, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let sent = (note.authorName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let writer = me != nil && note.authorUserId == me ? "You" : sent
+        let day = dayLabel(note.createdAt, calendar: calendar, locale: locale) ?? ""
+        return [writer, day].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private static func dayLabel(_ stamp: String, calendar: Calendar, locale: Locale) -> String? {
+        guard let date = JobFiltering.date(stamp) else { return nil }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = locale
+        formatter.setLocalizedDateFormatFromTemplate("MMMdyyyy")
+        return formatter.string(from: date)
     }
 }
 
@@ -190,4 +231,62 @@ final class CustomerNotesModel: ObservableObject {
         try open().remove(id)
         revision += 1
     }
+}
+
+/// The customer's notes as the company keeps them, for the customer's page and its Notes page.
+@MainActor
+final class CustomerServerNotes: ObservableObject {
+    /// Newest first. nil until they have been read.
+    @Published private(set) var notes: [CustomerNoteRecord]?
+    @Published private(set) var error: String?
+    private var customerID: String?
+    private var unconfirmed: UnconfirmedNote?
+
+    func load(_ customerID: String, api: APIClient) async {
+        if self.customerID != customerID { notes = nil; error = nil; unconfirmed = nil; self.customerID = customerID }
+        do {
+            let read = try await api.customerNotes(customerID)
+            guard self.customerID == customerID else { return }
+            notes = read
+            error = nil
+        } catch {
+            guard !(error is CancellationError), self.customerID == customerID else { return }
+            // Notes already on screen stay; there is nothing newer to say.
+            if notes == nil { self.error = error.plainMessage(subject: "the notes") }
+        }
+    }
+
+    /// Adds a note. The server has no key for a repeated save, so after an answer that got lost the
+    /// notes are read again: if this one is there it was saved, and it is not written twice.
+    func add(_ body: String, to customerID: String, by authorID: String?, api: APIClient) async throws {
+        if let lost = unconfirmed, lost.body == body, try await landed(lost, on: customerID, by: authorID, api: api) { return }
+        let attempt = UnconfirmedNote(body: body, known: Set((notes ?? []).map { $0.id }))
+        do {
+            let saved = try await api.addCustomerNote(customerID, body: body)
+            unconfirmed = nil
+            guard self.customerID == customerID else { return }
+            notes = [saved] + (notes ?? []).filter { $0.id != saved.id }
+            error = nil
+        } catch {
+            guard !RetryKey<String>.isDefinite(error) else { unconfirmed = nil; throw error }
+            unconfirmed = attempt
+            let found = (try? await landed(attempt, on: customerID, by: authorID, api: api)) ?? false
+            if !found { throw error }
+        }
+    }
+
+    /// Whether a save whose answer was lost is among the notes the server has now.
+    private func landed(_ attempt: UnconfirmedNote, on customerID: String, by authorID: String?, api: APIClient) async throws -> Bool {
+        let read = try await SavedCopies.$liveOnly.withValue(true) { try await api.customerNotes(customerID) }
+        guard CustomerNoteRules.landed(attempt.body, by: authorID, in: read, known: attempt.known) != nil else { return false }
+        unconfirmed = nil
+        if self.customerID == customerID { notes = read; error = nil }
+        return true
+    }
+}
+
+/// A note whose save got no answer: its words, and the notes this phone had seen before it.
+private struct UnconfirmedNote {
+    let body: String
+    let known: Set<String>
 }

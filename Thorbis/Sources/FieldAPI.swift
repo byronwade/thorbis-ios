@@ -226,6 +226,8 @@ struct JobNoteRecord: Codable, Identifiable, Hashable, Sendable {
     let authorUserId: String
     let body: String
     let createdAt: String
+    /// Who wrote it, from servers that send the name with the note (a technician can't read the roster).
+    var authorName: String? = nil
 }
 
 /// Legacy photos are raw-byte uploads; this is only the metadata list record.
@@ -1170,6 +1172,17 @@ extension APIClient {
     func addFieldNote(_ jobID: String, body: String) async throws -> JobNoteRecord {
         struct Body: Encodable { let body: String }
         return try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/notes"), body: Body(body: body))
+    }
+
+    /// The company's notes on a customer, newest first, every page. Behind `customer_notes`.
+    func customerNotes(_ customerID: String) async throws -> [CustomerNoteRecord] {
+        try await allFieldPages(fieldPath("/v1/customers", id: customerID, suffix: "/notes"))
+    }
+
+    /// Adds a note the whole company can read. The server keeps notes as written: none is edited or deleted.
+    func addCustomerNote(_ customerID: String, body: String) async throws -> CustomerNoteRecord {
+        struct Body: Encodable { let body: String }
+        return try await send("POST", fieldPath("/v1/customers", id: customerID, suffix: "/notes"), body: Body(body: body))
     }
 
     func progressFieldJob(_ jobID: String, request: FieldProgressRequest) async throws -> JobRecord {

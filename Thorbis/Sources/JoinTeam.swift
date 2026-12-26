@@ -74,6 +74,12 @@ enum InvitationLink {
         // A validated id is letters, digits, "-" and "_", which the web's encodeURIComponent keeps.
         return "\(webAppBase)\(webPath)?id=\(id)"
     }
+
+    /// The address the invitation email links to, for sending by hand. Nil for an id the page refuses.
+    static func url(for id: String, origin: String?) -> URL? {
+        guard let origin, validated(id) != nil else { return nil }
+        return URL(string: origin + verificationCallback(for: id))
+    }
 }
 
 // MARK: - Server answers

@@ -17,6 +17,8 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         /// idempotency key and the command endpoint has no such command, so it is sent through
         /// REST only, and any resend first checks the job's follow-ups for one already made.
         case followUp(FollowUpPayload)
+        /// The job's title or notes, changed in Edit job (`jobs.update`).
+        case edit(EditPayload)
     }
 
     /// `jobs.progress` input (domains/jobs progressJobInputSchema, a strict object).
@@ -32,6 +34,16 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     struct NotePayload: Codable, Equatable {
         let jobId: String
         let body: String
+    }
+
+    /// `jobs.update` input (updateJobInputSchema, a strict object). A field left nil is not sent and
+    /// stays as it is; empty notes clear them. The address is never queued (`EditJobSheet.keep`).
+    struct EditPayload: Codable, Equatable {
+        let jobId: String
+        var title: String? = nil
+        var notes: String? = nil
+
+        var update: FieldJobUpdate { FieldJobUpdate(title: title, notes: notes) }
     }
 
     /// `POST /v1/jobs/{id}/followups` input (FieldFollowUpRequest), kind as its wire value.
@@ -155,6 +167,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .payment(let payload): payload.jobId ?? payload.invoiceId
         case .organizationFact: Self.organizationRecord
         case .followUp(let payload): payload.jobId
+        case .edit(let payload): payload.jobId
         }
     }
 
@@ -168,6 +181,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .note: "jobs.addNote"
         case .acknowledgeCheck: "jobs.acknowledgeCheck"
         case .complete: "jobs.complete"
+        case .edit: "jobs.update"
         // Follow-ups are never sent to /v1/commands (restOnly).
         case .invoiceSignature, .payment, .organizationFact, .followUp: nil
         }
@@ -209,6 +223,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         case .organizationFact(let payload): payload.label
         case .followUp(let payload): payload.kind == FieldFollowUpRequest.Kind.officeScheduling.rawValue
             ? "Follow-up for scheduling" : "Notify office"
+        case .edit: "Job details"
         }
     }
 }
@@ -557,7 +572,7 @@ final class FieldOutbox: ObservableObject {
             applied = (try? await api.fieldPayments(payload.invoiceId))?.contains { $0.idempotencyKey == payload.idempotencyKey } == true
         case .organizationFact(let payload):
             applied = (try? await api.organizationProfile())?.value(payload.factKey) == payload.value
-        case .note, .followUp:
+        case .note, .followUp, .edit:
             return false
         }
         return applied && current()
@@ -566,6 +581,21 @@ final class FieldOutbox: ObservableObject {
     /// The status this phone expects a job to have once its queued changes land.
     func pendingStatus(for jobID: String) -> String? {
         pending.last { $0.jobID == jobID && $0.expectedStatus != nil }?.expectedStatus
+    }
+
+    /// The job with the edits this phone still holds, so a title typed without signal does not read
+    /// as lost. A refused edit is left out; it waits in Review.
+    func applyingEdits(to job: JobRecord) -> JobRecord {
+        entries.reduce(job) { current, entry in
+            guard case .edit(let payload) = entry.action, payload.jobId == job.id else { return current }
+            if case .rejected = entry.state { return current }
+            return current.applying(payload.update)
+        }
+    }
+
+    /// An edit of this job is waiting to be sent.
+    func holdsEdit(of jobID: String) -> Bool {
+        pending.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
     }
 
     func pendingNotes(for jobID: String) -> [OutboxEntry] {
@@ -727,6 +757,7 @@ final class FieldOutbox: ObservableObject {
                 case .note(let payload): try payload.encode(to: encoder)
                 case .acknowledgeCheck(let payload): try payload.encode(to: encoder)
                 case .complete(let payload): try payload.encode(to: encoder)
+                case .edit(let payload): try payload.encode(to: encoder)
                 case .invoiceSignature, .payment, .organizationFact, .followUp: break // Never batched: `command` is nil.
                 }
             }
@@ -917,6 +948,8 @@ final class FieldOutbox: ObservableObject {
                     FieldUnpaidDisposition(reasonCode: $0.reasonCode, reason: $0.reason, followUpNextAction: $0.followUpNextAction)
                 }
                 _ = try await api.completeFieldJob(payload.jobId, request: .init(unpaidDisposition: disposition))
+            case .edit(let payload):
+                _ = try await api.updateFieldJob(payload.jobId, request: payload.update)
             case .invoiceSignature(let payload):
                 guard let png = signatureData(payload.clientAssetId) else {
                     reject(entry.id, reason: "The signature is no longer on this phone. Ask the customer to sign again.")

@@ -1,16 +1,122 @@
 import SwiftUI
 
 /// One entry in a record's audit trail (`GET /v1/activity/:type/:id`, web record-shell ActivityFeed).
-struct RecordActivityItem: Decodable, Identifiable, Hashable {
+struct RecordActivityItem: Identifiable, Hashable {
     let id: String
     let action: String
     /// The server's words, put in plain ones by `readable`.
     var description: String
-    let actorType: String?
+    var actorType: String? = nil
     let occurredAt: String
     /// Set when the change was made offline and synced later.
-    let clientOccurredAt: String?
-    let reason: String?
+    var clientOccurredAt: String? = nil
+    var reason: String? = nil
+    /// Who did it: a user id, named from the roster (`TeamNames`).
+    var actorUserId: String? = nil
+    /// What moved, from what to what ("scheduledFor", "assignedToUserId").
+    var changes: [RecordActivityChange] = []
+    /// Set on an entry that put an earlier change back.
+    var compensatesActivityId: String? = nil
+    /// The other records this entry touched, by kind ("payment", "invoice").
+    var related: [String: String] = [:]
+    /// What the server says can be done about this entry right now.
+    var actions: [RecordActivityAction] = []
+}
+
+extension RecordActivityItem: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case id, action, description, actorType, occurredAt, clientOccurredAt, reason, actorUserId
+        case changes, compensatesActivityId, related, actions
+    }
+
+    /// The extras are read leniently: a change or an action in a shape this app does not know is
+    /// left out, never a reason to lose the entry.
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try fields.decode(String.self, forKey: .id),
+                  action: try fields.decode(String.self, forKey: .action),
+                  description: try fields.decode(String.self, forKey: .description),
+                  actorType: try fields.decodeIfPresent(String.self, forKey: .actorType),
+                  occurredAt: try fields.decode(String.self, forKey: .occurredAt),
+                  clientOccurredAt: try fields.decodeIfPresent(String.self, forKey: .clientOccurredAt),
+                  reason: try fields.decodeIfPresent(String.self, forKey: .reason),
+                  actorUserId: try? fields.decodeIfPresent(String.self, forKey: .actorUserId),
+                  changes: ((try? fields.decodeIfPresent([ReadableElement<RecordActivityChange>].self, forKey: .changes)) ?? [])
+                      .compactMap(\.value),
+                  compensatesActivityId: try? fields.decodeIfPresent(String.self, forKey: .compensatesActivityId),
+                  related: (try? fields.decodeIfPresent([String: String].self, forKey: .related)) ?? [:],
+                  actions: ((try? fields.decodeIfPresent([ReadableElement<RecordActivityAction>].self, forKey: .actions)) ?? [])
+                      .compactMap(\.value))
+    }
+}
+
+/// One element of a list that may hold shapes this app does not know: those read as nil.
+struct ReadableElement<Value: Decodable>: Decodable {
+    let value: Value?
+    init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+}
+
+/// One field an entry changed. Only words are kept: the app reads times and user ids from here.
+struct RecordActivityChange: Decodable, Hashable {
+    let field: String
+    let from: String?
+    let to: String?
+
+    init(field: String, from: String?, to: String?) {
+        self.field = field
+        self.from = from
+        self.to = to
+    }
+
+    private enum CodingKeys: String, CodingKey { case field, from, to }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(field: try fields.decode(String.self, forKey: .field),
+                  from: try? fields.decodeIfPresent(String.self, forKey: .from),
+                  to: try? fields.decodeIfPresent(String.self, forKey: .to))
+    }
+}
+
+/// Something the server offers to do about an entry ("Undo reschedule"), with the request that does
+/// it. The server decides whether it can be done now; the app only sends what it was given.
+struct RecordActivityAction: Decodable, Identifiable, Hashable {
+    let id: String
+    let label: String
+    let command: String
+    let confirmation: String
+    let requiresReason: Bool
+    let requiresOnline: Bool
+    let request: Request
+
+    struct Request: Decodable, Hashable {
+        let method: String
+        let path: String
+        let body: [String: String]
+    }
+
+    /// The requests this app knows how to send. Anything else is nil and its action is not shown.
+    enum Step: Hashable {
+        case undoReschedule(jobID: String, sourceAuditID: String)
+        case resumeJob(jobID: String, pauseAuditID: String)
+    }
+
+    /// The step this action asks for on `jobID`: its command, its route and its body all have to be
+    /// the ones this app knows, for this job.
+    func step(jobID: String) -> Step? {
+        guard request.method == "POST", !requiresReason, confirmation == "none" else { return nil }
+        switch command {
+        case "jobs.undoReschedule":
+            guard request.path == "/v1/jobs/\(jobID)/reschedule/undo", let source = request.body["sourceAuditId"], !source.isEmpty else { return nil }
+            return .undoReschedule(jobID: jobID, sourceAuditID: source)
+        case "jobs.progress":
+            guard request.path == "/v1/jobs/\(jobID)/progress", request.body["to"] == "in_progress",
+                  let pause = request.body["expectedPauseAuditId"], !pause.isEmpty else { return nil }
+            return .resumeJob(jobID: jobID, pauseAuditID: pause)
+        default:
+            return nil
+        }
+    }
 }
 
 extension APIClient {
@@ -38,6 +144,8 @@ struct RecordActivitySection: View {
     @State private var loaded = false
     @State private var loadingMore = false
     @State private var moreFailed = false
+    @State private var names: [String: String] = [:]
+    private var people: TeamNames { TeamNames(me: session.user?.id, myName: session.user?.name, known: names) }
 
     @State private var showAll = false
 
@@ -54,7 +162,7 @@ struct RecordActivitySection: View {
                             Text(latest.description).font(Theme.font(15)).foregroundStyle(Theme.foreground)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
-                            let line = Self.line(latest)
+                            let line = Self.line(latest, people: people)
                             if !line.isEmpty {
                                 Text(line).font(Theme.font(13)).foregroundStyle(Theme.muted)
                                     .multilineTextAlignment(.leading)
@@ -83,12 +191,13 @@ struct RecordActivitySection: View {
     }
 
     /// "Sat 2:15 PM · Ramon M.": when, then why and who where the server says.
-    static func line(_ item: RecordActivityItem) -> String {
-        ([when(item.occurredAt)] + meta(item)).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    static func line(_ item: RecordActivityItem, people: TeamNames = TeamNames()) -> String {
+        ([when(item.occurredAt)] + meta(item, people: people)).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
     }
 
-    private static func meta(_ item: RecordActivityItem) -> [String?] {
-        [item.reason,
+    private static func meta(_ item: RecordActivityItem, people: TeamNames) -> [String?] {
+        [JobTrail.who(item, people: people),
+         item.reason,
          item.clientOccurredAt != nil ? "done offline, synced later" : nil,
          item.actorType.flatMap(ActivityWords.actor)]
     }
@@ -125,7 +234,7 @@ struct RecordActivitySection: View {
     /// Paper 24: a small dot in a 20pt column, the event at 15 in the body grey, its time at 14
     /// muted on the trailing edge; why it happened (and "done offline") on a second line at 13.
     private func row(_ item: RecordActivityItem, divided: Bool) -> some View {
-        let meta = Self.meta(item).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        let meta = Self.meta(item, people: people).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         return HStack(alignment: .center, spacing: 12) {
             Circle().fill(Theme.muted.opacity(0.6)).frame(width: 8, height: 8)
                 .frame(width: 20)
@@ -187,6 +296,7 @@ struct RecordActivitySection: View {
             items = found
             nextCursor = page.nextCursor
             loaded = true
+            if let roster = await TeamNames.roster(api, session: session) { names = roster }
         } catch is CancellationError {
         } catch {
             // No access, or an older server: leave the section out rather than show a guess.

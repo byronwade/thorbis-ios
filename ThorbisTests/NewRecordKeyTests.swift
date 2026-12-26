@@ -147,6 +147,20 @@ final class NewRecordKeyRequestTests: XCTestCase {
                        "Daniele Marlowe was already saved from your first try. What you changed after that isn\u{2019}t on their record.")
     }
 
+    func testABusinessSavedBeforeItsTermsWereTypedIsShownAsItWasSaved() async throws {
+        var key = NewRecordKey<NewCustomerRequest>()
+        key.sending(.init(name: "Marlowe Dental", accountType: "commercial"))
+        key.failed(with: Problem(title: "Network error", status: nil, detail: nil, transportFailure: true))
+        let request = NewCustomerRequest(name: "Marlowe Dental", accountType: "commercial", billingTerms: "net_30")
+        key.sending(request)
+        let api = client([.init(200, customer(key.value, name: "Marlowe Dental", phone: ""))])
+
+        let outcome = try await NewCustomerSave.run(request, key: key, api: api, access: allowed, currentAuthority: { true })
+
+        XCTAssertTrue(outcome.savedEarlier, "The record has no terms, so the person is told")
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+    }
+
     func testAChangedFormThatIsTheOneSavedGoesOnAsUsual() async throws {
         var key = NewRecordKey<NewCustomerRequest>()
         key.sending(.init(name: "Daniele Marlowe"))
