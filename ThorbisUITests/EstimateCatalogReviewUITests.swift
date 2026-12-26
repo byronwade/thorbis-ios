@@ -79,8 +79,13 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         XCTAssertTrue(quantity.waitForExistence(timeout: 10))
         if typed {
             // Select the existing digit. A single tap can put the caret on either side.
+            XCTAssertEqual(quantity.value as? String, "1")
             quantity.doubleTap()
-            quantity.typeText("2")
+            // Wait for the number pad and send exactly one touch to the visible key.
+            let two = app.keyboards.keys["2"].firstMatch
+            XCTAssertTrue(two.waitForExistence(timeout: 10))
+            XCTAssertTrue(two.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            two.tap()
         } else {
             app.buttons["One more"].tap()
         }
@@ -90,7 +95,11 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save revised draft")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         XCTAssertTrue(save.label.contains("850.00"), "Two credits at the saved $75 price")
-        if !typed {
+        if typed {
+            // A second deliberate tap must still enter a repeated digit.
+            app.keyboards.keys["2"].firstMatch.tap()
+            XCTAssertEqual(quantity.value as? String, "22")
+        } else {
             app.buttons["Decrease quantity"].tap()
             XCTAssertEqual(quantity.value as? String, "1")
             XCTAssertEqual(description.value as? String, "Discount — Loyalty")
