@@ -411,7 +411,8 @@ struct InvoicePaymentsSection: View {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Payments").font(Theme.font(15)).foregroundStyle(Theme.foreground)
-                        Text(invoice.status == "draft" ? "None yet \u{00B7} issue the invoice to take one" : "None yet")
+                        Text(invoice.status == "draft" ? "None yet \u{00B7} issue the invoice to take one"
+                             : invoice.status == "void" ? "None \u{00B7} this invoice is void" : "None yet")
                             .font(Theme.font(13)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }

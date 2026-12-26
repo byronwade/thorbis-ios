@@ -475,6 +475,23 @@ extension APIClient {
                               body: Body(expectedLinesRevision: expectedLinesRevision))
     }
 
+    /// The invoice stays on record as void and nobody can pay it. Sending the same void again gets
+    /// the voided invoice back, so a retry after a lost answer is safe.
+    func voidFieldInvoice(_ id: String, reason: String) async throws -> InvoiceRecord {
+        struct Body: Encodable { let reason: String }
+        let words = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard FieldRefundReason.fits(words) else {
+            throw Problem(title: FieldRefundReason.codePointCount(words) < FieldRefundReason.codePoints.lowerBound
+                          ? InvoiceVoiding.missingReason : InvoiceVoiding.longReason, status: nil, detail: nil)
+        }
+        let voided: InvoiceRecord = try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/void"),
+                                                   body: Body(reason: words))
+        guard voided.id == id, voided.status == "void" else {
+            throw Problem(title: "This invoice couldn't be checked after voiding it. Pull down to refresh.", status: nil, detail: nil)
+        }
+        return voided
+    }
+
     /// Web parity (invoice-detail): a draft takes a discount as one negative "Discount — reason" line.
     /// The server refuses a sent invoice, a discount above the total, or one past the role's limit.
     func discountFieldInvoice(_ id: String, amountCents: Int, reason: String) async throws -> InvoiceRecord {

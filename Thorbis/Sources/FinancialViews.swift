@@ -1084,6 +1084,10 @@ struct InvoiceDetailView: View {
     @State private var emailing = false
     @State private var emailKey = DocumentEmailKey()
     @State private var showDiscount = false
+    @State private var confirmVoid = false
+    @State private var voiding = false
+    /// Kept while a void that did not go through is tried again, so it isn't typed twice.
+    @State private var voidReason = ""
     @State private var openCustomer: Customer?
     /// The related row's job and estimate pills, and whether the header has scrolled under the bar.
     @State private var openJob: Job?
@@ -1128,7 +1132,7 @@ struct InvoiceDetailView: View {
             items.append(ThorbisMenuItem("Add discount or credit", icon: "tag") { if canDiscountInvoice(record) { showDiscount = true } })
         }
         // An issued invoice goes to the customer's inbox with a link to view, download and pay by card.
-        if record.status != "draft", session.can("invoice.issue", feature: "invoicing") {
+        if record.status != "draft", record.status != "void", session.can("invoice.issue", feature: "invoicing") {
             items.append(ThorbisMenuItem(emailing ? "Emailing…" : "Email to customer", icon: "envelope",
                                          subtitle: canBePaid(record) ? "With a link to view and pay" : "With a link to view it",
                                          isDisabled: emailing) {
@@ -1143,7 +1147,20 @@ struct InvoiceDetailView: View {
         if session.can("customer.view", feature: "core_crm"), let customer = store.customers.first(where: { $0.id == record.customerId }) {
             items.append(ThorbisMenuItem(customer.name, icon: "person", subtitle: "Customer") { openCustomer = customer })
         }
+        switch voidOffer(record) {
+        case .hidden: break
+        case .blocked(let why):
+            items.append(ThorbisMenuItem("Void invoice", icon: "xmark.circle", subtitle: why, isDisabled: true, role: .destructive) {})
+        case .ready:
+            items.append(ThorbisMenuItem(voiding ? "Voiding…" : "Void invoice", icon: "xmark.circle", isDisabled: voiding || busy,
+                                         role: .destructive) { confirmVoid = true })
+        }
         return items
+    }
+
+    private func voidOffer(_ record: InvoiceRecord) -> InvoiceVoiding.Offer {
+        InvoiceVoiding.offer(record, allowed: session.can("invoice.void", feature: "invoicing"),
+                             serverCan: session.serverVoidsInvoices, offline: session.isOffline)
     }
 
     @State private var financingApplications: [FinancingApplication] = []
@@ -1157,6 +1174,11 @@ struct InvoiceDetailView: View {
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
                         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                }
+                if voiding {
+                    Text("Voiding this invoice…").font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
                 if let emailedTo, error == nil {
                     let payable = (record ?? savedCopy).map(canBePaid) ?? false
@@ -1321,6 +1343,16 @@ struct InvoiceDetailView: View {
         .sensoryFeedback(.success, trigger: issued)
         .thorbisConfirm(InvoiceRevisionWords.issueConfirm(flagOn: session.isFeatureOn(InvoiceRevisionWords.flag)), isPresented: $confirmIssue,
                         actions: [ThorbisConfirmAction(issueCollects ? "Issue and collect" : "Issue invoice") { Task { await issueThenCollect() } }])
+        .thorbisConfirm(InvoiceVoiding.title(record.map(displayReference) ?? "this invoice"),
+                        message: record.map(InvoiceVoiding.message),
+                        isPresented: $confirmVoid,
+                        reason: ThorbisConfirmReason(label: "Reason", placeholder: InvoiceVoiding.reasonPlaceholder, required: true,
+                                                     minimumLength: FieldRefundReason.codePoints.lowerBound,
+                                                     missingMessage: InvoiceVoiding.missingReason,
+                                                     identifier: "invoice-void-reason", initialText: voidReason),
+                        actionTitle: "Void invoice", role: .destructive) { reason in
+            Task { await voidInvoice(reason) }
+        }
         .sheet(isPresented: $showEditDraft) { SheetSurface {
             if let record {
                 NavigationStack {
@@ -1408,8 +1440,10 @@ struct InvoiceDetailView: View {
     @ViewBuilder private func balanceCard(_ record: InvoiceRecord, total: Int?, due: Int?) -> some View {
         // A total that can't be worked out safely reads "Unavailable" instead of a wrong figure.
         let paidInFull = due == 0 && record.amountPaid > 0
-        let label = record.status == "draft" ? "Total" : paidInFull ? "Paid in full" : "Balance due"
-        let cents: Int? = paidInFull ? record.amountPaid : record.status == "draft" ? total : due
+        // A voided invoice owes nothing: its card says what it was for, never a balance.
+        let isVoid = record.status == "void"
+        let label = record.status == "draft" ? "Total" : isVoid ? "Void \u{00B7} nothing is owed" : paidInFull ? "Paid in full" : "Balance due"
+        let cents: Int? = paidInFull ? record.amountPaid : record.status == "draft" || isVoid ? total : due
         let date = invoiceDate(record)
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
@@ -1418,7 +1452,7 @@ struct InvoiceDetailView: View {
                 Text(cents.map { money($0, currency: record.currency) } ?? "Unavailable")
                     .font(Font.custom("Inter-Regular", size: 30, relativeTo: .largeTitle).weight(.bold)).tracking(-0.75)
                     .accessibilityIdentifier(cents == nil ? "invoice-invalid-total" : "document-figure")
-                    .foregroundStyle(cents == 0 ? Theme.muted : Theme.foreground)
+                    .foregroundStyle(cents == 0 || isVoid ? Theme.muted : Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
             }
@@ -1661,6 +1695,23 @@ struct InvoiceDetailView: View {
             return true
         }
         catch is CancellationError { return false } catch { self.error = error.localizedDescription; return false }
+    }
+    /// Online only: the server ends the customer's payment link and frees the job's bill in one step.
+    private func voidInvoice(_ reason: String) async {
+        guard let current = record, !voiding, voidOffer(current) == .ready else { return }
+        voidReason = reason
+        voiding = true
+        defer { voiding = false }
+        do {
+            let voided = try await api.voidFieldInvoice(id, reason: reason)
+            guard accept(voided) else { return }
+            voidReason = ""
+            emailedTo = nil
+            error = nil
+            issued += 1
+            await paymentModel?.load()
+            if let loaded = paymentModel?.invoice { record = loaded }
+        } catch is CancellationError {} catch { self.error = InvoiceVoiding.problem(error) }
     }
     @discardableResult private func accept(_ invoice: InvoiceRecord) -> Bool {
         guard let paymentModel, paymentModel.acceptInvoiceMutationResponse(invoice) else {

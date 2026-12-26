@@ -1,0 +1,118 @@
+import Foundation
+import XCTest
+@testable import Thorbis
+
+/// Voiding an invoice: when it is offered, what is sent, and the server's own refusals.
+@MainActor
+final class InvoiceVoidingTests: XCTestCase {
+    private let id = "019f0000-0000-7000-8000-0000000000a1"
+
+    // MARK: Offer
+
+    func testVoidIsOfferedOnlyToSomeoneWhoMayAndOnlyOnAServerThatCan() throws {
+        let issued = try invoice("issued")
+        XCTAssertEqual(InvoiceVoiding.offer(issued, allowed: true, serverCan: true, offline: false), .ready)
+        XCTAssertEqual(InvoiceVoiding.offer(issued, allowed: false, serverCan: true, offline: false), .hidden)
+        XCTAssertEqual(InvoiceVoiding.offer(issued, allowed: true, serverCan: false, offline: false), .hidden,
+                       "The server that is live today has the permission and no way to void")
+    }
+
+    func testVoidSaysWhatStandsInTheWay() throws {
+        XCTAssertEqual(InvoiceVoiding.offer(try invoice("issued", paid: 5_000), allowed: true, serverCan: true, offline: false),
+                       .blocked("Refund the payments first"))
+        XCTAssertEqual(InvoiceVoiding.offer(try invoice("issued"), allowed: true, serverCan: true, offline: true), .blocked("Needs a connection"))
+        XCTAssertEqual(InvoiceVoiding.offer(try invoice("draft"), allowed: true, serverCan: true, offline: false), .ready)
+        XCTAssertEqual(InvoiceVoiding.offer(try invoice("void"), allowed: true, serverCan: true, offline: false), .hidden)
+    }
+
+    func testABillFromAScheduleIsPutRightOnTheSchedule() throws {
+        XCTAssertEqual(InvoiceVoiding.offer(try invoice("issued", scheduleID: "s"), allowed: true, serverCan: true, offline: false), .hidden)
+        XCTAssertEqual(InvoiceVoiding.offer(try invoice("draft", scheduleID: "s"), allowed: true, serverCan: true, offline: false), .ready)
+    }
+
+    // MARK: Request
+
+    func testTheTrimmedReasonIsPostedAndTheVoidedInvoiceComesBack() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([.init(200, try json("void"))]), baseURL: "https://app.thorbis.com")
+        let voided = try await api.voidFieldInvoice(id, reason: "  Billed twice \n")
+        XCTAssertEqual(voided.status, "void")
+        let request = try XCTUnwrap(URLProtocolFixture.recorded.first)
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.url?.path, "/v1/invoices/\(id)/void")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.body)) as? [String: String])
+        XCTAssertEqual(body, ["reason": "Billed twice"])
+    }
+
+    func testAReasonTheServerWouldRefuseIsNeverSent() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([]), baseURL: "https://app.thorbis.com")
+        for (reason, words) in [(" ab ", InvoiceVoiding.missingReason), (String(repeating: "a", count: 2_001), InvoiceVoiding.longReason)] {
+            do { _ = try await api.voidFieldInvoice(id, reason: reason); XCTFail("sent") }
+            catch { XCTAssertEqual(InvoiceVoiding.problem(error), words) }
+        }
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+    }
+
+    func testTheServersRefusalIsShownAsItIs() async throws {
+        let sentences = [
+            "This invoice has $120.00 in payments. Refund them first, then void it.",
+            "This invoice belongs to a billing schedule and was already issued, so it cannot be voided. Refund it or adjust the next bill instead.",
+        ]
+        for sentence in sentences {
+            let api = APIClient(session: URLProtocolFixture.session([
+                .init(409, #"{"title":"conflict","status":409,"detail":"\#(sentence)","category":"conflict"}"#)
+            ]), baseURL: "https://app.thorbis.com")
+            do { _ = try await api.voidFieldInvoice(id, reason: "Billed twice"); XCTFail("voided") }
+            catch { XCTAssertEqual(InvoiceVoiding.problem(error), sentence) }
+        }
+    }
+
+    /// What decides `serverCan`: the catalogue read at sign-in names the due date only on a server
+    /// that can void, and the answer is forgotten on sign-out.
+    func testTheServerIsAskedWhatItKeepsWithTheCapabilities() async throws {
+        let person = #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Owner","email":"owner@example.invalid","emailVerified":true},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#
+        let companies = #"[{"id":"019f0000-0000-7000-8000-000000000001","name":"Fixture workspace"}]"#
+        let features = #"{"organizationId":"019f0000-0000-7000-8000-000000000001","evaluatedAt":"2026-10-26T12:00:00.000Z","features":{}}"#
+        func catalog(_ resources: String) -> String {
+            #"{"authority":{"actorId":"019f0000-0000-7000-8000-000000000011","organizationId":"019f0000-0000-7000-8000-000000000001","policyVersion":1,"generation":"g"},"capabilities":["invoice.void"],"resources":\#(resources),"views":[]}"#
+        }
+        for (resources, can) in [(#"[{"id":"invoices","fields":[{"id":"invoices.status"},{"id":"invoices.due_date","label":"Due"}]}]"#, true),
+                                 (#"[{"id":"invoices","fields":[{"id":"invoices.status"}]},{"id":"jobs"},{"id":"odd","fields":"none"}]"#, false),
+                                 ("[]", false)] {
+            let api = APIClient(session: URLProtocolFixture.session([
+                .init(200, person), .init(200, companies), .init(200, catalog(resources)), .init(200, features),
+            ]), baseURL: "https://app.thorbis.com")
+            let session = SessionController(api: api, defaults: try XCTUnwrap(UserDefaults(suiteName: "thorbis.void.tests.\(UUID().uuidString)")))
+            await session.restore()
+            XCTAssertEqual(session.phase, .ready)
+            XCTAssertEqual(session.serverVoidsInvoices, can, resources)
+        }
+    }
+
+    func testAnAnswerThatIsNotTheVoidedInvoiceIsNotBelieved() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([.init(200, try json("issued"))]), baseURL: "https://app.thorbis.com")
+        do { _ = try await api.voidFieldInvoice(id, reason: "Billed twice"); XCTFail("believed") }
+        catch { XCTAssertTrue(InvoiceVoiding.problem(error).contains("Pull down to refresh")) }
+    }
+
+    func testALostAnswerNeverPromisesItIsNotVoid() {
+        XCTAssertTrue(InvoiceVoiding.problem(URLError(.timedOut)).contains("may already be void"))
+        XCTAssertTrue(InvoiceVoiding.problem(URLError(.notConnectedToInternet)).contains("needs a connection"))
+    }
+
+    // MARK: Fixtures
+
+    private func json(_ status: String, paid: Int = 0, scheduleID: String? = nil) throws -> String {
+        var fields: [String: Any] = [
+            "id": id, "organizationId": "o", "customerId": "c", "createdByUserId": "u", "origin": "job_completion",
+            "sourceOperationKey": "k", "status": status, "linesRevision": 1, "amountPaid": paid, "currency": "USD",
+            "createdAt": "2026-12-25T12:00:00Z", "updatedAt": "2026-12-25T12:00:00Z",
+            "lines": [["id": "l", "description": "Water heater", "quantity": 1, "unitPrice": ["amount": 48_000, "currency": "USD"]]],
+        ]
+        if let scheduleID { fields["scheduleId"] = scheduleID }
+        return try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: fields), encoding: .utf8))
+    }
+
+    private func invoice(_ status: String, paid: Int = 0, scheduleID: String? = nil) throws -> InvoiceRecord {
+        try JSONDecoder().decode(InvoiceRecord.self, from: Data(try json(status, paid: paid, scheduleID: scheduleID).utf8))
+    }
+}
