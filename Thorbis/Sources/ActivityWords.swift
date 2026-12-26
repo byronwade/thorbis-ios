@@ -37,11 +37,16 @@ enum ActivityWords {
         "payment.terminal_connection_token_issued", "commercial_document.previewed", "commercial_document.verified",
     ]
 
-    /// Two of the server's own sentences say what the software did, not what happened.
+    /// A few of the server's own sentences say what the software did, not what happened.
     private static func clearer(_ sentence: String) -> String {
         if sentence == "Document rendered as PDF" { return "PDF created" }
         let opened = "Card pay link opened for "
-        return sentence.hasPrefix(opened) ? "Payment link created for " + sentence.dropFirst(opened.count) : sentence
+        if sentence.hasPrefix(opened) { return "Payment link created for " + sentence.dropFirst(opened.count) }
+        // "Receipt for $25.00 queued to email", "Invoice email queued": it is on its way, not there yet.
+        for ending in [" queued to email", " email queued"] where sentence.hasSuffix(ending) {
+            return sentence.dropLast(ending.count) + " on its way by email"
+        }
+        return sentence
     }
 
     private static func phrase(for action: String) -> String? {
@@ -79,6 +84,11 @@ enum ActivityWords {
         case "payment.refunded": "Payment refunded"
         case "payment.partially_refunded": "Part of a payment refunded"
         case "payment.refund_failed": "Refund failed"
+        case "payment.refund_requested": "Refund sent to Stripe"
+        case "payment.refund_refused": "Stripe did not make the refund. No money was moved"
+        case "payment.disputed": "The customer\u{2019}s bank questioned a card payment. Answer it in Stripe"
+        case "payment.dispute_closed": "The customer\u{2019}s bank closed its question about a payment"
+        case "payment_receipt.requested": "Receipt on its way by email"
         case "invoice.payment_reversed": "Payment reversed"
         case "invoice.payment_reversal_voided": "Failed refund put back on the invoice"
         case "financing.application_prepared": "Financing application started"

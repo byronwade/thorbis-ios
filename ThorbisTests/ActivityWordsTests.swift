@@ -29,6 +29,7 @@ final class ActivityWordsTests: XCTestCase {
             "billing_schedule.billed", "billing_schedule.deposit_billed", "billing_schedule.retainage_released",
             "payment.recorded", "payment.refunded", "payment.partially_refunded", "payment.refund_failed", "payment.pay_link_opened",
             "payment.pay_link_closed", "payment.card_present_intent_opened", "payment.card_present_intent_closed",
+            "payment.refund_requested", "payment.refund_refused", "payment.disputed", "payment.dispute_closed", "payment_receipt.requested",
             "financing.application_prepared", "financing.application_sent", "financing.application_approved", "financing.application_funded",
             "financing.application_declined", "financing.application_expired", "financing.application_canceled", "financing.application_failed",
             "document_dispatch.requested", "document_dispatch.provider_accepted", "document_dispatch.failed", "document_dispatch.unresolved",
@@ -61,6 +62,35 @@ final class ActivityWordsTests: XCTestCase {
         XCTAssertEqual(shown("invoice.discounted", "Discount of $25.00 added"), "Discount of $25.00 added")
         XCTAssertEqual(shown("invoice.document_rendered", "Document rendered as PDF"), "PDF created")
         XCTAssertEqual(shown("payment.pay_link_opened", "Card pay link opened for $250.00"), "Payment link created for $250.00")
+        XCTAssertEqual(shown("payment_receipt.requested", "Receipt for $25.00 queued to email"), "Receipt for $25.00 on its way by email")
+        XCTAssertEqual(shown("document_dispatch.requested", "Invoice email queued"), "Invoice on its way by email")
+    }
+
+    /// The server's own sentences about refunds and disputes already read as words.
+    func testRefundsAndDisputesReadAsTheServerSaysThem() {
+        for (action, sentence) in [
+            ("payment.refund_requested", "Refund of $25.00 sent to Stripe"),
+            ("payment.refund_refused", "Stripe did not make the refund of $25.00. No money was moved"),
+            ("payment.disputed", "The customer's bank disputed $480.00 of the card payment. Answer it in Stripe"),
+            ("payment.dispute_closed", "Dispute of $480.00 won. The money stays with you"),
+        ] { XCTAssertEqual(shown(action, sentence), sentence) }
+    }
+
+    /// A payment's Refund now says how much may go back. The entry and its action read as before,
+    /// and the app keeps its one way to refund, on the payment itself.
+    func testARefundThatNamesItsLimitStillReads() throws {
+        let data = Data(#"""
+        {"id":"1","action":"payment.recorded","description":"Payment of $120.00 recorded","occurredAt":"2026-12-26T10:00:00Z",
+         "related":{"payment":"p1","invoice":"i1"},
+         "actions":[{"id":"payment.refund","label":"Refund payment","command":"payments.refund","confirmation":"high_risk",
+                     "requiresReason":true,"reasonLength":{"min":3,"max":2000},"requiresOnline":true,
+                     "amount":{"max":7000,"currency":"USD"},
+                     "request":{"method":"POST","path":"/v1/payments/p1/refund","body":{}}}]}
+        """#.utf8)
+        let item = try JSONDecoder().decode(RecordActivityItem.self, from: data)
+        XCTAssertEqual(item.actions.map(\.command), ["payments.refund"])
+        XCTAssertNil(item.actions.first?.step(jobID: "j1"))
+        XCTAssertEqual(item.related["payment"], "p1")
     }
 
     func testAnEventFromANewerServerIsStillListed() {
