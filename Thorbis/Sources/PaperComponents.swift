@@ -769,7 +769,6 @@ struct OfflineBanner: View {
                      commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning)
     }
     var body: some View {
-        let waiting = outbox.waitingCount
         Group {
             if let state = snapshot, state.hasPendingWork {
                 Button {
@@ -802,12 +801,7 @@ struct OfflineBanner: View {
         if needsAttention(state) || session.isOffline { return .warning }
         return state.isSending ? .success : .quiet
     }
-    private func summary(_ state: SavedWorkSnapshot) -> String {
-        if state.hasListingWarning { return String(localized: "Saved work needs checking") }
-        if state.attentionCount > 0 { return String(localized: "Saved work needs attention") }
-        if session.isOffline { return String(localized: "Offline — changes save on this phone") }
-        return state.isSending ? String(localized: "Back online — syncing changes…") : String(localized: "Saved on this phone")
-    }
+    private func summary(_ state: SavedWorkSnapshot) -> String { state.line(offline: session.isOffline) }
     /// Paper 73 "3 queued", 74 "2 left"; a state that needs the person says how many items.
     private func trailing(_ state: SavedWorkSnapshot) -> String {
         if state.totalCount == 0 { return String(localized: "Review") }
@@ -836,6 +830,40 @@ struct WaitingToSyncLabel: View {
         Label(text, systemImage: "clock.arrow.circlepath")
             .font(Theme.font(13)).foregroundStyle(Theme.muted)
             .labelStyle(.titleAndIcon)
+    }
+}
+
+/// The mark under a customer or job made on this phone that the server doesn't have yet
+/// (`WaitingRecords.note`): it is on its way, or it needs the person. Nothing for any other record.
+struct NotSentYetLabel: View {
+    let id: String?
+    @EnvironmentObject private var outbox: FieldOutbox
+
+    var body: some View {
+        if let words = outbox.waitingRecords.note(for: id) {
+            Label(words, systemImage: words == WaitingRecords.reviewWords ? "exclamationmark.triangle" : "clock.arrow.circlepath")
+                .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
+                .labelStyle(.titleAndIcon)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("not-sent-yet")
+        }
+    }
+}
+
+/// Said at the top of a form that works without signal, before the person types: what they save is
+/// kept here and goes by itself. Nothing with signal.
+struct KeptWithoutSignalNote: View {
+    var words = "No signal. What you save is kept on this phone and sent when you\u{2019}re back online."
+    @EnvironmentObject private var session: SessionController
+
+    var body: some View {
+        if session.isOffline {
+            Label(words, systemImage: "iphone")
+                .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("kept-without-signal")
+        }
     }
 }
 

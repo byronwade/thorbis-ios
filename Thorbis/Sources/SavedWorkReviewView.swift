@@ -10,7 +10,7 @@ extension EnvironmentValues {
     }
 }
 
-/// One staff review of the existing command and media queues, grouped by job.
+/// One staff review of the existing command and media queues, grouped by job and by customer.
 struct SavedWorkReviewView: View {
     let scope: SavedWorkScope
     @EnvironmentObject private var api: APIClient
@@ -30,8 +30,8 @@ struct SavedWorkReviewView: View {
     /// The refused or stuck change a discard confirmation is about. Only its id is kept.
     private struct DiscardRequest: Identifiable {
         let id: String
-        /// False for a change the server never answered for: it may have it already.
-        var refused = true
+        /// What goes, and with it: work saved for a new customer or job that was never sent.
+        let words: String
     }
 
     /// Paper 73B pins the two answers under the list. Large type and landscape keep them in the
@@ -52,8 +52,8 @@ struct SavedWorkReviewView: View {
     private var snapshot: SavedWorkSnapshot {
         .make(scope: scope, entries: outbox.entries, media: media.items, mediaErrors: media.errors,
               unverifiedMediaIDs: media.unverifiedIDs, uploadingMediaID: media.uploadingID,
-              commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning,
-              photosToSend: outbox.photosToSend)
+              commandsSyncing: outbox.syncing, jobs: store.jobs, customers: store.customers,
+              listingWarning: media.storageWarning ?? outbox.storageWarning, photosToSend: outbox.photosToSend)
     }
 
     var body: some View {
@@ -100,11 +100,7 @@ struct SavedWorkReviewView: View {
         // Paper P4 Confirm: the question, what happens, then Cancel beside the red "Discard".
         .thorbisConfirm(item: $discardID,
                         title: { _ in "Discard saved change?" },
-                        message: { request in
-                            request.refused
-                                ? "Only this phone's refused change is removed. The server stays unchanged; later eligible changes can retry."
-                                : OutboxRetry.discardWarning
-                        },
+                        message: { $0.words },
                         actions: { request in
                             [ThorbisConfirmAction("Discard", role: .destructive) {
                                 _ = scope.discardCommand(request.id, session: session, api: api, media: media, outbox: outbox)
@@ -123,7 +119,7 @@ struct SavedWorkReviewView: View {
                 PaperPageTitle(title: refused > 0 ? "Needs your attention" : "Saved on this phone",
                                subtitle: refused > 0 ? "\(refused) \(refused == 1 ? "change" : "changes") could not be saved"
                                    : (total > 0 ? "\(total) \(total == 1 ? "thing" : "things") waiting to send"
-                                                : "Review saved changes, photos and scans by job."),
+                                                : "Review saved changes, photos and scans by job and customer."),
                                columnInset: PaperCardMetrics.margin)
                     .padding(.bottom, 4)
                 if !pinsActions {
@@ -256,19 +252,27 @@ struct SavedWorkReviewView: View {
     }
     @ViewBuilder
     private func openJob(_ group: SavedWorkGroup) -> some View {
-        if group.jobID != OutboxEntry.organizationRecord { openJobLink(group) }
-    }
-    private func openJobLink(_ group: SavedWorkGroup) -> some View {
-        NavigationLink(value: PaperRoute.job(group.jobID)) {
-            HStack(spacing: 6) {
-                Text("Open job")
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-            }
-            .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
-            .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        switch group.kind {
+        case .job:
+            NavigationLink(value: PaperRoute.job(group.jobID)) { openLabel("Open job") }
+                .accessibilityLabel("Open job, \(group.title), \(group.shortReference)")
+                .accessibilityIdentifier("saved-work-open-\(group.jobID)")
+        case .customer:
+            NavigationLink(value: store.customers.first { $0.id == group.jobID }
+                           ?? Customer(id: group.jobID, name: group.title, archived: nil, createdAt: nil)) { openLabel("Open customer") }
+                .accessibilityLabel("Open customer, \(group.title)")
+                .accessibilityIdentifier("saved-work-open-\(group.jobID)")
+        case .company:
+            EmptyView()
         }
-        .accessibilityLabel("Open job, \(group.title), \(group.shortReference)")
-        .accessibilityIdentifier("saved-work-open-\(group.jobID)")
+    }
+    private func openLabel(_ words: String) -> some View {
+        HStack(spacing: 6) {
+            Text(words)
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+        }
+        .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
+        .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
     }
     private func workRow(_ row: SavedWorkRow) -> some View {
         let refused = row.state.isRefused
@@ -284,7 +288,7 @@ struct SavedWorkReviewView: View {
                     } else if !trailing {
                         statusWord(row)
                     }
-                    if let reason = row.state.reason {
+                    if let reason = row.reason {
                         Text(reason).font(Theme.font(14)).foregroundStyle(refused ? Theme.destructive : Theme.muted)
                     }
                     Text(row.date.stampLabel()).font(Theme.monoFont(13)).foregroundStyle(Theme.muted)
@@ -334,7 +338,7 @@ struct SavedWorkReviewView: View {
         .buttonStyle(PressStyle())
         .accessibilityLabel("Retry \(row.title)")
         .accessibilityIdentifier("saved-work-retry-\(row.originalID)")
-        Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
+        Button(role: .destructive) { askToDiscard(row.originalID) } label: {
             Text("Dismiss").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
@@ -342,6 +346,11 @@ struct SavedWorkReviewView: View {
         .accessibilityIdentifier("saved-work-dismiss-\(row.originalID)")
     }
 
+    private func askToDiscard(_ id: String) {
+        guard editable, let entry = outbox.entries.first(where: { $0.id == id }) else { return }
+        let gone = Set(([entry] + outbox.entries.goingWith(entry)).map(\.id))
+        discardID = DiscardRequest(id: id, words: outbox.entries.discardWords(entry, files: media.items.filter { gone.contains($0.jobID) }.count))
+    }
     private func retryCommand(_ id: String) {
         guard scope.retryCommand(id, session: session, api: api, media: media, outbox: outbox) else { return }
         if !session.isOffline { startSync() }

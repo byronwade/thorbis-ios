@@ -141,12 +141,23 @@ struct SavedWorkSnapshot: Equatable {
     let hasListingWarning: Bool
     var hasPendingWork: Bool { totalCount > 0 || isSending || hasListingWarning }
 
-    /// What waits, in plain words, for the one sync line: "New customer Daniele Marlowe and 2 more".
-    /// The first thing that needs the person is named before what sends by itself.
-    var names: String? {
+    /// The one sync line, naming what waits: "New customer Daniele Marlowe and 2 more".
+    func line(offline: Bool) -> String {
+        if hasListingWarning { return String(localized: "Saved work needs checking") }
         let rows = groups.flatMap(\.rows)
-        guard let first = rows.first(where: \.state.needsReview) ?? rows.first else { return nil }
-        return rows.count == 1 ? first.title : String(localized: "\(first.title) and \(rows.count - 1) more")
+        if let refused = Self.names(rows.filter(\.state.needsReview)) { return String(localized: "Needs attention: \(refused)") }
+        guard let names = Self.names(rows) else {
+            return offline ? String(localized: "Offline — changes save on this phone") : String(localized: "Back online — syncing changes…")
+        }
+        if offline { return String(localized: "Offline — saved here: \(names)") }
+        return isSending ? String(localized: "Back online — sending \(names)") : String(localized: "Waiting to send: \(names)")
+    }
+
+    /// The oldest one by name and how many more there are. A long job title is cut, not the count.
+    private static func names(_ rows: [SavedWorkRow]) -> String? {
+        guard let first = rows.min(by: { $0.date < $1.date }) else { return nil }
+        let title = first.title.count > 48 ? first.title.prefix(47).trimmingCharacters(in: .whitespaces) + "…" : first.title
+        return rows.count == 1 ? title : String(localized: "\(title) and \(rows.count - 1) more")
     }
 
     @MainActor

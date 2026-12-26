@@ -82,9 +82,13 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(rows.map(\.title), ["New customer Daniele Marlowe", "New job AC not cooling", "Note", "Customer note"])
         XCTAssertEqual(rows[1].reason, "Waiting for New customer Daniele Marlowe, which was not accepted.")
         XCTAssertEqual(rows[2].reason, "Waiting for New customer Daniele Marlowe, which was not accepted.", "The one that needs the person, not the one in between")
-        XCTAssertEqual(state.names, "New customer Daniele Marlowe and 3 more")
-        XCTAssertNil(try snapshot().names)
-        XCTAssertEqual(try snapshot(entries: [command("note")]).names, "Note")
+        XCTAssertEqual(state.line(offline: false), "Needs attention: New customer Daniele Marlowe and 2 more", "What sends by itself is not counted with it")
+        let title = "Water heater leaking into the garage and the hall"
+        let job = entry(jobB, .newJob(NewJobPayload(FieldJobCreate(customerId: known, title: title))), date: 1)
+        XCTAssertEqual(try snapshot(entries: [job]).line(offline: true), "Offline — saved here: New job Water heater leaking into the garage an…")
+        XCTAssertEqual(try snapshot(entries: [job, command("note")]).line(offline: false), "Waiting to send: New job Water heater leaking into the garage an… and 1 more")
+        XCTAssertEqual(try snapshot(entries: [command("note")], syncing: true).line(offline: false), "Back online — sending Note")
+        XCTAssertEqual(try snapshot().line(offline: true), "Offline — changes save on this phone")
     }
     func testForeignActorOrWorkspaceCommandsAreAbsent() throws {
         let state = try snapshot(entries: [command("own"), command("foreign-actor", actor: "other"), command("foreign-org", org: "other")])
