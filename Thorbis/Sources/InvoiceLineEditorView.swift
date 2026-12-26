@@ -19,6 +19,7 @@ struct InvoiceLineEditorView: View {
     @State private var reopenMaterials = false
     @State private var confirmReload = false
     @State private var confirmIssue = false
+    @State private var totalReview: InvoiceTotalReview?
     @State private var confirmDiscard = false
     @State private var busy = false
     @State private var error: String?
@@ -107,9 +108,16 @@ struct InvoiceLineEditorView: View {
         .discardChangesGuard(hasChanges: editor.hasChanges, busy: busy, isPresented: $confirmDiscard) { dismiss() }
         .safeAreaInset(edge: .bottom) { if !keyboardUp { invoiceCommitActions } }
         .thorbisConfirm("Issue invoice?",
-                        message: "The current lines will be saved first if needed, then locked as issued invoice paper.",
+                        message: issueMessage,
                         isPresented: $confirmIssue,
-                        actions: [ThorbisConfirmAction("Issue invoice") { Task { await issue() } }])
+                        actions: [ThorbisConfirmAction("Issue invoice") { Task { await submit(issuing: true) } }])
+        .thorbisConfirm(item: $totalReview, title: { _ in "Invoice total changed" },
+                        message: { $0.message }, cancelTitle: "Review invoice") { review in
+            guard review.needsConfirmation else { return [] }
+            return [ThorbisConfirmAction(review.actionTitle) {
+                Task { await submit(issuing: review.issuing, accepting: review) }
+            }]
+        }
         // The price book opens only once this sheet has finished closing (two sheets can't overlap).
         .sheet(isPresented: $showMaterials, onDismiss: {
             openAddedLine()
@@ -317,7 +325,8 @@ struct InvoiceLineEditorView: View {
             }
             ForEach(editor.salesTax) { SalesTaxLockedRow(row: $0, currency: invoice.currency) }
             HStack(alignment: .firstTextBaseline) {
-                Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                Text(editor.hasChanges ? "Estimated total" : "Total")
+                    .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                 Spacer(minLength: 8)
                 Text(value).font(Theme.font(28, weight: .bold)).monospacedDigit().tracking(-0.36)
                     .foregroundStyle(Theme.foreground)
@@ -325,6 +334,11 @@ struct InvoiceLineEditorView: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
             }
             .padding(.top, 4)
+            if editor.hasChanges {
+                Text("Sales tax is checked when you save.")
+                    .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 18)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -413,7 +427,7 @@ struct InvoiceLineEditorView: View {
         let layout = accessible ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             if canIssue {
-                Button { Task { await save() } } label: {
+                Button { Task { await submit(issuing: false) } } label: {
                     // Paper 40: Save draft is the quiet pill beside the commit.
                     Text(saveTitle)
                     .paperButton(.commit, tone: .quiet, fills: accessible)
@@ -423,7 +437,7 @@ struct InvoiceLineEditorView: View {
                 PrimaryButton(title: "Issue invoice", busy: busy) { confirmIssue = true }
                     .disabled(busy || !canEdit || editor.hasUnsupportedLineSources)
             } else {
-                PrimaryButton(title: saveTitle, busy: busy) { Task { await save() } }
+                PrimaryButton(title: saveTitle, busy: busy) { Task { await submit(issuing: false) } }
                     .disabled(busy || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
             }
         }
@@ -588,21 +602,39 @@ struct InvoiceLineEditorView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func save() async {
-        guard canEdit else {
-            error = "You no longer have permission to edit this invoice."
+    private var issueMessage: String {
+        guard let total = editor.total else { return "Check each line before issuing this invoice." }
+        let amount = money(total, currency: invoice.currency)
+        return editor.hasChanges
+            ? "The estimated total is \(amount). If the saved total changes, you’ll review it before issuing."
+            : "Issue this invoice for \(amount)?"
+    }
+
+    private func submit(issuing: Bool, accepting review: InvoiceTotalReview? = nil) async {
+        guard !busy, totalReview == nil else { return }
+        guard canEdit, !issuing || canIssue else {
+            error = issuing ? "You no longer have permission to issue this invoice."
+                            : "You no longer have permission to edit this invoice."
             return
         }
-        guard editor.hasChanges else { return }
+        guard issuing || editor.hasChanges else { return }
+        let generation = session.generation
+        let authority = session.authorityRevision
         busy = true
+        error = nil
+        staleRevision = false
         defer { busy = false }
         do {
-            commitPrices()
-            let request = try editor.makeRequest()
-            let updated = try await api.replaceFieldInvoiceLines(invoice.id, request: request)
-            addedLineSelection = nil
-            onSaved(updated)
-            dismiss()
+            if review == nil { commitPrices() }
+            let decision = try await editor.submit(issuing: issuing, api: api, accepting: review, mayIssue: {
+                canEdit && canIssue && session.generation == generation && session.authorityRevision == authority
+            }) { saved in
+                addedLineSelection = nil
+                expandedLine = nil
+                editor = saved
+                onSaved(saved.invoice)
+            }
+            if let decision { totalReview = decision } else { dismiss() }
         } catch is CancellationError {
         } catch {
             // A named refusal reads in plain words; one the latest invoice would not fix keeps
@@ -640,31 +672,6 @@ struct InvoiceLineEditorView: View {
         }
     }
 
-    private func issue() async {
-        guard canIssue, canEdit else {
-            error = "You no longer have permission to issue this invoice."
-            return
-        }
-        busy = true
-        defer { busy = false }
-        do {
-            commitPrices()
-            var current = editor.invoice
-            if editor.hasChanges {
-                current = try await api.replaceFieldInvoiceLines(invoice.id, request: editor.makeRequest())
-                addedLineSelection = nil
-                editor = InvoiceLineEditorState(invoice: current, revisable: editor.revisable)
-                onSaved(current)
-            }
-            let issued = try await api.issueFieldInvoice(invoice.id, expectedLinesRevision: current.linesRevision)
-            onSaved(issued)
-            dismiss()
-        } catch is CancellationError {
-        } catch {
-            self.error = error.localizedDescription
-            staleRevision = (error as? Problem)?.status == 409
-        }
-    }
 }
 
 /// A catalogue quick editor never resolves by description, source item, or array position.

@@ -7,6 +7,59 @@ import XCTest
 final class InvoiceCatalogQuickEditUITests: XCTestCase {
     private let itemID = "price-book-item-00000000-0000-4000-8000-000000009999"
 
+    func testChangedTaxLeavesASavedDraftUntilTheNewAmountIsConfirmed() {
+        exerciseChangedTax(confirmNow: false)
+    }
+
+    func testConfirmingTheChangedTotalIssuesTheSavedDraft() {
+        exerciseChangedTax(confirmNow: true)
+    }
+
+    private func exerciseChangedTax(confirmNow: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "invoice-editor-line",
+                               "--paper-preview-invoice-tax-change"]
+        app.launch()
+        let identity = openLineIdentity(app, timeout: 20)
+        let more = app.buttons["One more"].firstMatch
+        reveal(more, in: app)
+        more.tap()
+        XCTAssertEqual(app.textFields["invoice-line-quantity-" + identity].value as? String, "2")
+        let close = app.buttons["Close line"].firstMatch
+        reveal(close, in: app)
+        close.tap()
+        let issue = app.buttons["Issue invoice"]
+        XCTAssertTrue(app.thorbisWaitToReach(issue, timeout: 5))
+        issue.tap()
+        let card = app.descendants(matching: .any).matching(identifier: "thorbis-confirm").firstMatch
+        XCTAssertTrue(card.staticTexts["Issue invoice?"].waitForExistence(timeout: 5))
+        let amount = card.staticTexts.matching(NSPredicate(format: "label CONTAINS '460.00'")).firstMatch
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        card.buttons["Issue invoice"].tap()
+        let review = card.staticTexts["Invoice total changed"]
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        let message = card.staticTexts.matching(NSPredicate(format: "label CONTAINS '460.00' AND label CONTAINS '497.95'")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.thorbisWaitToReach(card.buttons["Issue for $497.95"], timeout: 5))
+        let save = app.buttons["Save draft"]
+        if confirmNow {
+            card.buttons["Issue for $497.95"].tap()
+            XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+            return
+        }
+        card.buttons["Review invoice"].tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(app.thorbisWaitToReach(issue, timeout: 5))
+        issue.tap()
+        XCTAssertTrue(card.staticTexts["Issue this invoice for $497.95?"].waitForExistence(timeout: 5))
+        card.buttons["Issue invoice"].tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+    }
+
     func testDraftInvoiceOffersDirectLineItemEditing() {
         continueAfterFailure = false
         let app = XCUIApplication()

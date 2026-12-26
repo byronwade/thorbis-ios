@@ -171,6 +171,8 @@ struct Problem: Codable, Error, LocalizedError {
     var category: String? = nil
     /// The fields a validation refusal names (`errors[].path`), when the server sends them.
     var errors: [ProblemIssue]? = nil
+    /// Invoice total in cents on a refusal to save or issue a different total.
+    var calculatedTotalAmount: Int? = nil
     /// A "Network error" taken to mean the request never left the phone (no network, or the host
     /// could not be found or connected to; `URLError.Code.neverLeavesThePhone` says where that is
     /// not certain). Never read from a response.
@@ -225,7 +227,7 @@ struct ProblemIssue: Codable, Equatable {
 }
 
 extension Problem {
-    private enum Keys: String, CodingKey { case title, status, detail, code, category, errors }
+    private enum Keys: String, CodingKey { case title, status, detail, code, category, errors, calculatedTotalAmount }
 
     /// Reads the answer leniently: an `errors` list in a shape this app doesn't know is dropped,
     /// never a reason to lose the title and detail.
@@ -236,7 +238,8 @@ extension Problem {
                   detail: try c.decodeIfPresent(String.self, forKey: .detail),
                   code: try c.decodeIfPresent(String.self, forKey: .code),
                   category: try c.decodeIfPresent(String.self, forKey: .category),
-                  errors: try? c.decodeIfPresent([ProblemIssue].self, forKey: .errors))
+                  errors: try? c.decodeIfPresent([ProblemIssue].self, forKey: .errors),
+                  calculatedTotalAmount: try? c.decodeIfPresent(Int.self, forKey: .calculatedTotalAmount))
     }
 }
 
@@ -818,7 +821,8 @@ final class APIClient: ObservableObject {
             noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
-                throw Problem(title: decoded.title, status: code, detail: decoded.detail, code: decoded.code, category: decoded.category, errors: decoded.errors)
+                throw Problem(title: decoded.title, status: code, detail: decoded.detail, code: decoded.code,
+                              category: decoded.category, errors: decoded.errors, calculatedTotalAmount: decoded.calculatedTotalAmount)
             }
             if let decoded = try? JSONDecoder().decode(AuthError.self, from: data),
                decoded.code != nil || decoded.message != nil {

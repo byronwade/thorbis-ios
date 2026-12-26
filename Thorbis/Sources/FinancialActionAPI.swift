@@ -146,6 +146,8 @@ struct EstimateRevisionRecord: Decodable, Identifiable, Hashable {
 
 struct FieldInvoiceLinesRequest: Encodable {
     let expectedLinesRevision: Int
+    /// Total reviewed before any payments, in cents. Earlier servers ignore this field.
+    let expectedTotalAmount: Int?
     let lines: [FieldInvoiceLineInput]
     let priceBookOverrideReason: String?
     /// The status the person was shown. The server refuses a change that was made to a draft and
@@ -153,8 +155,9 @@ struct FieldInvoiceLinesRequest: Encodable {
     let expectedStatus: String?
 
     init(expectedLinesRevision: Int, lines: [FieldInvoiceLineInput],
-         priceBookOverrideReason: String? = nil, expectedStatus: String? = nil) {
+         priceBookOverrideReason: String? = nil, expectedStatus: String? = nil, expectedTotalAmount: Int? = nil) {
         self.expectedLinesRevision = expectedLinesRevision
+        self.expectedTotalAmount = expectedTotalAmount
         self.expectedStatus = InvoiceRevisionWords.revisableStatus(expectedStatus)
         self.lines = lines
         self.priceBookOverrideReason = priceBookOverrideReason
@@ -475,10 +478,10 @@ extension APIClient {
                        body: request, excludesAutomaticTaxLines: true)
     }
 
-    func issueFieldInvoice(_ id: String, expectedLinesRevision: Int) async throws -> InvoiceRecord {
-        struct Body: Encodable { let expectedLinesRevision: Int }
+    func issueFieldInvoice(_ id: String, expectedLinesRevision: Int, expectedTotalAmount: Int? = nil) async throws -> InvoiceRecord {
+        struct Body: Encodable { let expectedLinesRevision: Int; let expectedTotalAmount: Int? }
         return try await send("POST", financialPath("/v1/invoices", id: id, suffix: "/issue"),
-                              body: Body(expectedLinesRevision: expectedLinesRevision))
+                              body: Body(expectedLinesRevision: expectedLinesRevision, expectedTotalAmount: expectedTotalAmount))
     }
 
     /// Web parity (invoice-detail): a draft takes a discount as one negative "Discount — reason" line.

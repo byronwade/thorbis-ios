@@ -14,6 +14,9 @@ enum InvoiceLineEditorError: Error, LocalizedError, Equatable {
     case invalidPriceBookSelection
     case unsupportedLineSource
     case unsupportedCurrency
+    case invalidTotal
+    case reviewExpired
+    case unexpectedInvoice
 
     var errorDescription: String? {
         switch self {
@@ -30,6 +33,9 @@ enum InvoiceLineEditorError: Error, LocalizedError, Equatable {
         case .invalidPriceBookSelection: "The Price Book item has no valid current revision or currency."
         case .unsupportedLineSource: "This line has provenance the editor cannot safely preserve."
         case .unsupportedCurrency: "Invoice line edits currently require USD pricing."
+        case .invalidTotal: "Check the invoice total before continuing."
+        case .reviewExpired: "The invoice changed. Review the lines and total again."
+        case .unexpectedInvoice: "We couldn’t verify the saved invoice. Reopen it to check its status before continuing."
         }
     }
 }
@@ -300,7 +306,7 @@ struct InvoiceLineEditorState: Equatable {
         return total > 0 ? total : nil
     }
 
-    func makeRequest() throws -> FieldInvoiceLinesRequest {
+    func makeRequest(expectedTotalAmount: Int? = nil) throws -> FieldInvoiceLinesRequest {
         try requireDraft()
         guard invoice.currency == "USD" else { throw InvoiceLineEditorError.unsupportedCurrency }
         guard !lines.isEmpty else { throw InvoiceLineEditorError.noLines }
@@ -334,7 +340,7 @@ struct InvoiceLineEditorState: Equatable {
         }
         return FieldInvoiceLinesRequest(expectedLinesRevision: invoice.linesRevision,
                                         lines: encodedLines, priceBookOverrideReason: overrideReason,
-                                        expectedStatus: invoice.status)
+                                        expectedStatus: invoice.status, expectedTotalAmount: expectedTotalAmount)
     }
 
     private func requireDraft() throws {

@@ -1099,7 +1099,7 @@ struct InvoiceDetailView: View {
     @State private var savedCopy: InvoiceRecord?
     @State private var error: String?
     @State private var busy = false
-    @State private var confirmIssue = false
+    @State private var invoiceToIssue: InvoiceRecord?
     @State private var issued = 0
     @State private var showEditDraft = false
     @State private var showCollectPayment = false
@@ -1353,16 +1353,24 @@ struct InvoiceDetailView: View {
                     issueTitle: issueCollects ? "Issue and collect payment" : "Issue invoice",
                     busy: busy,
                     onCollect: { startCollection() },
-                    onIssue: { confirmIssue = true }
+                    onIssue: { invoiceToIssue = record }
                 )
             } else if let record, record.status == "draft", invoiceAmounts(record) != nil, session.can("invoice.issue", feature: "invoicing") {
-                PrimaryButton(title: "Issue invoice", busy: busy) { confirmIssue = true }
+                PrimaryButton(title: "Issue invoice", busy: busy) { invoiceToIssue = record }
                     .paperActionBarGround(Theme.canvas)
             }
         }
         .sensoryFeedback(.success, trigger: issued)
-        .thorbisConfirm(InvoiceRevisionWords.issueConfirm(flagOn: session.isFeatureOn(InvoiceRevisionWords.flag)), isPresented: $confirmIssue,
-                        actions: [ThorbisConfirmAction(issueCollects ? "Issue and collect" : "Issue invoice") { Task { await issueThenCollect() } }])
+        .thorbisConfirm(item: $invoiceToIssue, title: { _ in
+            InvoiceRevisionWords.issueConfirm(flagOn: session.isFeatureOn(InvoiceRevisionWords.flag))
+        }, message: { invoice in
+            guard let amount = invoiceAmounts(invoice) else { return "Check the invoice total before issuing." }
+            return "Invoice total \(money(amount.total, currency: invoice.currency))"
+        }, actions: { reviewed in
+            [ThorbisConfirmAction(issueCollects ? "Issue and collect" : "Issue invoice") {
+                Task { await issueThenCollect(reviewed) }
+            }]
+        })
         .sheet(isPresented: $showEditDraft) { SheetSurface {
             if let record {
                 NavigationStack {
@@ -1653,8 +1661,13 @@ struct InvoiceDetailView: View {
         showCollectPayment = true
     }
 
-    private func issueThenCollect() async {
-        guard await issue(), issueCollects, paymentModel?.canRecordPayment == true else { return }
+    private func issueThenCollect(_ reviewed: InvoiceRecord) async {
+        guard await issue(reviewed), issueCollects, paymentModel?.canRecordPayment == true else { return }
+        guard let record, record.linesRevision == reviewed.linesRevision,
+              invoiceAmounts(record)?.total == invoiceAmounts(reviewed)?.total else {
+            error = "The invoice changed. Review it before taking payment."
+            return
+        }
         startCollection()
     }
 
@@ -1665,21 +1678,42 @@ struct InvoiceDetailView: View {
     private var issueCollects: Bool {
         session.can("invoice.issue", feature: "invoicing") && session.can("invoice.payment.create", feature: "payments")
     }
-    @discardableResult private func issue() async -> Bool {
-        guard let current = record, current.status == "draft", invoiceAmounts(current) != nil,
+
+    private func issue(_ reviewed: InvoiceRecord) async -> Bool {
+        guard record == reviewed else {
+            error = "The invoice changed. Review the current total before issuing."
+            return false
+        }
+        guard !busy, let current = record, current.status == "draft",
+              let total = invoiceAmounts(current)?.total, InvoiceTotalReview.valid(total),
               session.can("invoice.issue", feature: "invoicing") else { return false }
         busy = true
         defer { busy = false }
         do {
-            let issued = try await api.issueFieldInvoice(id, expectedLinesRevision: current.linesRevision)
+            let issued = try await api.issueFieldInvoice(id, expectedLinesRevision: current.linesRevision,
+                                                       expectedTotalAmount: total)
             guard accept(issued) else { return false }
+            guard (issued.status == "issued" || issued.status == "paid"), invoiceAmounts(issued)?.total == total else {
+                error = "The issued total changed. Review the invoice before taking payment."
+                return false
+            }
             error = nil
             self.issued += 1
             await paymentModel?.load()
             record = paymentModel?.invoice
             return true
         }
-        catch is CancellationError { return false } catch { self.error = error.localizedDescription; return false }
+        catch is CancellationError { return false }
+        catch {
+            if let updated = (error as? Problem)?.changedInvoiceTotal(from: total) {
+                await paymentModel?.load()
+                record = paymentModel?.invoice
+                self.error = "The invoice changed. Review the current total of \(money(updated, currency: current.currency))."
+            } else {
+                self.error = error.localizedDescription
+            }
+            return false
+        }
     }
     @discardableResult private func accept(_ invoice: InvoiceRecord) -> Bool {
         guard let paymentModel, paymentModel.acceptInvoiceMutationResponse(invoice) else {

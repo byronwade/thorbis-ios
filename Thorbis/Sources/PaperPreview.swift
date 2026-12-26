@@ -1106,6 +1106,22 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             Self.scenario.lock.withLock { Self.scenario.estimateOnInvoice = "00000000-0000-4000-8000-000000002238" }
             status = 200
             payload = Self.jsonObject(PaperPreview.issuedInvoice) ?? [:]
+        } else if PaperPreview.enabled, PaperPreview.screen == "invoice-editor-line",
+                  ProcessInfo.processInfo.arguments.contains("--paper-preview-invoice-tax-change"),
+                  request.httpMethod == "POST",
+                  ["/v2/invoices/\(PaperPreview.invoice.id)/lines", "/v1/invoices/\(PaperPreview.invoice.id)/issue"].contains(url.path) {
+            // Sample response from a server that has added tax to the saved draft.
+            var invoice = Self.jsonObject(PaperPreview.invoice) as! [String: Any]
+            var lines = invoice["lines"] as! [[String: Any]]
+            lines[0]["quantity"] = 2
+            lines.append(["id": "00000000-0000-4000-8000-000000002245", "description": "Sales tax (8.25%)",
+                          "quantity": 1, "unitPrice": ["amount": 3795, "currency": "USD"],
+                          "tax": ["ratePercent": 8.25, "taxableAmount": 46000]])
+            invoice["lines"] = lines
+            invoice["linesRevision"] = 4
+            if url.path.hasSuffix("/issue") { invoice["status"] = "issued" }
+            status = 200
+            payload = invoice
         } else if request.httpMethod != nil && request.httpMethod != "GET" {
             status = 405
             payload = ["status": 405, "title": "Design preview is read-only", "detail": "Sample data cannot be changed. No request was sent to a server."]

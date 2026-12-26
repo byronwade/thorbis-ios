@@ -1,0 +1,11 @@
+{
+  "id": "2026-12-26-review-invoice-total",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "doc.text.magnifyingglass",
+      "title": "Review a changed invoice total",
+      "detail": "If saving a draft changes its total, you can check the new amount before issuing the invoice."
+    }
+  ]
+}
