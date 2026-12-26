@@ -221,9 +221,26 @@ final class CommsLocalStore: ObservableObject {
         if let folder { try? FileManager.default.removeItem(at: folder) }
     }
 
+    /// A company this person left: its conversations and drafts on this phone go.
+    static func clear(actorID: String, organizationID: String) {
+        let key = storeKey(actorID: actorID, organizationID: organizationID)
+        stores[key]?.invalidate()
+        stores[key] = nil
+        if let file = file(key: key) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private static func storeKey(actorID: String?, organizationID: String?) -> String {
+        "\(organizationID?.lowercased() ?? "-")_\(actorID?.lowercased() ?? "-")"
+    }
+
+    private static func file(key: String) -> URL? {
+        let safe = key.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return folder?.appendingPathComponent("\(safe).json")
+    }
+
     /// One store per person and workspace on this device.
     static func shared(actorID: String?, organizationID: String?) -> CommsLocalStore {
-        let key = "\(organizationID?.lowercased() ?? "-")_\(actorID?.lowercased() ?? "-")"
+        let key = storeKey(actorID: actorID, organizationID: organizationID)
         if let store = stores[key] { return store }
         let store: CommsLocalStore
         #if DEBUG
@@ -242,9 +259,8 @@ final class CommsLocalStore: ObservableObject {
             return store
         }
         #endif
-        let safe = key.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         if let folder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        store = CommsLocalStore(file: folder?.appendingPathComponent("\(safe).json"), requiresPersistence: true)
+        store = CommsLocalStore(file: file(key: key), requiresPersistence: true)
         stores[key] = store
         return store
     }

@@ -93,6 +93,22 @@ struct ThorbisApp: App {
             ReviewRequestsCache.clear()
             Task { @MainActor in RecentItems.shared.clear(); SpotlightIndex.shared.clear() }
         }
+        session.onLeftCompany = { [weak store, weak outbox, weak pendingMedia, weak api] actorID, organizationID in
+            // Only this company's own copies and queue; another company's unsent work stays.
+            DayPrefetch.shared.cancel()
+            api?.savedCopyScope = nil
+            SavedCopyStore.shared.clear(scope: SavedCopies.scope(actorID: actorID, organizationID: organizationID))
+            CommsLocalStore.clear(actorID: actorID, organizationID: organizationID)
+            store?.cache.clear(actorID: actorID, organizationID: organizationID)
+            outbox?.clearWorkspace()
+            pendingMedia?.clearWorkspace()
+            // These hold server answers only, for whichever company was open last.
+            JobDetailCache.clearAll()
+            JobInvoiceMemory.clear()
+            TeamGoalsCache.clear()
+            ReviewRequestsCache.clear()
+            Task { @MainActor in SpotlightIndex.shared.clear() }
+        }
         session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api] actorID, organizationID in
             if let actorID, let organizationID {
                 inboxBoard?.bind(actorID: actorID, organizationID: organizationID)
@@ -196,9 +212,9 @@ struct ThorbisApp: App {
                 LoginView()
                     .onAppear { whatsNew.signedInThisLaunch = true }
             case .choosingWorkspace, .noWorkspace:
-                WorkspaceSelectionView()
+                WorkspaceSelectionView().leftCompanyNotice()
             case .ready:
-                RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter()
+                RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter().leftCompanyNotice()
             }
         }
     }

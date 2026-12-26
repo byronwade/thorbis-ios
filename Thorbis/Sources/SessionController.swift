@@ -137,6 +137,10 @@ final class SessionController: ObservableObject {
     var onVerifiedIdentity: ((_ actorID: String?, _ organizationID: String?) -> Void)?
     /// Explicit sign-out only: device copies of work (cache, unsent changes) are deleted.
     var onSignedOut: (() -> Void)?
+    /// After this person left a company for good: its copies and unsent work on this phone go.
+    var onLeftCompany: ((_ actorID: String, _ organizationID: String) -> Void)?
+    /// Said once after leaving a company, over whichever screen opens next.
+    @Published var leftCompany: LeftCompanyNotice?
     /// Awaited before sign-out or a workspace switch, while the session still authorizes requests.
     var onWillUnbindDevice: (() async -> Void)?
 
@@ -401,12 +405,28 @@ final class SessionController: ObservableObject {
         }
     }
 
+    /// Ends this person's place in the open company, then opens their other company, the picker, or
+    /// the screen for people with none. A refusal or a lost answer throws and changes nothing here.
+    func leaveCompany(_ organizationID: String) async throws {
+        guard !signingOut, phase == .ready, let actor = user, let company = activeOrganization, company.id == organizationID else {
+            throw Problem(title: nil, status: nil, detail: "You switched to another company. Open this page again.")
+        }
+        let left = try await api.leaveCompany(organizationID: company.id)
+        // The server has already let go of this company on every device, this one included.
+        snapshots.clear()
+        TodaySnapshot.clear()
+        onLeftCompany?(actor.id, company.id)
+        await restore()
+        leftCompany = LeftCompanyNotice(company: company.name, releasedVisits: left.releasedVisits)
+    }
+
     func signOut() async {
         guard !signingOut else { return }
         signingOut = true
         defer { signingOut = false }
         await onWillUnbindDevice?()
         defaults.set(true, forKey: Self.explicitSignOutKey)
+        AccountDeletionWatch.stop(defaults: defaults)
         snapshots.clear()
         PriceBookCatalog.shared.clear()
         onSignedOut?()
@@ -432,7 +452,17 @@ final class SessionController: ObservableObject {
         api.clearSessionCookies()
         // The Home and Lock Screen widgets stop showing customers once the session is gone.
         TodaySnapshot.clear()
-        error = "Your session expired. Sign in again."
+        error = deletedAccountWords() ?? "Your session expired. Sign in again."
+    }
+
+    /// The sign-in ended because the person asked for this account to be deleted, and it was. What
+    /// it left on this phone goes too. Nil when nothing was asked for.
+    private func deletedAccountWords() -> String? {
+        guard AccountDeletionWatch.isOn(defaults: defaults) else { return nil }
+        AccountDeletionWatch.stop(defaults: defaults)
+        PriceBookCatalog.shared.clear()
+        onSignedOut?()
+        return AccountDeletionWords.done
     }
 
     @discardableResult
@@ -476,8 +506,10 @@ final class SessionController: ObservableObject {
                 snapshots.clear()
                 phase = .signedOut
                 onVerifiedIdentity?(nil, nil)
+                error = deletedAccountWords()
                 return
             }
+            AccountDeletionWatch.signedIn(userID: payload.user.id, defaults: defaults)
             guard !payload.user.id.isEmpty,
                   payload.session.userId.map({ $0 == payload.user.id }) ?? true,
                   let sessionExpiry = Self.date(payload.session.expiresAt)

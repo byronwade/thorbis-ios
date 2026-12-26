@@ -67,7 +67,7 @@ final class InvitationStandingTests: XCTestCase {
         XCTAssertFalse(missing)
         let there = await client([.init(400, #"{"title":"validation","status":400,"detail":"validation failed: Invalid UUID"}"#)], origin: "http://localhost:4102").canResendInvitations()
         XCTAssertTrue(there)
-        let unknown = await client([.offline], origin: "http://localhost:4103").canResendInvitations()
+        let unknown = await client([URLProtocolFixture.offline], origin: "http://localhost:4103").canResendInvitations()
         XCTAssertFalse(unknown)
     }
 

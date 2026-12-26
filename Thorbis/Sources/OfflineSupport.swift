@@ -63,6 +63,11 @@ struct WorkspaceCache {
         }
     }
 
+    /// A company this person left.
+    func clear(actorID: String, organizationID: String) {
+        try? FileManager.default.removeItem(at: file(actorID: actorID, organizationID: organizationID))
+    }
+
     func clearAll() {
         try? FileManager.default.removeItem(at: directory)
     }

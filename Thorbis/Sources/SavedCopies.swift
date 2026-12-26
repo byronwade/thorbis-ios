@@ -97,6 +97,11 @@ final class SavedCopyStore: @unchecked Sendable {
         queue.sync {}
     }
 
+    /// A company this person left: its copies go, after every queued write.
+    func clear(scope: String) {
+        queue.sync { try? FileManager.default.removeItem(at: directory.appendingPathComponent(scope, isDirectory: true)) }
+    }
+
     /// Sign-out. Runs after every queued write, and synchronously, so nothing survives it.
     func clearAll() {
         queue.sync { try? FileManager.default.removeItem(at: directory) }

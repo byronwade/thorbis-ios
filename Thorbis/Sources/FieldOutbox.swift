@@ -424,6 +424,14 @@ final class FieldOutbox: ObservableObject {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// The person left the open company: its queue can never be sent, so it goes. Changes waiting
+    /// for another company stay.
+    func clearWorkspace() {
+        let files = [file, recordedFile].compactMap { $0 }
+        bind(actorID: nil, organizationID: nil)
+        for file in files { try? FileManager.default.removeItem(at: file) }
+    }
+
     @discardableResult
     private func persist() -> Bool {
         guard let file else { return false }
