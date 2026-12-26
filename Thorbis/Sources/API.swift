@@ -568,8 +568,9 @@ final class APIClient: ObservableObject {
 
     /// - Parameter idempotencyKey: sent as `Idempotency-Key`, so a repeat of this try gets the first
     ///   answer (`NewRecordKey`). A server that doesn't know the header ignores it.
-    func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, idempotencyKey: String? = nil) async throws -> T {
-        let response = try await sendData(method, path, body: body, queryItems: queryItems, cursor: cursor, authed: authed, idempotencyKey: idempotencyKey)
+    func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, idempotencyKey: String? = nil, excludesAutomaticTaxLines: Bool = false) async throws -> T {
+        let response = try await sendData(method, path, body: body, queryItems: queryItems, cursor: cursor, authed: authed,
+                                          idempotencyKey: idempotencyKey, excludesAutomaticTaxLines: excludesAutomaticTaxLines)
         return try decodeResponse(response)
     }
 
@@ -740,7 +741,7 @@ final class APIClient: ObservableObject {
         var conditionalWritesHeader: String? = nil
     }
 
-    private func sendData<B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, accept: String = "application/json", handleCookies: Bool = true, requireFresh: Bool = false, raw: (data: Data, contentType: String)? = nil, idempotencyKey: String? = nil, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> DataResponse {
+    private func sendData<B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, accept: String = "application/json", handleCookies: Bool = true, requireFresh: Bool = false, raw: (data: Data, contentType: String)? = nil, idempotencyKey: String? = nil, excludesAutomaticTaxLines: Bool = false, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> DataResponse {
         let generation = requestGeneration
         guard var origin = Self.validatedOrigin(baseURL), path.hasPrefix("/"), !path.hasPrefix("//") else {
             throw Problem(title: "Bad API URL", status: nil, detail: nil)
@@ -847,6 +848,11 @@ final class APIClient: ObservableObject {
             req.httpBody = raw.data
         } else if let sentBody {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
+            // Older phones can send the server's tax back as a charge. A real filing fee
+            // can have the same name and amount, so say when we've already left tax out.
+            if authed, method == "POST", excludesAutomaticTaxLines {
+                req.setValue("excluded", forHTTPHeaderField: "X-Thorbis-Automatic-Tax-Lines")
+            }
             req.httpBody = sentBody
         }
         #if DEBUG

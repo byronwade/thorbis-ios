@@ -233,6 +233,77 @@ final class OfflineSessionTests: XCTestCase {
         XCTAssertFalse(identities.contains(org), "The store, saved copies and outbox are not rebound to the removed company")
     }
 
+    /// The second session read may fail before it can repeat what the first one already proved.
+    private func checkInterruptedRestore(_ answers: [URLProtocolFixture.Reply], _ reason: String) async {
+        let snapshots = MemorySessionSnapshotStore()
+        let controller = make(signIn + answers + [URLProtocolFixture.offline], snapshots: snapshots)
+        await controller.restore()
+        XCTAssertEqual(controller.phase, .ready, reason)
+        XCTAssertNotNil(snapshots.snapshot, reason)
+        var rebound = false
+        controller.onVerifiedIdentity = { _, organization in
+            if organization != nil { rebound = true }
+        }
+        await controller.revalidate()
+        XCTAssertNotEqual(controller.phase, .ready, reason)
+        XCTAssertNil(controller.activeOrganization, reason)
+        XCTAssertFalse(controller.can("job.view", feature: "jobs"), reason)
+        XCTAssertFalse(rebound, reason)
+        XCTAssertNil(snapshots.snapshot, reason)
+
+        let reopened = make([URLProtocolFixture.offline], snapshots: snapshots)
+        await reopened.restore()
+        XCTAssertNotEqual(reopened.phase, .ready, reason)
+        XCTAssertNil(reopened.activeOrganization, reason)
+    }
+
+    func testSignedOutForegroundAnswerCannotBeUndoneByLosingSignal() async {
+        await checkInterruptedRestore([.init(200, "null")], "Signed out")
+        await checkInterruptedRestore([.init(401, #"{"status":401,"title":"Signed out"}"#)], "Unauthorized")
+        let expired = session.replacingOccurrences(of: "2099-10-27", with: "2000-10-27")
+        await checkInterruptedRestore([.init(200, expired)], "Expired")
+    }
+
+    func testChangedForegroundAccountOrCompanyCannotReopenBeforeTheListIsRead() async {
+        await checkInterruptedRestore([.init(200, removedSession)], "No active company")
+        let otherCompany = session.replacingOccurrences(of: org, with: "019f0000-0000-7000-8000-000000000002")
+        await checkInterruptedRestore([.init(200, otherCompany)], "Another company")
+        let otherAccount = session.replacingOccurrences(of: actor, with: "019f0000-0000-7000-8000-000000000099")
+        await checkInterruptedRestore([.init(200, otherAccount)], "Another account")
+        let inconsistent = session.replacingOccurrences(of: #""userId":"\#(actor)""#,
+                                                         with: #""userId":"019f0000-0000-7000-8000-000000000099""#)
+        await checkInterruptedRestore([.init(200, inconsistent)], "Session names another person")
+    }
+
+    func testMismatchedForegroundAuthorityCannotReopenWhenRestoreLosesSignal() async {
+        let other = "019f0000-0000-7000-8000-000000000002"
+        await checkInterruptedRestore([.init(200, session), .init(200, catalog.replacingOccurrences(of: org, with: other))],
+                                      "Authority for another company")
+        await checkInterruptedRestore([.init(200, session), .init(200, catalog),
+                                       .init(200, features.replacingOccurrences(of: org, with: other))],
+                                      "Features for another company")
+        let expired = catalog.replacingOccurrences(of: #""generation":"g""#,
+                                                  with: #""generation":"g","authorityExpiresAt":"2000-10-27T12:00:00Z""#)
+        await checkInterruptedRestore([.init(200, session), .init(200, expired)], "Expired workspace access")
+    }
+
+    func testAnInterruptedForegroundCheckWithNoContradictionStillOpensOffline() async {
+        for answers in [[URLProtocolFixture.offline], [.init(200, session), URLProtocolFixture.offline],
+                        [.init(200, session), .init(200, catalog), URLProtocolFixture.offline]] {
+            let snapshots = MemorySessionSnapshotStore()
+            let controller = make(signIn + answers, snapshots: snapshots)
+            await controller.restore()
+            await controller.revalidate()
+            XCTAssertEqual(controller.phase, .ready)
+            XCTAssertTrue(controller.isOffline)
+            XCTAssertEqual(snapshots.snapshot?.organization.id, org)
+            let reopened = make([URLProtocolFixture.offline], snapshots: snapshots)
+            await reopened.restore()
+            XCTAssertEqual(reopened.activeOrganization?.id, org)
+            XCTAssertTrue(reopened.can("job.view", feature: "jobs"))
+        }
+    }
+
     func testASessionThatStillNamesTheCompanyOpensOfflineWhenTheCompanyListHasNoSignal() async {
         let snapshots = MemorySessionSnapshotStore()
         let online = make(signIn, snapshots: snapshots)

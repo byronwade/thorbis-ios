@@ -273,23 +273,24 @@ final class SessionController: ObservableObject {
             let payload: SessionPayload? = try await api.send("GET", "/api/auth/get-session", authed: false)
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             guard let payload, payload.user.id == currentUser.id,
+                  payload.session.userId.map({ $0 == currentUser.id }) ?? true,
                   payload.session.activeOrganizationId == currentOrganization.id,
                   let sessionExpiry = Self.date(payload.session.expiresAt), Date() < sessionExpiry
-            else { await restore(); return }
+            else { await restoreWithoutOldAuthority(); return }
             let catalog: CatalogPayload = try await api.send("GET", "/v1/query/catalog", authed: false)
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             let binding = catalog.authority
             guard binding.actorId == currentUser.id, binding.organizationId == currentOrganization.id,
                   binding.policyVersion > 0, !binding.generation.isEmpty
-            else { await restore(); return }
+            else { await restoreWithoutOldAuthority(); return }
             var authorityExpiry: Date?
             if let raw = catalog.authorityExpiresAt ?? binding.authorityExpiresAt {
-                guard let parsed = Self.date(raw), Date() < parsed else { await restore(); return }
+                guard let parsed = Self.date(raw), Date() < parsed else { await restoreWithoutOldAuthority(); return }
                 authorityExpiry = parsed
             }
             let exposure: FeaturesPayload = try await api.send("GET", "/v1/features", authed: false)
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
-            guard exposure.organizationId == currentOrganization.id else { await restore(); return }
+            guard exposure.organizationId == currentOrganization.id else { await restoreWithoutOldAuthority(); return }
             let held = SessionAuthority(capabilities: capabilities, features: features,
                                         policyVersion: policyVersion, generation: authorityGeneration)
             let fresh = SessionAuthority(capabilities: Set(catalog.capabilities), features: exposure.features,
@@ -323,8 +324,17 @@ final class SessionController: ObservableObject {
         } catch {
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             // Unreachable or failing server: keep working on the verified session until its own deadlines.
-            if error.isTransientServerFailure { isOffline = true } else { await restore() }
+            if error.isTransientServerFailure { isOffline = true }
+            else if (error as? Problem)?.status == 401 { await restoreWithoutOldAuthority() }
+            else { await restore() }
         }
+    }
+
+    /// The live answer already ruled out the saved session or workspace. If signal drops
+    /// on the next read, restore must not reopen the very copy the server rejected.
+    private func restoreWithoutOldAuthority() async {
+        snapshots.clear()
+        await restore()
     }
 
     private func saveSnapshot() {

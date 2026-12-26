@@ -194,6 +194,11 @@ final class InvoicePaymentUITests: XCTestCase {
     func testExpiredLinkOffersRecoveryWithoutAnActiveQRCodeOrShare() {
         continueAfterFailure = false
         let app = linkPreview(expired: true)
+        // The sheet opens first. Only after checking the invoice does it show the expired link.
+        let check = app.buttons["check-invoice-payment-status"]
+        XCTAssertTrue(check.waitForExistence(timeout: 30), "The payment link page opens")
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: check)
+        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 15), .completed, "The invoice check finishes")
         XCTAssertTrue(app.staticTexts["Payment link expired"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.images["invoice-payment-qr"].exists)
         XCTAssertFalse(app.buttons["share-invoice-payment-link"].exists)
