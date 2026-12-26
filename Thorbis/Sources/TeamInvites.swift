@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Team invitations (GET/POST /v1/organization/invitations, POST .../{id}/cancel).
+// Team invitations (GET/POST /v1/organization/invitations, POST .../{id}/cancel, .../{id}/resend).
 // Needs organization.members.manage; the invitee accepts from the email on the web.
 
 struct TeamInvitation: Codable, Identifiable, Hashable {
@@ -23,6 +23,54 @@ struct TeamInvitation: Codable, Identifiable, Hashable {
     var roleLabel: String {
         if role == "customer_service" { return "Customer service" }
         return Self.roles.first { $0.id == role }?.label ?? role.statusLabel
+    }
+
+    /// Whether the link has run out. A newer server says so in `status`; the date says it on any.
+    func isExpired(now: Date = Date()) -> Bool {
+        if status == "expired" { return true }
+        return JobFiltering.date(expiresAt).map { $0 <= now } ?? false
+    }
+}
+
+/// What the invited list shows, and what it says after an email was asked for.
+enum TeamInvitationRules {
+    /// An invitation that ran out is left out once the same address has a newer one that works.
+    static func shown(_ invitations: [TeamInvitation], now: Date = Date()) -> [TeamInvitation] {
+        let open = Set(invitations.filter { !$0.isExpired(now: now) }.map { $0.email.lowercased() })
+        return invitations.filter { !$0.isExpired(now: now) || !open.contains($0.email.lowercased()) }
+    }
+
+    /// The list after Send again: the old invitation ended, so its row becomes the one that came back.
+    static func replacing(_ id: String, with sent: TeamInvitation, in invitations: [TeamInvitation]) -> [TeamInvitation] {
+        var list = invitations.filter { $0.id != sent.id }
+        guard let row = list.firstIndex(where: { $0.id == id }) else { return [sent] + list }
+        list[row] = sent
+        return list
+    }
+
+    /// Said after a new invitation was made.
+    static func createdWords(_ invitation: TeamInvitation) -> String {
+        switch invitation.delivery {
+        case "sent": "Invite sent to \(invitation.email)."
+        case "not_configured": "Invite created for \(invitation.email). Email isn\u{2019}t set up, so no email went out. Open it below to share the link."
+        default: "Invite created for \(invitation.email), but the email didn\u{2019}t go out. Open it below to send it again or share the link."
+        }
+    }
+
+    /// Said after Send again. `wentOut` is false when no email is on its way.
+    static func resentWords(_ invitation: TeamInvitation) -> (text: String, wentOut: Bool) {
+        switch invitation.delivery {
+        case "sent": ("New email sent to \(invitation.email). The old link no longer works.", true)
+        case "already_open": ("\(invitation.email) already has a new email from a moment ago.", true)
+        case "not_configured": ("Email isn\u{2019}t set up, so no email went out. Share the link instead.", false)
+        default: ("The new email to \(invitation.email) didn\u{2019}t go out. Send it again, or share the link.", false)
+        }
+    }
+
+    /// An invitation to be an Admin is sent again only by somebody who may change permissions, as
+    /// the server checks.
+    static func canResend(_ invitation: TeamInvitation, managesPermissions: Bool) -> Bool {
+        invitation.role != "admin" || managesPermissions
     }
 }
 
@@ -76,6 +124,31 @@ extension APIClient {
         let safe = try Self.pathSegment(id, invalid: "Invalid invitation ID")
         return try await send("POST", "/v1/organization/invitations/\(safe)/cancel")
     }
+
+    /// Ends this invitation, makes a new one for the same person and role, and emails it. The
+    /// answer is the new invitation, with what became of the email in `delivery`.
+    func resendInvitation(_ id: String) async throws -> TeamInvitation {
+        let safe = try Self.pathSegment(id, invalid: "Invalid invitation ID")
+        return try await send("POST", "/v1/organization/invitations/\(safe)/resend")
+    }
+
+    /// Whether this server can send an invitation again. It is asked about an id that can't exist:
+    /// a server with the route refuses the id, one without it has no such page, and neither changes
+    /// anything. The answer is kept for this server.
+    func canResendInvitations() async -> Bool {
+        let origin = normalizedOrigin ?? ""
+        if let known = InvitationResend.known[origin] { return known }
+        do { _ = try await resendInvitation("none") } catch let problem as Problem {
+            guard let status = problem.status, (400..<500).contains(status), ![401, 408, 429].contains(status) else { return false }
+            InvitationResend.known[origin] = !problem.isMissingRoute
+        } catch { return false }
+        return InvitationResend.known[origin] ?? false
+    }
+}
+
+/// Which servers can send an invitation again, asked once each while the app runs.
+@MainActor private enum InvitationResend {
+    static var known: [String: Bool] = [:]
 }
 
 /// Invite someone by email with a starting role. Admin needs both owner capabilities.

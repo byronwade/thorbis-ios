@@ -194,6 +194,11 @@ struct Problem: Codable, Error, LocalizedError {
     /// Plain words for a person (`ServerWords`). Code that reads the server's own text uses `detail`.
     var errorDescription: String? { ServerWords.plain(self) }
 
+    /// True when this server does not have the route at all: the answer has no words, or says the
+    /// route is not there. A missing record always says which record. Screens use it to leave out
+    /// what a server can't do yet.
+    var isMissingRoute: Bool { status == 404 && (detail ?? "route not found").hasPrefix("route not found") }
+
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
     func names(_ path: String) -> Bool {
         errors?.contains { $0.path == path || $0.path?.hasPrefix(path + ".") == true } ?? false
