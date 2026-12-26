@@ -290,7 +290,8 @@ struct InvoiceLineEditorState: Equatable {
             overrideReason = nil
         }
         return FieldInvoiceLinesRequest(expectedLinesRevision: invoice.linesRevision,
-                                        lines: encodedLines, priceBookOverrideReason: overrideReason)
+                                        lines: encodedLines, priceBookOverrideReason: overrideReason,
+                                        expectedStatus: invoice.status)
     }
 
     private func requireDraft() throws {

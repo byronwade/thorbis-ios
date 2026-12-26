@@ -53,6 +53,7 @@ final class InvoiceLineEditorTests: XCTestCase {
         let request = try state.makeRequest()
 
         XCTAssertEqual(request.expectedLinesRevision, 3)
+        XCTAssertEqual(request.expectedStatus, "draft", "A draft issued meanwhile is refused, not changed")
         XCTAssertEqual(request.lines.first?.quantity, 4)
         XCTAssertEqual(request.lines.first?.unitPrice.amount, 1235)
         XCTAssertEqual(request.lines.first?.description, "Repair")

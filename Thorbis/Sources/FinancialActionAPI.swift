@@ -148,10 +148,14 @@ struct FieldInvoiceLinesRequest: Encodable {
     let expectedLinesRevision: Int
     let lines: [FieldInvoiceLineInput]
     let priceBookOverrideReason: String?
+    /// The status the person was shown. The server refuses a change that was made to a draft and
+    /// arrives after the invoice was issued, instead of changing paper the customer holds.
+    let expectedStatus: String?
 
     init(expectedLinesRevision: Int, lines: [FieldInvoiceLineInput],
-         priceBookOverrideReason: String? = nil) {
+         priceBookOverrideReason: String? = nil, expectedStatus: String? = nil) {
         self.expectedLinesRevision = expectedLinesRevision
+        self.expectedStatus = InvoiceRevisionWords.revisableStatus(expectedStatus)
         self.lines = lines
         self.priceBookOverrideReason = priceBookOverrideReason
     }
