@@ -98,7 +98,12 @@ final class CompanyTimeTests: XCTestCase {
         CompanyTime.use(try zone("America/Los_Angeles"))
         XCTAssertEqual(CompanyTime.note(phone: try zone("America/New_York"), at: day, locale: english),
                        "Visit times are in Pacific Time, your company\u{2019}s time. This phone is in Eastern Time.")
-        XCTAssertNil(CompanyTime.note(phone: try zone("America/Vancouver"), at: day, locale: english), "Another name for the same time")
+        // Different releases of the time-zone database disagree about Vancouver in winter.
+        let vancouver = try zone("America/Vancouver")
+        let differs = try zone("America/Los_Angeles").secondsFromGMT(for: day) != vancouver.secondsFromGMT(for: day)
+        XCTAssertEqual(CompanyTime.note(phone: vancouver, at: day, locale: english) != nil, differs)
+        CompanyTime.use(try zone("America/New_York"))
+        XCTAssertNil(CompanyTime.note(phone: try zone("America/Detroit"), at: day, locale: english), "Another name for the same time")
     }
 
     // MARK: Where the zone comes from
@@ -183,7 +188,7 @@ final class CompanyTimeTests: XCTestCase {
 
     func testTheSameClockMeansTheSameTimeAllYear() throws {
         let winter = try date("2026-12-26T20:00:00Z")
-        XCTAssertTrue(CompanyTime.sameClock(try zone("America/Los_Angeles"), try zone("America/Vancouver"), around: winter))
+        XCTAssertTrue(CompanyTime.sameClock(try zone("America/New_York"), try zone("America/Detroit"), around: winter))
         XCTAssertFalse(CompanyTime.sameClock(try zone("America/Phoenix"), try zone("America/Denver"), around: winter), "Only in winter")
         XCTAssertFalse(CompanyTime.sameClock(try zone("America/New_York"), try zone("America/Denver"), around: winter))
     }

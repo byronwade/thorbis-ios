@@ -741,11 +741,11 @@ struct NewEstimateView: View {
 
     /// Carry the job location into the estimate so the server can link matching records.
     /// The link command remains authoritative if the job has changed since this form opened.
-    func creationRequest() -> FieldEstimateCreate {
+    func creationRequest(storesGroups: Bool) -> FieldEstimateCreate {
         FieldEstimateCreate(
             customerId: customerID,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            lines: lines.creationLines(storesGroups: storesLineGroups),
+            lines: lines.creationLines(storesGroups: storesGroups),
             locationId: jobLocationID,
             // Options go on the saved draft ("Offer options"), never in this create, so a job's
             // estimate always names its job.
@@ -754,7 +754,7 @@ struct NewEstimateView: View {
 
     /// Keeps the estimate on this phone. It is sent, and put on its job, when there is signal.
     private func keep() {
-        guard let estimate = outbox.keepEstimate(creationRequest(), key: createKey, policyVersion: session.policyVersion ?? 0, since: firstTry) else {
+        guard let estimate = outbox.keepEstimate(creationRequest(storesGroups: storesLineGroups), key: createKey, policyVersion: session.policyVersion ?? 0, since: firstTry) else {
             error = FieldOutbox.notKeptWords
             return
         }
@@ -830,7 +830,7 @@ struct NewEstimateView: View {
                     error = "Your role can't create estimates. Ask your office."
                     return
                 }
-                let submitted = creationRequest()
+                let submitted = creationRequest(storesGroups: storesLineGroups)
                 createStarted = true
                 estimate = try await api.createFieldEstimate(submitted, key: createKey)
                 createStarted = false
