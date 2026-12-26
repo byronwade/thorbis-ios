@@ -217,7 +217,7 @@ struct AccountPreview: View {
         case "acct-forgot": PasswordResetRequestView(initialEmail: "ramon@example.invalid")
         case "acct-forgot-sent": PasswordResetRequestView(initialEmail: "ramon@example.invalid", sent: true)
         case "acct-profile": EditProfileSheet(name: "Ramon Marlowe")
-        case "acct-delete": DeleteAccountSheet(name: "Ramon Marlowe", company: "Wade’s Plumbing") { _ in }
+        case "acct-delete": DeleteAccountPreviewHost()
         case "acct-primer-location": PermissionPrimerView(primer: .location, done: {})
         case "acct-primer-notifications": PermissionPrimerView(primer: .notifications, done: {})
         case "acct-password": ChangePasswordSheet()
@@ -243,6 +243,12 @@ struct AccountPreview: View {
             }
         }
     }
+}
+
+/// Paper 68 as it reads once the server offers deletion.
+private struct DeleteAccountPreviewHost: View {
+    @StateObject private var model = AccountDeletionModel(reading: .known(.preview))
+    var body: some View { DeleteAccountSheet(name: "Ramon Marlowe", model: model) }
 }
 
 /// The saved-work review (Paper 73A / 73B) for the signed-in preview person.

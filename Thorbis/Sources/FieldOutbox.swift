@@ -274,10 +274,13 @@ final class FieldOutbox: ObservableObject {
     var waitingCount: Int { pending.count + waitingPhotos }
     var needsReview: [OutboxEntry] { entries.filter { $0.state != .pending } }
 
+    /// Every change on this phone the server does not have yet, in any workspace: what a sign-out loses.
+    var unsentCount: Int { entries.count + otherWorkspaceEntryCount }
+
     /// design.thorbis.com MA-17: signing out deletes this phone's saved work, so the dialog says
     /// what would be lost.
     var signOutWarning: String {
-        let waiting = entries.count + otherWorkspaceEntryCount
+        let waiting = unsentCount
         return waiting == 0
             ? "Jobs and customers saved on this phone are removed. You can sign back in at any time."
             : "\(waiting) change\(waiting == 1 ? "" : "s") on this phone \(waiting == 1 ? "hasn't" : "haven't") synced yet. Signing out deletes \(waiting == 1 ? "it" : "them")."
