@@ -46,6 +46,8 @@ struct JobDetailView: View {
     @State private var job: JobRecord?
     /// False while `job` is only the phone's own copy, shown at once before the server answers.
     @State private var jobConfirmed = false
+    /// The error on screen is about reading the job, so a read that works takes it down.
+    @State private var readFailed = false
     @EnvironmentObject private var estimateHandoffPresenter: JobEstimateHandoffPresenter
     @StateObject private var customerWindowAnchor = CustomerWindowAnchor()
     @State private var customerPaymentInvoiceID: String?
@@ -304,8 +306,45 @@ struct JobDetailView: View {
                 String(policy), api.requestGeneration.uuidString, origin].map { "\($0.utf8.count):\($0)" }.joined()
     }
 
+    /// The job page listens three times, so a change reads only the part it touches: the job itself,
+    /// its customer, and its paper.
+    private var liveListeners: some View {
+        Color.clear.frame(height: 0).accessibilityHidden(true)
+            .onLiveChange([.one(.job, jobId)], paused: working) { await load() }
+            .onLiveChange([.one(.customer, job?.customerId)], paused: working) { await loadCustomerQuietly() }
+            .onLiveChange([.any(.invoice), .any(.payment)], paused: working) { await loadInvoices(); await loadInvoiceTrails() }
+            .onLiveChange([.any(.estimate)], paused: working) { await loadEstimatesQuietly() }
+    }
+
+    /// Something is being done with this job or its paper: what is on screen stays put until it is over.
+    private var working: Bool {
+        if busy || creatingInvoice || preparingEstimate || overviewPaymentRefreshing || estimateHandoffPresenter.active != nil { return true }
+        if paymentRoute != nil || partsInvoice != nil || invoiceOffer != nil { return true }
+        if showPause || showSchedule || showEditJob || showAssign || showDeposit || showNewEstimate { return true }
+        return confirmComplete || confirmReopen
+    }
+
+    private func loadCustomerQuietly() async {
+        guard let job, session.can("customer.view", feature: "core_crm") else { return }
+        await loadContacts(job)
+        await loadLocations(job)
+    }
+
+    /// An estimate names itself, not its job. One this job does not show is only read when the job lists it now.
+    private func loadEstimatesQuietly() async {
+        guard let job, session.can("estimate.view", feature: "estimates") else { return }
+        let known = Set(jobEstimates.map { $0.id.lowercased() })
+        if estimatesLoaded, let changed = LiveRefresh.changed, changed.isDisjoint(with: known) {
+            guard let links = try? await api.fieldJobEstimateLinks(jobId, isCurrent: { true }),
+                  links.contains(where: { !known.contains($0.estimateId.lowercased()) }) else { return }
+        }
+        guard !Task.isCancelled else { return }
+        await loadJobEstimates(job)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            liveListeners
             OfflineBanner().padding(.top, 4)
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
             // Offline, a load with no saved copy clears `error` (the banner above says so); what is
@@ -4174,9 +4213,15 @@ struct JobDetailView: View {
         }
         let generation = session.generation
         let retain = overviewEstimatesAuthority?.isCurrent(api: api, session: session) == true && documentGeneration == session.generation
-        let published = await documents.loadFirstEstimatePage(scope: scope, api: api, retainExisting: retain) {
+        let current: @MainActor () -> Bool = {
             authority.isCurrent(api: api, session: session) && session.generation == generation && session.activeOrganization?.id == scope.organizationID &&
                 self.job.flatMap { self.scope(for: $0) } == scope
+        }
+        let published: Bool
+        if LiveRefresh.quiet, estimatesLoaded {
+            published = await documents.refreshEstimatesQuietly(scope: scope, api: api, isCurrent: current)
+        } else {
+            published = await documents.loadFirstEstimatePage(scope: scope, api: api, retainExisting: retain, isCurrent: current)
         }
         guard session.generation == generation, authority.isCurrent(api: api, session: session), published else { return }
         overviewEstimatesAuthority = authority
@@ -5116,9 +5161,15 @@ struct JobDetailView: View {
             return
         }
         let generation = session.generation
-        let published = await documents.loadInvoices(scope: scope, api: api) {
+        let current: @MainActor () -> Bool = {
             authority.isCurrent(api: api, session: session) && session.generation == generation && session.activeOrganization?.id == scope.organizationID &&
                 self.job?.id == scope.jobID && self.job?.customerId == scope.customerID
+        }
+        let published: Bool
+        if LiveRefresh.quiet, invoicesLoaded {
+            published = await documents.refreshInvoicesQuietly(scope: scope, api: api, isCurrent: current)
+        } else {
+            published = await documents.loadInvoices(scope: scope, api: api, isCurrent: current)
         }
         guard session.generation == generation, authority.isCurrent(api: api, session: session), published else { return }
         overviewInvoicesAuthority = authority
@@ -5242,6 +5293,13 @@ struct JobDetailView: View {
     private func loadInvoicePayments(for invoice: InvoiceRecord) async {
         guard session.can("invoice.view", feature: "invoicing"), let job,
               let scope = scope(for: job), scope.contains(invoice) else { return }
+        if LiveRefresh.quiet, loadedInvoiceModelID == invoice.id, let model = invoicePaymentModel, model.invoice != nil {
+            // The same invoice, by itself: its payments are read again only when they no longer add up.
+            if model.invoice != invoice || model.paymentTotalCents != invoice.amountPaid || model.waitingForProjection {
+                await model.refreshQuietly()
+            }
+            return
+        }
         if loadedInvoiceModelID != invoice.id {
             loadedInvoiceModelID = invoice.id
             invoicePaymentModel = InvoicePaymentCollectionModel(api: api, invoiceID: invoice.id, expectedJobScope: scope)
@@ -5251,6 +5309,8 @@ struct JobDetailView: View {
         if let model = invoicePaymentModel { await invoicePaymentLoads.load(model) }
     }
     private func load() async {
+        // Read by itself, it never takes down what an action here had to say.
+        let quiet = LiveRefresh.quiet && jobConfirmed
         let generation = session.generation
         let authorityRevision = session.authorityRevision
         let policyVersion = session.policyVersion
@@ -5258,14 +5318,18 @@ struct JobDetailView: View {
             let loadedJob = try await api.fieldJob(jobId)
             guard session.generation == generation, session.authorityRevision == authorityRevision,
                   session.policyVersion == policyVersion else { return }
+            // Something done here meanwhile is newer than this answer.
+            if quiet, Task.isCancelled || busy || loadedJob.updatedAt < (job?.updatedAt ?? "") { return }
             guard loadedJob.id == jobId, loadedJob.organizationId == session.activeOrganization?.id else {
                 throw Problem(title: "Job could not be verified", status: nil, detail: nil)
             }
             job = outbox.applyingEdits(to: loadedJob)
             jobConfirmed = true
             // Record before the follow-up requests below, while the identity is known to match.
-            RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
-                                      subtitle: "JOB-\(RecordReference.tail(loadedJob.id)) · \(store.customerName(loadedJob.customerId))")
+            if !quiet {
+                RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
+                                          subtitle: "JOB-\(RecordReference.tail(loadedJob.id)) · \(store.customerName(loadedJob.customerId))")
+            }
             let locationContext = customerContext(loadedJob)
             if locationContext == nil || locationsContext != locationContext {
                 locations = []
@@ -5297,11 +5361,14 @@ struct JobDetailView: View {
             async let people: Void = wantsContacts ? loadContacts(loadedJob) : ()
             async let brief: Void = loadBrief()
             do {
+                let shownNotes = notes
                 let loadedNotes = try await api.fieldNotes(jobId)
-                if session.generation == generation {
+                // A note added here while this was read by itself stays; its own save reads them again.
+                if session.generation == generation, !quiet || notes == shownNotes {
                     notes = loadedNotes
                     JobDetailCache.save(notes: loadedNotes, jobID: jobId)
-                    error = nil
+                    if !quiet || readFailed { error = nil }
+                    readFailed = false
                 }
             } catch {
                 _ = await (places, people, brief)
@@ -5309,7 +5376,7 @@ struct JobDetailView: View {
             }
             _ = await (places, people, brief)
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, !quiet else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
                 if job == nil { job = (JobDetailCache.job(jobId) ?? listRecord()).map { outbox.applyingEdits(to: $0) } }
@@ -5320,6 +5387,7 @@ struct JobDetailView: View {
                 job = nil
             }
             self.error = error.localizedDescription
+            readFailed = true
         }
     }
 
@@ -5346,7 +5414,7 @@ struct JobDetailView: View {
             locationsContext = context
             locationsFailed = false
         } catch is CancellationError {} catch {
-            guard stillCurrent() else { return }
+            guard stillCurrent(), !LiveRefresh.quiet || locationsContext == nil else { return }
             locationsFailed = true
         }
     }
@@ -5375,11 +5443,11 @@ struct JobDetailView: View {
             let verified = people.filter { $0.organizationId == job.organizationId && $0.customerId == job.customerId }
             let verifiedAccount = account.flatMap { $0.organizationId == job.organizationId && $0.id == job.customerId ? $0 : nil }
             contacts = verified
-            customerRecord = verifiedAccount
+            if verifiedAccount != nil || !LiveRefresh.quiet { customerRecord = verifiedAccount }
             contactsFailed = false
             customerPhone = verified.first(where: \.primary)?.phone ?? verified.first(where: { $0.phone != nil })?.phone ?? verifiedAccount?.phone
         } catch is CancellationError { return } catch {
-            guard stillCurrent() else { return }
+            guard stillCurrent(), !LiveRefresh.quiet || !contactsLoaded else { return }
             contactsFailed = true
             if customerPhone == nil {
                 let fallback = try? await api.fieldCustomer(job.customerId)
@@ -5421,12 +5489,24 @@ struct JobDetailView: View {
     }
 
     private func loadTeamNames(generation: UUID) async {
+        if LiveRefresh.quiet, !teamNames.isEmpty { return }
         guard let names = await TeamNames.roster(api, session: session), session.generation == generation else { return }
         teamNames = names
     }
 
     /// Who did what. Quiet: when it can't be read, Activity keeps the job's own time stamps.
     private func loadTrail(generation: UUID) async {
+        if LiveRefresh.quiet, !trail.isEmpty {
+            // As far as it is shown, so the list someone is reading does not get shorter.
+            let shown = trail.count
+            guard let read = try? await LiveRefresh.pages(covering: shown, read: { cursor in
+                let page = try await api.recordActivity("job", id: jobId, cursor: cursor)
+                return (page.items, page.nextCursor)
+            }), session.generation == generation, !Task.isCancelled, !trailLoadingMore, trail.count == shown else { return }
+            trail = read.items
+            trailCursor = read.next
+            return
+        }
         guard let page = try? await api.recordActivity("job", id: jobId), session.generation == generation else { return }
         trail = page.items
         trailCursor = page.nextCursor
@@ -5454,7 +5534,10 @@ struct JobDetailView: View {
     private func loadInvoiceTrails() async {
         guard session.can("invoice.view", feature: "invoicing") else { return }
         let generation = session.generation
+        let changed = LiveRefresh.quiet ? LiveRefresh.changed : nil
         for invoice in invoices.prefix(8) {
+            // By itself, only the ones that changed; Activity asks for the rest when it is opened.
+            if LiveRefresh.quiet, invoiceTrails[invoice.id] == nil || changed?.contains(invoice.id.lowercased()) == false { continue }
             guard let page = try? await api.recordActivity("invoice", id: invoice.id) else { continue }
             guard session.generation == generation, !Task.isCancelled else { return }
             invoiceTrails[invoice.id] = page.items
@@ -5531,13 +5614,14 @@ struct JobDetailView: View {
         guard isOnSite, let job else { closeout = nil; return }
         let generation = session.generation
         let loaded = try? await api.fieldCloseout(job.id)
-        guard session.generation == generation, self.job?.id == job.id else { return }
+        guard session.generation == generation, self.job?.id == job.id, loaded != nil || !LiveRefresh.quiet else { return }
         closeout = loaded
     }
 
     private func loadMediaCount() async {
         let request = UUID(); mediaCountRequest = request
-        mediaCount = nil; mediaCountContext = nil
+        // By itself, the count and the photos stay up until the new ones are here.
+        if !LiveRefresh.quiet { mediaCount = nil; mediaCountContext = nil }
         guard let context = liveMediaCountContext, let organization = session.activeOrganization?.id else { return }
         do {
             let loaded = try await api.fieldMediaPage(jobId, kind: "photo")

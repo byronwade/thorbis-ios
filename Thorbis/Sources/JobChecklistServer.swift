@@ -672,11 +672,15 @@ final class JobChecklistModel: ObservableObject {
         #endif
         guard !jobID.isEmpty else { return }
         let generation = api.requestGeneration
+        let quiet = LiveRefresh.quiet && loaded
+        let shown = runs
         do {
             async let freshRuns = api.checklistRuns(jobID: jobID)
             async let freshTemplates = api.checklistTemplates()
             let (jobRuns, list) = try await (freshRuns, freshTemplates)
             guard generation == api.requestGeneration else { return }
+            // Answers saved from here while the lists were read by themselves are newer than that read.
+            if quiet, runs != shown || !sending.isEmpty { return }
             runs = jobRuns; templates = list.filter { !$0.isArchived }
             ChecklistDraftStore.save(runs: jobRuns, owner: owner, jobID: jobID, defaults: defaults)
             ChecklistDraftStore.save(templates: templates, owner: owner, defaults: defaults)
@@ -687,7 +691,7 @@ final class JobChecklistModel: ObservableObject {
             await flush(api: api)
         } catch is CancellationError {
         } catch {
-            guard generation == api.requestGeneration else { return }
+            guard generation == api.requestGeneration, !quiet else { return }
             loaded = true
             if error.isConnectivityFailure { showingSaved = true; loadError = nil }
             else { loadError = ChecklistProblem(error).words() }
