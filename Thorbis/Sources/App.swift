@@ -368,15 +368,24 @@ final class Store: ObservableObject {
     /// never turn it into something the server confirmed.
     private var listedJobs: [Job] = []
     private var waitingTitles: [String: String] = [:]
-    private var editLink: AnyCancellable?
+    private var editLinks = Set<AnyCancellable>()
+
+    /// The detail screen overlays waiting edits itself, including notes that aren't in the list.
+    func confirmedJob(_ id: String) -> Job? { listedJobs.first { $0.id == id } }
+
+    private func acceptEdit(_ entry: OutboxEntry) {
+        guard let identity = cacheIdentity, entry.actorId == identity.actorID, entry.organizationId == identity.organizationID,
+              case .edit(let edit) = entry.action, let title = edit.title,
+              let index = listedJobs.firstIndex(where: { $0.id == edit.jobId }) else { return }
+        listedJobs[index] = listedJobs[index].withTitle(title)
+        showJobs()
+    }
 
     private func showJobs() {
         guard !waitingTitles.isEmpty else { jobs = listedJobs; return }
         jobs = listedJobs.map { row in
             guard let title = waitingTitles[row.id] else { return row }
-            return Job(id: row.id, customerId: row.customerId, title: title, status: row.status,
-                       createdAt: row.createdAt, updatedAt: row.updatedAt, allowedTransitions: row.allowedTransitions,
-                       scheduledFor: row.scheduledFor, assignedToUserId: row.assignedToUserId, locationId: row.locationId)
+            return row.withTitle(title)
         }
     }
 
@@ -540,7 +549,7 @@ final class Store: ObservableObject {
         nameFill = nil
         generation = UUID()
         refreshID = UUID()
-        editLink = nil
+        editLinks.removeAll()
         waitingTitles = [:]
         listedJobs = []
         jobs = []
@@ -554,7 +563,7 @@ final class Store: ObservableObject {
     /// Binds the on-device copy to the verified actor and workspace and shows it until
     /// the server answers. A nil pair (sign-out) deletes every cached workspace.
     func bindCache(actorID: String?, organizationID: String?, edits: FieldOutbox? = nil) {
-        editLink = nil
+        editLinks.removeAll()
         if let previous = cacheIdentity, previous.actorID != actorID || previous.organizationID != organizationID {
             invalidate()
         }
@@ -570,7 +579,8 @@ final class Store: ObservableObject {
             cachedAt = cached.savedAt
         }
         if let edits {
-            editLink = edits.$entries.sink { [weak self] entries in self?.followEdits(entries) }
+            edits.$entries.sink { [weak self] entries in self?.followEdits(entries) }.store(in: &editLinks)
+            edits.deliveredEdits.sink { [weak self] entry in self?.acceptEdit(entry) }.store(in: &editLinks)
         } else {
             followEdits([])
         }

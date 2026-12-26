@@ -80,6 +80,29 @@ struct EditJobDraft: Equatable {
     var isChanged: Bool { !update.isEmpty }
 }
 
+extension Job {
+    func withTitle(_ title: String) -> Job {
+        Job(id: id, customerId: customerId, title: title, status: status,
+            createdAt: createdAt, updatedAt: updatedAt, allowedTransitions: allowedTransitions,
+            scheduledFor: scheduledFor, assignedToUserId: assignedToUserId, locationId: locationId)
+    }
+}
+
+/// Keep the server's last answer separate from changes the crew can still discard in Review.
+struct JobDetailRecord {
+    var confirmed: JobRecord?
+
+    @MainActor func shown(in outbox: FieldOutbox) -> JobRecord? {
+        confirmed.map { outbox.applyingEdits(to: $0) }
+    }
+
+    mutating func accept(_ entry: OutboxEntry, actorID: String?, organizationID: String?) {
+        guard let job = confirmed, entry.actorId == actorID, entry.organizationId == organizationID,
+              job.organizationId == organizationID, case .edit(let edit) = entry.action, edit.jobId == job.id else { return }
+        confirmed = job.applying(edit.update)
+    }
+}
+
 extension JobRecord {
     /// The job as it reads with a change this phone still holds.
     func applying(_ update: FieldJobUpdate) -> JobRecord {
@@ -256,7 +279,7 @@ struct EditJobSheet: View {
             problem = "These changes couldn\u{2019}t be saved on this phone. Try again when you have signal."
             return
         }
-        onSaved(job.applying(update))
+        // The detail screen reads this change from the outbox until the server accepts it.
         if !session.isOffline {
             Task {
                 await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
