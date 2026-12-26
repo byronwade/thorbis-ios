@@ -8,7 +8,7 @@ final class WhatsNew: ObservableObject {
     @Published var showing: WhatsNewSheetContent?
     /// Set when the sign-in screen appears, so a first sign-in never opens the sheet.
     var signedInThisLaunch = false
-    /// Set when a link or notification opened the app: the person came for something else.
+    /// A link, notification or company setup takes priority for this launch.
     var skipThisLaunch = false
     /// Kept apart from `showing`, which a swipe down clears before `dismissed()` runs.
     private var presented: WhatsNewSheetContent?
@@ -42,6 +42,13 @@ final class WhatsNew: ObservableObject {
             return Array(notes.prefix(1))
         }
         return notes.filter { !seen.contains($0.id) }
+    }
+
+    func deferForCompanySetup() {
+        skipThisLaunch = true
+        // A first sign-in can close mid-setup, before the home screen records its baseline.
+        // On an update the existing baseline stays put, so unread notes are still offered later.
+        if signedInThisLaunch, seen == nil { markSeen(notes) }
     }
 
     func presentIfNeeded(build: String = WhatsNew.currentBuild) {

@@ -134,6 +134,42 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(WhatsNew(defaults: store, notes: [note("b"), note("a")]).pending(signedInThisLaunch: false).map(\.id), ["b"])
     }
 
+    func testCompanySetupKeepsAnUpdateUnreadUntilTheNextLaunch() {
+        let store = defaults()
+        store.set(["a"], forKey: WhatsNew.seenKey)
+        let notes = [note("b"), note("a")]
+        let first = WhatsNew(defaults: store, notes: notes)
+        first.signedInThisLaunch = true
+        first.deferForCompanySetup()
+        first.presentIfNeeded(build: "66")
+        XCTAssertNil(first.showing)
+        // Returning to the dashboard or rebuilding it after setup is still this launch.
+        first.presentIfNeeded(build: "66")
+        XCTAssertNil(first.showing)
+        XCTAssertEqual(store.stringArray(forKey: WhatsNew.seenKey), ["a"])
+
+        let next = WhatsNew(defaults: store, notes: notes)
+        next.presentIfNeeded(build: "66")
+        XCTAssertEqual(next.showing?.notes.map(\.id), ["b"])
+        next.dismissed()
+        let later = WhatsNew(defaults: store, notes: notes)
+        later.presentIfNeeded(build: "66")
+        XCTAssertNil(later.showing)
+    }
+
+    func testClosingDuringFreshCompanySetupDoesNotTurnItIntoAnUpdate() {
+        let store = defaults()
+        let notes = [note("b"), note("a")]
+        let first = WhatsNew(defaults: store, notes: notes)
+        first.signedInThisLaunch = true
+        first.deferForCompanySetup()
+        // The app closes before the dashboard gets its first chance to offer release notes.
+        let next = WhatsNew(defaults: store, notes: notes)
+        next.presentIfNeeded(build: "66")
+        XCTAssertNil(next.showing)
+        XCTAssertEqual(store.stringArray(forKey: WhatsNew.seenKey), ["a", "b"])
+    }
+
     func testSignInAfterAnUpdateStillShowsUnseenNotes() {
         let store = defaults()
         store.set(["a"], forKey: WhatsNew.seenKey)

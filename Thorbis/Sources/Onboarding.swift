@@ -1583,12 +1583,16 @@ struct BusinessSetupView: View {
 /// Opens the setup checklist once, right after this phone created a company.
 private struct BusinessSetupPrompt: ViewModifier {
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var whatsNew: WhatsNew
     @State private var showing = false
 
     func body(content: Content) -> some View {
         content
             .task(id: session.generation) {
-                guard session.startBusinessSetup, session.phase == .ready else { return }
+                guard session.startBusinessSetup, session.phase == .ready,
+                      session.can("organization.settings.edit") else { return }
+                // Reserve this launch before either presentation waits for the home screen.
+                whatsNew.deferForCompanySetup()
                 try? await Task.sleep(for: .milliseconds(400))
                 guard !Task.isCancelled, session.consumeBusinessSetup() else { return }
                 showing = true
