@@ -312,6 +312,16 @@ struct WorkspaceGateView: View {
                             }
                             .buttonStyle(RowPressStyle())
                             .accessibilityIdentifier("workspace-join")
+                            // Inside a company Settings leads there. Here nothing else does, and an
+                            // account can be deleted from every place it is signed in.
+                            if session.phase != .ready {
+                                WellDivider()
+                                NavigationLink { AccountAndDataView().thorbisBackButton() } label: {
+                                    WorkspaceActionRow(symbol: "person.crop.circle", title: "Account and data")
+                                }
+                                .buttonStyle(RowPressStyle())
+                                .accessibilityIdentifier("workspace-account")
+                            }
                             // Paper 29A: signing out is the menu's last row, signed in or choosing.
                             WellDivider()
                             Button { confirmSignOut = true } label: {
@@ -453,6 +463,13 @@ struct CreateCompanyForm: View {
                                 .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                                 .frame(minHeight: 44)
                         }
+                        // The person's own account, which can be deleted without a company too.
+                        NavigationLink { AccountAndDataView().thorbisBackButton() } label: {
+                            Text("Account and data").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityIdentifier("create-company-account")
                     }
                     .padding(.horizontal, 4)
                     .padding(.top, 40)
