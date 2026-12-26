@@ -164,6 +164,10 @@ struct EstimateRevisionEditorState: Equatable {
         (lines + options.flatMap(\.lines)).contains { (Self.parsePrice($0.unitPrice) ?? 0) < 0 }
     }
 
+    var needsDiscountCorrection: Bool {
+        lines.contains(where: \.needsDiscountCorrection) || options.contains { $0.lines.contains(where: \.needsDiscountCorrection) }
+    }
+
     var hasChanges: Bool {
         guard Self.cleaned(title) == estimate.title,
               Self.linesMatch(lines, originals: estimate.lines, storesGroups: storesLineGroups),

@@ -107,7 +107,7 @@ struct NewEstimateView: View {
             let canView = session.can("estimate.view", feature: "estimates")
             return jobID == nil ? canView : canView && session.can("job.edit", feature: "jobs")
         }
-        return session.can("estimate.create", feature: "estimates")
+        return session.can("estimate.create", feature: "estimates") && !lines.contains(where: \.needsDiscountCorrection)
     }
     private var recovery: EstimateCreationRecovery {
         .init(isSaving: busy, savedEstimateID: created?.id, createOutcomeUncertain: createOutcomeUncertain)
@@ -123,7 +123,7 @@ struct NewEstimateView: View {
             // Only a discount goes below zero.
             return price >= 0 || mayCredit
         }
-        return linesAreComplete && (total ?? 0) >= 0
+        return linesAreComplete && total.map { $0 >= 0 } == true
     }
 
     var body: some View {
@@ -307,7 +307,8 @@ struct NewEstimateView: View {
     }
 
     private var commitDisabledReason: String? {
-        canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
+        if created == nil && lines.contains(where: \.needsDiscountCorrection) { return EstimateDiscount.correction }
+        return canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
     }
 
     private func commit(present: Bool, options: Bool = false) {

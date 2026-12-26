@@ -84,7 +84,7 @@ struct EstimateRevisionEditorView: View {
 
     private var canSave: Bool {
         !busy && canEdit && revisionReady &&
-        editor.hasChanges && !editor.hasUnsupportedLineSources && (!editor.hasCreditLines || canDiscount)
+        editor.hasChanges && !editor.hasUnsupportedLineSources && !editor.needsDiscountCorrection && (!editor.hasCreditLines || canDiscount)
     }
 
     var body: some View {
@@ -187,7 +187,10 @@ struct EstimateRevisionEditorView: View {
                 LineRemovedToast(removed: removed, undo: undoRemove, expire: { withAnimation { self.removed = nil } })
             }
             if !keyboardUp && !typeSize.isAccessibilitySize { footerTotal }
-            if let descriptionProblem {
+            if editor.needsDiscountCorrection {
+                FieldProblem(message: EstimateDiscount.correction)
+                    .padding(.horizontal, Theme.gutter)
+            } else if let descriptionProblem {
                 FieldProblem(message: descriptionProblem)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.gutter)
