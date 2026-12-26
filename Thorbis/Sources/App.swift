@@ -309,6 +309,16 @@ struct ThorbisApp: App {
                     wait = OutboxRetry.longestWait
                 }
             }
+            .task(id: outbox.stoppedAt) {
+                // The signal went while work was being sent. The session finds out here, and the
+                // check above goes on until it is back; a passing loss is tried again in a minute.
+                guard outbox.stoppedAt != nil, session.phase == .ready else { return }
+                if !session.isOffline { await session.revalidate() }
+                guard !Task.isCancelled, !session.isOffline else { return }
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, session.phase == .ready, !session.isOffline else { return }
+                Task { await resync() }
+            }
             .onChange(of: scenePhase) { _, phase in
                 // Re-check without tearing down the session, the loaded work or navigation.
                 guard phase == .active, session.phase == .ready else { return }

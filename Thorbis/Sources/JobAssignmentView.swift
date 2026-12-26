@@ -96,6 +96,7 @@ struct JobAssignmentView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) private var dismiss
 
     @State private var job: JobRecord?
@@ -133,6 +134,7 @@ struct JobAssignmentView: View {
                 PaperEmptyState(symbol: "person.crop.circle.badge.xmark", title: "Assignment unavailable", message: "Your role can't assign jobs in this workspace.")
             } else {
                 if let error { ErrorBanner(message: error).padding(.horizontal, -Theme.gutter) }
+                if isCurrent, job != nil { KeptWithoutSignalNote() }
                 if loading { SkeletonRows(count: 4, inset: 0) }
                 if isCurrent, let job {
                     // Who has it now is said on that tech's row. Only a tech outside this roster, who
@@ -342,7 +344,8 @@ struct JobAssignmentView: View {
         } catch is CancellationError {
         } catch {
             guard operation == loadID, generation == session.generation else { return }
-            self.error = error.localizedDescription
+            self.error = error.isConnectivityFailure
+                ? "The team isn\u{2019}t saved on this phone yet. Assign someone when you have signal." : error.localizedDescription
         }
     }
 
@@ -361,13 +364,16 @@ struct JobAssignmentView: View {
         saving = true
         defer { saving = false }
         do {
-            let expected: FieldExpectedAssignee = job.assignedToUserId.map(FieldExpectedAssignee.user) ?? .unassigned
-            _ = try await api.assignFieldJob(jobID,
-                                             request: .init(userId: next, expected: expected))
+            let change = AssignPayload(jobId: jobID, userId: next, expected: job.assignedToUserId.map(FieldExpectedAssignee.user) ?? .unassigned)
+            let answer = try await outbox.sendOrKeep(.assign(change), label: assignees.first { $0.userId == next }?.displayName, api: api, session: session,
+                                                     isCurrent: { generation == session.generation && session.activeOrganization?.id == organizationID }) {
+                try await api.assignFieldJob(jobID, request: change.request)
+            }
             guard generation == session.generation,
                   session.can("job.assign", feature: "jobs"),
                   session.activeOrganization?.id == organizationID else { return }
-            await store.refresh(api)
+            // Without an answer it waits on this phone, where every list already shows it.
+            if answer != nil { await store.refresh(api) }
             guard generation == session.generation else { return }
             dismiss()
         } catch is CancellationError {

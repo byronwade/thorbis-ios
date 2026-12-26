@@ -9,6 +9,7 @@ struct DispatchBoardView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
     @StateObject private var addresses = JobAddressBook()
     @State private var people: [FieldAssignee] = []
     @State private var rosterLoaded = false
@@ -599,9 +600,12 @@ struct DispatchBoardView: View {
         let generation = session.generation
         movingJobID = job.id
         defer { movingJobID = nil }
-        let expected: FieldExpectedAssignee = job.assignedToUserId.map(FieldExpectedAssignee.user) ?? .unassigned
+        let change = AssignPayload(jobId: job.id, userId: person.userId, expected: job.assignedToUserId.map(FieldExpectedAssignee.user) ?? .unassigned)
         do {
-            _ = try await api.assignFieldJob(job.id, request: FieldAssignRequest(userId: person.userId, expected: expected))
+            let answer = try await outbox.sendOrKeep(.assign(change), label: person.displayName, api: api, session: session,
+                                                     isCurrent: { session.generation == generation }) {
+                try await api.assignFieldJob(job.id, request: change.request)
+            }
             guard session.generation == generation else { return }
             error = nil
             moved += 1
@@ -611,13 +615,15 @@ struct DispatchBoardView: View {
                 let moved = Job(id: job.id, customerId: job.customerId, title: job.title, status: job.status, createdAt: job.createdAt,
                                 updatedAt: job.updatedAt, allowedTransitions: job.allowedTransitions, scheduledFor: job.scheduledFor,
                                 assignedToUserId: person.userId, locationId: job.locationId)
-                toast?.wrappedValue = BoardToast(message: "Job reassigned to \(person.displayName)", undo: before.map { prior in
+                // Without an answer the move waits on this phone, and the board shows it already.
+                let words = answer == nil ? "\(person.displayName) gets this job when you\u{2019}re back online" : "Job reassigned to \(person.displayName)"
+                toast?.wrappedValue = BoardToast(message: words, undo: before.map { prior in
                     { Task { await move(moved, to: prior, announce: false) } }
                 })
             } else {
                 toast?.wrappedValue = nil
             }
-            if await store.refresh(api) == .failed { error = "Moved. The board could not refresh; pull to refresh." }
+            if answer != nil, await store.refresh(api) == .failed { error = "Moved. The board could not refresh; pull to refresh." }
         } catch is CancellationError {
         } catch let problem as Problem where problem.status == 409 {
             error = JobAssignmentRefusal.boardMessage(for: problem)

@@ -170,6 +170,63 @@ final class NewRecordWithoutSignalTests: XCTestCase {
         XCTAssertEqual(words, FieldOutbox.otherCustomerWords)
     }
 
+    // MARK: A new time or tech
+
+    private func time(_ value: String?, was: FieldExpectedSchedule = .unscheduled) -> OutboxEntry.Action {
+        .schedule(SchedulePayload(jobId: place, request: FieldScheduleRequest(scheduledFor: value, expectedPrior: was)))
+    }
+
+    func testAChangeIsSentWithSignalAndKeptWithoutIt() async throws {
+        let box = outbox()
+        let answer = try await box.sendOrKeep(time("2026-12-28T17:00:00.000Z"), policyVersion: 3, offline: false, isCurrent: { true }) { "saved" }
+        XCTAssertEqual(answer, "saved")
+        XCTAssertTrue(box.entries.isEmpty)
+
+        let kept = try await box.sendOrKeep(time("2026-12-28T17:00:00.000Z"), policyVersion: 3, offline: true, isCurrent: { true }) { () -> String in
+            XCTFail("Nothing is sent without signal"); return ""
+        }
+        XCTAssertNil(kept)
+        XCTAssertEqual(box.entries.count, 1)
+        XCTAssertEqual(box.waitingRecords.note(for: place), "The new time is waiting to send")
+
+        // With signal again, but the first one is still here: this one goes behind it, not past it.
+        let behind = try await box.sendOrKeep(.note(.init(jobId: place, body: "Side gate")), policyVersion: 3, offline: false, isCurrent: { true }) { "sent" }
+        XCTAssertNil(behind)
+        XCTAssertEqual(box.entries.count, 2)
+    }
+
+    func testAChangeWhoseSignalWentIsKeptAndARefusedOneIsNot() async throws {
+        let box = outbox()
+        let dropped = Problem(title: "Network error", status: nil, detail: nil, transportFailure: true)
+        let kept = try await box.sendOrKeep(time(nil), policyVersion: 3, offline: false, isCurrent: { true }) { () -> String in throw dropped }
+        XCTAssertNil(kept)
+        XCTAssertEqual(box.entries.count, 1)
+        box.clearAll()
+
+        // The server's no is said on the screen, and nobody else's change is kept for the next person.
+        for (problem, current) in [(Problem(title: "Conflict", status: 409, detail: "Moved."), true), (dropped, false)] {
+            do {
+                _ = try await box.sendOrKeep(time(nil), policyVersion: 3, offline: false, isCurrent: { current }) { () -> String in throw problem }
+                XCTFail("Said nothing")
+            } catch {
+                XCTAssertEqual((error as? Problem)?.status, problem.status)
+            }
+            XCTAssertTrue(box.entries.isEmpty)
+        }
+    }
+
+    func testASyncThatLosesTheSignalSaysSoUntilTheNextOne() async throws {
+        let box = outbox()
+        box.enqueue(time(nil), policyVersion: 3)
+        await box.drain(api: api([URLProtocolFixture.offline], for: box), useCommandEndpoint: true)
+        XCTAssertNotNil(box.stoppedAt)
+        XCTAssertEqual(box.entries.count, 1)
+
+        await box.drain(api: api([.init(200, job(place, customer: "c"))], for: box), useCommandEndpoint: true)
+        XCTAssertNil(box.stoppedAt)
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
     // MARK: What the forms read without signal
 
     func testACallerIsFoundByNumberAmongTheSavedCustomers() throws {

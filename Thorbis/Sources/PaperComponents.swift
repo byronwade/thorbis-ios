@@ -879,6 +879,23 @@ struct KeptWithoutSignalNote: View {
     }
 }
 
+/// Said where a change can't wait on this phone, before the person types or picks anything: it needs
+/// a connection. Nothing with signal. The commit beside it is disabled while this shows.
+struct NeedsSignalNote: View {
+    let words: String
+    @EnvironmentObject private var session: SessionController
+
+    var body: some View {
+        if session.isOffline {
+            Label(words, systemImage: "wifi.slash")
+                .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("needs-signal")
+        }
+    }
+}
+
 /// Lays chips out left to right and wraps to a new line when they run out of room.
 struct FlowRow: Layout {
     var spacing: CGFloat = 6

@@ -1229,7 +1229,7 @@ struct NewJobSheet: View {
                 } catch is CancellationError { return } catch { techSaved = error.isConnectivityFailure && stillHere() && keep() }
                 if !techSaved { failed.append("technician") }
             }
-            if !waits { _ = await store.refresh(api) }
+            if !waits { _ = await store.refresh(api) } else { outbox.sendNow(api: api, session: session) }
             guard stillHere() else { return }
             let owedNotice = owedProperty.flatMap { $0.customer.id == job.customerId ? $0.notice : nil }
             let earlierNotice = savedEarlier == nil ? nil

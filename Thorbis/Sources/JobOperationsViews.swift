@@ -1175,6 +1175,7 @@ struct JobScheduleView: View {
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var store: Store
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) var dismiss
     @State private var date: Date
     @State private var busy = false
@@ -1285,15 +1286,27 @@ struct JobScheduleView: View {
         .accessibilityIdentifier("schedule-clear-time")
     }
 
+    /// Sends the new time, or keeps it on this phone until there is signal (nil).
+    private func send(_ request: FieldScheduleRequest) async throws -> JobRecord? {
+        let generation = session.generation, organizationID = session.activeOrganization?.id
+        return try await outbox.sendOrKeep(.schedule(SchedulePayload(jobId: job.id, request: request)), api: api, session: session,
+                                           isCurrent: { generation == session.generation && session.activeOrganization?.id == organizationID }) {
+            try await api.scheduleFieldJob(job.id, request: request)
+        }
+    }
+
     /// Takes the time off the job (`POST /v1/jobs/{id}/schedule` with no time).
     private func clearTime() async {
         guard canClearTime, !busy else { return }
         busy = true
         defer { busy = false }
         do {
-            let updated = try await api.scheduleFieldJob(job.id, request: JobScheduleSelection.clearRequest(for: job))
-            onSaved(updated)
-            _ = await store.refresh(api)
+            if let updated = try await send(JobScheduleSelection.clearRequest(for: job)) {
+                onSaved(updated)
+                _ = await store.refresh(api)
+            } else {
+                onSaved(outbox.applyingEdits(to: job))
+            }
             dismiss()
         } catch is CancellationError {
         } catch let problem as Problem where problem.status == 409 {
@@ -1314,6 +1327,7 @@ struct JobScheduleView: View {
             ThorbisSheetHeader(title: "Schedule", onClose: { dismiss() })
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    KeptWithoutSignalNote().padding(.horizontal, Theme.gutter).padding(.bottom, 8)
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             PaperChoiceChip(title: "Today", isOn: isToday && !showsCalendar) {
@@ -1484,6 +1498,7 @@ struct JobScheduleView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 4)
+                    KeptWithoutSignalNote().padding(.horizontal, 4)
                     dayStrip
                     if showsCalendar {
                         DatePicker("Pick date", selection: calendarDateSelection, in: Date.distantPast..., displayedComponents: .date)
@@ -1526,7 +1541,8 @@ struct JobScheduleView: View {
                         // Paper 53B: who has the visit, then the text to the customer, on one card.
                         VStack(spacing: 0) {
                             assignedTechRow
-                            if textablePhone != nil {
+                            // The text goes out after the server has the time, so not without signal.
+                            if textablePhone != nil, !session.isOffline {
                                 customerTextRow.overlay(alignment: .top) { WellDivider(leading: 0) }
                             }
                         }
@@ -1645,7 +1661,9 @@ struct JobScheduleView: View {
 
     /// After Assign a technician closes: who the server says has the visit now.
     private func reloadAssignee() async {
-        guard let fresh = try? await api.fieldJob(job.id, requireFresh: true), fresh.id == job.id else { return }
+        // A tech picked without signal is on this phone only.
+        let waits = session.isOffline || outbox.holdsVisit(of: job.id)
+        guard let fresh = try? await api.fieldJob(job.id, requireFresh: !waits), fresh.id == job.id else { return }
         assignedID = fresh.assignedToUserId
     }
 
@@ -1800,7 +1818,11 @@ struct JobScheduleView: View {
         busy = true
         defer { busy = false }
         do {
-            let updated = try await api.scheduleFieldJob(job.id, request: request)
+            guard let updated = try await send(request) else {
+                onSaved(outbox.applyingEdits(to: job))
+                dismiss()
+                return
+            }
             saved = true
             onSaved(updated)
             switch await store.refresh(api) {

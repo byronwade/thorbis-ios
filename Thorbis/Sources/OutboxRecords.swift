@@ -360,6 +360,28 @@ extension [OutboxEntry] {
 }
 
 extension OutboxEntry.Action {
+    /// The record this change is to (`OutboxEntry.jobID`), or nil when it makes one.
+    var recordID: String? {
+        switch self {
+        case .progress(let payload): payload.jobId
+        case .note(let payload): payload.jobId
+        case .acknowledgeCheck(let payload): payload.jobId
+        case .complete(let payload): payload.jobId
+        case .invoiceSignature(let payload): payload.jobId
+        case .payment(let payload): payload.jobId ?? payload.invoiceId
+        case .organizationFact: OutboxEntry.organizationRecord
+        case .followUp(let payload): payload.jobId
+        case .edit(let payload): payload.jobId
+        case .newCustomer, .newJob: nil
+        case .newProperty(let payload): payload.customerId
+        case .newContact(let payload): payload.customerId
+        case .schedule(let payload): payload.jobId
+        case .assign(let payload): payload.jobId
+        case .customerEdit(let payload): payload.customerId
+        case .customerNote(let payload): payload.customerId
+        }
+    }
+
     /// The same change with records named as the server knows them (`WaitingRecords.sentAs`). Ids are
     /// UUIDs, so replacing the text can't touch anything else.
     func naming(_ sent: [String: String]) -> OutboxEntry.Action {
@@ -373,6 +395,45 @@ extension OutboxEntry.Action {
 extension FieldOutbox {
     /// What a form says when this phone can't keep what was typed either.
     static let notKeptWords = "This couldn\u{2019}t be saved on this phone. Free up some space, or try again when you have signal."
+
+    /// Sends a change to a job or a customer, or keeps it on this phone: without signal, when the
+    /// signal goes on the way, or while an earlier change to the same record still waits, so they
+    /// arrive in the order they were made.
+    /// - Parameter isCurrent: still the same person and workspace that made the change.
+    /// - Returns: the server's answer, or nil when the change waits here.
+    /// - Throws: the server's refusal, or that this phone couldn't keep the change either.
+    func sendOrKeep<Answer: Sendable>(_ action: OutboxEntry.Action, label: String? = nil, policyVersion: Int, offline: Bool,
+                                      isCurrent: @MainActor () -> Bool, send: @MainActor () async throws -> Answer) async throws -> Answer? {
+        func keep(since: Date?) throws -> Answer? {
+            guard enqueue(action, policyVersion: policyVersion, label: label, attemptedSince: since) != nil else {
+                throw Problem(title: "Not saved", status: nil, detail: Self.notKeptWords)
+            }
+            return nil
+        }
+        let record = action.naming(waitingRecords.sentAs).recordID
+        if offline || pending.contains(where: { $0.jobID == record }) { return try keep(since: nil) }
+        let started = Date()
+        do { return try await send() } catch {
+            guard error.isConnectivityFailure, isCurrent() else { throw error }
+            return try keep(since: started)
+        }
+    }
+
+    /// The same for a screen, which then tries what it kept at once (`sendNow`).
+    func sendOrKeep<Answer: Sendable>(_ action: OutboxEntry.Action, label: String? = nil, api: APIClient, session: SessionController,
+                                      isCurrent: @MainActor () -> Bool, send: @MainActor () async throws -> Answer) async throws -> Answer? {
+        let answer = try await sendOrKeep(action, label: label, policyVersion: session.policyVersion ?? 0, offline: session.isOffline,
+                                          isCurrent: isCurrent, send: send)
+        if answer == nil { sendNow(api: api, session: session) }
+        return answer
+    }
+
+    /// Tries what was just kept at once, unless the phone is known to have no signal: then it goes
+    /// as soon as there is some.
+    func sendNow(api: APIClient, session: SessionController) {
+        guard !session.isOffline else { return }
+        Task { await drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync")) }
+    }
 
     /// Keeps a new customer until there is signal, with their address as their first property and
     /// the person typed with them. Those two go after the customer, who shows in the lists at once.

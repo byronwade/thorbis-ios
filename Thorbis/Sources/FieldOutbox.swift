@@ -170,26 +170,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
 
     /// The record whose changes land in order (OF-06): the job, the customer for work on a customer,
     /// or the invoice for a payment on an invoice with no job. A new record is its own.
-    var jobID: String {
-        switch action {
-        case .progress(let payload): payload.jobId
-        case .note(let payload): payload.jobId
-        case .acknowledgeCheck(let payload): payload.jobId
-        case .complete(let payload): payload.jobId
-        case .invoiceSignature(let payload): payload.jobId
-        case .payment(let payload): payload.jobId ?? payload.invoiceId
-        case .organizationFact: Self.organizationRecord
-        case .followUp(let payload): payload.jobId
-        case .edit(let payload): payload.jobId
-        case .newCustomer, .newJob: id
-        case .newProperty(let payload): payload.customerId
-        case .newContact(let payload): payload.customerId
-        case .schedule(let payload): payload.jobId
-        case .assign(let payload): payload.jobId
-        case .customerEdit(let payload): payload.customerId
-        case .customerNote(let payload): payload.customerId
-        }
-    }
+    var jobID: String { action.recordID ?? id }
 
     /// The ordering key company details share: they land in the order they were typed.
     static let organizationRecord = "organization"
@@ -321,6 +302,9 @@ final class FieldOutbox: ObservableObject {
     @Published private(set) var photosToSend: [String: Int] = [:]
     /// Bumped after a sync sends anything, so open screens reload what the server now has.
     @Published private(set) var syncGeneration = 0
+    /// When the last sync stopped with work still here: no answer, or too many requests. The app
+    /// then checks the signal and tries again (App.swift).
+    @Published private(set) var stoppedAt: Date?
     /// Payments this session recorded from the queue. They keep holding their amount on an
     /// invoice screen until that screen has reloaded and sees them, so the same money can't
     /// look collectable again in between.
@@ -739,7 +723,10 @@ final class FieldOutbox: ObservableObject {
         case .assign(let payload):
             guard let job = try? await api.fieldJob(payload.jobId) else { return false }
             applied = job.assignedToUserId == payload.userId
-        case .note, .followUp, .edit, .newCustomer, .newProperty, .newContact, .newJob, .customerEdit, .customerNote:
+        case .customerEdit(let payload):
+            guard let saved = try? await api.fieldCustomer(payload.customerId, requireFresh: true) else { return false }
+            applied = saved.applying(payload.update) == saved
+        case .note, .followUp, .edit, .newCustomer, .newProperty, .newContact, .newJob, .customerNote:
             return false
         }
         return applied && current()
@@ -838,6 +825,7 @@ final class FieldOutbox: ObservableObject {
             api.requestGeneration == generation && api.normalizedOrigin == origin && canSend() && !Task.isCancelled
         }
         activeDrain = operation; syncing = true
+        stoppedAt = nil
         defer {
             if activeDrain == operation {
                 activeDrain = nil; syncing = false
@@ -867,6 +855,7 @@ final class FieldOutbox: ObservableObject {
         // Set once the server failed on a batch: it does not say which change it failed on, so the
         // rest go one at a time. The command ids stay the same, so what it did apply is not repeated.
         var oneAtATime = false
+        func noteStopped() { if current() { stoppedAt = clock() } }
         sending: while current(), let first = queue.first {
             if !retryNow, let retry = first.retry, !retry.isDue(at: clock()) { heldJobs.insert(first.jobID); continue }
             if waitsOnPhotos(first) {
@@ -893,6 +882,7 @@ final class FieldOutbox: ObservableObject {
                     noteFailure(first.id)
                     heldJobs.insert(first.jobID)
                 case .stop:
+                    noteStopped()
                     break sending
                 }
             } else {
@@ -904,6 +894,7 @@ final class FieldOutbox: ObservableObject {
                     noteFailure(first.id)
                     heldJobs.insert(first.jobID)
                 case .stop:
+                    noteStopped()
                     break sending
                 }
             }

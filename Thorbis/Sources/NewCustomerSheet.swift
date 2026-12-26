@@ -542,7 +542,7 @@ struct NewCustomerSheet: View {
                                        policyVersion: policyVersion, attemptedSince: since) != nil
                     }
                 }
-                if !outcome.waits { await store.refresh(api) }
+                if !outcome.waits { await store.refresh(api) } else { outbox.sendNow(api: api, session: session) }
                 onCreated(outcome.customer)
                 if outcome.savedEarlier {
                     // Their record says something else than the form: show it before anything else.

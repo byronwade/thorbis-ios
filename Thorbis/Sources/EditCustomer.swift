@@ -421,22 +421,41 @@ final class EditCustomerModel: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var saving = false
     @Published private(set) var saveError: String?
+    /// False without signal when this phone has never read where the customer's places are.
+    @Published private(set) var knowsPlaces = true
 
     init(customerID: String) { self.customerID = customerID }
 
-    func load(api: APIClient) async {
+    /// - Parameter waits: changes to this customer are still on this phone, so the server's own
+    ///   record would show the old ones.
+    func load(api: APIClient, waits: Bool = false) async {
         guard draft == nil else { return }
         loadError = nil
         do {
-            let record = try await api.fieldCustomer(customerID, requireFresh: true)
-            let locations = try await api.fieldLocations(customerID)
+            let record = try await customer(api: api, waits: waits)
+            var places: [ServiceLocationRecord]?
+            do { places = try await api.fieldLocations(customerID) } catch where error.isConnectivityFailure {}
             guard draft == nil else { return }
-            draft = EditCustomerDraft(record: record, locations: locations)
+            knowsPlaces = places != nil
+            draft = EditCustomerDraft(record: record, locations: places ?? [])
         } catch is CancellationError {
         } catch {
-            loadError = error.plainMessage(subject: "this customer")
+            loadError = error.isConnectivityFailure ? "This customer\u{2019}s details aren\u{2019}t saved on this phone. Try again when you have signal."
+                                                    : error.plainMessage(subject: "this customer")
         }
     }
+
+    /// The server's record, or without signal the one saved on this phone.
+    private func customer(api: APIClient, waits: Bool) async throws -> CustomerRecord {
+        if !waits {
+            do { return try await api.fieldCustomer(customerID, requireFresh: true) } catch where error.isConnectivityFailure {}
+        }
+        return try await api.fieldCustomer(customerID)
+    }
+
+    /// The address and the notes kept with it live on a service location, which has no way to be
+    /// changed later. A customer without one keeps the address on their own record, which has.
+    var placeNeedsSignal: Bool { !knowsPlaces || draft.map { $0.serviceStore != .customer } ?? false }
 
     /// Set once a new billing location was sent, until the server's answer is on the draft.
     private var billingSent = false
@@ -460,17 +479,27 @@ final class EditCustomerModel: ObservableObject {
 
     /// The customer record first, a new billing location, then the locations it had. Each is its own audited
     /// write; the draft is rebased after each so a retry only sends what is still unsaved.
-    /// Returns the saved record when everything went through.
-    func save(api: APIClient) async -> CustomerRecord? {
+    /// Without signal the customer's own fields wait on this phone; the locations can't.
+    /// Returns the saved record when everything went through or waits here.
+    /// - Parameter isCurrent: still the same person and workspace that opened the sheet.
+    func save(api: APIClient, outbox: FieldOutbox, policyVersion: Int, offline: Bool, isCurrent: @MainActor () -> Bool) async -> CustomerRecord? {
         guard var current = draft, !saving else { return nil }
         saving = true
         defer { saving = false }
         saveError = nil
+        /// What became of the customer's own fields, for the words when a location then can't be saved.
+        var others = ""
         do {
             let update = current.customerUpdate
             if !update.isEmpty {
-                let record = try await api.saveCustomerEdit(customerID, request: update)
-                current = current.rebased(record: record)
+                let before = current.original, expected = CustomerEditExpectation(changing: update, of: before)
+                let record = try await outbox.sendOrKeep(
+                    .customerEdit(CustomerEditPayload(customerId: customerID, update: update, expected: expected.isEmpty ? nil : expected)),
+                    label: before.name, policyVersion: policyVersion, offline: offline, isCurrent: isCurrent) {
+                    try await api.saveCustomerEdit(customerID, request: update)
+                }
+                others = record == nil ? "The other changes are kept on this phone. " : "The other changes are saved. "
+                current = current.rebased(record: record ?? before.applying(update))
                 draft = current
             }
             if let billing = current.newBillingAddress {
@@ -494,7 +523,7 @@ final class EditCustomerModel: ObservableObject {
         } catch is CancellationError {
             return nil
         } catch {
-            saveError = error.isConnectivityFailure ? "Saving needs a connection. Try again when you have signal."
+            saveError = error.isConnectivityFailure ? "\(others)The address and its notes need a connection. Try again when you have signal."
                                                     : error.plainMessage(subject: "this customer")
             return nil
         }
@@ -513,6 +542,7 @@ struct EditCustomerSheet: View {
     var onArchive: (() -> Void)? = nil
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: EditCustomerModel
     @State private var showErrors = false
@@ -545,7 +575,7 @@ struct EditCustomerSheet: View {
         .background(Theme.sidebar.ignoresSafeArea())
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(model.saving || model.draft?.hasChanges == true)
-        .task { await model.load(api: api) }
+        .task { await load() }
         .sheet(isPresented: $editingReferral) {
             if let draft = Binding($model.draft) {
                 ReferralSourceSheet(value: draft.referralSource)
@@ -577,18 +607,25 @@ struct EditCustomerSheet: View {
         if let saveError = model.saveError {
             ErrorBanner(message: saveError, tint: Theme.destructive, outer: 0)
         }
+        if canEdit, model.draft != nil { KeptWithoutSignalNote() }
         if let draft = Binding($model.draft) {
             form(draft)
         } else if let loadError = model.loadError {
-            ErrorBanner(message: loadError, action: ErrorBanner.Action(title: "Try again", run: { await model.load(api: api) }),
+            ErrorBanner(message: loadError, action: ErrorBanner.Action(title: "Try again", run: { await load() }),
                         outer: 0)
         } else {
             card { SkeletonRows(count: 3, leading: false, inset: 16) }
         }
     }
 
+    private func load() async {
+        await model.load(api: api, waits: outbox.waitingRecords.note(for: customerID) != nil)
+    }
+
     @ViewBuilder private func form(_ draft: Binding<EditCustomerDraft>) -> some View {
         let value = draft.wrappedValue
+        // Said before they type: the address and its notes can't wait on this phone.
+        let placeLocked = session.isOffline && model.placeNeedsSignal
         card {
             field("Name", text: draft.name, example: "Danielle Marlowe", focus: .name, content: .name,
                   error: showErrors ? value.nameError : nil, identifier: "edit-customer-name")
@@ -627,6 +664,8 @@ struct EditCustomerSheet: View {
                 }
             }
         }
+        .disabled(placeLocked)
+        if placeLocked { NeedsSignalNote(words: "Changing the address or its notes needs a connection.") }
 
         card {
             Button { editingReferral = true } label: {
@@ -670,6 +709,7 @@ struct EditCustomerSheet: View {
                         .font(Theme.font(15))
                         .lineLimit(2...10)
                         .focused($focused, equals: .notes)
+                        .disabled(placeLocked)
                         .accessibilityLabel("Notes")
                         .accessibilityIdentifier("edit-customer-notes")
                     if showErrors, let notesError = value.notesError { FieldProblem(message: notesError) }
@@ -785,7 +825,11 @@ struct EditCustomerSheet: View {
         showErrors = true
         guard canEdit, let draft = model.draft, draft.isValid else { return }
         guard draft.hasChanges else { dismiss(); return }
-        if let saved = await model.save(api: api) {
+        let generation = session.generation
+        let saved = await model.save(api: api, outbox: outbox, policyVersion: session.policyVersion ?? 0, offline: session.isOffline,
+                                     isCurrent: { session.generation == generation })
+        outbox.sendNow(api: api, session: session)
+        if let saved {
             onSaved(saved)
             dismiss()
         }
@@ -902,6 +946,7 @@ struct ArchiveCustomerView: View {
                 PaperHeader(title: "Archive customer", subtitle: customerName)
                     .environment(\.paperMenuButton, false)
                 VStack(alignment: .leading, spacing: 12) {
+                    NeedsSignalNote(words: "Archiving needs a connection.")
                     PaperSection("Reason") {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(CustomerArchiveReason.allCases.enumerated()), id: \.element.id) { index, option in
@@ -981,7 +1026,8 @@ struct ArchiveCustomerView: View {
                 .inkCommit()
             }
             .buttonStyle(PressStyle())
-            .disabled(busy || !canArchive)
+            .disabled(busy || !canArchive || session.isOffline)
+            .accessibilityHint(session.isOffline ? "Archiving needs a connection" : "")
             .accessibilityIdentifier("archive-customer-commit")
         }
         .paperActionBarGround(Theme.canvas, top: canArchive ? PaperActionBarMetrics.top : PaperActionBarMetrics.topUnderHint)
@@ -1032,6 +1078,7 @@ struct ArchivedCustomersView: View {
             VStack(alignment: .leading, spacing: 0) {
                 PaperPageTitle(title: "Archived customers", subtitle: "\(archived.count) archived \u{00B7} jobs and invoices are kept")
                 searchField.padding(.top, 16)
+                if canRestore { NeedsSignalNote(words: "Restoring needs a connection.").padding(.horizontal, PaperCardMetrics.margin).padding(.top, 12) }
                 if let error {
                     ErrorBanner(message: error, outer: PaperCardMetrics.margin).padding(.top, 12)
                 }
@@ -1116,7 +1163,7 @@ struct ArchivedCustomersView: View {
                     .paperButton(.secondary, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
-                .disabled(restoring != nil)
+                .disabled(restoring != nil || session.isOffline)
                 .accessibilityLabel("Restore \(customer.name)")
                 .accessibilityIdentifier("archived-customer-restore-\(customer.id)")
             }
