@@ -88,6 +88,9 @@ final class SessionController: ObservableObject {
     @Published private(set) var capabilities: Set<String> = []
     @Published private(set) var features: [String: FeatureDecision] = [:]
     @Published private(set) var error: String?
+    /// The person's account was deleted and that ended the sign-in: the login screen says so, until
+    /// somebody signs in here again. Not an error, so it is kept apart from `error`.
+    @Published private(set) var accountWasDeleted = false
     /// The server could not be reached at the last check; cached authority and data are in use.
     @Published private(set) var isOffline = false
     /// Policy version of the verified authority; offline command envelopes carry it.
@@ -135,8 +138,11 @@ final class SessionController: ObservableObject {
     /// Non-nil only after actor and workspace authority are verified. A nil pair
     /// retires session-owned drafts; ordinary foreground revalidation does not.
     var onVerifiedIdentity: ((_ actorID: String?, _ organizationID: String?) -> Void)?
-    /// Explicit sign-out only: device copies of work (cache, unsent changes) are deleted.
+    /// Explicit sign-out, and a deleted account: device copies of work (cache, unsent changes) are deleted.
     var onSignedOut: (() -> Void)?
+    /// A deleted account only, after `onSignedOut`: what a sign-out leaves for the person's next
+    /// sign-in here goes too, because there will be none.
+    var onAccountDeleted: ((AccountDeletionWatch) -> Void)?
     /// Awaited before sign-out or a workspace switch, while the session still authorizes requests.
     var onWillUnbindDevice: (() async -> Void)?
 
@@ -255,6 +261,7 @@ final class SessionController: ObservableObject {
             expiryTask?.cancel()
             scheduleExpiry(generation: sessionGeneration, deadline: min(sessionExpiry, authorityExpiry ?? sessionExpiry))
             saveSnapshot()
+            settleAccountDeletionWatch(for: currentUser.id)
             // Last, so a subscriber sees the whole verified state it announces.
             verificationRevision = UUID()
         } catch is CancellationError {
@@ -303,6 +310,7 @@ final class SessionController: ObservableObject {
 
     func signIn(email: String, password: String) async {
         guard !signingOut else { return }
+        accountWasDeleted = false
         let requestGeneration = invalidate(next: .signedOut)
         defaults.set(true, forKey: Self.explicitSignOutKey)
         api.clearSessionCookies()
@@ -330,6 +338,7 @@ final class SessionController: ObservableObject {
     @discardableResult
     func signUp(name: String, email: String, password: String) async -> NameProblem? {
         guard !signingOut else { return nil }
+        accountWasDeleted = false
         let requestGeneration = invalidate(next: .signedOut)
         defaults.set(true, forKey: Self.explicitSignOutKey)
         api.clearSessionCookies()
@@ -410,6 +419,11 @@ final class SessionController: ObservableObject {
         snapshots.clear()
         PriceBookCatalog.shared.clear()
         onSignedOut?()
+        if let watch = AccountDeletionWatch.load(defaults) {
+            AccountDeletionWatch.clear(defaults)
+            // The server has the request, so there is no next sign-in to keep anything for.
+            if watch.answered { onAccountDeleted?(watch) }
+        }
         onVerifiedIdentity?(nil, nil)
         let requestGeneration = invalidate(next: .restoring)
         do {
@@ -424,8 +438,47 @@ final class SessionController: ObservableObject {
         phase = .signedOut
     }
 
+    // MARK: A deleted account
+
+    /// The server has this person's deletion request, or may have it (`answered: false`). The
+    /// sign-in ends with the account a minute or two later, on whatever screen is open by then.
+    func watchAccountDeletion(answered: Bool) {
+        guard let user else { return }
+        AccountDeletionWatch(userID: user.id, companyIDs: organizations.map(\.id), since: Date(), answered: answered)
+            .save(defaults)
+    }
+
+    /// The server says nothing is being deleted.
+    func stopWatchingAccountDeletion() { AccountDeletionWatch.clear(defaults) }
+
+    /// The server just confirmed this sign-in. A deletion that was going to happen has happened by then.
+    private func settleAccountDeletionWatch(for userID: String) {
+        guard let watch = AccountDeletionWatch.load(defaults), watch.isOver(signedInAs: userID, at: Date()) else { return }
+        AccountDeletionWatch.clear(defaults)
+    }
+
+    /// The server just refused this sign-in. When a deletion was asked for, that is the deletion: this
+    /// phone's copies go the way an explicit sign-out takes them, and the person is told. False when
+    /// the sign-in ended for some other reason.
+    private func endDeletedAccount() -> Bool {
+        guard let watch = AccountDeletionWatch.load(defaults) else { return false }
+        AccountDeletionWatch.clear(defaults)
+        let now = Date()
+        guard watch.clearsPhone(at: now) else { return false }
+        defaults.set(true, forKey: Self.explicitSignOutKey)
+        snapshots.clear()
+        PriceBookCatalog.shared.clear()
+        onSignedOut?()
+        onAccountDeleted?(watch)
+        invalidate(next: .signedOut)
+        api.clearSessionCookies()
+        accountWasDeleted = watch.explainsSignOut(at: now)
+        return true
+    }
+
     private func invalidateUnauthorizedSession() {
         guard !signingOut, phase == .ready else { return }
+        if endDeletedAccount() { return }
         defaults.set(true, forKey: Self.explicitSignOutKey)
         snapshots.clear()
         invalidate(next: .failed)
@@ -472,6 +525,7 @@ final class SessionController: ObservableObject {
             )
             guard generation == requestGeneration else { return }
             guard let payload else {
+                if endDeletedAccount() { return }
                 // The server says this session is gone: the offline copy must not reopen it.
                 snapshots.clear()
                 phase = .signedOut
@@ -519,6 +573,7 @@ final class SessionController: ObservableObject {
                held.user.id != payload.user.id || !memberships.contains(where: { $0.id == held.organization.id }) {
                 snapshots.clear()
             }
+            settleAccountDeletionWatch(for: payload.user.id)
             user = payload.user
             organizations = memberships
             sessionDeadline = sessionExpiry
@@ -546,6 +601,7 @@ final class SessionController: ObservableObject {
             await loadAuthority(for: payload.user, organization: active,
                                 sessionExpiry: sessionExpiry, generation: requestGeneration)
         } catch {
+            if generation == requestGeneration, (error as? Problem)?.status == 401, endDeletedAccount() { return }
             fail(error, generation: requestGeneration)
         }
     }
@@ -612,6 +668,7 @@ final class SessionController: ObservableObject {
                            deadline: min(sessionExpiry, authorityExpiry ?? sessionExpiry))
             verificationRevision = UUID()
         } catch {
+            if generation == requestGeneration, (error as? Problem)?.status == 401, endDeletedAccount() { return }
             fail(error, generation: requestGeneration)
         }
     }

@@ -87,6 +87,13 @@ struct LoginView: View {
                         .padding(.horizontal, -PaperCardMetrics.margin).padding(.top, 12)
                         .accessibilityIdentifier("login-error")
                 }
+                if session.accountWasDeleted {
+                    // Good news of a kind, not a problem: the quiet strip.
+                    ErrorBanner(message: AccountDeletionWords.done, symbol: "checkmark.circle", tint: Theme.muted)
+                        .padding(.horizontal, -PaperCardMetrics.margin).padding(.top, 12)
+                        .accessibilityIdentifier("login-account-deleted")
+                        .onAppear { AccessibilityNotification.Announcement(AccountDeletionWords.done).post() }
+                }
                 if let warning = pendingMedia.cleanupWarning {
                     ErrorBanner(message: warning).padding(.horizontal, -PaperCardMetrics.margin).padding(.top, 12)
                         .accessibilityElement(children: .combine)
