@@ -201,7 +201,11 @@ final class PendingMediaStoreTests: XCTestCase {
         try await waitForRequests(2)
         await queue.drain(api: api, canUpload: { true }, storageSession: network)
         XCTAssertEqual(queue.items.count, 1); XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        let screen = Task { await queue.sendEnded(); return queue.items.count }
+        await Task.yield()
         gate.release(); await first.value
+        let left = await screen.value
+        XCTAssertEqual(left, 0, "The second screen hears when its file has gone")
         XCTAssertTrue(queue.items.isEmpty); XCTAssertEqual(queue.totalPendingCount, 0)
         let body = try XCTUnwrap(URLProtocolFixture.recorded.first?.body)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -421,6 +425,27 @@ final class PendingMediaStoreTests: XCTestCase {
         await retry.value
         XCTAssertEqual(queue.photosToSend(for: job), 0, "Refused again")
         XCTAssertEqual(queue.setAside, [photo.id])
+    }
+
+    func testARetryStoppedHalfwayLeavesARefusedFileRefused() async throws {
+        let queue = store(); queue.bind(scope)
+        let photo = media(); try queue.save(photo, data: Data("hello".utf8), context: try XCTUnwrap(queue.captureContext))
+        let first = URLProtocolFixture.session([refusal(422)])
+        await queue.drain(api: APIClient(session: first, baseURL: scope.origin), canUpload: { true }, storageSession: first)
+
+        // Send now, then the screen is closed before the server answers.
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let network = URLProtocolFixture.session([.init(201, registration(photo), gate: gate)])
+        let api = APIClient(session: network, baseURL: scope.origin)
+        let retry = Task { await queue.drain(api: api, canUpload: { true }, storageSession: network) }
+        await untilSent(1)
+        retry.cancel()
+        await retry.value
+
+        XCTAssertEqual(queue.setAside, [photo.id])
+        XCTAssertEqual(queue.photosToSend(for: job), 0, "No new answer, so the last one stands")
+        XCTAssertEqual(MediaUploadState.of(photo, in: queue), .failed("This file was refused."))
     }
 
     func testAChangeToTheListNeverPublishesAnEmptyOne() throws {

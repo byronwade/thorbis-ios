@@ -865,6 +865,35 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertEqual(sentPaths.last, "/v1/commands")
     }
 
+    func testAPhotoSavedWhileAnotherJobSendsJoinsThatSendAndFreesItsCompletion() async throws {
+        let box = outbox(), media = mediaStore(), first = file(job: jobA), second = file(job: jobB)
+        try media.save(first, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        let gate = URLProtocolFixture.Gate()
+        let complete = try XCTUnwrap(box.enqueue(.complete(.init(jobId: jobB)), policyVersion: 1))
+        let network = URLProtocolFixture.session([.init(201, registered(first)), .init(200, "{}"), .init(200, stored(first), gate: gate),
+                                                  .init(201, registered(second)), .init(200, "{}"), .init(200, stored(second)), applied(complete)])
+        let api = APIClient(session: network, baseURL: "https://app.thorbis.com")
+        let sent = expectation(description: "The held completion was sent")
+        box.follow(media) {
+            await box.drain(api: api, useCommandEndpoint: true)
+            sent.fulfill()
+        }
+        let photos = Task { await media.drain(api: api, jobID: self.jobA, canUpload: { true }, storageSession: network) }
+        await untilSent(3)
+
+        // The last photo of the other job is taken now, and its own sync finds the send busy.
+        try media.save(second, data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext))
+        await box.drain(after: media, jobID: jobB, api: api, useCommandEndpoint: true, canUpload: { true }, storageSession: network)
+        XCTAssertEqual(box.pending.map(\.id), [complete.id])
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 3)
+        gate.release()
+        await photos.value
+
+        await fulfillment(of: [sent], timeout: 5)
+        XCTAssertTrue(media.items.isEmpty); XCTAssertTrue(box.entries.isEmpty)
+        XCTAssertEqual(sentPaths.last, "/v1/commands")
+    }
+
     func testASendThatFreesNoCompletionStartsNoSync() async throws {
         let box = outbox(), media = mediaStore()
         for job in [jobA, jobB] { try media.save(file(job: job), data: Data("hello".utf8), context: try XCTUnwrap(media.captureContext)) }

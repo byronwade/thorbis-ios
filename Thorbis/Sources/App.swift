@@ -133,7 +133,7 @@ struct ThorbisApp: App {
             }
         }
         outbox.follow(pendingMedia) { [weak session, weak api, weak outbox, weak store] in
-            guard let session, let api, let outbox, session.phase == .ready, !session.isOffline else { return }
+            guard let session, let api, let outbox, session.phase == .ready, !session.isOffline, !outbox.syncing else { return }
             await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
             if outbox.lastSyncSent > 0 { await store?.refresh(api) }
         }
