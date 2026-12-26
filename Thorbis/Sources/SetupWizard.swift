@@ -39,8 +39,8 @@ enum SetupStep: String, CaseIterable, Identifiable {
     /// Why we ask (GuidedFlow: reason-for-data on every step).
     var reason: String {
         switch self {
-        case .trade: "One quick answer and your workspace is ready for your kind of work. Everything can change later."
-        case .company: "This shows up on the estimates and invoices your customers see."
+        case .trade: "Choose the work you do. You can change your trade later in Settings."
+        case .company: "Add your business name, address and phone number for estimates and invoices."
         case .legal: "Optional. Payment providers and lenders ask for these, so you only type them once."
         case .messages: "Estimates and invoices are emailed in your company’s name, and replies come back to you."
         case .customers: "Start with a full book of work — or skip and add people as you go."
@@ -351,7 +351,7 @@ struct SetupWizardView: View {
             } label: {
                 HStack(spacing: 8) {
                     if facts.saving { ProgressView().tint(.white) }
-                    Text(step == .done ? "Open Today" : "Continue")
+                    Text(step == .done ? "Open workspace" : "Continue")
                 }
                 .inkCommit()
             }
@@ -364,7 +364,7 @@ struct SetupWizardView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 12).padding(.bottom, 8)
             } else if index == 0 {
-                Text("\(steps.count) short steps · skip any · answers save as you go")
+                Text("Answers save as you go. You can finish later in Settings.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .padding(.top, 12).padding(.bottom, 8)
@@ -691,6 +691,7 @@ struct SetupWizardView: View {
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("setup-trade")
             .accessibilityValue(shown.isEmpty ? "Not set" : shown)
             .sensoryFeedback(.selection, trigger: facts.drafts["industry"])
         }
@@ -722,6 +723,7 @@ struct SetupWizardView: View {
                 .focused($focused, equals: key)
                 .fieldWell()
                 .accessibilityLabel(title + (required ? ", required" : ""))
+                .accessibilityIdentifier("setup-" + key)
         }
     }
 

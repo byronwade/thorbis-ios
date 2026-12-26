@@ -21,6 +21,18 @@ enum ReleaseNotes {
 
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            id: "2026-12-25-verify-account",
+            date: "2026-12-25",
+            highlights: [
+                .init(symbol: "envelope", title: "Confirm your email on your phone",
+                      detail: "Ask for a new link, then log in to set up your company or join your team."),
+                .init(symbol: "keyboard", title: "More room to type",
+                      detail: "On small screens, the links below the form move out of the keyboard’s way."),
+                .init(symbol: "building.2", title: "Keep your place during setup",
+                      detail: "Retry after a connection drops without creating a second company. Notification requests wait while you get started."),
+            ]
+        ),
+        ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [

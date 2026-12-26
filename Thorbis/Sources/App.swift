@@ -88,7 +88,7 @@ struct ThorbisApp: App {
             ReviewRequestsCache.clear()
             Task { @MainActor in RecentItems.shared.clear(); SpotlightIndex.shared.clear() }
         }
-        session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api] actorID, organizationID in
+        session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak session] actorID, organizationID in
             if let actorID, let organizationID {
                 inboxBoard?.bind(actorID: actorID, organizationID: organizationID)
             } else {
@@ -105,7 +105,8 @@ struct ThorbisApp: App {
                 // Expired, signed out elsewhere, no workspace: the widgets stop showing customers.
                 TodaySnapshot.clear()
             }
-            PushNotifications.shared.identityChanged(signedIn: actorID != nil && organizationID != nil)
+            PushNotifications.shared.identityChanged(signedIn: actorID != nil && organizationID != nil,
+                                                      startingSetup: session?.startBusinessSetup == true)
             outbox?.bind(actorID: actorID, organizationID: organizationID)
             if let actorID, let organizationID, let origin = api?.normalizedOrigin {
                 pendingMedia?.bind(PendingMediaScope(actorID: actorID, organizationID: organizationID, origin: origin))

@@ -4,6 +4,7 @@ struct SessionUser: Codable, Identifiable, Equatable {
     let id: String
     let name: String?
     let email: String?
+    var emailVerified: Bool?
 }
 
 struct SessionOrganization: Codable, Identifiable, Equatable {
@@ -65,6 +66,28 @@ struct SessionAuthority: Equatable {
 private struct SessionValidationError: LocalizedError {
     let reason: String
     var errorDescription: String? { reason }
+}
+
+/// An explicit null token means confirmation is pending. A missing key (or
+/// a successful HTML response) is not an account or a receipt for an email.
+private struct RegistrationReply: Decodable {
+    private enum CodingKeys: String, CodingKey { case user, token }
+    private struct Account: Decodable { let id: String }
+    let userID: String
+    let needsConfirmation: Bool
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        let account = try data.decode(Account.self, forKey: .user)
+        let token = try data.decode(String?.self, forKey: .token)
+        guard !account.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              token?.isEmpty != true else {
+            throw DecodingError.dataCorruptedError(forKey: .user, in: data,
+                                                   debugDescription: "Incomplete account response.")
+        }
+        userID = account.id
+        needsConfirmation = token == nil
+    }
 }
 
 /// Owns the authenticated actor and one active workspace. Every transition retires its
@@ -181,7 +204,7 @@ final class SessionController: ObservableObject {
     /// Paper 65B: after the server saved a new name, show it everywhere without a full restore.
     func applySavedName(_ name: String) {
         guard let current = user else { return }
-        user = SessionUser(id: current.id, name: name, email: current.email)
+        user = SessionUser(id: current.id, name: name, email: current.email, emailVerified: current.emailVerified)
     }
 
     func restore() async {
@@ -314,75 +337,190 @@ final class SessionController: ObservableObject {
             )
             guard generation == requestGeneration else { return }
             await loadSession(generation: requestGeneration)
-            guard generation == requestGeneration else { return }
-            if phase == .ready || phase == .choosingWorkspace || phase == .noWorkspace {
-                defaults.set(false, forKey: Self.explicitSignOutKey)
-            }
+            finishLogin(generation: requestGeneration)
         } catch {
+            guard generation == requestGeneration else { return }
+            if let problem = error as? Problem, (problem.code ?? problem.title) == "EMAIL_NOT_VERIFIED" {
+                confirmationEmail = email
+                return
+            }
             fail(error, generation: requestGeneration)
         }
     }
 
-    /// Owner registration (Better Auth `POST /api/auth/sign-up/email`). A new account has no
-    /// workspace yet, so this lands on `.noWorkspace`, where the owner names their company.
-    /// Returns the name problem when the server refused the name (INVALID_PERSON_NAME) and this
-    /// request is still the current one, so the form can show it under the name field.
+    /// Held only in memory until the next identity change. Safari may confirm
+    /// the address, but its cookies never stand in for this phone's session.
+    @Published private(set) var confirmationEmail: String?
+
+    /// Hosts requiring verification deliberately return no session. A previous
+    /// host can still issue a session immediately, which must match the new user.
     @discardableResult
-    func signUp(name: String, email: String, password: String) async -> NameProblem? {
+    func signUp(name: String, email: String, password: String, invitationID: String? = nil) async -> NameProblem? {
         guard !signingOut else { return nil }
         let requestGeneration = invalidate(next: .signedOut)
         defaults.set(true, forKey: Self.explicitSignOutKey)
         api.clearSessionCookies()
         do {
-            struct Registration: Encodable { let name: String; let email: String; let password: String }
-            let _: APIClient.EmptyResponse = try await api.send(
+            struct Registration: Encodable {
+                let name: String
+                let email: String
+                let password: String
+                let callbackURL: String
+            }
+            let reply: RegistrationReply = try await api.send(
                 "POST", "/api/auth/sign-up/email",
-                body: Registration(name: name, email: email, password: password), authed: false
+                body: Registration(name: name, email: email, password: password,
+                                   callbackURL: InvitationLink.verificationCallback(for: invitationID)),
+                authed: false
             )
             guard generation == requestGeneration else { return nil }
-            await loadSession(generation: requestGeneration)
-            guard generation == requestGeneration else { return nil }
-            if phase == .ready || phase == .choosingWorkspace || phase == .noWorkspace {
-                defaults.set(false, forKey: Self.explicitSignOutKey)
+            if reply.needsConfirmation {
+                confirmationEmail = email
+                return nil
             }
+            await loadSession(generation: requestGeneration, expectedUser: reply.userID)
+            finishLogin(generation: requestGeneration)
         } catch {
+            guard generation == requestGeneration else { return nil }
+            if let problem = error as? Problem,
+               (problem.code ?? problem.title)?.hasPrefix("USER_ALREADY_EXISTS") == true {
+                // Older hosts returned an explicit conflict. Give everyone the
+                // same next steps, including a way to log in or ask for a link.
+                confirmationEmail = email
+                return nil
+            }
             let refused = (error as? Problem)?.nameRefusal(.person)
-            // Read before `fail`, which starts a new generation.
-            let current = generation == requestGeneration
             fail(error, generation: requestGeneration)
-            return current ? refused : nil
+            return refused
         }
         return nil
     }
 
-    /// Set when this phone just created a company, so the owner is walked through setup once.
-    @Published var startBusinessSetup = false
+    private func finishLogin(generation requestGeneration: UUID) {
+        guard generation == requestGeneration else { return }
+        if phase == .ready || phase == .choosingWorkspace || phase == .noWorkspace {
+            defaults.set(false, forKey: Self.explicitSignOutKey)
+        } else if phase == .signedOut {
+            fail(SessionValidationError(reason: "We couldn’t keep you signed in. Try logging in again."),
+                 generation: requestGeneration)
+        }
+    }
 
-    /// Creates a company the signed-in account owns (Better Auth `POST /api/auth/organization/create`,
-    /// which makes the creator its owner), then opens it like any other workspace.
-    /// Throws so the form can keep what was typed and say why.
+    /// A lost activation or a relaunch must not strand a new owner. Only the
+    /// original account, company and service may pick up this setup intent.
+    private static let pendingSetupKey = "thorbis.onboarding.pendingSetup"
+    @Published private(set) var startBusinessSetup = false
+
+    private func pendingSetupMatches(actor: String, company: String) -> Bool {
+        let pending = defaults.stringArray(forKey: Self.pendingSetupKey)
+        guard let origin = api.normalizedOrigin else { return false }
+        return pending == [origin, actor, company]
+    }
+
+    func consumeBusinessSetup() -> Bool {
+        guard startBusinessSetup, phase == .ready, let actor = user?.id,
+              let company = activeOrganization?.id, pendingSetupMatches(actor: actor, company: company),
+              can("organization.settings.edit") else { return false }
+        startBusinessSetup = false
+        defaults.removeObject(forKey: Self.pendingSetupKey)
+        return true
+    }
+
+    private struct NewCompany: Encodable {
+        let name: String
+        let slug: String
+        let keepCurrentActiveOrganization = true
+    }
+
+    private var pendingCompany: NewCompany?
+    private var creatingCompany = false
+
+    /// Keep a stable slug until the server confirms the outcome. A phone can go
+    /// offline after the transaction commits but before the response arrives.
     func createCompany(name: String) async throws {
-        guard !signingOut, user != nil else { throw Problem(title: nil, status: nil, detail: "Sign in again to create a company.") }
-        struct NewCompany: Encodable { let name: String; let slug: String }
-        let created: SessionOrganization = try await api.send(
-            "POST", "/api/auth/organization/create",
-            body: NewCompany(name: name, slug: CompanySlug.make(from: name)), authed: false
-        )
-        guard !created.id.isEmpty else { throw Problem(title: nil, status: nil, detail: "The company was not created. Try again.") }
+        guard !signingOut, let account = user?.id else {
+            throw Problem(title: nil, status: nil, detail: "Sign in again to create a company.")
+        }
+        guard !creatingCompany else { return }
+        let requestGeneration = generation
+        creatingCompany = true
+        defer { if generation == requestGeneration { creatingCompany = false } }
+
+        if pendingCompany != nil || phase == .noWorkspace {
+            // The confirmation link can finish setup in Safari while this
+            // phone still shows the first-company form. Recheck before writing.
+            struct Membership: Decodable { let id: String; let name: String; let slug: String? }
+            let current: [Membership] = try await api.send(
+                "GET", "/api/auth/organization/list", authed: false, requireFresh: true
+            )
+            guard generation == requestGeneration, !signingOut, user?.id == account else { throw CancellationError() }
+            guard Set(current.map(\.id)).count == current.count,
+                  current.allSatisfy({ !$0.id.isEmpty && !$0.name.isEmpty }) else {
+                throw SessionValidationError(reason: "We couldn’t check your companies. Try again.")
+            }
+            if let pendingCompany, let match = current.first(where: { $0.slug == pendingCompany.slug }) {
+                try await openNewCompany(SessionOrganization(id: match.id, name: match.name))
+                return
+            }
+            if phase == .noWorkspace, let first = current.first {
+                organizations = current.map { SessionOrganization(id: $0.id, name: $0.name) }
+                pendingCompany = nil
+                if current.count == 1 {
+                    await selectOrganization(id: first.id)
+                } else {
+                    phase = .choosingWorkspace
+                }
+                return
+            }
+        }
+
+        let request = pendingCompany.flatMap { $0.name == name ? $0 : nil }
+            ?? NewCompany(name: name, slug: CompanySlug.make(from: name))
+        pendingCompany = request
+        let created: SessionOrganization
+        do {
+            created = try await api.send("POST", "/api/auth/organization/create", body: request, authed: false)
+        } catch {
+            // A definite refusal can be corrected immediately. Leave uncertain
+            // outcomes for the membership check on the next tap.
+            if generation == requestGeneration, let problem = error as? Problem,
+               user?.emailVerified == false, problem.status == 403,
+               ["YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION", "EMAIL_NOT_VERIFIED"]
+                .contains(problem.code ?? problem.title ?? "") {
+                confirmationEmail = user?.email
+            }
+            if generation == requestGeneration, let status = (error as? Problem)?.status,
+               [400, 401, 403, 422].contains(status) {
+                pendingCompany = nil
+            }
+            throw error
+        }
+        guard generation == requestGeneration, !signingOut, user?.id == account else { throw CancellationError() }
+        try await openNewCompany(created)
+    }
+
+    private func openNewCompany(_ created: SessionOrganization) async throws {
+        guard !created.id.isEmpty, !created.name.isEmpty else {
+            throw Problem(title: nil, status: nil, detail: "We couldn’t confirm your company. Try again.")
+        }
         if !organizations.contains(where: { $0.id == created.id }) { organizations.append(created) }
-        startBusinessSetup = true
+        if let account = user?.id, let origin = api.normalizedOrigin {
+            defaults.set([origin, account, created.id], forKey: Self.pendingSetupKey)
+        }
         await selectOrganization(id: created.id)
     }
 
     func selectOrganization(id: String) async {
         guard !signingOut else { return }
-        guard organizations.contains(where: { $0.id == id }), user != nil else {
+        guard organizations.contains(where: { $0.id == id }), let account = user?.id else {
             error = "That workspace is unavailable."
             return
         }
         let knownOrganizations = organizations
+        let oldGeneration = generation
         // Notifications for the old workspace stop before the switch.
         await onWillUnbindDevice?()
+        guard !signingOut, generation == oldGeneration, user?.id == account else { return }
         snapshots.clear()
         // The widgets drop the old workspace's jobs before the new one writes its own.
         TodaySnapshot.clear()
@@ -394,7 +532,7 @@ final class SessionController: ObservableObject {
                 body: Selection(organizationId: id), authed: false
             )
             guard generation == requestGeneration else { return }
-            await loadSession(generation: requestGeneration, expectedOrganization: id,
+            await loadSession(generation: requestGeneration, expectedUser: account, expectedOrganization: id,
                               knownOrganizations: knownOrganizations)
         } catch {
             fail(error, generation: requestGeneration)
@@ -408,6 +546,7 @@ final class SessionController: ObservableObject {
         await onWillUnbindDevice?()
         defaults.set(true, forKey: Self.explicitSignOutKey)
         snapshots.clear()
+        defaults.removeObject(forKey: Self.pendingSetupKey)
         PriceBookCatalog.shared.clear()
         onSignedOut?()
         onVerifiedIdentity?(nil, nil)
@@ -454,6 +593,10 @@ final class SessionController: ObservableObject {
         activeOrganization = nil
         organizations = []
         user = nil
+        confirmationEmail = nil
+        pendingCompany = nil
+        creatingCompany = false
+        startBusinessSetup = false
         error = nil
         api.auth = .none
         api.displayName = ""
@@ -464,6 +607,7 @@ final class SessionController: ObservableObject {
     }
 
     private func loadSession(generation requestGeneration: UUID,
+                             expectedUser: String? = nil,
                              expectedOrganization: String? = nil,
                              knownOrganizations: [SessionOrganization]? = nil) async {
         do {
@@ -479,6 +623,7 @@ final class SessionController: ObservableObject {
                 return
             }
             guard !payload.user.id.isEmpty,
+                  expectedUser.map({ $0 == payload.user.id }) ?? true,
                   payload.session.userId.map({ $0 == payload.user.id }) ?? true,
                   let sessionExpiry = Self.date(payload.session.expiresAt)
             else { throw SessionValidationError(reason: "Invalid session identity.") }
@@ -559,7 +704,7 @@ final class SessionController: ObservableObject {
                 body: Selection(organizationId: id), authed: false
             )
             guard generation == requestGeneration else { return }
-            await loadSession(generation: requestGeneration, expectedOrganization: id,
+            await loadSession(generation: requestGeneration, expectedUser: user?.id, expectedOrganization: id,
                               knownOrganizations: memberships)
         } catch {
             fail(error, generation: requestGeneration)
@@ -604,6 +749,7 @@ final class SessionController: ObservableObject {
             self.authorityGeneration = binding.generation
             self.authorityOrigin = api.normalizedOrigin
             self.error = nil
+            self.startBusinessSetup = pendingSetupMatches(actor: actor.id, company: organization.id)
             self.phase = .ready
             if !can("job.view", feature: "jobs") { onJobAuthorityRevoked?() }
             saveSnapshot()
