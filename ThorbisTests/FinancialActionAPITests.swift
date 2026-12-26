@@ -322,6 +322,26 @@ final class FinancialActionAPITests: XCTestCase {
         XCTAssertEqual(Set(snapshot.keys), Set(["kind", "addedByUserId", "capturedAt"]))
     }
 
+    func testDiscountSentAgainAfterALostAnswerCarriesTheSameLineID() async throws {
+        let line = try XCTUnwrap(UUID(uuidString: "018F0000-0000-7000-8000-00000000F201"))
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, invoice), .init(200, invoice)]), baseURL: "https://app.thorbis.com")
+
+        for _ in 1...2 {
+            _ = try await client.discountFieldInvoice(invoiceID, lineID: line, expectedLinesRevision: 3, amountCents: 15_000, reason: "Loyalty")
+        }
+
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        for request in URLProtocolFixture.recorded {
+            XCTAssertEqual(request.method, "POST")
+            XCTAssertEqual(request.url?.path, "/v1/invoices/\(invoiceID)/discount")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any])
+            XCTAssertEqual(body["lineId"] as? String, "018f0000-0000-7000-8000-00000000f201", "The server reads ids in lower case.")
+            XCTAssertEqual(body["expectedLinesRevision"] as? Int, 3)
+            XCTAssertEqual(body["description"] as? String, "Loyalty")
+            XCTAssertEqual((body["amount"] as? [String: Any])?["amount"] as? Int, 15_000)
+        }
+    }
+
     func testCashPaymentRequiresStableKeyAndDecodesPhysicalServiceProvenance() async throws {
         let payment = #"{"id":"00000000-0000-4000-8000-00000000000b","organizationId":"00000000-0000-4000-8000-000000000002","invoiceId":"00000000-0000-4000-8000-00000000000a","amount":{"amount":2500,"currency":"USD"},"method":"cash","status":"recorded","collectionEvidence":{"purpose":"physical_service","source":{"kind":"job","id":"00000000-0000-4000-8000-000000000001"}},"idempotencyKey":"cash-receipt-1","recordedAt":"2026-10-26T12:00:00Z"}"#
         let client = APIClient(session: URLProtocolFixture.session([.init(201, payment), .init(200, "{\"items\":[\(payment)]}")]), baseURL: "https://app.thorbis.com")

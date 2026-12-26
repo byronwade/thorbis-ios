@@ -931,11 +931,17 @@ final class CustomerSelfEditModel: ObservableObject {
         } catch is CancellationError {
             if writeInFlight { saveNeedsReconciliation = true; saveError = "Some changes may have saved. Check the customer record before trying again." }
         } catch {
-            if writeInFlight || pendingWrite != nil {
+            let needsSignal = "Saving needs a connection. Try again when you have signal."
+            if writeInFlight, error.neverReachedServer, (try? checkpoint(current, pending: nil)) != nil {
+                // This write never left the phone, so there is nothing to look for on the record: a
+                // new contact would never be found there and could not be saved again. The edits
+                // still to send stay, and Save sends them. A timeout is not this.
+                saveError = needsSignal
+            } else if writeInFlight || pendingWrite != nil {
                 saveNeedsReconciliation = true
                 saveError = "Some changes may have saved. Check the customer record before trying again."
             } else {
-                saveError = error.isConnectivityFailure ? "Saving needs a connection. Try again when you have signal." : error.localizedDescription
+                saveError = error.isConnectivityFailure ? needsSignal : error.localizedDescription
             }
         }
     }}

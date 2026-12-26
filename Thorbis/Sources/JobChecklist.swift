@@ -57,6 +57,17 @@ enum JobChecklistStore {
         UserDefaults.standard.set(all, forKey: key)
     }
 
+    /// Every job with something filled in and not posted yet, for every company and person: sign-out
+    /// deletes them all.
+    static func unsentSlots(defaults: UserDefaults = .standard) -> Set<String> {
+        let filled = (defaults.dictionary(forKey: key) ?? [:]).filter { _, value in
+            guard let data = value as? Data, let run = try? JSONDecoder().decode(ChecklistRun.self, from: data) else { return false }
+            return !run.done.isEmpty || !run.photos.isEmpty ||
+                run.readings.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        return Set(filled.keys)
+    }
+
     static func clearAll() { UserDefaults.standard.removeObject(forKey: key) }
 }
 

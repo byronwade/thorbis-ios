@@ -203,7 +203,7 @@ struct SettingsView: View {
             return "24 changes on this phone haven't synced yet. Signing out deletes them. 12 saved photos or documents have not uploaded yet. Signing out deletes all of them, including media in other workspaces and older saved photos."
         }
         #endif
-        return pendingMedia.signOutWarning(outboxWarning: outbox.signOutWarning)
+        return SignOutLoss.words(media: pendingMedia, outbox: outbox)
     }
 
     private var notificationLabel: String? {
@@ -226,7 +226,7 @@ struct SignOutSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 320
 
-    private var unsynced: Bool { warning.contains("Signing out deletes") }
+    private var unsynced: Bool { SignOutLoss.isNamed(in: warning) }
 
     var body: some View {
         // The sheet is as tall as its words. A long warning at the largest text sizes is taller than

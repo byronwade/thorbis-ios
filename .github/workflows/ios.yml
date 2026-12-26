@@ -35,6 +35,8 @@ jobs:
           python3 scripts/ui_test_shards.py --tablet --shards 1 --check
       - name: Test the guard, the shard planner, the re-run rule and the CPU load record
         run: python3 -m unittest -v scripts.tests.test_stock_control_guard scripts.tests.test_ui_test_shards scripts.tests.test_ci_cancelled_taps scripts.tests.test_ci_run_ui_tests scripts.tests.test_ci_cpu_load
+      - name: Test the rule for a merge that was already tested
+        run: python3 -m unittest -v scripts.tests.test_ci_already_tested
       - name: Test the keyboard warm-up
         run: python3 -m unittest -v scripts.tests.test_ci_keyboard_warm
       - name: Check the What's new notes
@@ -152,9 +154,38 @@ jobs:
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=incremental build
 
+  # Whether a push to main merges the exact files whose UI tests already passed on the pull request
+  # (BYR-2018): scripts/ci_already_tested.py. Main then runs no UI test, and the runners go to the
+  # pull requests that wait.
+  already-tested:
+    name: Already tested
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      tested: ${{ steps.answer.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Did the UI tests pass on these files
+        id: answer
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tested=$(python3 scripts/ci_already_tested.py)
+          echo "The UI tests passed on these files: $tested"
+          echo "tested=$tested" >>"$GITHUB_OUTPUT"
+
   ui:
     name: UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
-    needs: build
+    needs: [build, already-tested]
+    # A run where the answer is missing tests.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.already-tested.outputs.tested != 'true' }}
     runs-on: macos-15
     # Shards are balanced by measured seconds (scripts/ui_test_weights.tsv), and a class longer than
     # one shard's share is cut by test. Four iPhone jobs and one iPad job fit the five macOS jobs this
@@ -338,8 +369,8 @@ jobs:
   # runs are for reading. The warm-up is the iPhone job's, unchanged apart from the device.
   ui-ipad:
     name: iPad UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
-    needs: [build, ipad-scope]
-    if: needs.ipad-scope.outputs.run == 'true'
+    needs: [build, ipad-scope, already-tested]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.already-tested.outputs.tested != 'true' && needs.ipad-scope.outputs.run == 'true' }}
     runs-on: macos-15
     # 120, not 90: a job that runs out of time loses its results. The iPad classes run as one job, so
     # it and the four iPhone jobs fit the five macOS jobs run at once (BYR-1897). With one job its
@@ -463,14 +494,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # One check to require instead of four: green only when every shard passed.
+  # One check to require instead of four: green only when every shard passed, or when they already
+  # passed on these files and none ran.
   ui-tests:
     name: UI tests
     if: always()
-    needs: ui
+    needs: [ui, already-tested]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every UI test shard passed
+        env:
+          UI: ${{ needs.ui.result }}
+          TESTED: ${{ needs.already-tested.outputs.tested }}
         run: |
-          [[ "${{ needs.ui.result }}" == "success" ]] || { echo "UI test shards: ${{ needs.ui.result }}" >&2; exit 1; }
+          [[ "$UI" == "success" || ( "$UI" == "skipped" && "$TESTED" == "true" ) ]] || { echo "UI test shards: $UI" >&2; exit 1; }

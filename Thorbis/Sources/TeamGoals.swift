@@ -136,6 +136,9 @@ struct PendingTeamGoalEdits {
         defaults.set(try? JSONEncoder().encode(all), forKey: storageKey)
     }
 
+    /// Edits not sent yet, for every company and person.
+    var count: Int { load().values.reduce(0) { $0 + $1.count } }
+
     func edits(actorID: String, organizationID: String) -> [TeamGoalEdit] {
         load()[scope(actorID, organizationID)] ?? []
     }
