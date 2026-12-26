@@ -65,7 +65,7 @@ final class CompanyReopeningTests: XCTestCase {
     }
 
     func testWithoutSignalTheChangeCanWaitOnThisPhone() async {
-        let (api, _) = await opened([refused, URLProtocolFixture.offline])
+        let (api, session) = await opened([refused, URLProtocolFixture.offline])
         do {
             let _: APIClient.EmptyResponse = try await api.send("POST", "/v1/customers", body: Body(name: "Ann"))
             XCTFail("Nothing was saved")
@@ -73,6 +73,8 @@ final class CompanyReopeningTests: XCTestCase {
             XCTAssertTrue(error.isConnectivityFailure)
             XCTAssertTrue(error.neverReachedServer)
         }
+        // Read last, so the session lives until then: without one there is nothing to open again.
+        XCTAssertEqual(session.phase, .ready)
     }
 
     /// The command route answers command by command. Work for this company is never set aside as refused.
