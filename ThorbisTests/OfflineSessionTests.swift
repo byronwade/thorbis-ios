@@ -304,6 +304,108 @@ final class OfflineSessionTests: XCTestCase {
         }
     }
 
+    private var forbidden: URLProtocolFixture.Reply {
+        .init(403, #"{"status":403,"title":"Forbidden"}"#)
+    }
+
+    func testForbiddenAtAnyForegroundCheckCannotReopenTheSavedCompanyOffline() async {
+        let checks = [signIn[0], signIn[2], signIn[3]]
+        for index in checks.indices {
+            await checkInterruptedRestore(Array(checks.prefix(index)) + [forbidden], "Foreground check \(index)")
+        }
+    }
+
+    func testForbiddenWhileRestoringCannotLeaveTheCompanyForTheNextOfflineLaunch() async {
+        for index in signIn.indices {
+            let snapshots = MemorySessionSnapshotStore()
+            let original = make(signIn, snapshots: snapshots)
+            await original.restore()
+            XCTAssertTrue(original.can("job.view", feature: "jobs"))
+            let blocked = make(Array(signIn.prefix(index)) + [forbidden], snapshots: snapshots)
+            var retiredJobs = 0
+            blocked.onJobAuthorityRevoked = { retiredJobs += 1 }
+            await blocked.restore()
+            XCTAssertNotEqual(blocked.phase, .ready)
+            XCTAssertEqual(retiredJobs, 1, "Retire saved job details on the widget too")
+            XCTAssertNil(snapshots.snapshot, "Cold check \(index)")
+            let reopened = make([URLProtocolFixture.offline], snapshots: snapshots)
+            await reopened.restore()
+            XCTAssertNil(reopened.activeOrganization, "Cold check \(index)")
+            XCTAssertFalse(reopened.can("job.view", feature: "jobs"))
+        }
+    }
+
+    func testLostFeaturesCannotUndoCatalogRevocationOrGrantANewRole() async {
+        let restricted = catalog.replacingOccurrences(of: #"["job.view","job.edit"]"#, with: #"["customer.view"]"#)
+        XCTAssertNotEqual(restricted, catalog)
+        for cold in [false, true] {
+            let snapshots = MemorySessionSnapshotStore()
+            let loss: [URLProtocolFixture.Reply] = [.init(200, restricted), URLProtocolFixture.offline]
+            let first = make(signIn + (cold ? [] : [signIn[0]] + loss), snapshots: snapshots)
+            await first.restore()
+            let old = first.authorityRevision
+            XCTAssertTrue(first.can("job.view", feature: "jobs"))
+            let controller = cold ? make(Array(signIn.prefix(2)) + loss, snapshots: snapshots) : first
+            var retiredJobs = 0
+            controller.onJobAuthorityRevoked = { retiredJobs += 1 }
+            if cold { await controller.restore() } else { await controller.revalidate() }
+            if !cold { XCTAssertNotEqual(controller.authorityRevision, old) }
+            XCTAssertEqual(retiredJobs, 1)
+            XCTAssertFalse(controller.can("job.view", feature: "jobs"))
+            XCTAssertFalse(controller.can("job.edit"))
+            XCTAssertFalse(controller.can("customer.view"), "A partial refresh does not grant any new access")
+            XCTAssertFalse(snapshots.snapshot?.capabilities.contains("job.view") == true)
+            let reopened = make([URLProtocolFixture.offline], snapshots: snapshots)
+            await reopened.restore()
+            XCTAssertFalse(reopened.can("job.view"))
+            XCTAssertFalse(reopened.can("customer.view"))
+        }
+    }
+
+    func testIncompleteRefreshKeepsUnchangedJobViewingButCannotEditOrGainAccess() async {
+        let reduced = catalog.replacingOccurrences(of: #""job.edit""#, with: #""customer.view""#)
+        XCTAssertNotEqual(reduced, catalog)
+        let controller = make(signIn + [signIn[0], .init(200, reduced), .init(503, #"{"status":503}"#)])
+        await controller.restore()
+        let revision = controller.authorityRevision
+        var retiredJobs = 0
+        controller.onJobAuthorityRevoked = { retiredJobs += 1 }
+        await controller.revalidate()
+        XCTAssertTrue(controller.isOffline)
+        XCTAssertNotEqual(controller.authorityRevision, revision)
+        XCTAssertTrue(controller.can("job.view", feature: "jobs"))
+        XCTAssertFalse(controller.can("job.edit"))
+        XCTAssertFalse(controller.can("customer.view"))
+        XCTAssertEqual(retiredJobs, 0)
+    }
+
+    func testTemporaryFailuresAtEachUnchangedCheckKeepOnlyTheVerifiedSession() async {
+        let outages = [URLProtocolFixture.offline,
+                       .init(429, #"{"status":429,"title":"Too many requests"}"#),
+                       .init(503, #"{"status":503,"title":"Unavailable"}"#)]
+        for outage in outages {
+            for cold in [false, true] {
+                let checks = cold ? signIn : [signIn[0], signIn[2], signIn[3]]
+                for index in checks.indices {
+                    let snapshots = MemorySessionSnapshotStore()
+                    let current = Array(checks.prefix(index)) + [outage]
+                    let first = make(signIn + (cold ? [] : current), snapshots: snapshots)
+                    await first.restore()
+                    let revision = first.authorityRevision
+                    let saved = snapshots.snapshot
+                    let controller = cold ? make(current, snapshots: snapshots) : first
+                    if cold { await controller.restore() } else { await controller.revalidate() }
+                    XCTAssertTrue(controller.isOffline)
+                    XCTAssertEqual(controller.phase, .ready)
+                    XCTAssertEqual(controller.activeOrganization?.id, org)
+                    XCTAssertTrue(controller.can("job.view", feature: "jobs"))
+                    XCTAssertEqual(snapshots.snapshot, saved)
+                    if !cold { XCTAssertEqual(controller.authorityRevision, revision) }
+                }
+            }
+        }
+    }
+
     func testASessionThatStillNamesTheCompanyOpensOfflineWhenTheCompanyListHasNoSignal() async {
         let snapshots = MemorySessionSnapshotStore()
         let online = make(signIn, snapshots: snapshots)

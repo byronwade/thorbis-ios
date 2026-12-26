@@ -176,7 +176,7 @@ final class SessionController: ObservableObject {
         didSet { ScopedRecordFavorites.shared.retireSession(generation: oldValue, authority: authorityRevision) }
     }
     var onInvalidate: (() -> Void)?
-    /// Called after verified policy publication when job access has been revoked.
+    /// Called as soon as an authoritative answer retires access to saved job details.
     var onJobAuthorityRevoked: (() -> Void)?
     /// Non-nil only after actor and workspace authority are verified. A nil pair
     /// retires session-owned drafts; ordinary foreground revalidation does not.
@@ -257,9 +257,8 @@ final class SessionController: ObservableObject {
         await loadSession(generation: requestGeneration)
     }
 
-    /// Foreground and reconnect check. Keeps the session, the loaded work and the
-    /// user's place in the app; only a changed identity, a signed-out or expired
-    /// session, or a 401 falls back to a full restore. No signal keeps the session.
+    /// A foreground or reconnect check keeps the user's place when access is unchanged.
+    /// Losing signal cannot override a denial already received during this check.
     func revalidate() async {
         guard !signingOut else { return }
         guard phase == .ready, let currentUser = user, let currentOrganization = activeOrganization else {
@@ -281,13 +280,16 @@ final class SessionController: ObservableObject {
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             let binding = catalog.authority
             guard binding.actorId == currentUser.id, binding.organizationId == currentOrganization.id,
-                  binding.policyVersion > 0, !binding.generation.isEmpty
+                  binding.policyVersion > 0, !binding.generation.isEmpty,
+                  Set(catalog.capabilities).count == catalog.capabilities.count,
+                  catalog.capabilities.allSatisfy({ !$0.isEmpty })
             else { await restoreWithoutOldAuthority(); return }
             var authorityExpiry: Date?
             if let raw = catalog.authorityExpiresAt ?? binding.authorityExpiresAt {
                 guard let parsed = Self.date(raw), Date() < parsed else { await restoreWithoutOldAuthority(); return }
                 authorityExpiry = parsed
             }
+            let retiredJobs = applyCatalogRemovals(catalog)
             let exposure: FeaturesPayload = try await api.send("GET", "/v1/features", authed: false)
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             guard exposure.organizationId == currentOrganization.id else { await restoreWithoutOldAuthority(); return }
@@ -313,7 +315,7 @@ final class SessionController: ObservableObject {
             policyVersion = binding.policyVersion
             authorityGeneration = binding.generation
             authorityOrigin = api.normalizedOrigin
-            if !can("job.view", feature: "jobs") { onJobAuthorityRevoked?() }
+            if !retiredJobs, !can("job.view", feature: "jobs") { onJobAuthorityRevoked?() }
             isOffline = false
             expiryTask?.cancel()
             scheduleExpiry(generation: sessionGeneration, deadline: min(sessionExpiry, authorityExpiry ?? sessionExpiry))
@@ -325,7 +327,7 @@ final class SessionController: ObservableObject {
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             // Unreachable or failing server: keep working on the verified session until its own deadlines.
             if error.isTransientServerFailure { isOffline = true }
-            else if (error as? Problem)?.status == 401 { await restoreWithoutOldAuthority() }
+            else if Self.accessDenied(error) { await restoreWithoutOldAuthority() }
             else { await restore() }
         }
     }
@@ -333,8 +335,39 @@ final class SessionController: ObservableObject {
     /// The live answer already ruled out the saved session or workspace. If signal drops
     /// on the next read, restore must not reopen the very copy the server rejected.
     private func restoreWithoutOldAuthority() async {
-        snapshots.clear()
+        forgetDeniedAccess()
         await restore()
+    }
+
+    private static func accessDenied(_ failure: Error) -> Bool {
+        let status = (failure as? Problem)?.status
+        return status == 401 || status == 403
+    }
+
+    private func forgetDeniedAccess() {
+        let hadJobs = capabilities.contains("job.view") || snapshots.load()?.capabilities.contains("job.view") == true
+        snapshots.clear()
+        if hadJobs { onJobAuthorityRevoked?() }
+    }
+
+    /// The next read can fail or be cancelled. Remove revoked rights before it starts,
+    /// and wait for the complete features response before granting or saving new ones.
+    private func applyCatalogRemovals(_ catalog: CatalogPayload) -> Bool {
+        let allowed = Set(catalog.capabilities)
+        var retiredJobs = false
+        if let saved = snapshots.load(),
+           saved.user.id != catalog.authority.actorId || saved.organization.id != catalog.authority.organizationId
+            || !Set(saved.capabilities).isSubset(of: allowed) {
+            retiredJobs = saved.capabilities.contains("job.view") && !allowed.contains("job.view")
+            snapshots.clear()
+        }
+        if phase == .ready, !capabilities.isSubset(of: allowed) {
+            retiredJobs = retiredJobs || (capabilities.contains("job.view") && !allowed.contains("job.view"))
+            authorityRevision = UUID()
+            capabilities.formIntersection(allowed)
+        }
+        if retiredJobs { onJobAuthorityRevoked?() }
+        return retiredJobs
     }
 
     private func saveSnapshot() {
@@ -862,6 +895,7 @@ final class SessionController: ObservableObject {
             } else {
                 authorityExpiry = nil
             }
+            let retiredJobs = applyCatalogRemovals(catalog)
             let exposure: FeaturesPayload = try await api.send("GET", "/v1/features", authed: false)
             guard generation == requestGeneration else { return }
             guard exposure.organizationId == organization.id,
@@ -884,7 +918,7 @@ final class SessionController: ObservableObject {
             self.error = nil
             self.startBusinessSetup = pendingSetupMatches(actor: actor.id, company: organization.id)
             self.phase = .ready
-            if !can("job.view", feature: "jobs") { onJobAuthorityRevoked?() }
+            if !retiredJobs, !can("job.view", feature: "jobs") { onJobAuthorityRevoked?() }
             saveSnapshot()
             onVerifiedIdentity?(actor.id, organization.id)
             scheduleExpiry(generation: requestGeneration,
@@ -913,7 +947,7 @@ final class SessionController: ObservableObject {
         let description = failure.plainMessage()
         // Only an answer that proves the session or membership is gone forgets the offline copy.
         // A captive portal or a CDN page must not end a technician's offline access.
-        if failure is SessionValidationError || (failure as? Problem)?.status == 401 { snapshots.clear() }
+        if failure is SessionValidationError || Self.accessDenied(failure) { forgetDeniedAccess() }
         invalidate(next: .failed)
         error = description
     }
