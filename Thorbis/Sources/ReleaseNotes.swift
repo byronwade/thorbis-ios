@@ -2,15 +2,38 @@ import Foundation
 
 /// What changed in each update, shown once in the What's new sheet (design.thorbis.com MA-19..MA-22).
 ///
-/// How to add notes: the pull request that changes what people see adds a new entry at the TOP
-/// of `all`, with an id that is never reused. Unshipped entries fold together in the sheet, so
-/// two PRs in one build just means two entries. Write for the person doing the work (MA-21):
+/// How to add notes: the pull request that changes what people see adds ONE NEW FILE,
+/// `Thorbis/Resources/ReleaseNotes/<id>.json`, with an id that is never reused. Nothing else is
+/// edited, so two pull requests never collide on a note (BYR-2016). Unshipped notes fold together
+/// in the sheet. Write for the person doing the work (MA-21):
 /// - `title`: what they can now do, at most 40 characters ("Mark arrived from the lock screen").
 /// - `detail`: one sentence, at most 110 characters, in domain words. No ticket ids or code names.
 /// - At most five highlights per entry; anything smaller goes in `fixes` as a count.
 /// - `symbol` is an SF Symbol outline name. A change nobody can see gets no note.
-/// `WhatsNewTests` checks every rule above.
+/// `scripts/release_notes.py --check` and `WhatsNewTests` check every rule above.
 enum ReleaseNotes {
+    /// Every note, newest first: the files, then the entries written before files were used.
+    static let all: [ReleaseNote] = newestFirst(added() + archive)
+
+    /// The notes that have a file of their own. A file that cannot be read is left out, so a bad
+    /// note can never stop the app; the check above fails before one can ship.
+    static func added(in bundle: Bundle = .main) -> [ReleaseNote] {
+        let files = bundle.urls(forResourcesWithExtension: "json", subdirectory: "ReleaseNotes") ?? []
+        return files
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .compactMap { (file: URL) -> ReleaseNote? in
+                guard let data = try? Data(contentsOf: file) else { return nil }
+                return try? JSONDecoder().decode(ReleaseNote.self, from: data)
+            }
+    }
+
+    /// By date, newest first; notes of one day keep the order they came in.
+    static func newestFirst(_ notes: [ReleaseNote]) -> [ReleaseNote] {
+        notes.enumerated()
+            .sorted { ($0.element.date, $1.offset) > ($1.element.date, $0.offset) }
+            .map(\.element)
+    }
+
     /// "A simpler Collect payment" (2026-11-16) describes the collect screen as it is now, so it
     /// names only the ways that screen offers in this build (TapToPayReadiness.buildEnabled).
     static func collectPaymentDetail(tapToPayEnabled: Bool) -> String {
@@ -19,61 +42,16 @@ enum ReleaseNotes {
             : "Show a code to scan leads, with Text a pay link, Check, Cash and Bank transfer or other underneath."
     }
 
-    static let all: [ReleaseNote] = [
-        ReleaseNote(
-            id: "2026-12-25-nothing-stuck",
-            date: "2026-12-25",
-            highlights: [
-                .init(symbol: "tray.and.arrow.up", title: "One stuck change won\u{2019}t hold other jobs",
-                      detail: "If a saved change can\u{2019}t send, only later work on that job waits. Cash and other jobs still go."),
-                .init(symbol: "text.bubble", title: "Problems explained in plain words",
-                      detail: "A refused payment, finish or save now says what\u{2019}s wrong, in dollars, and what to do next."),
-                .init(symbol: "person.2", title: "Customer names on every open job",
-                      detail: "Names now load for all of today\u{2019}s, upcoming and open jobs, however many you have."),
-                .init(symbol: "calendar", title: "See what happened to a follow-up",
-                      detail: "After a follow-up goes to the office, the job shows its booked date or why it was closed."),
-                .init(symbol: "clock.arrow.circlepath", title: "Activity you can read",
-                      detail: "Estimates and invoices list events like Approval link created and Discount added."),
-            ],
-            fixes: 4),
-        ReleaseNote(
-            id: "2026-12-25-see-the-whole-job",
-            date: "2026-12-25",
-            highlights: [
-                .init(symbol: "person.2", title: "See who has the job and who did what",
-                      detail: "The job names its tech, and Activity says who moved it, wrote a note or changed the time."),
-                .init(symbol: "photo.on.rectangle", title: "Photos the office added, on the job",
-                      detail: "Photos added to a job on the web now show with the ones taken on a phone."),
-                .init(symbol: "calendar", title: "Open any day on Schedule",
-                      detail: "Pick a day, past or coming, from the filter menu. A visit can also start at any time you set."),
-                .init(symbol: "clock", title: "Tell the customer when you\u{2019}ll arrive",
-                      detail: "On my way uses your drive time, or the time you pick, in the email the customer gets."),
-                .init(symbol: "questionmark.circle", title: "Write to Thorbis from Help",
-                      detail: "Email support, send feedback, or copy a report of what went wrong to send with it."),
-            ],
-            fixes: 14),
-        ReleaseNote(
-            id: "2026-12-25-edit-booked-job",
-            date: "2026-12-25",
-            highlights: [
-                .init(symbol: "pencil", title: "Edit a job after booking it",
-                      detail: "Change the title, description or address from the job\u{2019}s menu. Titles and notes also save without signal."),
-                .init(symbol: "person.crop.circle.badge.minus", title: "Take a tech off a job",
-                      detail: "Pick No one for now when you assign. The job goes back to unassigned until someone takes it."),
-                .init(symbol: "calendar.badge.minus", title: "Clear a visit\u{2019}s time",
-                      detail: "Open Schedule on the job and clear the time. The job waits with the unscheduled ones."),
-                .init(symbol: "person.badge.key", title: "Ready-made roles for your team",
-                      detail: "Make someone a manager or CSR in one tap, or start a new role from one and change it."),
-                .init(symbol: "envelope", title: "Send a payment receipt again",
-                      detail: "Open a payment on its invoice to see the receipt, or email it to the customer again."),
-            ]
-        ),
+    /// Closed: the notes written before each had its own file. Add a file instead of an entry here.
+    static let archive: [ReleaseNote] = [
         ReleaseNote(
             id: "2026-12-09-email-estimate",
             date: "2026-12-09",
             highlights: [
                 .init(symbol: "envelope", title: "Email an estimate to the customer",
                       detail: "From the estimate\u{2019}s menu. They get a link to see every line, choose an option and approve."),
+                .init(symbol: "creditcard", title: "Email an invoice to the customer",
+                      detail: "From the invoice\u{2019}s menu. They get a link to see the balance, download the PDF and pay by card."),
             ]
         ),
         ReleaseNote(
@@ -2467,7 +2445,7 @@ enum ReleaseNotes {
     ]
 }
 
-struct ReleaseNote: Identifiable, Equatable, Sendable {
+struct ReleaseNote: Identifiable, Equatable, Sendable, Decodable {
     /// Stable and never reused: the sheet remembers which ids a person has seen.
     let id: String
     /// The day the change merged, as yyyy-MM-dd.
@@ -2476,7 +2454,7 @@ struct ReleaseNote: Identifiable, Equatable, Sendable {
     /// Smaller fixes, shown only as a count.
     var fixes = 0
 
-    struct Highlight: Equatable, Sendable {
+    struct Highlight: Equatable, Sendable, Decodable {
         let symbol: String
         let title: String
         let detail: String
@@ -2491,4 +2469,19 @@ struct ReleaseNote: Identifiable, Equatable, Sendable {
 
     /// "Oct 28"
     var dayLabel: String { day?.formatted(.dateTime.month(.abbreviated).day()) ?? date }
+}
+
+/// In an extension, so the plain initialiser with a default for `fixes` stays.
+extension ReleaseNote {
+    private enum CodingKeys: String, CodingKey {
+        case id, date, highlights, fixes
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        date = try values.decode(String.self, forKey: .date)
+        highlights = try values.decode([Highlight].self, forKey: .highlights)
+        fixes = try values.decodeIfPresent(Int.self, forKey: .fixes) ?? 0
+    }
 }

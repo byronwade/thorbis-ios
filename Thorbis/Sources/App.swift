@@ -15,6 +15,7 @@ struct ThorbisApp: App {
     @StateObject private var outbox: FieldOutbox
     @StateObject private var menuLayout = MenuLayout()
     @StateObject private var whatsNew: WhatsNew
+    @StateObject private var appUpdate: AppUpdateGate
     @State private var publicEstimateToken: String?
     /// Paper 05A–05C: an invitation being accepted, from a link or the login screen's paste.
     @ObservedObject private var pendingInvitation = PendingInvitation.shared
@@ -135,6 +136,11 @@ struct ThorbisApp: App {
             case .customer(let id): store?.requestedRecord = .customer(id)
             }
         }
+        outbox.follow(pendingMedia) { [weak session, weak api, weak outbox, weak store] in
+            guard let session, let api, let outbox, session.phase == .ready, !session.isOffline, !outbox.syncing else { return }
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
+            if outbox.lastSyncSent > 0 { await store?.refresh(api) }
+        }
         // Lock Screen and Dynamic Island step buttons run here, through the same session and outbox.
         JobStepIntentRunner.configure(api: api, session: session, outbox: outbox, store: store)
         PushNotifications.shared.start(api: api, store: store, pushOn: { [weak session] in session?.isOn(.staffPush) ?? false })
@@ -144,9 +150,13 @@ struct ThorbisApp: App {
         #if DEBUG
         PerfProbe.runDateBenchmark()
         _whatsNew = StateObject(wrappedValue: PaperPreview.enabled ? WhatsNew(defaults: PaperPreview.defaults()) : WhatsNew())
+        let appUpdate = PaperPreview.enabled ? PaperPreview.updateGate() : AppUpdateGate()
         #else
         _whatsNew = StateObject(wrappedValue: WhatsNew())
+        let appUpdate = AppUpdateGate()
         #endif
+        api.onMinimumBuild = { [weak appUpdate] in appUpdate?.heard($0) }
+        _appUpdate = StateObject(wrappedValue: appUpdate)
         _api = StateObject(wrappedValue: api)
         _store = StateObject(wrappedValue: store)
         _session = StateObject(wrappedValue: session)
@@ -232,10 +242,9 @@ struct ThorbisApp: App {
             .environmentObject(connectivity)
             .environmentObject(outbox)
             .environmentObject(pendingMedia)
-            // OF-03: media waiting on the phone counts in the sync line and holds a queued Complete.
-            .onReceive(pendingMedia.$items) { outbox.notePendingMedia($0) }
             .environmentObject(menuLayout)
             .environmentObject(whatsNew)
+            .environmentObject(appUpdate)
             .font(Theme.font(15))
             .foregroundStyle(Theme.foreground)
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
@@ -331,11 +340,8 @@ extension ThorbisApp {
         await session.revalidate()
         guard session.phase == .ready, !session.isOffline else { return }
         // Photos first: a queued Complete job may depend on them meeting the photo requirement.
-        await pendingMedia.drain(api: api, canUpload: { session.can("job.edit", feature: "jobs") })
-        outbox.notePendingMedia(pendingMedia.items)
-        if !outbox.pending.isEmpty {
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"))
-        }
+        await outbox.drain(after: pendingMedia, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"),
+                           canUpload: { session.can("job.edit", feature: "jobs") })
         await store.refresh(api)
         // Checklist answers kept on this phone while there was no signal.
         await ChecklistSync.flushAll(api: api, session: session)
@@ -359,6 +365,7 @@ final class Store: ObservableObject {
     }
     /// Latched when a link, notification or Live Activity asked for a record this launch, since
     /// RootView clears the request as soon as it opens it. What's new waits for the next launch.
+    /// `AppUpdatePrompt` clears it in the background, so each return to the app is judged afresh.
     var openedForRecord = false
     /// Bumped by the "Show my schedule" shortcut; RootView switches to Schedule.
     @Published var requestedSchedule = 0 {

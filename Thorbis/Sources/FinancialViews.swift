@@ -209,9 +209,7 @@ struct EstimateDetailView: View {
     /// "Email to customer" result: who it went to, shown under the header.
     @State private var emailedTo: String?
     @State private var emailing = false
-    /// One key for this revision's email until the server answers it, so a second tap after a
-    /// timeout can't send the customer the same estimate twice.
-    @State private var emailKey = RetryKey<Int>()
+    @State private var emailKey = DocumentEmailKey()
     @State private var openCustomer: Customer?
     /// Whether the header has scrolled under the bar (the title joins the bar).
     @State private var headerCollapsed = false
@@ -812,13 +810,14 @@ struct EstimateDetailView: View {
         emailing = true
         defer { emailing = false }
         do {
-            let sent = try await api.emailEstimate(id, revisionNumber: revision, idempotencyKey: emailKey.key(for: revision))
-            emailKey.settle(after: nil)
+            let sent = try await api.emailEstimate(id, revisionNumber: revision,
+                                                   idempotencyKey: emailKey.key(for: "\(id)#\(revision)"))
+            emailKey.sent()
             emailedTo = sent.recipientAddress
             error = nil
             succeeded += 1
         } catch is CancellationError {} catch {
-            emailKey.settle(after: error)
+            emailKey.failed(error)
             emailedTo = nil
             self.error = error.isConnectivityFailure
                 ? "Emailing needs a connection. Try again when you're back online."
@@ -1074,6 +1073,10 @@ struct InvoiceDetailView: View {
     @EnvironmentObject private var legacyHandoff: LegacyCustomerPresenter
     @StateObject private var customerWindowAnchor = CustomerWindowAnchor()
     @State private var showPDF = false
+    /// "Email to customer" result: who it went to, shown under the header.
+    @State private var emailedTo: String?
+    @State private var emailing = false
+    @State private var emailKey = DocumentEmailKey()
     @State private var showDiscount = false
     @State private var openCustomer: Customer?
     /// The related row's job and estimate pills, and whether the header has scrolled under the bar.
@@ -1118,6 +1121,14 @@ struct InvoiceDetailView: View {
         if canDiscountInvoice(record) {
             items.append(ThorbisMenuItem("Add discount or credit", icon: "tag") { if canDiscountInvoice(record) { showDiscount = true } })
         }
+        // An issued invoice goes to the customer's inbox with a link to view, download and pay by card.
+        if record.status != "draft", session.can("invoice.issue", feature: "invoicing") {
+            items.append(ThorbisMenuItem(emailing ? "Emailing…" : "Email to customer", icon: "envelope",
+                                         subtitle: canBePaid(record) ? "With a link to view and pay" : "With a link to view it",
+                                         isDisabled: emailing) {
+                Task { await emailToCustomer() }
+            })
+        }
         items.append(ThorbisMenuItem("View PDF", icon: "doc.text") { showPDF = true })
         if let application = financingApplications.first, application.isOpen,
            session.can("invoice.payment.create", feature: FinancingWords.feature) {
@@ -1140,6 +1151,13 @@ struct InvoiceDetailView: View {
                 if let error {
                     ErrorBanner(message: error, retry: record == nil ? { await load() } : nil)
                         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                }
+                if let emailedTo, error == nil {
+                    let payable = (record ?? savedCopy).map(canBePaid) ?? false
+                    Label("Emailed to \(emailedTo). They can \(payable ? "view and pay" : "view") it from the link.", systemImage: "envelope")
+                        .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
                 if let record = record ?? savedCopy {
                     let isLive = self.record != nil
@@ -1487,6 +1505,25 @@ struct InvoiceDetailView: View {
 
     /// On a job, the invoice opens in that job's Customer view, with its payments and balance beside
     /// the job's other documents. Without a verified job it stays a single document.
+    /// Online only: the server decides the send against current authority and email setup.
+    private func emailToCustomer() async {
+        guard !emailing else { return }
+        emailing = true
+        defer { emailing = false }
+        do {
+            let sent = try await api.emailInvoice(id, idempotencyKey: emailKey.key(for: id))
+            emailKey.sent()
+            emailedTo = sent.recipientAddress
+            error = nil
+            issued += 1
+        } catch is CancellationError {} catch {
+            emailKey.failed(error)
+            emailedTo = nil
+            self.error = error.isConnectivityFailure
+                ? "Emailing needs a connection. Try again when you're back online."
+                : error.localizedDescription
+        }
+    }
     private func presentToCustomer() async {
         guard let record else { return }
         guard let fallbackAuthority = CustomerHandoffExitAuthority.capture(api: api, session: session),
@@ -1541,6 +1578,11 @@ struct InvoiceDetailView: View {
     /// TF-08: issuing and collecting are one step for the tech; payment opens right after.
     private func invoiceAmounts(_ invoice: InvoiceRecord) -> CustomerDocumentAmounts? {
         CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)
+    }
+
+    /// Issued with a balance left: only then does the emailed link offer payment.
+    private func canBePaid(_ invoice: InvoiceRecord) -> Bool {
+        invoice.status == "issued" && invoiceAmounts(invoice).map { $0.due > 0 } ?? true
     }
 
     private func canSignInvoice(_ invoice: InvoiceRecord) -> Bool {

@@ -96,8 +96,18 @@ private struct CustomerHandoffEstimateDetails: View {
     }
 
     #if DEBUG
+    /// "Replace sample revision shortly" and "Remove sample estimate shortly" change the sample estimate
+    /// 8 s after a Description sheet has opened (`PaperPreview.descriptionOpened`), not 8 s after the tap,
+    /// as JobEstimateHandoffPreviewControls.waitBeforeChange does: on a slow simulator the UI test's
+    /// taps to reach the Description cannot use up the delay. If a Description has already opened
+    /// before the tap, the 8 s count from the tap. Tapped by hand without opening a Description,
+    /// the control never changes the estimate.
     private func previewChange(revise: Bool) {
         Task { @MainActor in
+            while !PaperPreview.descriptionOpened {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
             try? await Task.sleep(for: .seconds(8))
             if revise { JobEstimateHandoffPreview.shared.reviseFirst() }
             else { JobEstimateHandoffPreview.shared.removeFirst() }
@@ -202,6 +212,10 @@ private struct CustomerHandoffEstimateBrowser: View {
         guard let index = current.firstIndex(where: { $0.id == currentID }),
               current.indices.contains(index + offset) else { return }
         currentID = current[index + offset].id
+        #if DEBUG
+        // Slow invalidation without long description: "End sample session shortly" counts from here.
+        PaperPreview.estimateBrowsingMoved = true
+        #endif
     }
 }
 
@@ -230,9 +244,6 @@ struct JobEstimateHandoffView: View {
     private var type: CustomerType { CustomerType(sizeClass) }
 
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.handoff) { Self._printChanges() }
-        #endif
         Group {
             if model.isCurrent {
                 ScrollView {
@@ -248,12 +259,7 @@ struct JobEstimateHandoffView: View {
                 }
                 .accessibilityIdentifier("job-estimate-handoff")
                 .safeAreaInset(edge: .bottom) {
-                    footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                        footerHeight = $0
-                        #if DEBUG
-                        FirstOpenProbe.footer(Double($0))
-                        #endif
-                    }
+                    footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
                 }
             } else {
                 VStack(spacing: 20) {
@@ -273,7 +279,6 @@ struct JobEstimateHandoffView: View {
         // running when something is pushed stops then, as it stopped before when the page left.
         .task(id: coveredByDestination) {
             #if DEBUG
-            FirstOpenProbe.mark(.c)
             NSLog("%@", "[pop-gesture] keyed task started covered=\(coveredByDestination)")
             #endif
             guard !coveredByDestination else { return }
@@ -282,7 +287,7 @@ struct JobEstimateHandoffView: View {
         #if DEBUG
         // BYR-1842, DEBUG only: when this page appears, leaves and is uncovered, read in the app log
         // beside the pop probe's lines and the task's line above. They change nothing on screen.
-        .onAppear { FirstOpenProbe.mark(.b); NSLog("%@", "[pop-gesture] overview appeared covered=\(coveredByDestination)") }
+        .onAppear { NSLog("%@", "[pop-gesture] overview appeared covered=\(coveredByDestination)") }
         .onDisappear { NSLog("%@", "[pop-gesture] overview disappeared covered=\(coveredByDestination)") }
         .onChange(of: coveredByDestination) { _, covered in NSLog("%@", "[pop-gesture] overview covered=\(covered)") }
         #endif
@@ -1048,9 +1053,6 @@ struct JobEstimateProtectedOwner: View {
     /// Set after the technician unlocked while the customer's details have changes to review.
     @State private var reviewingDetails: CustomerViewExit?
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.owner)
-        #endif
         Group {
             if let exit = reviewingDetails, let details = presenter.details, model.isCurrentJob,
                session.can("customer.edit", feature: "core_crm") {

@@ -18,6 +18,7 @@ struct RootView: View {
     @EnvironmentObject private var pendingMedia: PendingMediaStore
     @EnvironmentObject private var layout: MenuLayout
     @EnvironmentObject private var whatsNew: WhatsNew
+    @EnvironmentObject private var appUpdate: AppUpdateGate
     /// The place showing on the phone: a MenuItem id, or "local-<section>" for a record kept on this phone.
     @State private var selectedTab = PrimaryTab.initial.rawValue
     /// Paths for every place other than Schedule, Jobs and Customers, keyed by place id.
@@ -125,6 +126,8 @@ struct RootView: View {
         .sheet(item: $whatsNew.showing, onDismiss: { whatsNew.dismissed() }) { content in SheetSurface {
             WhatsNewSheet(content: content) { whatsNew.dismissed() }
         } }
+        // MA-23: the office needs a newer build. Asked once a day, never over anything else.
+        .modifier(AppUpdatePrompt())
     }
 
     private func applyRoleDefaults() {
@@ -474,7 +477,7 @@ struct RootView: View {
     /// A sheet the shell itself presents is up.
     private var shellSheetUp: Bool {
         showSettings || search || newCustomer || newEstimate || reviewScope != nil || workspace || createJob
-            || createMenuOpen || whatsNew.showing != nil
+            || createMenuOpen || whatsNew.showing != nil || appUpdate.asking
     }
 
     /// The bar shows on a place's root only: never over a pushed page, Search, a shell sheet, or

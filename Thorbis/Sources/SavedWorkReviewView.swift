@@ -52,7 +52,8 @@ struct SavedWorkReviewView: View {
     private var snapshot: SavedWorkSnapshot {
         .make(scope: scope, entries: outbox.entries, media: media.items, mediaErrors: media.errors,
               unverifiedMediaIDs: media.unverifiedIDs, uploadingMediaID: media.uploadingID,
-              commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning)
+              commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning,
+              photosToSend: outbox.photosToSend)
     }
 
     var body: some View {
@@ -315,7 +316,11 @@ struct SavedWorkReviewView: View {
     /// goes, "Waiting for signal" in the warning tone with no connection, otherwise its own state.
     private func statusWord(_ row: SavedWorkRow) -> some View {
         let sending = row.state == .uploading
-        let noSignal = session.isOffline && (row.state == .waitingToSync || row.state == .waitingToUpload)
+        let waits: Bool = switch row.state {
+        case .waitingToSync, .waitingForPhotos, .waitingToUpload: true
+        default: false
+        }
+        let noSignal = session.isOffline && waits
         let word = sending ? "Sending" : (noSignal ? "Waiting for signal" : row.state.title)
         return Text(word).font(Theme.font(14, weight: .medium))
             .foregroundStyle(sending ? Theme.brandText : (noSignal ? Theme.warning : Theme.muted))
@@ -348,17 +353,17 @@ struct SavedWorkReviewView: View {
             await session.revalidate()
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
             // The person asked, so work held back after a server failure is tried without its wait.
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), retryNow: true, canSend: {
+            // Every photo here is about to be tried again, a refused one too, so its job's completion
+            // waits for the second pass.
+            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), retryNow: true,
+                               holding: Set(media.items.filter(\.isJobPhoto).map(\.jobID)), canSend: {
                 scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
             })
             guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
-            await media.drain(api: api, canUpload: { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline })
-            guard current, editable, !session.isOffline, !Task.isCancelled else { finishWork(id); return }
-            // A finished job that waited for the photos just sent can go now.
-            outbox.notePendingMedia(media.items)
-            await outbox.drain(api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), canSend: {
-                scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline
-            })
+            // The files, then a completion that waited for them. What failed just now keeps its wait.
+            let allowed: @MainActor () -> Bool = { scope.canEdit(session: session, api: api, media: media, outbox: outbox) && !session.isOffline }
+            await outbox.drain(after: media, api: api, useCommandEndpoint: session.isFeatureOn("offline_sync"), askNow: true,
+                               canUpload: allowed, canSend: allowed)
             finishWork(id)
         }
     }

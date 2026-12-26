@@ -809,14 +809,14 @@ final class JobDocumentsSafetyUITests: XCTestCase {
         // after revalidation, independently of the sheet navigation-bar query.
         // The job's own controls (its More circle) are back in reach.
         let handoff = app.buttons["Job actions"]
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: handoff)], timeout: 20)
-        if result != .completed {
+        let reachable = app.thorbisWaitToReach(handoff, timeout: 20)
+        if !reachable {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name = "Payment revocation accessibility hierarchy"
             hierarchy.lifetime = .keepAlways
             add(hierarchy)
         }
-        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(reachable, "The job's own controls are back once the payment sheet closes")
         XCTAssertFalse(app.buttons["Create payment link"].isHittable)
         // Paper 24: with the permission gone, no invoice card offers Collect payment.
         XCTAssertFalse(app.buttons["job-invoice-collect-\(invoice)"].exists)

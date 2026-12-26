@@ -127,8 +127,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let done = app.buttons["price-book-done"]
         // The commit rides up with the keyboard; on a slow run it is still moving when typing ends.
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: done)
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, "The catalog action must be reachable after the keyboard settles")
+        XCTAssertTrue(app.thorbisWaitToReach(done, timeout: 5), "The catalog action must be reachable after the keyboard settles")
         XCTAssertLessThanOrEqual(done.frame.maxY, app.keyboards.firstMatch.frame.minY, "The keyboard must not cover the catalog action")
         done.tap()
         XCTAssertTrue(app.textFields["invoice-catalog-search"].waitForNonExistence(timeout: 10))

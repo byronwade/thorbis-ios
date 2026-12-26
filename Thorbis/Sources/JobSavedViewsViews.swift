@@ -114,6 +114,30 @@ struct JobSavedViewChips: View {
     }
 }
 
+// MARK: - View name
+
+/// The name a saved view is sent with, and why a name is not sent. POST /v1/views takes a label of
+/// 1 to 128 UTF-16 units and does not trim it. The phone trims the ends and checks the trimmed name,
+/// the one it sends; a longer name is refused with the web's words, never cut.
+enum JobSavedViewName {
+    static let limit = 128
+    static let emptyWords = "Give the view a name."
+    static let tooLongWords = "View names must be 128 characters or fewer."
+
+    /// The name as it is sent: the typed name without spaces or line breaks at the ends.
+    static func trimmed(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Why the name cannot be sent, or nil when it can.
+    static func problem(_ name: String) -> String? {
+        let label = trimmed(name)
+        if label.isEmpty { return emptyWords }
+        if !ServerTextLength.fitsUTF16(label, limit: limit) { return tooLongWords }
+        return nil
+    }
+}
+
 // MARK: - Save this view (Paper 20C sheet)
 
 /// Paper 20C "Save this view": a name and the filters the view will hold. It is saved for the
@@ -176,8 +200,8 @@ struct JobSavedViewSaveSheet: View {
 
     private func save() {
         guard !busy, case .success(let written) = written else { return }
-        let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(128))
-        guard !label.isEmpty else { problem = "Give the view a name."; return }
+        if let refusal = JobSavedViewName.problem(name) { problem = refusal; return }
+        let label = JobSavedViewName.trimmed(name)
         busy = true
         Task {
             defer { busy = false }
@@ -418,8 +442,8 @@ private struct JobSavedViewRenameSheet: View {
 
     private func save() {
         guard !busy else { return }
-        let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(128))
-        guard !label.isEmpty else { problem = "Give the view a name."; return }
+        if let refusal = JobSavedViewName.problem(name) { problem = refusal; return }
+        let label = JobSavedViewName.trimmed(name)
         guard label != view.label else { dismiss(); return }
         busy = true
         Task {

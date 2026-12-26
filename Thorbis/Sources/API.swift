@@ -184,12 +184,28 @@ struct Problem: Codable, Error, LocalizedError {
     /// Set where this app wrote `detail` itself for an answer that has a status, so it is shown as
     /// it is. Never read from a response.
     var wordsAreOurs = false
+
+    /// Plain words for an answer this version cannot read (title "Invalid API response") and for a
+    /// bad server address (title "Bad API URL"), so no screen shows a decoder sentence or the
+    /// address (BYR-1943). `ServerWords` uses them.
+    static let unreadableAnswerWords = "Thorbis sent something this version can’t read. Update the app, or try again in a minute."
+    static let noServerWords = "This version of Thorbis can’t find its server. Update the app, then try again."
+
     /// Plain words for a person (`ServerWords`). Code that reads the server's own text uses `detail`.
     var errorDescription: String? { ServerWords.plain(self) }
 
     /// True when a validation refusal names this field, or one under it ("multipart.parts.3").
     func names(_ path: String) -> Bool {
         errors?.contains { $0.path == path || $0.path?.hasPrefix(path + ".") == true } ?? false
+    }
+
+    /// The server's words for one field of a validation refusal, as the web shows them under the
+    /// field: the entry for this path, else the first one under it ("value.text", "lines[0]").
+    /// An entry with no words counts as none. Nil when no entry has words for the field.
+    func message(for path: String) -> String? {
+        let said = (errors ?? []).filter { $0.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        if let exact = said.first(where: { $0.path == path }) { return exact.message }
+        return said.first { $0.path?.hasPrefix(path + ".") == true || $0.path?.hasPrefix(path + "[") == true }?.message
     }
 }
 
@@ -268,6 +284,8 @@ final class APIClient: ObservableObject {
     /// Reads this sign-in was refused, so a job screen does not ask again on every open.
     private var refusedReads = RefusedReads()
     var onUnauthorized: (() -> Void)?
+    /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
+    var onMinimumBuild: ((String) -> Void)?
 
     /// Called when the session's authority changes within one sign-in, so a read refused under
     /// the old capabilities or features is asked again.
@@ -521,19 +539,19 @@ final class APIClient: ObservableObject {
     private func decodeResponse<T: Decodable>(_ response: DataResponse) throws -> T {
         if response.data.isEmpty, let empty = try? JSONDecoder().decode(T.self, from: Data("{}".utf8)) { return empty }
         do { return try JSONDecoder().decode(T.self, from: response.data) }
-        catch { throw Problem(title: "Invalid API response", status: response.status, detail: error.localizedDescription) }
+        catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     func sendPublic<T: Decodable>(_ method: String, _ path: String) async throws -> T {
         let response = try await sendData(method, path, body: Optional<String>.none, authed: false, handleCookies: false)
         do { return try JSONDecoder().decode(T.self, from: response.data) }
-        catch { throw Problem(title: "Invalid API response", status: response.status, detail: error.localizedDescription) }
+        catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     func sendPublic<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B) async throws -> T {
         let response = try await sendData(method, path, body: body, authed: false, handleCookies: false)
         do { return try JSONDecoder().decode(T.self, from: response.data) }
-        catch { throw Problem(title: "Invalid API response", status: response.status, detail: error.localizedDescription) }
+        catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     /// Read a single authorized historical photo without materializing an unbounded response.
@@ -683,11 +701,11 @@ final class APIClient: ObservableObject {
     private func sendData<B: Encodable>(_ method: String, _ path: String, body: B?, queryItems: [URLQueryItem] = [], cursor: String? = nil, authed: Bool = true, accept: String = "application/json", handleCookies: Bool = true, requireFresh: Bool = false, raw: (data: Data, contentType: String)? = nil, idempotencyKey: String? = nil, saveIfCurrent: @MainActor () -> Bool = { true }) async throws -> DataResponse {
         let generation = requestGeneration
         guard var origin = Self.validatedOrigin(baseURL), path.hasPrefix("/"), !path.hasPrefix("//") else {
-            throw Problem(title: "Bad API URL", status: nil, detail: baseURL)
+            throw Problem(title: "Bad API URL", status: nil, detail: nil)
         }
         origin.path = ""
         guard let requestOrigin = origin.url?.absoluteString else {
-            throw Problem(title: "Bad API URL", status: nil, detail: baseURL)
+            throw Problem(title: "Bad API URL", status: nil, detail: nil)
         }
         origin.path = path
         let requestQueryItems = queryItems + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
@@ -695,7 +713,7 @@ final class APIClient: ObservableObject {
         // URLComponents leaves "+" as it is in a query value, and the API reads a bare "+" as a
         // space. Send it encoded, the way the web app does.
         origin.percentEncodedQuery = origin.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: baseURL) }
+        guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: nil) }
         let freshRead = requireFresh || (SavedCopies.liveOnly && method.uppercased() == "GET")
         var req = URLRequest(url: url, cachePolicy: freshRead ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
         if freshRead { req.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
@@ -786,6 +804,9 @@ final class APIClient: ObservableObject {
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
+            onMinimumBuild?(minimum)
+        }
         if code == 401, authed { onUnauthorized?() }
         guard (200..<300).contains(code) else {
             noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// A field change made without signal (design.thorbis.com/offline, OF-01). It is saved to disk
@@ -258,8 +259,9 @@ final class FieldOutbox: ObservableObject {
     @Published private(set) var lastSyncSent = 0
     /// Photos and files waiting in `PendingMediaStore`, counted in the one sync line (OF-03).
     @Published private(set) var waitingPhotos = 0
-    /// Jobs that still have media on this phone; a queued Complete on one of them waits.
-    private var photoJobIDs: Set<String> = []
+    /// By job, the photos its closeout counts that can still be sent; a queued Complete waits for
+    /// them. A document, a video or a file refused for good never holds one.
+    @Published private(set) var photosToSend: [String: Int] = [:]
     /// Bumped after a sync sends anything, so open screens reload what the server now has.
     @Published private(set) var syncGeneration = 0
     /// Payments this session recorded from the queue. They keep holding their amount on an
@@ -285,6 +287,7 @@ final class FieldOutbox: ObservableObject {
     private var identity: (actorID: String, organizationID: String)?
     private var binding = UUID()
     private var activeDrain: UUID?
+    private var mediaLink: AnyCancellable?
     /// Opaque read-only proof of the current verified queue binding.
     struct CaptureContext: Equatable {
         fileprivate let actorID: String
@@ -384,10 +387,27 @@ final class FieldOutbox: ObservableObject {
             .flatMap { try? JSONDecoder().decode([OutboxEntry.PaymentPayload].self, from: $0) } ?? []
     }
 
-    /// Follows the media waiting on this phone (`PendingMediaStore.items`) after it changes.
-    func notePendingMedia(_ items: [PendingMedia]) {
-        let jobs = Set(items.map(\.jobID))
-        if photoJobIDs != jobs { photoJobIDs = jobs }
+    /// Set up once, when the app starts, so it also holds when no screen is open (a Lock Screen
+    /// step wakes the app in the background). OF-03: photos on this phone count in the sync line
+    /// and hold their job's Complete, and `sendHeld` runs when a send of files, started by any
+    /// screen, leaves a Complete free to go.
+    func follow(_ media: PendingMediaStore, sendHeld: @escaping @MainActor () async -> Void) {
+        mediaLink = media.$items.combineLatest(media.$setAside).sink { [weak self] items, setAside in
+            self?.notePendingMedia(items, setAside: setAside)
+        }
+        media.onDrainEnded = { [weak self] in
+            guard let self, self.pending.contains(where: { entry in
+                if case .complete = entry.action { self.photosToSend[entry.jobID] == nil } else { false }
+            }) else { return }
+            Task { await sendHeld() }
+        }
+    }
+
+    /// Takes in what the media store holds (`PendingMediaStore.items` and `setAside`).
+    func notePendingMedia(_ items: [PendingMedia], setAside: Set<String> = []) {
+        var toSend: [String: Int] = [:]
+        for item in items where item.holdsCompletion(setAside: setAside) { toSend[item.jobID, default: 0] += 1 }
+        if photosToSend != toSend { photosToSend = toSend }
         // Photos left the phone: open screens reload, so a closeout sees the server's photo count.
         if items.count < waitingPhotos { syncGeneration += 1 }
         if waitingPhotos != items.count { waitingPhotos = items.count }
@@ -400,7 +420,7 @@ final class FieldOutbox: ObservableObject {
         entries = []
         recordedPayments = []
         waitingPhotos = 0
-        photoJobIDs = []
+        photosToSend = [:]
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -598,6 +618,16 @@ final class FieldOutbox: ObservableObject {
         pending.contains { if case .edit(let payload) = $0.action { payload.jobId == jobID } else { false } }
     }
 
+    /// Why a saved completion is still here, when it waits for this job's photos.
+    func completionHold(for jobID: String) -> String? {
+        guard let count = photosToSend[jobID], pendingStatus(for: jobID) == "completed" else { return nil }
+        return Self.photoHoldWords(count)
+    }
+
+    nonisolated static func photoHoldWords(_ count: Int) -> String {
+        count == 1 ? String(localized: "Waiting for 1 photo to send") : String(localized: "Waiting for \(count) photos to send")
+    }
+
     func pendingNotes(for jobID: String) -> [OutboxEntry] {
         entries.filter { $0.jobID == jobID && { if case .note = $0.action { true } else { false } }($0) }
     }
@@ -608,14 +638,28 @@ final class FieldOutbox: ObservableObject {
         pending.compactMap { entry in entry.retry?.nextTry ?? entry.photoHold?.nextAsk }.min()
     }
 
+    /// Photos first, then the queued changes: a completion is judged only after its photos have had
+    /// their try, so a file refused in this same pass no longer holds it, also after a restart.
+    func drain(after media: PendingMediaStore, jobID: String? = nil, api: APIClient, useCommandEndpoint: Bool, askNow: Bool = false,
+               canUpload: @MainActor () -> Bool, canSend: @MainActor () -> Bool = { true }, storageSession: URLSession? = nil) async {
+        await media.drain(api: api, jobID: jobID, canUpload: canUpload, storageSession: storageSession)
+        notePendingMedia(media.items, setAside: media.setAside)
+        await drain(api: api, useCommandEndpoint: useCommandEndpoint, askNow: askNow, canSend: canSend)
+    }
+
     /// Sends queued changes oldest first, in order (OF-06). Runs of offline commands go to the
     /// command endpoint when the workspace has it; signatures, payments and everything on a
     /// workspace without it go through the same REST routes the app uses online.
     ///
     /// Each job keeps its own order. A change the server fails on holds back only the later changes
     /// to its own job, and the other jobs' work, cash included, still goes (`OutboxSendFailure`).
-    /// - Parameter retryNow: the person asked (Send now), so a held change is tried without its wait.
-    func drain(api: APIClient, useCommandEndpoint: Bool, retryNow: Bool = false, canSend: @MainActor () -> Bool = { true }) async {
+    /// - Parameters:
+    ///   - retryNow: the person asked (Send now), so a held change is tried without its wait.
+    ///   - askNow: the same, for a completion that waits for photos only: whatever else just failed
+    ///     keeps its wait.
+    ///   - jobs: keep their Complete for a later pass: their files are about to be tried again.
+    func drain(api: APIClient, useCommandEndpoint: Bool, retryNow: Bool = false, askNow: Bool = false, holding jobs: Set<String> = [],
+               canSend: @MainActor () -> Bool = { true }) async {
         guard !syncing, !pending.isEmpty, let owner = identity, let origin = api.normalizedOrigin, canSend(), !Task.isCancelled else { return }
         let token = binding, generation = api.requestGeneration, operation = UUID()
         func current() -> Bool {
@@ -630,16 +674,24 @@ final class FieldOutbox: ObservableObject {
             }
         }
         var sent = 0
-        // A completion waits while its job still has photos on this phone: the closeout may count them.
-        let photoJobs = photoJobIDs
         // Completions the server's closeout said need none of the photos still here.
         var goesWithoutPhotos = Set<String>()
+        // Completions this pass has already looked at and left waiting.
+        var staysForPhotos = Set<String>()
+        // Judged again before every send: a photo can be saved, or finish sending, in between.
         func waitsOnPhotos(_ entry: OutboxEntry) -> Bool {
-            if case .complete = entry.action { photoJobs.contains(entry.jobID) && !goesWithoutPhotos.contains(entry.id) } else { false }
+            guard case .complete = entry.action else { return false }
+            return jobs.contains(entry.jobID) || (photosToSend[entry.jobID] != nil && !goesWithoutPhotos.contains(entry.id))
         }
         // A held job keeps its later changes in order; other jobs keep syncing.
         var heldJobs = Set<String>()
-        var queue: [OutboxEntry] { pending.filter { !heldJobs.contains($0.jobID) } }
+        var queue: [OutboxEntry] {
+            var held = heldJobs
+            return pending.filter { entry in
+                if staysForPhotos.contains(entry.id), waitsOnPhotos(entry) { held.insert(entry.jobID) }
+                return !held.contains(entry.jobID)
+            }
+        }
         // Set once the server failed on a batch: it does not say which change it failed on, so the
         // rest go one at a time. The command ids stay the same, so what it did apply is not repeated.
         var oneAtATime = false
@@ -647,13 +699,14 @@ final class FieldOutbox: ObservableObject {
             if !retryNow, let retry = first.retry, !retry.isDue(at: clock()) { heldJobs.insert(first.jobID); continue }
             if waitsOnPhotos(first) {
                 // One that failed after it was let go has done its own wait already.
-                if await mayCompleteWithoutPhotos(first, personAsked: retryNow || first.retry != nil, api: api, current: current) {
+                if !jobs.contains(first.jobID),
+                   await mayCompleteWithoutPhotos(first, personAsked: retryNow || askNow || first.retry != nil, api: api, current: current) {
                     goesWithoutPhotos.insert(first.id)
-                } else { heldJobs.insert(first.jobID) }
+                } else { staysForPhotos.insert(first.id) }
                 continue
             }
             // Its photos are up, so they are no longer why it waits.
-            if first.photoHold != nil, !photoJobs.contains(first.jobID) { updatePhotoHold(first.id, nil) }
+            if first.photoHold != nil, photosToSend[first.jobID] == nil { updatePhotoHold(first.id, nil) }
             if useCommandEndpoint && first.viaCommand {
                 let run = oneAtATime || first.retry != nil ? [first]
                     : Array(queue.prefix { $0.viaCommand && !waitsOnPhotos($0) && $0.retry == nil }.prefix(50))
@@ -895,13 +948,16 @@ final class FieldOutbox: ObservableObject {
             return .failed
         case .refused(let problem):
             // Refuse only this change, with the server's words, so the changes behind it are sent.
-            return refuse(entry.id, problem)
+            return refuse(entry, problem)
         }
     }
 
     /// Marks a change refused with the server's words. Later changes to the same job wait for review.
-    private func refuse(_ id: String, _ problem: Problem) -> RESTResult {
-        reject(id, reason: problem.errorDescription ?? "The server refused this change.")
+    /// A company detail keeps the server's words for its value, as the web shows them under the field.
+    private func refuse(_ entry: OutboxEntry, _ problem: Problem) -> RESTResult {
+        var fieldWords: String? = nil
+        if case .organizationFact = entry.action { fieldWords = problem.message(for: "value") }
+        reject(entry.id, reason: fieldWords ?? problem.errorDescription ?? "The server refused this change.")
         persist()
         return .refused
     }
@@ -1003,7 +1059,7 @@ final class FieldOutbox: ObservableObject {
                     landed(entry)
                     return .sent
                 }
-                return refuse(entry.id, problem)
+                return refuse(entry, problem)
             }
             // Try again later. A lost connection, 401, 408 and a rate limit stop everything; a 5xx,
             // picture storage or an answer this app can't read is about this change only.

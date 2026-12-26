@@ -454,6 +454,11 @@ extension TeamView {
     fileprivate func createRole() async {
         let trimmed = newRoleName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // Too long for the server: said on the screen's error line, and nothing is sent.
+        if let problem = RoleTextRules.nameProblem(trimmed) {
+            error = problem
+            return
+        }
         do {
             let created = try await api.createOrganizationRole(name: trimmed, description: "",
                                                                idempotencyKey: createRoleKey.key(for: trimmed))

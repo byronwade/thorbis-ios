@@ -90,8 +90,7 @@ extension XCUIApplication {
         waitForShell(file: file, line: line)
         let show = buttons["sidebar-show"]
         if !show.exists {
-            let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: buttons["sidebar-search"])
-            XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 30), .completed, "The docked sidebar is not reachable", file: file, line: line)
+            XCTAssertTrue(thorbisWaitToReach(buttons["sidebar-search"], timeout: 30), "The docked sidebar is not reachable", file: file, line: line)
             return
         }
         if buttons["sidebar-search"].waitForExistence(timeout: 2), buttons["sidebar-search"].isHittable { return }
@@ -169,6 +168,41 @@ extension XCUIApplication {
         let mid = CGPoint(x: frame.midX, y: frame.midY)
         guard bounds.contains(mid) else { return nil }
         return frame
+    }
+
+    /// `isHittable`, but false while the element is off screen or has no frame yet. Asked then, XCTest
+    /// does not answer: it fails the test ("Failed to determine hittability … Activation point
+    /// invalid"). 11 of the 53 iPhone UI jobs that failed from 13 Nov to 25 Dec 2026 ended that way.
+    func thorbisCanReach(_ element: XCUIElement) -> Bool {
+        thorbisUsableFrame(of: element) != nil && element.isHittable
+    }
+
+    /// Waits until `thorbisCanReach`. An `NSPredicate` on `hittable` asks XCTest the same question
+    /// and fails the same way, so it must not be used for a control that can still be moving.
+    func thorbisWaitToReach(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !thorbisCanReach(element) {
+            guard Date() < deadline else { return false }
+            usleep(200_000)
+        }
+        return true
+    }
+
+    /// The first match that is enabled, has its centre inside `bounds` and ends above `foot`, with
+    /// its frame. One read counts the matches and one reads each (`snapshot()`), where asking a match
+    /// for `exists`, `isEnabled` and `frame` in turn is a read apiece, and a read takes half a second
+    /// on a busy Mac. Bound by index, for the reason `thorbisFrontButton` gives.
+    func thorbisFirstEnabled(_ query: XCUIElementQuery, in bounds: CGRect,
+                             above foot: CGFloat) -> (button: XCUIElement, frame: CGRect)? {
+        for index in 0..<query.count {
+            let button = query.element(boundBy: index)
+            guard let seen = try? button.snapshot(), seen.isEnabled else { continue }
+            let frame = seen.frame
+            guard frame.midX.isFinite, frame.midY.isFinite, frame.width > 1, frame.height > 1, frame.maxY <= foot,
+                  bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+            return (button, frame)
+        }
+        return nil
     }
 
     /// The front-most matching button. A `ThorbisMenu` popover sits above the page, so `firstMatch`

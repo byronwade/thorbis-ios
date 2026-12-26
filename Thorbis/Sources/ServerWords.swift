@@ -18,7 +18,6 @@ enum ServerWords {
     static let tooSlow = "That took too long to send. Check your signal and try again."
     static let tooMany = "Too many tries. Wait a few minutes, then try again."
     static let outage = "Thorbis couldn\u{2019}t answer just now. Try again in a minute."
-    static let unreadable = "This app couldn\u{2019}t read the answer from Thorbis. Try again, or update the app."
     static let changed = "Someone else changed this. Refresh to see the latest, then try again."
     static let checkForm = "Something here isn\u{2019}t right. Check what you typed and try again."
     static let general = "That didn\u{2019}t go through. Try again."
@@ -29,11 +28,16 @@ enum ServerWords {
     static func plain(_ problem: Problem, subject: String? = nil) -> String {
         let detail = text(problem.detail)
         if problem.wordsAreOurs, let detail { return detail }
+        // System text (an answer this version can't read, a bad server address). A refusal's status
+        // says more than either, so it is read below.
+        if (problem.status ?? 200) < 400 {
+            if problem.title == "Invalid API response" { return Problem.unreadableAnswerWords }
+            if problem.title == "Bad API URL" { return Problem.noServerWords }
+        }
         // No status: this app's own problem, in its own words.
         guard let status = problem.status else { return detail ?? text(problem.title) ?? general }
         switch status {
         case ..<400:
-            if problem.title == "Invalid API response" { return unreadable }
             return detail ?? text(problem.title) ?? general
         case 401:
             // At sign-in a 401 carries the reason ("Invalid email or password"); keep it.
@@ -93,7 +97,7 @@ enum ServerWords {
         return title.hasPrefix("http ") || ["internal", "conflict", "validation", "authorization", "authentication", "dependency", "capacity",
                                             "timeout", "not found", "feature unavailable", "rate limited", "bad request", "forbidden",
                                             "unauthorized", "internal server error", "service unavailable", "too many requests",
-                                            "request timeout", "unprocessable entity", "unprocessable content"].contains(title)
+                                            "request timeout", "unprocessable entity", "unprocessable content", "invalid api response", "bad api url"].contains(title)
     }
 
     private static func bare(_ word: Substring) -> Substring {

@@ -56,7 +56,11 @@ extension Error {
     func plainMessage(subject: String? = nil) -> String {
         let problem = self as? Problem
         if ProblemKind(self) == .offline { return problem?.detail ?? "No connection. Check your signal and try again." }
-        return problem.map { ServerWords.plain($0, subject: subject) } ?? localizedDescription
+        if let problem { return ServerWords.plain(problem, subject: subject) }
+        // An app error keeps its own words; a decoder sentence, or no words at all, gets the plain line.
+        if self is DecodingError { return ServerWords.general }
+        if let words = (self as? LocalizedError)?.errorDescription, !words.isEmpty { return words }
+        return ServerWords.general
     }
 }
 

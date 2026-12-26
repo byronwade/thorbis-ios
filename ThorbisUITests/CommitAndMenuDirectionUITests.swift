@@ -55,7 +55,8 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
                 defer { lastFrame = now }
                 return now == lastFrame
             }, object: select)
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, "The editor sheet settles before Kind is measured: \(select.frame)")
+            // Each sample re-reads the whole screen, which takes seconds on a busy runner; two that agree need room.
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 20), .completed, "The editor sheet settles before Kind is measured: \(select.frame)")
             let lowerHalf = select.frame.midY > app.windows.firstMatch.frame.midY
             select.tap()
             // Paper's price book also has a category tab with this name behind the sheet.
@@ -88,8 +89,7 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
         // Paper 14B: the roles open as their own sheet ("Office" is the office manager).
         let row = app.buttons["role-picker-office_manager"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
-        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
-        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.thorbisWaitToReach(row, timeout: 5), app.debugDescription)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(row.frame), "\(row.frame)")
         // The email field has focus on appear; opening the select puts the keyboard away so the
         // menu's last rows aren't hidden behind it.
@@ -142,8 +142,7 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
     private func assertMenuRow(_ row: XCUIElement, opensAbove anchor: XCUIElement, in app: XCUIApplication,
                                file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
-        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
-        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.thorbisWaitToReach(row, timeout: 5), app.debugDescription)
         XCTAssertLessThanOrEqual(row.frame.maxY, anchor.frame.minY + 1,
                                  "\(row.label) should sit above its control: \(row.frame) vs \(anchor.frame)", file: file, line: line)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(row.frame), "\(row.label) must be fully on screen", file: file, line: line)

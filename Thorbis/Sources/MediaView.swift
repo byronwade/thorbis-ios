@@ -1436,6 +1436,8 @@ struct JobMediaView: View {
             attempted.formUnion(batch.map(\.id))
             let before = Set(waiting.map(\.id))
             await pendingMedia.drain(api: api, jobID: jobID, canUpload: { session.can("job.edit", feature: "jobs") })
+            // Another screen's send may have taken these in: wait for it, so the grid shows them.
+            await pendingMedia.sendEnded()
             let after = Set(waiting.map(\.id))
             if !before.subtracting(after).isEmpty { sent = true }
             // A failure or lost connection leaves items behind; try again on the next save or reconnect.

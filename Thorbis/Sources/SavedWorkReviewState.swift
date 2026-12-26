@@ -60,6 +60,8 @@ struct SavedWorkScope: Identifiable, Equatable {
 
 enum SavedWorkRowState: Equatable {
     case waitingToSync, waitingToUpload, uploading, held, needsChecking
+    /// A completion that waits for this many of its job's photos.
+    case waitingForPhotos(Int)
     case rejected(String), needsAttention(String)
     /// Still sending by itself, but it has not gone through for long; the reason says what holds it.
     case stuck(String)
@@ -83,7 +85,7 @@ enum SavedWorkRowState: Equatable {
     }
     var title: String {
         switch self {
-        case .waitingToSync: String(localized: "Waiting to sync")
+        case .waitingToSync, .waitingForPhotos: String(localized: "Waiting to sync")
         case .waitingToUpload: String(localized: "Waiting to upload")
         case .uploading: String(localized: "Uploading")
         case .held: String(localized: "On hold")
@@ -97,6 +99,7 @@ enum SavedWorkRowState: Equatable {
         case .rejected(let reason), .needsAttention(let reason), .stuck(let reason): reason
         case .held: String(localized: "Waiting on an earlier refused change to this job.")
         case .needsChecking: String(localized: "This file will be checked before upload.")
+        case .waitingForPhotos(let count): FieldOutbox.photoHoldWords(count)
         default: nil
         }
     }
@@ -130,11 +133,14 @@ struct SavedWorkSnapshot: Equatable {
     var hasPendingWork: Bool { totalCount > 0 || isSending || hasListingWarning }
 
     @MainActor
-    static func make(scope: SavedWorkScope, entries: [OutboxEntry], media: [PendingMedia], mediaErrors: [String: String], unverifiedMediaIDs: Set<String>, uploadingMediaID: String?, commandsSyncing: Bool, jobs: [Job], listingWarning: String?) -> SavedWorkSnapshot {
+    static func make(scope: SavedWorkScope, entries: [OutboxEntry], media: [PendingMedia], mediaErrors: [String: String], unverifiedMediaIDs: Set<String>, uploadingMediaID: String?, commandsSyncing: Bool, jobs: [Job], listingWarning: String?, photosToSend: [String: Int] = [:]) -> SavedWorkSnapshot {
         var rowsByJob: [String: [SavedWorkRow]] = [:]
         for entry in entries where entry.actorId == scope.actorID && entry.organizationId == scope.organizationID {
+            // A completion says which photos it waits for.
+            var photos: Int?
+            if case .complete = entry.action { photos = photosToSend[entry.jobID] }
             let state: SavedWorkRowState = switch entry.state {
-            case .pending: entry.stuckReason.map { .stuck($0) } ?? .waitingToSync
+            case .pending: entry.stuckReason.map(SavedWorkRowState.stuck) ?? photos.map(SavedWorkRowState.waitingForPhotos) ?? .waitingToSync
             case .rejected(let reason): .rejected(reason)
             case .held: .held
             }

@@ -52,8 +52,7 @@ final class LongLocationMenuUITests: XCTestCase {
         // exist before they can be touched. Wait until they can, or the swipe below lands on the sheet
         // behind and closes the popover.
         XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
-        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: first)
-        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.thorbisWaitToReach(first, timeout: 5), app.debugDescription)
         let opened = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         opened.name = "Location menu open"
         opened.lifetime = .keepAlways

@@ -110,6 +110,9 @@ enum PaperPreview {
     }
     /// Set once a document's Description sheet has opened; the preview's document changes wait for it.
     @MainActor static var descriptionOpened = false
+    /// Set once customer estimate browsing has moved to another estimate; under slow invalidation alone
+    /// "End sample session shortly" waits for it.
+    @MainActor static var estimateBrowsingMoved = false
     /// Set once the price book's local item sheet has opened; `--paper-preview-pricebook-from-detail` waits for it.
     @MainActor static var priceBookDetailOpened = false
     /// Set when the saved work review's discard question opens and cleared by the two sample access buttons;
@@ -533,6 +536,14 @@ enum PaperPreview {
         }
         let box = FieldOutbox(directory: root, defaults: defaults()); box.bind(actorID: actorID, organizationID: organizationID)
         return box
+    }
+
+    /// `--paper-preview-update-needed`: the office wants a newer build, for the update sheet and
+    /// its row in Settings.
+    @MainActor static func updateGate() -> AppUpdateGate {
+        let gate = AppUpdateGate(defaults: defaults(), build: "100")
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-update-needed") { gate.heard("101") }
+        return gate
     }
 
     @MainActor static func mediaStore() -> PendingMediaStore {

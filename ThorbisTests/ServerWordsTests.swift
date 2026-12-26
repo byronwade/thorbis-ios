@@ -129,7 +129,7 @@ final class ServerWordsTests: XCTestCase {
                        "This needs a connection. Try again when you have signal.")
         XCTAssertEqual(Problem(title: "Storage unavailable", status: 502, detail: "Photos are kept on this phone.", wordsAreOurs: true).localizedDescription, "Photos are kept on this phone.")
         XCTAssertEqual(words(200, "The data couldn\u{2019}t be read because it isn\u{2019}t in the correct format.", title: "Invalid API response"),
-                       "This app couldn\u{2019}t read the answer from Thorbis. Try again, or update the app.")
+                       Problem.unreadableAnswerWords)
         XCTAssertEqual(words(nil, nil), "That didn\u{2019}t go through. Try again.")
     }
 
