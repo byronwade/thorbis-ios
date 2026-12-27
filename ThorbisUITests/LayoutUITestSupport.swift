@@ -107,9 +107,15 @@ extension XCUIApplication {
         // hidden, and `showSidebar` then waits for a Show button the docked layout never draws.
         waitForShell(file: file, line: line)
         let row = buttons["sidebar-\(id)"]
-        if !(row.exists && row.isHittable) { showSidebar(file: file, line: line) }
+        if !thorbisCanReach(row) { showSidebar(file: file, line: line) }
         XCTAssertTrue(row.waitForExistence(timeout: 5), "No sidebar row \(id)", file: file, line: line)
+        XCTAssertTrue(thorbisWaitToReach(row, timeout: 5), "Sidebar row \(id) is not reachable", file: file, line: line)
+        let overlay = buttons["sidebar-show"].exists
         row.tap()
+        if overlay {
+            XCTAssertTrue(buttons["sidebar-search"].waitForNonExistence(timeout: 5),
+                          "The sidebar did not close after picking \(id)", file: file, line: line)
+        }
     }
 
     /// Opens search: the drawer's Search on the phone, the top bar's (or sidebar's) field on iPad.

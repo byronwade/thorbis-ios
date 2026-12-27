@@ -104,8 +104,9 @@ final class JobListSearchUITests: XCTestCase {
         // Jobs, whose rows carry the same Schedule button.
         if app.usesTabletLayout {
             app.openPlace("jobs")
-            let all = app.buttons["All jobs"]
+            let all = app.buttons["jobviews-builtin-All jobs"]
             XCTAssertTrue(all.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.thorbisWaitToReach(all, timeout: 10), "All jobs is not reachable")
             all.tap()
         }
         let row = app.buttons["schedule-row-00000000-0000-4000-8000-000000002232"]
