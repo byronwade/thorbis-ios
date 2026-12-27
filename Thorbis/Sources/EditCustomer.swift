@@ -408,33 +408,51 @@ final class EditCustomerModel: ObservableObject {
         }
     }
 
-    /// Set once a new billing location was sent, until the server's answer is on the draft.
-    private var billingSent = false
+    /// Keep the exact unkeyed create even if the person keeps editing after a lost reply.
+    private var pendingBilling: (address: String, locationID: String?)?
+    var needsBillingCheck: Bool { pendingBilling != nil }
+    private enum BillingError: Error { case review }
 
-    /// Adds the billing location once. When an earlier press lost its answer, the server may already hold
-    /// it, so the stored locations are read before another is made.
-    private func newBillingLocation(_ address: String, api: APIClient) async throws -> ServiceLocationRecord {
-        if billingSent {
-            // The create has no idempotency key. A saved page can predate the first POST,
-            // and the matching address can be on a later page.
-            let stored = try await SavedCopies.$liveOnly.withValue(true) {
-                try await api.allLocationsForRecovery(customerID, currentAuthority: { !Task.isCancelled })
-            }
-            if let made = stored.first(where: {
-                $0.customerId == customerID && $0.kind == "billing" && EditCustomerDraft.same($0.address, address)
-            }) {
-                billingSent = false
-                return made
-            }
+    private func recoverBillingLocation(_ current: EditCustomerDraft, api: APIClient) async throws -> ServiceLocationRecord? {
+        guard let attempted = pendingBilling else { return nil }
+        let stored = try await SavedCopies.$liveOnly.withValue(true) {
+            try await api.allLocationsForRecovery(customerID, currentAuthority: { !Task.isCancelled })
         }
-        billingSent = true
+        let billing = stored.filter { $0.kind == "billing" }
+        if billing.isEmpty, attempted.locationID == nil {
+            pendingBilling = nil
+            return nil
+        }
+        guard billing.count == 1, let found = billing.first, found.customerId == customerID,
+              found.organizationId == current.original.organizationId,
+              attempted.locationID == nil || attempted.locationID == found.id,
+              let desired = current.rebased(location: found).desiredBilling, !desired.isEmpty,
+              EditCustomerDraft.same(found.address, attempted.address)
+                || (attempted.locationID == found.id && found.address == desired) else { throw BillingError.review }
+
+        // A changed draft updates the known location only if the recovered values still match.
+        // Keep its ID through another lost reply so it can never turn into another create.
+        var saved = found
+        if found.address != desired {
+            pendingBilling = (attempted.address, found.id)
+            let change = ConditionalLocationUpdate(address: desired, original: ConditionalLocationBaseline(found))
+            saved = try await api.updateFieldLocationConditionally(customerID, found.id, request: change)
+            guard saved.id == found.id, saved.customerId == customerID, saved.organizationId == found.organizationId,
+                  saved.kind == "billing", saved.address == desired else { throw BillingError.review }
+        }
+        pendingBilling = nil
+        return saved
+    }
+
+    private func newBillingLocation(_ address: String, api: APIClient) async throws -> ServiceLocationRecord {
+        pendingBilling = (address, nil)
         do {
             let saved = try await api.createFieldLocation(
                 customerID, request: FieldLocationCreate(label: "Billing", kind: "billing", address: address))
-            billingSent = false
+            pendingBilling = nil
             return saved
         } catch {
-            if RetryKey<String>.isDefinite(error) || error.neverReachedServer { billingSent = false }
+            if RetryKey<String>.isDefinite(error) || error.neverReachedServer { pendingBilling = nil }
             throw error
         }
     }
@@ -448,6 +466,10 @@ final class EditCustomerModel: ObservableObject {
         defer { saving = false }
         saveError = nil
         do {
+            if let recovered = try await recoverBillingLocation(current, api: api) {
+                current = current.rebased(location: recovered)
+                draft = current
+            }
             let update = current.customerUpdate
             if !update.isEmpty {
                 let record = try await api.saveCustomerEdit(customerID, request: update)
@@ -474,8 +496,11 @@ final class EditCustomerModel: ObservableObject {
             return current.original
         } catch is CancellationError {
             return nil
+        } catch is BillingError {
+            saveError = "The billing address changed. Check the customer's addresses before saving again."
+            return nil
         } catch {
-            if billingSent {
+            if needsBillingCheck {
                 saveError = "The billing address may already be saved. Try again with a connection to check it first."
             } else {
                 saveError = error.isConnectivityFailure ? "Saving needs a connection. Try again when you have signal."
@@ -529,7 +554,7 @@ struct EditCustomerSheet: View {
         .foregroundStyle(Theme.foreground)
         .background(Theme.sidebar.ignoresSafeArea())
         .thorbisSheetPresentation([.large])
-        .interactiveDismissDisabled(model.saving || model.draft?.hasChanges == true)
+        .interactiveDismissDisabled(model.saving || model.needsBillingCheck || model.draft?.hasChanges == true)
         .task { await model.load(api: api) }
         .sheet(isPresented: $editingReferral) {
             if let draft = Binding($model.draft) {
@@ -769,7 +794,7 @@ struct EditCustomerSheet: View {
         focused = nil
         showErrors = true
         guard canEdit, let draft = model.draft, draft.isValid else { return }
-        guard draft.hasChanges else { dismiss(); return }
+        guard draft.hasChanges || model.needsBillingCheck else { dismiss(); return }
         if let saved = await model.save(api: api) {
             onSaved(saved)
             dismiss()

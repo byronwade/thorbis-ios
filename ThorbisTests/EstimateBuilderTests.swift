@@ -624,6 +624,48 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertEqual(lines.map(\.unitPrice), ["100.00", "-9.75", "-3.25"])
     }
 
+    @MainActor
+    func testUnconfirmedMemberPriceBlocksOnlyDependentCreditsUntilALiveRetry() async throws {
+        let id = "00000000-0000-4000-8000-000000000021"
+        let member = #"{"isMember":true,"discountPercent":20}"#
+        let regular = #"{"isMember":false,"discountPercent":0}"#
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(503), .init(200, member), .init(200, regular),
+        ]), baseURL: "https://app.thorbis.com")
+        let scope = "estimate-member-" + UUID().uuidString
+        api.savedCopyScope = scope
+        let key = SavedCopies.key(origin: "https://app.thorbis.com", path: "/v1/customers/\(id)/member-pricing", query: [])
+        SavedCopyStore.shared.write(Data(regular.utf8), scope: scope, key: key)
+        SavedCopyStore.shared.waitForQueuedWrites()
+
+        var lines: [EstimateRevisionLineDraft] = []
+        lines.addPriceBookItem(item(3, "Heater", kind: "material", cents: 10_000))
+        api.knownOffline = true
+        let cached = await EstimateMemberPrice.load(id, api: api)
+        XCTAssertEqual(cached.pricing?.isMember, false)
+        XCTAssertNil(cached.verifiedCustomerID)
+        XCTAssertFalse(lines.awaitingMemberPrice(for: id, pricedCustomerID: cached.verifiedCustomerID))
+        lines.addCreditLine(EstimateDiscount.words(percent: "10"), cents: 1_000)
+        XCTAssertTrue(lines.awaitingMemberPrice(for: id, pricedCustomerID: cached.verifiedCustomerID))
+
+        let failed = await EstimateMemberPrice.load(id, api: api, retry: true)
+        XCTAssertTrue(failed.needsRetry(for: id))
+        XCTAssertTrue(lines.awaitingMemberPrice(for: id, pricedCustomerID: failed.verifiedCustomerID))
+        let verified = await EstimateMemberPrice.load(id, api: api, retry: true)
+        XCTAssertFalse(verified.needsRetry(for: id))
+        XCTAssertEqual(verified.verifiedCustomerID, id)
+        lines.repricePercentDiscounts(from: failed.pricing, to: verified.pricing, storesGroups: false)
+        XCTAssertEqual(lines.memberTotal(verified.pricing), 7_200)
+        XCTAssertFalse(lines.awaitingMemberPrice(for: id, pricedCustomerID: verified.verifiedCustomerID))
+        XCTAssertTrue(lines.awaitingMemberPrice(for: "other", pricedCustomerID: verified.verifiedCustomerID))
+
+        let nonmember = await EstimateMemberPrice.load(id, api: api, retry: true)
+        XCTAssertEqual(nonmember.verifiedCustomerID, id)
+        lines.repricePercentDiscounts(from: verified.pricing, to: nonmember.pricing, storesGroups: false)
+        XCTAssertEqual(lines.subtotal(), 9_000)
+        XCTAssertTrue(URLProtocolFixture.recorded.allSatisfy { $0.header("Cache-Control") == "no-cache" })
+    }
+
     func testOnlyOfficePrecisionPercentagesAreRepriced() {
         for rate in ["10", ".5", "2.", "12.34", "100.00"] {
             XCTAssertNotNil(EstimateDiscount.rate(rate), rate)

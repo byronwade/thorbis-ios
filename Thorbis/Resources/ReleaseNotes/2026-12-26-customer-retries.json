@@ -10,12 +10,12 @@
     {
       "symbol": "house",
       "title": "Retry a billing address",
-      "detail": "After a lost connection, the app checks all saved addresses with the office before adding another."
+      "detail": "If you edit a billing address after losing signal, the app checks the first save before updating it."
     },
     {
       "symbol": "percent",
       "title": "Discounts follow member prices",
-      "detail": "Switch customers on a new estimate and the percentage discount updates with the member price."
+      "detail": "Check the member price again if it was unavailable before presenting a percentage discount."
     }
   ]
 }

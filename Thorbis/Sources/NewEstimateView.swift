@@ -42,8 +42,8 @@ struct NewEstimateView: View {
     /// This form's one key (`NewRecordKey`): a create that reaches the server twice makes one
     /// estimate. An older server ignores it, so an answer that never came still holds the form.
     @State private var createKey = TimeOrderedUUID.string()
-    @State private var memberPricing: MemberPricing?
-    @State private var pricedCustomerID: String?
+    @State private var memberPrice: EstimateMemberPrice?
+    @State private var pricingRequest = UUID()
     /// Shown after Save is pressed (validate on commit): what is missing, under its place.
     @State private var titleProblem: String?
     @State private var customerProblem: String?
@@ -102,16 +102,32 @@ struct NewEstimateView: View {
         return .init(actorID: actor, organizationID: organization, sessionGeneration: session.generation, authorityRevision: session.authorityRevision,
                      requestGeneration: api.requestGeneration, origin: origin)
     }
+    private var memberPricing: MemberPricing? { memberPrice?.pricing }
+
     private var checkingCreditPrice: Bool {
-        created == nil && lines.awaitingMemberPrice(for: customerID, pricedCustomerID: pricedCustomerID)
+        created == nil && lines.awaitingMemberPrice(for: customerID, pricedCustomerID: memberPrice?.verifiedCustomerID)
     }
 
-    private func setMemberPricing(_ pricing: MemberPricing?) {
-        guard pricing != memberPricing else { return }
-        if recovery.canEdit && !createOutcomeUncertain {
-            lines.repricePercentDiscounts(from: memberPricing, to: pricing, storesGroups: storesLineGroups)
+    private var canRetryMemberPrice: Bool {
+        checkingCreditPrice && memberPrice?.needsRetry(for: customerID) == true
+    }
+
+    private func setMemberPrice(_ next: EstimateMemberPrice?) {
+        if recovery.canEdit && !createOutcomeUncertain && memberPricing != next?.pricing {
+            lines.repricePercentDiscounts(from: memberPricing, to: next?.pricing, storesGroups: storesLineGroups)
         }
-        memberPricing = pricing
+        memberPrice = next
+    }
+
+    private func loadMemberPrice(retry: Bool = false) async {
+        let expected = customerID
+        let request = UUID()
+        pricingRequest = request
+        setMemberPrice(nil)
+        guard !expected.isEmpty else { return }
+        let result = await EstimateMemberPrice.load(expected, api: api, retry: retry)
+        guard !Task.isCancelled, customerID == expected, pricingRequest == request else { return }
+        setMemberPrice(result)
     }
 
     private var canCommit: Bool {
@@ -278,18 +294,7 @@ struct NewEstimateView: View {
             .onChange(of: lines.map(\.description)) { _, _ in
                 if descriptionProblem != nil { refreshDescriptionProblem() }
             }
-            .task(id: customerID) {
-                let expected = customerID
-                if pricedCustomerID != expected {
-                    pricedCustomerID = nil
-                    setMemberPricing(nil)
-                }
-                guard !expected.isEmpty else { return }
-                let pricing = try? await api.memberPricing(expected)
-                guard !Task.isCancelled, customerID == expected else { return }
-                setMemberPricing(pricing)
-                pricedCustomerID = expected
-            }
+            .task(id: customerID) { await loadMemberPrice() }
         }
     }
 
@@ -325,6 +330,7 @@ struct NewEstimateView: View {
     }
 
     private var commitDisabledReason: String? {
+        if canRetryMemberPrice { return "Member price unavailable. Try again or enter a fixed discount amount." }
         if checkingCreditPrice { return "Checking the customer's member price before applying the discount." }
         if created == nil && lines.contains(where: \.needsDiscountCorrection) { return EstimateDiscount.correction }
         return canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
@@ -370,7 +376,11 @@ struct NewEstimateView: View {
                     .accessibilityIdentifier("estimate-save")
                 }
             }
-            if let commitDisabledReason {
+            if let commitDisabledReason, canRetryMemberPrice {
+                ErrorBanner(message: commitDisabledReason, action: .init(title: "Try again") {
+                    await loadMemberPrice(retry: true)
+                }, actionIdentifier: "estimate-retry-member-price", outer: 0)
+            } else if let commitDisabledReason {
                 Text(commitDisabledReason).font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)

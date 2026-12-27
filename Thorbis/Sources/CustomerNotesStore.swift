@@ -68,6 +68,9 @@ enum CustomerNoteRules {
     static let uncertainSave = "This note may already be saved. Check the customer's notes before adding it again."
 
     static func saveProblem(_ error: Error) -> String {
+        if error as? NoteSaveError == .inFlight {
+            return "A note is still saving. Check the customer's notes before adding it again."
+        }
         guard RetryKey<String>.isDefinite(error) || error.neverReachedServer else { return uncertainSave }
         return "The note was not saved. \(error.plainMessage(subject: "customer notes"))"
     }
@@ -249,8 +252,12 @@ final class CustomerServerNotes: ObservableObject {
     private var customerID: String?
     private var unconfirmed: UnconfirmedNote?
     private var hasBaseline = false
+    private var saving = false
+    private var readID: UUID?
 
     func load(_ customerID: String, api: APIClient) async {
+        let request = UUID()
+        readID = request
         if self.customerID != customerID {
             notes = nil
             error = nil
@@ -259,13 +266,28 @@ final class CustomerServerNotes: ObservableObject {
             self.customerID = customerID
         }
         do {
-            let read = try await api.customerNotes(customerID)
-            guard self.customerID == customerID else { return }
+            // One saved page invalidates the baseline, even if the final page is live.
+            // Keep the ordinary offline reader available for display only.
+            let read: [CustomerNoteRecord]
+            let live: Bool
+            if api.knownOffline {
+                read = try await api.customerNotes(customerID)
+                live = false
+            } else {
+                do {
+                    read = try await SavedCopies.$liveOnly.withValue(true) { try await api.customerNotes(customerID) }
+                    live = true
+                } catch where error.isConnectivityFailure && api.savedCopyScope != nil && !SavedCopies.liveOnly && !Task.isCancelled {
+                    read = try await api.customerNotes(customerID)
+                    live = false
+                }
+            }
+            guard self.customerID == customerID, readID == request else { return }
             notes = read
-            hasBaseline = api.savedCopyDate("/v1/customers/\(customerID)/notes") == nil
+            hasBaseline = live
             error = nil
         } catch {
-            guard !(error is CancellationError), self.customerID == customerID else { return }
+            guard !(error is CancellationError), self.customerID == customerID, readID == request else { return }
             hasBaseline = false
             // Notes already on screen stay; there is nothing newer to say.
             if notes == nil { self.error = error.plainMessage(subject: "the notes") }
@@ -275,6 +297,10 @@ final class CustomerServerNotes: ObservableObject {
     /// The server has no key for a repeated save. Compare a lost response only with
     /// the complete list from before that attempt, never a list learned on retry.
     func add(_ body: String, to customerID: String, by authorID: String?, api: APIClient) async throws {
+        // The editor can be closed and reopened while its original task is still running.
+        guard !saving else { throw NoteSaveError.inFlight }
+        saving = true
+        defer { saving = false }
         if self.customerID == nil { self.customerID = customerID }
         guard self.customerID == customerID else { throw CancellationError() }
         if let lost = unconfirmed, lost.body == body {
@@ -291,6 +317,8 @@ final class CustomerServerNotes: ObservableObject {
         do {
             let saved = try await api.addCustomerNote(customerID, body: body)
             guard self.customerID == customerID else { return }
+            // A list requested before this save may omit the newly confirmed note.
+            readID = nil
             unconfirmed = nil
             notes = [saved] + (notes ?? []).filter { $0.id != saved.id }
             error = nil
@@ -307,6 +335,7 @@ final class CustomerServerNotes: ObservableObject {
         guard customerID == attempt.customerID, read.allSatisfy({ $0.customerId == attempt.customerID }) else {
             throw NoteSaveError.uncertain
         }
+        readID = nil
         notes = read
         error = nil
         hasBaseline = true
@@ -325,7 +354,7 @@ final class CustomerServerNotes: ObservableObject {
     }
 }
 
-private enum NoteSaveError: Error { case uncertain }
+private enum NoteSaveError: Error { case uncertain, inFlight }
 
 private struct UnconfirmedNote {
     let customerID: String

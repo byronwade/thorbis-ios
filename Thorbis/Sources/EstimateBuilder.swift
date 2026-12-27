@@ -17,6 +17,43 @@ struct PriceBookLineOriginal: Equatable {
     let unitPrice: String
 }
 
+/// A member price can be displayed from a saved copy, but only a live answer
+/// establishes which subtotal a percentage credit must use.
+enum EstimateMemberPrice {
+    case verified(String, MemberPricing)
+    case unavailable(String, MemberPricing?)
+
+    var pricing: MemberPricing? {
+        switch self {
+        case .verified(_, let value): value
+        case .unavailable(_, let cached): cached
+        }
+    }
+
+    var verifiedCustomerID: String? {
+        if case .verified(let id, _) = self { return id }
+        return nil
+    }
+
+    func needsRetry(for customerID: String) -> Bool {
+        if case .unavailable(let id, _) = self { return id == customerID }
+        return false
+    }
+
+    @MainActor static func load(_ customerID: String, api: APIClient, retry: Bool = false) async -> Self {
+        if api.knownOffline && !retry {
+            let cached = try? await api.memberPricing(customerID)
+            return .unavailable(customerID, cached)
+        }
+        do {
+            let price = try await SavedCopies.$liveOnly.withValue(true) { try await api.memberPricing(customerID) }
+            return .verified(customerID, price)
+        } catch {
+            return .unavailable(customerID, nil)
+        }
+    }
+}
+
 /// Line operations the estimate builder shares between a new estimate, a revision and each
 /// option package. The array always keeps Work lines before Materials, so the saved order is
 /// the order on screen.

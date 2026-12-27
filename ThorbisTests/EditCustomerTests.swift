@@ -228,6 +228,39 @@ final class EditCustomerTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.last?.url?.query, "cursor=next")
     }
 
+    @MainActor
+    func testChangingAnUnconfirmedBillingAddressUpdatesTheFirstLocation() async throws {
+        let customer = record(address: "412 Birchwood Ln")
+        let id = "00000000-0000-4000-8000-000000000088"
+        func saved(_ address: String) -> String {
+            #"""
+            {"id":"\#(id)","organizationId":"org","customerId":"\#(customer.id)","label":"Billing","kind":"billing",
+             "address":"\#(address)","createdAt":"2026-12-26T10:00:00Z","updatedAt":"2026-12-26T10:00:00Z"}
+            """#
+        }
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(502), .init(200, #"{"items":[\#(saved("PO Box 1"))]}"#), .init(200, saved("PO Box 2")),
+        ]), baseURL: "https://app.thorbis.com")
+        var draft = EditCustomerDraft(record: customer, locations: [location()])
+        draft.billingSameAsService = false
+        draft.billingAddress = "PO Box 1"
+        let model = EditCustomerModel(customerID: customer.id)
+        model.draft = draft
+        let lost = await model.save(api: api)
+        XCTAssertNil(lost)
+        model.draft?.billingAddress = "PO Box 2"
+        let updated = await model.save(api: api)
+        XCTAssertEqual(updated?.id, customer.id)
+        let path = "/v1/customers/\(customer.id)/locations"
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, [path, path, path + "/" + id])
+        let body = try XCTUnwrap(URLProtocolFixture.recorded.last?.body)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(fields["address"] as? String, "PO Box 2")
+        XCTAssertEqual((fields["expected"] as? [String: Any])?["address"] as? String, "PO Box 1")
+        XCTAssertEqual(model.draft?.originalBilling?.id, id)
+        XCTAssertEqual(model.draft?.hasChanges, false)
+    }
+
     func testABillingAddressKeptOnTheCustomerMovesOffWhenItChanges() throws {
         var draft = EditCustomerDraft(record: record(address: "PO Box 1180"), locations: [location()])
         XCTAssertFalse(draft.billingSameAsService)

@@ -84,6 +84,82 @@ final class CustomerServerNotesTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
     }
 
+    func testACachedFirstPageAndLiveSecondPageDoNotConfirmAnOldNote() async throws {
+        let old = note("old", "Gate sticks", by: ramon)
+        let later = note("later", "Prefers texts", by: jorge)
+        let api = client([.init(200, page([later])), .init(502), .init(200, page([old, later]))])
+        let scope = "partial-notes-" + UUID().uuidString
+        api.savedCopyScope = scope
+        let path = "/v1/customers/\(customerID)/notes"
+        let key = SavedCopies.key(origin: "https://app.thorbis.com", path: path, query: [])
+        let first = #"{"items":[],"nextCursor":"next"}"#
+        SavedCopyStore.shared.write(Data(first.utf8), scope: scope, key: key)
+        SavedCopyStore.shared.waitForQueuedWrites()
+        api.knownOffline = true
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        XCTAssertEqual(model.notes?.map(\.id), ["later"])
+        XCTAssertEqual(URLProtocolFixture.recorded.first?.url?.query, "cursor=next")
+        XCTAssertNil(api.savedCopyDate(path), "The last page alone looks live")
+        api.knownOffline = false
+        do {
+            try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+            XCTFail("The first page was not live")
+        } catch {
+            XCTAssertEqual(CustomerNoteRules.saveProblem(error), CustomerNoteRules.uncertainSave)
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testADelayedFirstReadCannotEraseASavedNoteOrConfirmAnotherSave() async throws {
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let saved = note("new", "Gate sticks", by: ramon)
+        let api = client([.init(200, page([]), gate: gate), .init(201, saved),
+                          .init(502), .init(200, page([saved]))])
+        let model = CustomerServerNotes()
+        let first = Task { @MainActor in await model.load(customerID, api: api) }
+        for _ in 0..<300 where URLProtocolFixture.recorded.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+        try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+        gate.release()
+        await first.value
+        XCTAssertEqual(model.notes?.map(\.id), ["new"])
+        do {
+            try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+            XCTFail("The delayed first read cannot prove the second save landed")
+        } catch {
+            XCTAssertEqual(CustomerNoteRules.saveProblem(error), CustomerNoteRules.uncertainSave)
+        }
+    }
+
+    func testReopeningTheEditorDoesNotStartASecondNoteSave() async throws {
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let api = client([.init(200, page([])), .init(201, note("new", "Gate sticks", by: ramon), gate: gate)])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        let first = Task { @MainActor in
+            try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+        }
+        for _ in 0..<300 where URLProtocolFixture.recorded.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        do {
+            try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+            XCTFail("The first save is still running")
+        } catch {
+            XCTAssertTrue(CustomerNoteRules.saveProblem(error).contains("still saving"))
+        }
+        gate.release()
+        try await first.value
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+        XCTAssertEqual(model.notes?.map(\.id), ["new"])
+    }
+
     func testARefusalToReadAfterALostWriteStillMeansTheWriteIsUncertain() async throws {
         let denied = URLProtocolFixture.Reply(403, #"{"title":"Forbidden","status":403}"#)
         let api = client([.init(200, page([])), .init(502, "{}"), denied, denied])
