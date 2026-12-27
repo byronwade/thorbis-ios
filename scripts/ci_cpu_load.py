@@ -164,8 +164,15 @@ class _Stop(Exception):
 
 def record(path, interval=1.0, max_seconds=6000.0, ps_timeout=5.0):
     """Write the record until a signal, the parent's end or max_seconds. Always returns 0."""
+    # A group cancellation and the shell's EXIT trap can both signal this process.
+    # Only the first may interrupt a sample. Another exception could skip the stop line.
+    stopping = False
+
     def on_signal(signum, frame):
-        raise _Stop("signal")
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            raise _Stop("signal")
 
     for which in (signal.SIGTERM, signal.SIGINT):
         try:
