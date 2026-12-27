@@ -65,6 +65,52 @@ final class CustomerServerNotesTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
     }
 
+    func testFailedFirstReadCannotTurnAnOldIdenticalNoteIntoProofOfSaving() async throws {
+        let old = note("old", "Gate sticks", by: ramon)
+        let api = client([.init(503, "{}"), .init(502, "{}"), .init(200, page([old])), .init(200, page([old]))])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        XCTAssertNil(model.notes)
+
+        for _ in 0..<2 {
+            do {
+                try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+                XCTFail("An identical note without a baseline cannot confirm this save")
+            } catch {
+                XCTAssertEqual(CustomerNoteRules.saveProblem(error), CustomerNoteRules.uncertainSave)
+            }
+        }
+        XCTAssertEqual(model.notes?.map(\.id), ["old"], "The customer can inspect the live notes")
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testARefusalToReadAfterALostWriteStillMeansTheWriteIsUncertain() async throws {
+        let denied = URLProtocolFixture.Reply(403, #"{"title":"Forbidden","status":403}"#)
+        let api = client([.init(200, page([])), .init(502, "{}"), denied, denied])
+        let model = CustomerServerNotes()
+        await model.load(customerID, api: api)
+        for _ in 0..<2 {
+            do {
+                try await model.add("Gate sticks", to: customerID, by: ramon, api: api)
+                XCTFail("The write was never confirmed")
+            } catch {
+                XCTAssertEqual(CustomerNoteRules.saveProblem(error), CustomerNoteRules.uncertainSave)
+            }
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testSharedNoteSaveWordsDistinguishARefusalFromALostAnswer() {
+        let refused = Problem(title: "Forbidden", status: 403, detail: nil)
+        XCTAssertTrue(CustomerNoteRules.saveProblem(refused).hasPrefix("The note was not saved."))
+        for error in [URLError(.timedOut) as Error, CancellationError(), Problem(title: "Timeout", status: 408, detail: nil)] {
+            let message = CustomerNoteRules.saveProblem(error)
+            XCTAssertTrue(message.contains("Check"))
+            XCTAssertTrue(message.contains("before adding"))
+            XCTAssertFalse(message.contains("not saved"))
+        }
+    }
+
     func testARefusedNoteIsNotLookedFor() async {
         let api = client([.init(200, page([])), .init(403, #"{"title":"Forbidden","status":403}"#)])
         let model = CustomerServerNotes()

@@ -65,6 +65,13 @@ enum CustomerNoteRules {
         return notes.first { $0.body == body && $0.authorUserId == authorID && !known.contains($0.id) }
     }
 
+    static let uncertainSave = "This note may already be saved. Check the customer's notes before adding it again."
+
+    static func saveProblem(_ error: Error) -> String {
+        guard RetryKey<String>.isDefinite(error) || error.neverReachedServer else { return uncertainSave }
+        return "The note was not saved. \(error.plainMessage(subject: "customer notes"))"
+    }
+
     /// Newest first; notes saved in the same second keep a steady order.
     static func newestFirst(_ notes: [CustomerPhoneNote]) -> [CustomerPhoneNote] {
         notes.sorted { a, b in
@@ -241,52 +248,89 @@ final class CustomerServerNotes: ObservableObject {
     @Published private(set) var error: String?
     private var customerID: String?
     private var unconfirmed: UnconfirmedNote?
+    private var hasBaseline = false
 
     func load(_ customerID: String, api: APIClient) async {
-        if self.customerID != customerID { notes = nil; error = nil; unconfirmed = nil; self.customerID = customerID }
+        if self.customerID != customerID {
+            notes = nil
+            error = nil
+            unconfirmed = nil
+            hasBaseline = false
+            self.customerID = customerID
+        }
         do {
             let read = try await api.customerNotes(customerID)
             guard self.customerID == customerID else { return }
             notes = read
+            hasBaseline = api.savedCopyDate("/v1/customers/\(customerID)/notes") == nil
             error = nil
         } catch {
             guard !(error is CancellationError), self.customerID == customerID else { return }
+            hasBaseline = false
             // Notes already on screen stay; there is nothing newer to say.
             if notes == nil { self.error = error.plainMessage(subject: "the notes") }
         }
     }
 
-    /// Adds a note. The server has no key for a repeated save, so after an answer that got lost the
-    /// notes are read again: if this one is there it was saved, and it is not written twice.
+    /// The server has no key for a repeated save. Compare a lost response only with
+    /// the complete list from before that attempt, never a list learned on retry.
     func add(_ body: String, to customerID: String, by authorID: String?, api: APIClient) async throws {
-        if let lost = unconfirmed, lost.body == body, try await landed(lost, on: customerID, by: authorID, api: api) { return }
-        let attempt = UnconfirmedNote(body: body, known: Set((notes ?? []).map { $0.id }))
+        if self.customerID == nil { self.customerID = customerID }
+        guard self.customerID == customerID else { throw CancellationError() }
+        if let lost = unconfirmed, lost.body == body {
+            guard lost.authorID == authorID else { throw NoteSaveError.uncertain }
+            do {
+                if try await landed(lost, api: api) { return }
+            } catch {
+                // A refusal to read notes says nothing about the earlier write.
+                throw NoteSaveError.uncertain
+            }
+        }
+        let attempt = UnconfirmedNote(customerID: customerID, authorID: authorID, body: body,
+                                      known: hasBaseline ? notes.map { Set($0.map(\.id)) } : nil)
         do {
             let saved = try await api.addCustomerNote(customerID, body: body)
-            unconfirmed = nil
             guard self.customerID == customerID else { return }
+            unconfirmed = nil
             notes = [saved] + (notes ?? []).filter { $0.id != saved.id }
             error = nil
         } catch {
-            guard !RetryKey<String>.isDefinite(error) else { unconfirmed = nil; throw error }
+            guard self.customerID == customerID else { throw NoteSaveError.uncertain }
+            guard !RetryKey<String>.isDefinite(error), !error.neverReachedServer else { unconfirmed = nil; throw error }
             unconfirmed = attempt
-            let found = (try? await landed(attempt, on: customerID, by: authorID, api: api)) ?? false
-            if !found { throw error }
+            guard (try? await landed(attempt, api: api)) == true else { throw NoteSaveError.uncertain }
         }
     }
 
-    /// Whether a save whose answer was lost is among the notes the server has now.
-    private func landed(_ attempt: UnconfirmedNote, on customerID: String, by authorID: String?, api: APIClient) async throws -> Bool {
-        let read = try await SavedCopies.$liveOnly.withValue(true) { try await api.customerNotes(customerID) }
-        guard CustomerNoteRules.landed(attempt.body, by: authorID, in: read, known: attempt.known) != nil else { return false }
+    private func landed(_ attempt: UnconfirmedNote, api: APIClient) async throws -> Bool {
+        let read = try await SavedCopies.$liveOnly.withValue(true) { try await api.customerNotes(attempt.customerID) }
+        guard customerID == attempt.customerID, read.allSatisfy({ $0.customerId == attempt.customerID }) else {
+            throw NoteSaveError.uncertain
+        }
+        notes = read
+        error = nil
+        hasBaseline = true
+        guard let authorID = attempt.authorID, !authorID.isEmpty else { throw NoteSaveError.uncertain }
+        guard let known = attempt.known else {
+            // The list is now visible, but an identical note could predate this attempt.
+            if read.contains(where: { $0.body == attempt.body && $0.authorUserId == authorID }) {
+                throw NoteSaveError.uncertain
+            }
+            return false
+        }
+        guard let saved = CustomerNoteRules.landed(attempt.body, by: authorID, in: read, known: known) else { return false }
+        guard !saved.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw NoteSaveError.uncertain }
         unconfirmed = nil
-        if self.customerID == customerID { notes = read; error = nil }
         return true
     }
 }
 
-/// A note whose save got no answer: its words, and the notes this phone had seen before it.
+private enum NoteSaveError: Error { case uncertain }
+
 private struct UnconfirmedNote {
+    let customerID: String
+    let authorID: String?
     let body: String
-    let known: Set<String>
+    /// Missing means the initial load failed. An empty set means it succeeded with no notes.
+    let known: Set<String>?
 }

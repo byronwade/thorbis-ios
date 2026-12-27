@@ -415,17 +415,28 @@ final class EditCustomerModel: ObservableObject {
     /// it, so the stored locations are read before another is made.
     private func newBillingLocation(_ address: String, api: APIClient) async throws -> ServiceLocationRecord {
         if billingSent {
-            let stored = try await api.fieldLocations(customerID)
-            if let made = stored.first(where: { $0.kind == "billing" && EditCustomerDraft.same($0.address, address) }) {
+            // The create has no idempotency key. A saved page can predate the first POST,
+            // and the matching address can be on a later page.
+            let stored = try await SavedCopies.$liveOnly.withValue(true) {
+                try await api.allLocationsForRecovery(customerID, currentAuthority: { !Task.isCancelled })
+            }
+            if let made = stored.first(where: {
+                $0.customerId == customerID && $0.kind == "billing" && EditCustomerDraft.same($0.address, address)
+            }) {
                 billingSent = false
                 return made
             }
         }
         billingSent = true
-        let saved = try await api.createFieldLocation(
-            customerID, request: FieldLocationCreate(label: "Billing", kind: "billing", address: address))
-        billingSent = false
-        return saved
+        do {
+            let saved = try await api.createFieldLocation(
+                customerID, request: FieldLocationCreate(label: "Billing", kind: "billing", address: address))
+            billingSent = false
+            return saved
+        } catch {
+            if RetryKey<String>.isDefinite(error) || error.neverReachedServer { billingSent = false }
+            throw error
+        }
     }
 
     /// The customer record first, a new billing location, then the locations it had. Each is its own audited
@@ -464,8 +475,12 @@ final class EditCustomerModel: ObservableObject {
         } catch is CancellationError {
             return nil
         } catch {
-            saveError = error.isConnectivityFailure ? "Saving needs a connection. Try again when you have signal."
-                                                    : error.plainMessage(subject: "this customer")
+            if billingSent {
+                saveError = "The billing address may already be saved. Try again with a connection to check it first."
+            } else {
+                saveError = error.isConnectivityFailure ? "Saving needs a connection. Try again when you have signal."
+                                                        : error.plainMessage(subject: "this customer")
+            }
             return nil
         }
     }

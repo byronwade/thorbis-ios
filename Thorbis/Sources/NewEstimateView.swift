@@ -43,6 +43,7 @@ struct NewEstimateView: View {
     /// estimate. An older server ignores it, so an answer that never came still holds the form.
     @State private var createKey = TimeOrderedUUID.string()
     @State private var memberPricing: MemberPricing?
+    @State private var pricedCustomerID: String?
     /// Shown after Save is pressed (validate on commit): what is missing, under its place.
     @State private var titleProblem: String?
     @State private var customerProblem: String?
@@ -101,8 +102,20 @@ struct NewEstimateView: View {
         return .init(actorID: actor, organizationID: organization, sessionGeneration: session.generation, authorityRevision: session.authorityRevision,
                      requestGeneration: api.requestGeneration, origin: origin)
     }
+    private var checkingCreditPrice: Bool {
+        created == nil && lines.awaitingMemberPrice(for: customerID, pricedCustomerID: pricedCustomerID)
+    }
+
+    private func setMemberPricing(_ pricing: MemberPricing?) {
+        guard pricing != memberPricing else { return }
+        if recovery.canEdit && !createOutcomeUncertain {
+            lines.repricePercentDiscounts(from: memberPricing, to: pricing, storesGroups: storesLineGroups)
+        }
+        memberPricing = pricing
+    }
+
     private var canCommit: Bool {
-        if createOutcomeUncertain || requiresManualReview { return false }
+        if createOutcomeUncertain || requiresManualReview || checkingCreditPrice { return false }
         if created != nil {
             let canView = session.can("estimate.view", feature: "estimates")
             return jobID == nil ? canView : canView && session.can("job.edit", feature: "jobs")
@@ -114,7 +127,8 @@ struct NewEstimateView: View {
     }
 
     var valid: Bool {
-        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !customerID.isEmpty, !lines.isEmpty else { return false }
+        guard !checkingCreditPrice, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !customerID.isEmpty, !lines.isEmpty else { return false }
         let mayCredit = canDiscount
         let linesAreComplete = lines.allSatisfy { line in
             guard line.estimateDescriptionProblem == nil,
@@ -265,12 +279,16 @@ struct NewEstimateView: View {
                 if descriptionProblem != nil { refreshDescriptionProblem() }
             }
             .task(id: customerID) {
-                memberPricing = nil
-                guard !customerID.isEmpty else { return }
                 let expected = customerID
-                let pricing = try? await api.memberPricing(customerID)
+                if pricedCustomerID != expected {
+                    pricedCustomerID = nil
+                    setMemberPricing(nil)
+                }
+                guard !expected.isEmpty else { return }
+                let pricing = try? await api.memberPricing(expected)
                 guard !Task.isCancelled, customerID == expected else { return }
-                memberPricing = pricing
+                setMemberPricing(pricing)
+                pricedCustomerID = expected
             }
         }
     }
@@ -307,6 +325,7 @@ struct NewEstimateView: View {
     }
 
     private var commitDisabledReason: String? {
+        if checkingCreditPrice { return "Checking the customer's member price before applying the discount." }
         if created == nil && lines.contains(where: \.needsDiscountCorrection) { return EstimateDiscount.correction }
         return canCommit ? nil : (requiresManualReview ? "Ask your office to review the saved estimate." : createOutcomeUncertain ? "Check Estimates or ask your office before starting another." : created == nil ? "Your role can't create estimates. Ask your office." : jobID == nil ? "Your role can't view this estimate. Ask your office." : "Your role can't add this estimate to the job. Ask your office.")
     }

@@ -187,6 +187,47 @@ final class EditCustomerTests: XCTestCase {
         XCTAssertFalse(saved.hasChanges)
     }
 
+    @MainActor
+    func testUnansweredBillingAddressRequiresALiveCheckOfEveryPageBeforeRetry() async throws {
+        let customer = record(address: "412 Birchwood Ln")
+        let address = "PO Box 1180"
+        let saved = #"""
+        {"id":"00000000-0000-4000-8000-000000000088","organizationId":"org","customerId":"\#(customer.id)",
+         "label":"Billing","kind":"billing","address":"\#(address)","createdAt":"2026-12-26T10:00:00Z","updatedAt":"2026-12-26T10:00:00Z"}
+        """#
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, #"{"items":[]}"#), .init(502, "{}"), URLProtocolFixture.offline,
+            .init(200, #"{"items":[],"nextCursor":"next"}"#), .init(200, #"{"items":[\#(saved)]}"#),
+        ]), baseURL: "https://app.thorbis.com")
+        api.savedCopyScope = "billing-retry-" + UUID().uuidString
+        _ = try await api.fieldLocations(customer.id)
+        SavedCopyStore.shared.waitForQueuedWrites()
+        let key = SavedCopies.key(origin: "https://app.thorbis.com", path: "/v1/customers/\(customer.id)/locations", query: [])
+        XCTAssertTrue(SavedCopyStore.shared.exists(scope: try XCTUnwrap(api.savedCopyScope), key: key))
+
+        var draft = EditCustomerDraft(record: customer, locations: [location()])
+        draft.billingSameAsService = false
+        draft.billingAddress = address
+        let model = EditCustomerModel(customerID: customer.id)
+        model.draft = draft
+        let lost = await model.save(api: api)
+        XCTAssertNil(lost)
+        api.knownOffline = true
+        let unchecked = await model.save(api: api)
+        XCTAssertNil(unchecked)
+        XCTAssertTrue(try XCTUnwrap(model.saveError).contains("may already be saved"))
+        XCTAssertEqual(URLProtocolFixture.recorded.last?.header("Cache-Control"), "no-cache")
+        XCTAssertEqual(model.draft?.newBillingAddress, address)
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+
+        api.knownOffline = false
+        let recovered = await model.save(api: api)
+        XCTAssertEqual(recovered?.id, customer.id)
+        XCTAssertNil(model.draft?.newBillingAddress)
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 1)
+        XCTAssertEqual(URLProtocolFixture.recorded.last?.url?.query, "cursor=next")
+    }
+
     func testABillingAddressKeptOnTheCustomerMovesOffWhenItChanges() throws {
         var draft = EditCustomerDraft(record: record(address: "PO Box 1180"), locations: [location()])
         XCTAssertFalse(draft.billingSameAsService)

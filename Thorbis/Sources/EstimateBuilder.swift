@@ -322,12 +322,30 @@ extension Array where Element == EstimateRevisionLineDraft {
     @discardableResult
     mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft], storesGroups: Bool = false,
                                          memberPricing: MemberPricing? = nil) -> Bool {
-        guard self != old else { return !contains(where: \.needsDiscountCorrection) }
+        settlePercentDiscounts(after: old, storesGroups: storesGroups, previousPricing: memberPricing, memberPricing: memberPricing)
+    }
+
+    /// A percentage on a full-price catalog item can change while the new customer's price loads.
+    func awaitingMemberPrice(for customerID: String, pricedCustomerID: String?) -> Bool {
+        !customerID.isEmpty && pricedCustomerID != customerID &&
+            contains { $0.discountPercent != nil } && contains(where: \.chargesMemberPrice)
+    }
+
+    /// A customer change can alter the subtotal even when none of the lines changed.
+    /// Only the new estimate uses this. A saved revision keeps its agreed credits.
+    mutating func repricePercentDiscounts(from previous: MemberPricing?, to current: MemberPricing?, storesGroups: Bool) {
+        guard previous != current else { return }
+        _ = settlePercentDiscounts(after: self, storesGroups: storesGroups, previousPricing: previous, memberPricing: current)
+    }
+
+    private mutating func settlePercentDiscounts(after old: [EstimateRevisionLineDraft], storesGroups: Bool,
+                                                 previousPricing: MemberPricing?, memberPricing: MemberPricing?) -> Bool {
+        guard previousPricing != memberPricing || self != old else { return !contains(where: \.needsDiscountCorrection) }
         guard contains(where: { EstimateDiscount.parse($0.description) != nil }) else { return true }
         let previous = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
         let oldCharges = old.filter { !$0.isCredit }
         var previousBases: [UUID: Int] = [:]
-        if var subtotal = oldCharges.memberTotal(memberPricing) ?? oldCharges.subtotal() {
+        if var subtotal = oldCharges.memberTotal(previousPricing) ?? oldCharges.subtotal() {
             for index in old.creditIndices(storesGroups: storesGroups) {
                 let credit = old[index]
                 previousBases[credit.id] = subtotal

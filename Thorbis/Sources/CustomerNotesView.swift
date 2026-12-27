@@ -279,7 +279,7 @@ private struct CustomerNoteEditor: View {
                 try await onSave(trimmed)
                 dismiss()
             } catch {
-                problem = isShared ? "The note was not saved. \(error.plainMessage(subject: "customer notes"))" : error.localizedDescription
+                problem = isShared ? CustomerNoteRules.saveProblem(error) : error.localizedDescription
             }
         }
     }

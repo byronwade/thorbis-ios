@@ -586,6 +586,44 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertNil(lines.discountPreview("10.125", percent: true, storesGroups: false))
     }
 
+    func testChangingCustomerRepricesOnlyCurrentPercentageCreditsBeforePresentation() throws {
+        let member = MemberPricing(isMember: true, discountPercent: 20, membership: nil)
+        for groups in [false, true] {
+            var lines: [EstimateRevisionLineDraft] = []
+            lines.addPriceBookItem(item(3, "Heater", kind: "material", cents: 10_000))
+            let source = lines[0].source
+            lines.addCreditLine(EstimateDiscount.words(percent: "10"), cents: 1_000, storesGroups: groups)
+            let previous = lines
+            XCTAssertTrue(lines.awaitingMemberPrice(for: "member", pricedCustomerID: "other"))
+            lines.repricePercentDiscounts(from: nil, to: member, storesGroups: groups)
+            XCTAssertFalse(lines.awaitingMemberPrice(for: "member", pricedCustomerID: "member"))
+            lines.settlePercentDiscounts(after: previous, storesGroups: groups, memberPricing: member)
+            XCTAssertEqual(lines.memberTotal(member), 7_200)
+            let submitted = lines.creationLines(storesGroups: groups)
+            XCTAssertEqual(submitted.first(where: { $0.source == source })?.unitPrice.amount, 10_000)
+            XCTAssertEqual(submitted.first(where: { $0.unitPrice.amount < 0 })?.unitPrice.amount, -800)
+            XCTAssertEqual(lines.first(where: \.isCredit)?.discountPercent, 10)
+
+            XCTAssertTrue(lines.awaitingMemberPrice(for: "other", pricedCustomerID: "member"))
+            lines.repricePercentDiscounts(from: member, to: nil, storesGroups: groups)
+            XCTAssertFalse(lines.awaitingMemberPrice(for: "other", pricedCustomerID: "other"))
+            XCTAssertEqual(lines.subtotal(), 9_000)
+            XCTAssertEqual(lines.first(where: \.isCredit)?.lineTotal, -1_000)
+        }
+    }
+
+    func testMemberPricingKeepsFixedCreditsAndRestoresTheAgreedAmountOnReturn() {
+        let member = MemberPricing(isMember: true, discountPercent: 20, membership: nil)
+        var lines: [EstimateRevisionLineDraft] = []
+        lines.addPriceBookItem(item(3, "Heater", kind: "material", cents: 10_000))
+        lines.addCreditLine(EstimateDiscount.words(percent: "10"), cents: 975)
+        lines.addCreditLine("Agreed credit", cents: 325)
+        lines.repricePercentDiscounts(from: nil, to: member, storesGroups: false)
+        XCTAssertEqual(lines.map(\.unitPrice), ["100.00", "-8.00", "-3.25"])
+        lines.repricePercentDiscounts(from: member, to: nil, storesGroups: false)
+        XCTAssertEqual(lines.map(\.unitPrice), ["100.00", "-9.75", "-3.25"])
+    }
+
     func testOnlyOfficePrecisionPercentagesAreRepriced() {
         for rate in ["10", ".5", "2.", "12.34", "100.00"] {
             XCTAssertNotNil(EstimateDiscount.rate(rate), rate)
