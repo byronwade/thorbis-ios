@@ -206,9 +206,14 @@ final class JobDocumentsUITests: XCTestCase {
         let create = app.buttons["job-create-invoice"]
         XCTAssertTrue(create.waitForExistence(timeout: 15))
         app.scrollClearOfFoot(create)
-        create.tap()
+        // The scroll can still be settling on the last row. Send a single
+        // creation tap and prove it reached the preview exactly once.
+        thorbisStableButton(app, "job-create-invoice").tap()
         XCTAssertTrue(app.staticTexts["Invoice access is unavailable."].waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists)
+        let count = app.staticTexts["preview-create-invoice-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 10))
+        XCTAssertEqual(count.label, "Create requests: 1")
     }
 
     func testCreatingInvoiceNeverOpensForeignOrFailedResponse() {

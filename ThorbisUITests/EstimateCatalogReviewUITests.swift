@@ -88,10 +88,19 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         line.tap()
         let quantity = app.textFields["Quantity"]
         XCTAssertTrue(quantity.waitForExistence(timeout: 10))
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save revised draft")).firstMatch
         if typed {
-            // Select the existing digit. A single tap can put the caret on either side.
             XCTAssertEqual(quantity.value as? String, "1")
-            quantity.doubleTap()
+            XCTAssertTrue(save.waitForExistence(timeout: 10))
+            XCTAssertTrue(save.label.contains("925.00"))
+            // Focusing recentres the row. A double tap can place the caret before
+            // the 1 without selecting it. Tap to its right and delete it once.
+            XCTAssertTrue(app.thorbisWaitToReach(quantity, timeout: 10))
+            quantity.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            app.typeText(XCUIKeyboardKey.delete.rawValue)
+            // An empty quantity also reads as "1" (its placeholder). The draft
+            // loses its total only once the editor has accepted the deletion.
+            XCTAssertTrue(save.wait(for: \.label, toEqual: "Save revised draft", timeout: 10))
             enterTwo(in: app)
         } else {
             app.buttons["One more"].tap()
@@ -99,7 +108,6 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         let description = app.waitForLineDescription()
         XCTAssertEqual(description.value as? String, "Discount — Loyalty")
         XCTAssertEqual(quantity.value as? String, "2")
-        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save revised draft")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         XCTAssertTrue(save.label.contains("850.00"), "Two credits at the saved $75 price")
         if typed {

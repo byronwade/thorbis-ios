@@ -484,6 +484,22 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertEqual(state.options[0].lines.map(\.unitPrice), ["500.00", "-100.00", "-45.00"])
     }
 
+    func testReplacingASavedCreditQuantityKeepsItsAgreedUnitPriceThroughDeletion() {
+        let label = EstimateDiscount.words(percent: "10") + " \u{2014} Loyalty"
+        var lines: [EstimateRevisionLineDraft] = [.init(description: "Repair", quantity: "1", unitPrice: "1000")]
+        _ = lines.addCreditLine(label, cents: 7_500)
+        XCTAssertEqual(lines.subtotal(), 92_500)
+        change(&lines) { $0[1].quantity = "" }
+        XCTAssertNil(lines.subtotal())
+        XCTAssertEqual(lines[1].description, label)
+        change(&lines) { $0[1].quantity = "2" }
+        XCTAssertEqual(lines[1].description, "Discount \u{2014} Loyalty")
+        XCTAssertEqual(lines.subtotal(), 85_000)
+        change(&lines) { $0[1].quantity = "22" }
+        XCTAssertEqual(lines[1].unitPrice, "-75.00")
+        XCTAssertEqual(lines[1].lineTotal, -165_000)
+    }
+
     func testTypingACreditQuantityRemovesOnlyThePercentAndRetainsTheAmountAndReason() {
         let label = EstimateDiscount.words(percent: "10") + " \u{2014} Loyalty"
         var lines: [EstimateRevisionLineDraft] = [.init(description: "Repair", quantity: "1", unitPrice: "1000")]
