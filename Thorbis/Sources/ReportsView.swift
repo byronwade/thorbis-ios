@@ -372,14 +372,26 @@ struct ReportsView: View {
             async let activityTask: CustomerActivityReport? = canActivity ? (try? await client.customerActivityReport()) : nil
             async let scheduleTask: ScheduleReport? = canSchedule ? try await client.scheduleReport() : nil
             async let paymentsTask: PaymentActivityReport? = canPayments ? try await client.paymentActivityReport() : nil
-            let (loadedOps, loadedActivity, loadedSchedule, loadedPayments) = try await (
-                operationsTask, activityTask, scheduleTask, paymentsTask
-            )
-            guard session.generation == generation else { return }
-            if canOperations { operations = loadedOps }
-            if canActivity { activity = loadedActivity }
-            if canSchedule { schedule = loadedSchedule }
-            if canPayments { payments = loadedPayments }
+            if canOperations {
+                let loadedOps = try await operationsTask
+                guard session.generation == generation else { return }
+                operations = loadedOps
+            }
+            if canActivity {
+                let loadedActivity = await activityTask
+                guard session.generation == generation else { return }
+                activity = loadedActivity
+            }
+            if canSchedule {
+                let loadedSchedule = try await scheduleTask
+                guard session.generation == generation else { return }
+                schedule = loadedSchedule
+            }
+            if canPayments {
+                let loadedPayments = try await paymentsTask
+                guard session.generation == generation else { return }
+                payments = loadedPayments
+            }
             error = nil
         } catch is CancellationError {} catch {
             guard session.generation == generation else { return }

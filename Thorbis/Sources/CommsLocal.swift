@@ -371,7 +371,10 @@ final class CommsLocalStore: ObservableObject {
     func flushComposing() {
         composingSaveTask?.cancel()
         composingSaveTask = nil
-        guard composingDirty else { return }
+        guard composingDirty else {
+            if file != nil { diskGate.queue.sync {} }
+            return
+        }
         composingDirty = false
         writeEpoch &+= 1
         guard isActive, !storageBlocked else { return }

@@ -242,7 +242,7 @@ struct WorkspacePriceBookView: View {
             }
             buckets[kindName, default: []].append(item)
         }
-        let sortedKinds = kindSet.sorted()
+        let sortedKinds = kindSet.filter { $0 != "All" }.sorted()
         let categories = ["All"] + sortedKinds
         let groups: [(name: String, items: [PriceBookListItem])] = sortedKinds.compactMap { name in
             guard let grouped = buckets[name], !grouped.isEmpty else { return nil }

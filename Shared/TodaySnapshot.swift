@@ -92,6 +92,7 @@ struct TodaySnapshot: Codable, Equatable, Sendable {
     static func save(_ snapshot: TodaySnapshot) {
         guard let url = fileURL, let data = try? JSONEncoder().encode(snapshot) else { return }
         let wrote = writeState.lock.withLock { () -> Bool in
+            writeState.epoch &+= 1
             let existing = writeState.lastItems ?? load()?.items
             guard existing != snapshot.items else {
                 writeState.lastItems = snapshot.items

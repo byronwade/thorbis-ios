@@ -176,7 +176,7 @@ final class SpotlightIndex {
             let index = CSSearchableIndex.default()
             try? await index.deleteSearchableItems(withDomainIdentifiers: [scope])
             // A sign-out or switch while deleting wins; its delete-all is queued behind this.
-            guard self.scope == scope else { return }
+            guard self.scope == scope, self.replaceRevision == revision else { return }
             if (try? await index.indexSearchableItems(items)) != nil, self.scope == scope {
                 UserDefaults.standard.set(scope, forKey: self.scopeKey)
             }

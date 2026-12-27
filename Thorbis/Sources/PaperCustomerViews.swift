@@ -2366,10 +2366,14 @@ struct CustomerDetailView: View {
             async let recordTask = api.fieldCustomer(customerID)
             async let contactsTask = api.fieldContacts(customerID)
             async let locationsTask = api.fieldLocations(customerID)
-            let (loadedRecord, loadedContacts, loadedLocations) = try await (recordTask, contactsTask, locationsTask)
+            let loadedRecord = try await recordTask
             guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
             record = loadedRecord
+            let loadedContacts = try await contactsTask
+            guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
             contactState.receive(loadedContacts, generation: contactRequestGeneration)
+            let loadedLocations = try await locationsTask
+            guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
             if locationState.receive(loadedLocations, generation: locationRequestGeneration) {
                 locationError = nil
             }

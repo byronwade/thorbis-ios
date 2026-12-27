@@ -68,7 +68,7 @@ struct GlanceSnapshotWriter: ViewModifier {
 
     private func write() {
         guard session.phase == .ready, !store.jobs.isEmpty, session.can("job.view", feature: "jobs") else { return }
-        let items = today.map {
+        let items = scoped.filter { $0.status != "canceled" }.map {
             TodaySnapshot.Item(id: $0.id, at: JobFiltering.date($0.scheduledFor), title: $0.title,
                                customer: store.customerName($0.customerId), status: $0.status, street: streets.street($0))
         }
