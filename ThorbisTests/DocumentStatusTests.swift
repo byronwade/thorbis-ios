@@ -46,13 +46,21 @@ final class DocumentStatusTests: XCTestCase {
         XCTAssertEqual(JobDocumentRow(invoice: invoice("issued", paid: 10_000), fresh: true).invoiceWord, "Partly paid")
     }
 
-    private func invoice(_ status: String, total: Int = 48_000, paid: Int = 0) -> InvoiceRecord {
+    func testAnUnpaidInvoiceIsLateAfterThirtyDays() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T12:00:00Z"))
+        XCTAssertTrue(InvoiceAge.isOver30Days(invoice("issued", issuedAt: "2026-11-20T12:00:00Z"), now: now))
+        XCTAssertFalse(InvoiceAge.isOver30Days(invoice("issued", issuedAt: "2026-12-01T12:00:00Z"), now: now))
+        XCTAssertFalse(InvoiceAge.isOver30Days(invoice("paid", issuedAt: "2026-11-20T12:00:00Z"), now: now), "Paid is never late")
+        XCTAssertFalse(InvoiceAge.isOver30Days(invoice("issued"), now: now), "No issue date to count from")
+    }
+
+    private func invoice(_ status: String, total: Int = 48_000, paid: Int = 0, issuedAt: String? = nil) -> InvoiceRecord {
         InvoiceRecord(id: "i", organizationId: "o", customerId: "c", jobId: "j", createdByUserId: "u", locationId: nil, scheduleId: nil,
                       origin: "job_completion", sourceOperationKey: "k", sourceEstimateId: nil, sourceEstimateRevisionNumber: nil,
                       manualPhysicalServiceEvidence: nil, status: status,
                       lines: [FieldLine(id: "l", description: "Work", quantity: 1,
                                         unitPrice: FieldMoney(amount: total, currency: "USD"), source: nil)],
-                      linesRevision: 1, amountPaid: paid, currency: "USD", issuedAt: nil, paidAt: nil, voidedAt: nil,
+                      linesRevision: 1, amountPaid: paid, currency: "USD", issuedAt: issuedAt, paidAt: nil, voidedAt: nil,
                       createdAt: "2026-10-28T00:00:00Z", updatedAt: "2026-10-28T00:00:00Z")
     }
 }

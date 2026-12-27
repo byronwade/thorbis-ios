@@ -284,7 +284,7 @@ final class PublicEstimateActionTests: XCTestCase {
         await retryableModel.load(api: retryableAPI, token: "issued_token-1")
         await retryableModel.submit(.decline(revisionNumber: 7, nonce: "nonce-value-123"), api: retryableAPI, token: "issued_token-1")
         XCTAssertEqual(retryableModel.action?.status, .sent)
-        XCTAssertEqual(retryableModel.actionError, "Try again.")
+        XCTAssertEqual(retryableModel.actionError, "Thorbis couldn\u{2019}t answer just now. Try again in a minute.")
         XCTAssertNil(retryableModel.unavailableMessage)
     }
 

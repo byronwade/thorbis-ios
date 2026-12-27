@@ -111,6 +111,10 @@ enum MediaUploadWords {
     static let tooBigForNow = "This file is too big to send yet. Files can be up to 8 MB."
     /// The server's storage is not answering (502 or 504). Nothing is lost.
     static let storageDown = "Photos can\u{2019}t be saved right now. They\u{2019}re kept on this phone and will send later."
+    /// The store turned the file down (an address that ran out, most often). Its answer is about
+    /// the address, never about what this person's role may do.
+    static let notUploaded = "The upload didn\u{2019}t go through. Try again."
+    static let notOpened = "This file didn\u{2019}t open. Try again."
 
     /// The size line under the add buttons, following what this server has shown it can take:
     /// the big limits once it took a big file, 8 MB once it refused one, and neither promise

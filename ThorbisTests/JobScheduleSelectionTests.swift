@@ -94,7 +94,19 @@ final class JobScheduleSelectionTests: XCTestCase {
         ))
     }
 
-    func testScheduleRequestCarriesLocalZoneWindowAndPriorSchedule() throws {
+    func testAFirstBookingPromisesTwoHours() throws {
+        let job = try JSONDecoder().decode(JobRecord.self, from: Data(#"{"id":"00000000-0000-4000-8000-000000000001","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","title":"Repair","status":"scheduled","scheduledFor":null,"createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#.utf8))
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-27T14:30:00Z"))
+        let request = try XCTUnwrap(JobScheduleSelection.request(
+            for: job, selectedDate: start, timeZone: try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        ))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+
+        XCTAssertEqual(body["arrivalWindowEndsAt"] as? String, "2026-10-27T16:30:00Z")
+        XCTAssertTrue(body["expectedPriorScheduledFor"] is NSNull)
+    }
+
+    func testMovingAVisitKeepsItsPromisedWindow() throws {
         let job = try JSONDecoder().decode(JobRecord.self, from: Data(#"{"id":"00000000-0000-4000-8000-000000000001","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","title":"Repair","status":"scheduled","scheduledFor":"2026-10-26T12:00:00Z","createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#.utf8))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
@@ -109,7 +121,7 @@ final class JobScheduleSelectionTests: XCTestCase {
 
         XCTAssertEqual(body["scheduledFor"] as? String, "2026-10-27T14:30:00Z")
         XCTAssertEqual(body["timeZone"] as? String, "America/New_York")
-        XCTAssertEqual(body["arrivalWindowEndsAt"] as? String, "2026-10-27T16:30:00Z")
+        XCTAssertNil(body["arrivalWindowEndsAt"], "Left out, the server keeps the window's length")
         XCTAssertEqual(body["expectedPriorScheduledFor"] as? String, "2026-10-26T12:00:00Z")
     }
 }

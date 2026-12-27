@@ -21,7 +21,7 @@ struct ThorbisToast: View {
                     Image(systemName: "checkmark.circle.fill")
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(Color.white, Theme.statusDone)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 22, weight: .medium))
                 } else {
                     Image(systemName: symbol)
                         .font(.system(size: 18, weight: .medium))
@@ -49,7 +49,7 @@ struct ThorbisToast: View {
         }
         .padding(.leading, 14).padding(.trailing, 18)
         .frame(minHeight: 52)
-        .background(Theme.card, in: Capsule())
+        .background(Theme.panel, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.hairline))
         .shadow(color: .black.opacity(0.35), radius: 24, y: 8)
         .accessibilityElement(children: .combine)

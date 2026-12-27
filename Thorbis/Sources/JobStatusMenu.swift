@@ -124,7 +124,7 @@ struct JobStatusMenuPanel: View {
                 .background(Theme.surface)
                 .presentationSizing(.fitted)
                 .presentationBackground(Theme.surface)
-                .presentationCornerRadius(Theme.cardRadius + 8)
+                .presentationCornerRadius(Theme.cardRadius)
                 .presentationDragIndicator(.hidden)
         } else {
             ScrollView { content }
@@ -132,7 +132,7 @@ struct JobStatusMenuPanel: View {
                 .background(Theme.surface)
                 .presentationDetents(detents)
                 .presentationBackground(Theme.surface)
-                .presentationCornerRadius(Theme.cardRadius + 8)
+                .presentationCornerRadius(Theme.cardRadius)
                 .presentationDragIndicator(.visible)
         }
     }
@@ -177,14 +177,7 @@ struct JobStatusMenuPanel: View {
                 }
                 HStack(spacing: 0) {
                     Button(action: onClose) {
-                        Text("Cancel")
-                            .font(Theme.font(16, weight: .medium))
-                            .foregroundStyle(Theme.foreground)
-                            .lineLimit(1)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
-                            .background(Theme.fill, in: Capsule())
-                            .contentShape(Capsule())
+                        Text("Cancel").lineLimit(1).paperButton(.secondary, tone: .quiet)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("job-status-cancel")
@@ -292,11 +285,8 @@ private struct JobStatusMenuGroup: View {
         }
         .padding(.horizontal, steps ? 8 : 16).padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
-        .background(isCurrent ? Theme.brandSurface : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(alignment: .top) {
-            if divided { Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true) }
-        }
+        .background(isCurrent ? Theme.chosen : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(item.isSelected ? [.isButton, .isSelected] : .isButton)

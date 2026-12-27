@@ -501,6 +501,75 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.last?.method, "POST")
     }
 
+    /// The order the "Signing out…" screen relies on, not the screen itself: the session stays open
+    /// until this phone's alerts are stopped, which can take as long as a request. The app shows "Signing out…" for all of it, because work saved then would be deleted.
+    func testSigningOutIsKnownWhileThisPhonesAlertsAreStillBeingStopped() async throws {
+        let (session, _) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, features),
+            .init(200, "{}")
+        ])
+        await session.restore()
+        let (resume, continuation) = AsyncStream<Void>.makeStream()
+        var unbinding = false, cleared = false
+        session.onWillUnbindDevice = {
+            unbinding = true
+            for await _ in resume { break }
+        }
+        session.onSignedOut = { cleared = true }
+        XCTAssertFalse(session.signingOut)
+
+        let signOut = Task { await session.signOut() }
+        for _ in 0..<100 where !unbinding {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(unbinding)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertTrue(session.signingOut)
+        XCTAssertFalse(cleared, "Nothing on the phone is deleted while the app could still be in use")
+
+        continuation.finish()
+        await signOut.value
+        XCTAssertTrue(cleared)
+        XCTAssertFalse(session.signingOut)
+        XCTAssertEqual(session.phase, .signedOut)
+    }
+
+    /// The job step button on the Lock Screen works without the app on screen, so it checks for itself.
+    func testAJobStepIsRefusedWhileSigningOut() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, features),
+            .init(200, "{}")
+        ])
+        await session.restore()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("job-step-sign-out-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let outbox = FieldOutbox(directory: folder, defaults: isolatedDefaults())
+        let store = Store { _ in ([], []) }
+        JobStepIntentRunner.configure(api: api, session: session, outbox: outbox, store: store)
+        let (resume, continuation) = AsyncStream<Void>.makeStream()
+        var unbinding = false
+        session.onWillUnbindDevice = {
+            unbinding = true
+            for await _ in resume { break }
+        }
+        let signOut = Task { await session.signOut() }
+        for _ in 0..<100 where !unbinding {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(session.phase, .ready, "The session is still open, so only signingOut can tell")
+
+        do {
+            try await JobStepIntentRunner.run(jobID: "11111111-1111-4111-8111-111111111111", target: "en_route")
+            XCTFail("A step saved now would be deleted by the sign-out")
+        } catch {
+            XCTAssertEqual((error as? JobStepIntentRunner.Failure)?.message, "Open Thorbis to sign in.")
+        }
+        XCTAssertTrue(outbox.entries.isEmpty)
+
+        continuation.finish()
+        await signOut.value
+    }
+
     func testLateRestoreResponseCannotRepublishAfterSignOut() async throws {
         let gate = URLProtocolFixture.Gate()
         let (session, api) = controller([.init(200, activeSession, gate: gate), .init(200, "{}")])

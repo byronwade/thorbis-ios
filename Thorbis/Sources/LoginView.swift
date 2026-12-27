@@ -1,5 +1,43 @@
 import SwiftUI
 
+/// Keep the alternate actions at the bottom when there is room. On compact
+/// phones, with the keyboard open or with large type, they scroll below the
+/// fields instead of occupying the space needed for the next input.
+struct AccountFormScroll<Fields: View, Footer: View>: View {
+    @ViewBuilder let fields: () -> Fields
+    @ViewBuilder let footer: () -> Footer
+
+    var body: some View {
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 0) {
+                    fields()
+                    Spacer(minLength: 0)
+                    footer()
+                }
+                .frame(minHeight: viewport.size.height)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Theme.canvas)
+    }
+}
+
+/// Identity emails require an affirmative reply from the API. A proxy
+/// or a captive portal can also return HTTP 200.
+struct IdentityEmailReceipt: Decodable {
+    private enum CodingKeys: String, CodingKey { case status }
+
+    init(from decoder: Decoder) throws {
+        let answer = try decoder.container(keyedBy: CodingKeys.self)
+        guard try answer.decode(Bool.self, forKey: .status) else {
+            throw DecodingError.dataCorruptedError(forKey: .status, in: answer,
+                                                   debugDescription: "Email request was not confirmed.")
+        }
+    }
+}
+
 /// Better Auth's sign-in answers, in plain words that name the way out.
 enum LoginCopy {
     static func message(for raw: String?) -> String {
@@ -38,6 +76,7 @@ struct LoginView: View {
 
     /// `attempted` starts true only for screenshot fixtures of a refused try.
     init(attempted: Bool = false) { _attempted = State(initialValue: attempted) }
+    @State private var confirming: String?
     @State private var showingReset = false
     @State private var showingSignUp = false
     @State private var showingInvite = false
@@ -59,7 +98,18 @@ struct LoginView: View {
     }
 
     var body: some View {
-        ScrollView {
+        if let confirming {
+            AccountConfirmationView(email: confirming, registered: false) {
+                self.confirming = nil
+                attempted = false
+            }
+        } else {
+            loginForm
+        }
+    }
+
+    private var loginForm: some View {
+        AccountFormScroll {
             VStack(alignment: .leading, spacing: 0) {
                 // Paper 04: the 44pt mark, then the 34 Bold title 20 under it, 20 from the edge.
                 VStack(alignment: .leading, spacing: 0) {
@@ -67,7 +117,7 @@ struct LoginView: View {
 
                     Text("Welcome back")
                         .font(Theme.font(34, weight: .bold))
-                        .tracking(-0.85)
+                        .tracking(-0.6)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 20)
@@ -107,6 +157,7 @@ struct LoginView: View {
                         .font(Theme.font(16))
                         .fieldWell()
                         .accessibilityLabel("Email")
+                        .accessibilityIdentifier("login-email")
                     if let emailError { FieldProblem(message: emailError) }
                 }
                 .padding(.top, 28)
@@ -145,6 +196,7 @@ struct LoginView: View {
                         .onSubmit { Task { await signIn() } }
                         .onChange(of: password) { _, _ in passwordError = nil }
                         .accessibilityLabel("Password")
+                        .accessibilityIdentifier("login-password")
                         // Typing a password on a phone in a truck is error-prone; let people check it.
                         Button { showPassword.toggle(); focused = .password } label: {
                             Image(systemName: showPassword ? "eye.slash" : "eye").foregroundStyle(Theme.muted)
@@ -165,7 +217,7 @@ struct LoginView: View {
                 // Paper 04: Log in sits 24 under the password, not pinned to the bottom edge.
                 Button { Task { await signIn() } } label: {
                     HStack(spacing: 8) {
-                        if busy { ProgressView().tint(.white) }
+                        if busy { ProgressView() }
                         Text("Log in")
                     }
                     .inkCommit()
@@ -181,12 +233,7 @@ struct LoginView: View {
             .padding(.bottom, 8)
             .frame(maxWidth: 430, alignment: .topLeading)
             .frame(maxWidth: .infinity)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .scrollBounceBehavior(.basedOnSize)
-        .background(Theme.canvas)
-        // Paper 04: only the way to sign up (and the invite link) sits at the bottom edge.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        } footer: {
             VStack(spacing: 0) {
                 // Owners register here; people joining a team accept their email invite first.
                 Button { showingSignUp = true } label: {
@@ -213,8 +260,16 @@ struct LoginView: View {
             .frame(maxWidth: .infinity)
             .background(Theme.canvas)
         }
+        .accessibilityHidden(showingSignUp || showingReset || showingInvite)
         .sheet(isPresented: $showingSignUp) { SheetSurface {
-            SignUpView(initialEmail: email)
+            SignUpView(initialEmail: email) { address in
+                email = address
+                password = ""
+                showPassword = false
+                attempted = false
+                emailError = nil
+                passwordError = nil
+            }
         } }
         .sheet(isPresented: $showingReset) { SheetSurface {
             PasswordResetRequestView(initialEmail: email).environmentObject(api)
@@ -239,6 +294,13 @@ struct LoginView: View {
         defer { busy = false }
         attempted = true
         await session.signIn(email: address, password: password)
+        if let pending = session.confirmationEmail, pending == address {
+            focused = nil
+            email = pending
+            password = ""
+            showPassword = false
+            confirming = pending
+        }
     }
 }
 
@@ -247,16 +309,12 @@ struct FieldProblem: View {
     let message: String
 
     var body: some View {
-        // Paper 09A "Error text": 13/18 in the red text colour, 4 in from the field's edge, no mark.
-        HStack(spacing: 0) {
-            Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Error: \(message)")
-        .accessibilityIdentifier("field-problem")
+        ProblemLine(message: message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Error: \(message)")
+            .accessibilityIdentifier("field-problem")
     }
 }
 
@@ -321,12 +379,12 @@ struct PasswordResetRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResetMarkTile(symbol: "lock")
             Text("Forgot password?")
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
                 .accessibilityAddTraits(.isHeader)
-            Text("No worries — enter your email and we’ll send a reset link.")
+            Text("Enter your email and we’ll send a reset link.")
                 .font(Theme.font(15))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -354,7 +412,7 @@ struct PasswordResetRequestView: View {
         // email, it says so under the field.
         Button { Task { await requestReset() } } label: {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 Text("Send reset link")
             }
             .inkCommit()
@@ -369,7 +427,7 @@ struct PasswordResetRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResetMarkTile(symbol: "envelope")
             Text("Check your email")
-                .font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                .font(Theme.font(34, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
@@ -386,9 +444,7 @@ struct PasswordResetRequestView: View {
             .font(Theme.font(14, weight: .medium))
             .foregroundStyle(Theme.foreground)
             .lineLimit(1).truncationMode(.middle)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(Theme.card, in: Capsule())
+            .factChip()
             .padding(.top, 18)
         if let outcome {
             FieldProblem(message: outcome).padding(.top, 12)
@@ -448,7 +504,7 @@ struct PasswordResetRequestView: View {
         outcome = nil
         struct Request: Encodable { let email: String }
         do {
-            let _: APIClient.EmptyResponse = try await api.send(
+            let _: IdentityEmailReceipt = try await api.send(
                 "POST", "/api/auth/request-password-reset",
                 body: Request(email: email.trimmingCharacters(in: .whitespacesAndNewlines)),
                 authed: false
@@ -464,16 +520,15 @@ struct PasswordResetRequestView: View {
     }
 }
 
-/// Paper 06/07: the 44pt brand-tinted tile that leads the reset screens (a lock, then an envelope).
+/// The 44pt quiet tile that leads the reset screens (a lock, then an envelope).
 private struct ResetMarkTile: View {
     let symbol: String
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(Theme.brand)
-            .frame(width: 44, height: 44)
-            .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .font(.system(size: 26, weight: .light))
+            .foregroundStyle(Theme.muted)
+            .frame(height: 44)
             .accessibilityHidden(true)
     }
 }

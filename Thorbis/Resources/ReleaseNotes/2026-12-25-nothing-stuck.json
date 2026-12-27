@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-25-nothing-stuck",
+  "date": "2026-12-25",
+  "highlights": [
+    {
+      "symbol": "tray.and.arrow.up",
+      "title": "One stuck change won’t hold other jobs",
+      "detail": "If a saved change can’t send, only later work on that job waits. Cash and other jobs still go."
+    },
+    {
+      "symbol": "text.bubble",
+      "title": "Problems explained in plain words",
+      "detail": "A refused payment, finish or save now says what’s wrong, in dollars, and what to do next."
+    },
+    {
+      "symbol": "person.2",
+      "title": "Customer names on every open job",
+      "detail": "Names now load for all of today’s, upcoming and open jobs, however many you have."
+    },
+    {
+      "symbol": "calendar",
+      "title": "See what happened to a follow-up",
+      "detail": "After a follow-up goes to the office, the job shows its booked date or why it was closed."
+    },
+    {
+      "symbol": "clock.arrow.circlepath",
+      "title": "Activity you can read",
+      "detail": "Estimates and invoices list events like Approval link created and Discount added."
+    }
+  ],
+  "fixes": 4
+}

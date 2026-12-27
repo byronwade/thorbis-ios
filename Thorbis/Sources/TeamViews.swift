@@ -222,7 +222,7 @@ struct TeamView: View {
                 // pages: they open from here, not from the menu or Business settings.
                 VStack(alignment: .leading, spacing: 22) {
                     PlaceDoorRows(door: .team, title: "Also on the team", showsSubtitles: true)
-                    if session.can("organization.performance.view") {
+                    if session.can("organization.performance.view") && session.isFeatureOn(AlphaFeature.teamGoals) {
                         AccountGroup(title: nil) {
                             NavigationLink(value: PaperRoute.teamGoals) {
                                 AccountRow(glyph: .bizTarget, glyphSize: 22, title: "Team goals", end: .chevronLarge)
@@ -276,7 +276,7 @@ struct TeamView: View {
         }
         .sheet(isPresented: $inviting) {
             InviteMemberSheet { sent in
-                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email). Email isn't set up yet, so share the link from the web."
+                notice = sent.delivery == "sent" ? "Invite sent to \(sent.email)." : "Invite created for \(sent.email), but the email didn't go out. Open it below to share the link."
                 await load()
             }
             // Paper 62C draws the invite as a full page on the app's ground.
@@ -378,7 +378,7 @@ extension TeamView {
             if canManage {
                 Text(member.roleLabel)
                     .font(Theme.font(14, weight: owner ? .semibold : .medium))
-                    .foregroundStyle(owner ? Theme.brandText : Theme.subtle)
+                    .foregroundStyle(Theme.subtle)
             } else if let word = jobWord(member) {
                 Text(word.text).font(Theme.font(14, weight: .medium)).foregroundStyle(word.tint ?? Theme.subtle)
             }
@@ -414,7 +414,7 @@ extension TeamView {
                 TeamRoomRow(title: invitation.email, detail: TeamInviteCopy.sentLine(invitation),
                             avatar: TeamRosterAvatar(text: String(invitation.email.prefix(1)).uppercased(), style: .invited),
                             trailingInset: PaperCardMetrics.inset) {
-                    Text("Pending").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.warning)
+                    StatusWord(text: "Pending", tint: Theme.warning)
                 }
             }
             .buttonStyle(RowPressStyle())
@@ -454,6 +454,11 @@ extension TeamView {
     fileprivate func createRole() async {
         let trimmed = newRoleName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // Too long for the server: said on the screen's error line, and nothing is sent.
+        if let problem = RoleTextRules.nameProblem(trimmed) {
+            error = problem
+            return
+        }
         do {
             let created = try await api.createOrganizationRole(name: trimmed, description: "",
                                                                idempotencyKey: createRoleKey.key(for: trimmed))
@@ -479,14 +484,14 @@ private struct TeamRosterAvatar: View {
     let style: Style
 
     var body: some View {
-        let ink: Color = style == .owner ? Theme.brandText : (style == .invited ? Theme.muted : Theme.subtle)
+        let ink: Color = style == .invited ? Theme.muted : Theme.subtle
         let label = Text(text).font(Theme.font(12, weight: .semibold)).foregroundStyle(ink)
             .frame(width: 32, height: 32)
         Group {
             if style == .invited {
                 label.overlay(Circle().strokeBorder(Theme.muted, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
             } else {
-                label.background(style == .owner ? Theme.brandSurface : Theme.fill, in: Circle())
+                label.background(Theme.fill, in: Circle())
             }
         }
         .frame(width: 44, alignment: .leading)
@@ -532,7 +537,7 @@ private struct TeamRoomRow<Trailing: View>: View {
             if let avatar { avatar }
             layout {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .lineLimit(stacked && !Self.isAddress(title) ? nil : Self.isAddress(title) ? 1 : 2)
                         .addressFit(Self.isAddress(title))
                         .fixedSize(horizontal: false, vertical: true)
@@ -578,9 +583,7 @@ private struct TeamInviteDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 TeamDetailTitle(title: invitation.email) {
                     HStack(spacing: 8) {
-                        Text("Invite pending").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.warning)
-                            .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-                            .background(Theme.warningSurface, in: Capsule())
+                        StatusWord(text: "Invite pending", tint: Theme.warning)
                         if let sent = TeamInviteCopy.sentShort(invitation) {
                             Text(sent).font(Theme.font(15)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -606,7 +609,7 @@ private struct TeamInviteDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityElement(children: .combine)
                     TeamCard {
                         detailRow("Role", RolePickerSheet.name(for: invitation.role) ?? invitation.roleLabel)
@@ -614,6 +617,14 @@ private struct TeamInviteDetailView: View {
                         detailRow("Sent to", invitation.email)
                     }
                     if let error { ErrorBanner(message: error).padding(.horizontal, -PaperCardMetrics.margin) }
+                    if let link = InvitationLink.url(for: invitation.id, origin: api.normalizedOrigin) {
+                        ShareLink(item: link) {
+                            Text("Share the link").paperButton(.commit, tone: .quiet, fills: true)
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityHint("Sends the same link as the email")
+                        .accessibilityIdentifier("share-team-invite")
+                    }
                     Button { confirmRevoke = true } label: {
                         HStack(spacing: 8) {
                             if busy { ProgressView() }
@@ -670,17 +681,24 @@ private struct TeamInviteDetailView: View {
     }
 }
 
-/// Pick a custom role for one person. Online only; the server rejects a stale change.
+/// Pick a role for one person: one the company made, or a ready-made one, which becomes the
+/// company's own role the first time it is picked. Online only; the server rejects a stale change.
 struct MemberRoleSheet: View {
     let member: RoleMember
     let onChanged: () async -> Void
     @EnvironmentObject private var api: APIClient
     @Environment(\.dismiss) private var dismiss
     @State private var roles: [OrganizationRole] = []
+    @State private var presets: [RoleBuilderCatalog.Preset] = []
     @State private var loaded = false
     @State private var busy = false
     @State private var error: String?
     @State private var key = RetryKey<String>()
+    @State private var presetKey = RetryKey<String>()
+
+    private var offered: [RoleBuilderCatalog.Preset] {
+        RoleBuilderCatalog.offered(presets, besides: roles.map(\.revision.name))
+    }
 
     var body: some View {
         NavigationStack {
@@ -706,7 +724,16 @@ struct MemberRoleSheet: View {
                 } header: {
                     Text(member.member.displayName)
                 } footer: {
-                    Text(loaded && roles.isEmpty ? "No custom roles yet. Create roles from Thorbis on the web." : "Their access changes as soon as you pick a role.")
+                    Text("Their access changes as soon as you pick a role.")
+                }
+                if !offered.isEmpty {
+                    Section {
+                        ForEach(offered) { preset in presetRow(preset) }
+                    } header: {
+                        Text("Ready-made roles")
+                    } footer: {
+                        Text("You can change what a role can do later, from Team.")
+                    }
                 }
                 if let error { Section { ListErrorRow(message: error) } }
             }
@@ -720,10 +747,42 @@ struct MemberRoleSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 do { roles = try await api.organizationRoles() } catch { self.error = error.localizedDescription }
+                presets = (try? await api.roleBuilderCatalog())?.presets ?? []
                 loaded = true
             }
         }
         .presentationDetents([.medium, .large])
+        .thorbisSheetSurface()
+    }
+
+    private func presetRow(_ preset: RoleBuilderCatalog.Preset) -> some View {
+        Button { Task { await choose(preset) } } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preset.label).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(preset.description).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            }
+        }
+        .disabled(busy)
+        .accessibilityIdentifier("member-role-preset-\(preset.id)")
+    }
+
+    /// Makes the company's own copy of a ready-made role, then moves the person onto it. If the
+    /// second step fails, the role is in the list above, ready to pick again.
+    private func choose(_ preset: RoleBuilderCatalog.Preset) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let created = try await api.createOrganizationRole(from: preset, idempotencyKey: presetKey.key(for: preset.id))
+            // The key is kept until the new role is in the list, so a retry never makes a second one.
+            roles = try await api.organizationRoles()
+            presetKey.settle(after: nil)
+            guard let role = roles.first(where: { $0.id == created.id }) else { return }
+            await choose(role)
+        } catch is CancellationError {
+        } catch {
+            presetKey.settle(after: error)
+            self.error = error.isConnectivityFailure ? "Changing a role needs a connection." : error.localizedDescription
+        }
     }
 
     private func choose(_ role: OrganizationRole) async {

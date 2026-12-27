@@ -37,9 +37,16 @@ struct ScheduleMapView: View {
         var id: String { job.id }
     }
 
+    private var placeKey: [String] {
+        [session.generation.uuidString, session.authorityRevision.uuidString, session.activeOrganization?.id ?? ""] +
+            jobs.map { "\($0.id)|\($0.customerId ?? "")|\($0.locationId ?? "")" }
+    }
+
     private var stops: [Stop] {
-        jobs.enumerated().compactMap { index, job in
-            guard let place = places[job.id], let point = place.coordinates else { return nil }
+        guard session.can("customer.view", feature: "core_crm"), let organizationID = session.activeOrganization?.id else { return [] }
+        return jobs.enumerated().compactMap { index, job in
+            guard let place = places[job.id], place.customerId == job.customerId, place.organizationId == organizationID,
+                  job.locationId == nil || job.locationId == place.id, let point = place.coordinates else { return nil }
             return Stop(number: index + 1, job: job, place: place,
                         coordinate: CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
         }
@@ -67,13 +74,13 @@ struct ScheduleMapView: View {
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
             .mapControls { MapUserLocationButton(); MapCompass() }
             .frame(height: 400)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay {
                 if !loaded {
                     Label("Finding today's stops…", systemImage: "mappin.and.ellipse")
                         .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 14).frame(height: Theme.chipHeight)
-                        .background(Theme.card, in: Capsule())
+                        .background(Theme.panel, in: Capsule())
                 }
             }
             .padding(.horizontal, PaperCardMetrics.margin)
@@ -92,7 +99,7 @@ struct ScheduleMapView: View {
                     .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 10)
             }
         }
-        .task(id: jobs.map(\.id)) { await loadPlaces() }
+        .task(id: placeKey) { await loadPlaces() }
         .task(id: shownCustomerID) { await loadPhone(shownCustomerID) }
         .sheet(item: $newJobAt) { target in
             SheetSurface { NewJobSheet(preselected: target.customer, locationID: target.locationID) }
@@ -111,7 +118,7 @@ struct ScheduleMapView: View {
             .font(Theme.font(selected ? 14 : 12, weight: selected ? .bold : .semibold))
             .foregroundStyle(selected ? Color.white : (done ? Theme.muted : Theme.foreground))
             .frame(width: selected ? 34 : 28, height: selected ? 34 : 28)
-            .background(Circle().fill(selected ? Theme.brand : Theme.card))
+            .background(Circle().fill(selected ? Theme.brandFill : Theme.card))
             .overlay(Circle().strokeBorder(selected ? Theme.foreground : Theme.border, lineWidth: selected ? 3 : 2))
             .shadow(color: .black.opacity(selected ? 0.25 : 0.18), radius: selected ? 5 : 4, y: selected ? 3 : 2)
             .animation(.snappy, value: selected)
@@ -133,13 +140,13 @@ struct ScheduleMapView: View {
             NavigationLink(value: stop.job) {
                 HStack(alignment: .center, spacing: 12) {
                     Text("\(stop.number)")
-                        .font(Theme.font(13, weight: .bold)).foregroundStyle(.white)
+                        .font(Theme.monoFont(13, weight: .medium)).foregroundStyle(.white)
                         .frame(width: 28, height: 28)
-                        .background(Theme.brand, in: Circle())
+                        .background(Theme.brandFill, in: Circle())
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(stop.job.title) \u{2014} \(customer)".dashKeptWithWordBefore)
-                            .font(Theme.font(17, weight: .semibold)).tracking(-0.17)
+                        Text("\(stop.job.title) \u{00B7} \(customer)".dashKeptWithWordBefore)
+                            .font(Theme.font(17, weight: .semibold))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -196,7 +203,7 @@ struct ScheduleMapView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// A 48pt circle on the field fill (Paper 80's Call and +).
@@ -210,7 +217,7 @@ struct ScheduleMapView: View {
     }
 
     private func newJobTarget(_ stop: Stop) -> NewJobTarget? {
-        guard session.can("job.create", feature: "jobs"),
+        guard stop.place.isJobSite, session.can("job.create", feature: "jobs"),
               let customer = store.customers.first(where: { $0.id == stop.job.customerId }) else { return nil }
         return NewJobTarget(customer: customer, locationID: stop.place.id)
     }
@@ -243,16 +250,26 @@ struct ScheduleMapView: View {
         }
     }
 
-    /// One locations request per customer; the job's own location wins, else the customer's first.
+    /// One locations request per customer. Do not pin another site for a missing assignment.
     private func loadPlaces() async {
+        places = [:]
+        loaded = false
+        guard session.can("customer.view", feature: "core_crm"), let organizationID = session.activeOrganization?.id else {
+            loaded = true
+            return
+        }
+        let request = placeKey
         var byCustomer: [String: [ServiceLocationRecord]] = [:]
         for customerID in Set(jobs.compactMap(\.customerId)) where !Task.isCancelled {
-            byCustomer[customerID] = (try? await api.fieldLocations(customerID)) ?? []
+            let locations = (try? await api.fieldLocations(customerID)) ?? []
+            guard !Task.isCancelled, request == placeKey else { return }
+            byCustomer[customerID] = JobLocationPolicy.accountLocations(locations, customerID: customerID, organizationID: organizationID)
         }
+        guard !Task.isCancelled, request == placeKey else { return }
         var found: [String: ServiceLocationRecord] = [:]
         for job in jobs {
             let options = job.customerId.flatMap { byCustomer[$0] } ?? []
-            if let place = options.first(where: { $0.id == job.locationId }) ?? options.first { found[job.id] = place }
+            if let place = JobLocationPolicy.serviceSite(for: job.locationId, in: options) { found[job.id] = place }
         }
         places = found
         loaded = true

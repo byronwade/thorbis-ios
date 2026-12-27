@@ -33,6 +33,10 @@ struct PendingMedia: Codable, Identifiable, Hashable, Sendable {
     var caption: String? = nil
 
     var isSignature: Bool { JobPhotoRules.isSignature(tags: tags) }
+    /// A photo the job's closeout counts. Documents, videos and signatures are not.
+    var isJobPhoto: Bool { kind == "photo" && !isSignature }
+    /// What a waiting completion waits for: a photo the closeout counts that can still be sent.
+    func holdsCompletion(setAside: Set<String>) -> Bool { isJobPhoto && !setAside.contains(id) }
 
     var title: String { kind == "document" ? filename : caption ?? (kind == "video" ? "Video clip" : tags.first.map { "\($0) photo" } ?? "Photo") }
 }
@@ -52,8 +56,15 @@ final class PendingMediaStore: ObservableObject {
     @Published private(set) var waitingForConnection: Set<String> = []
     /// Items whose last attempt met storage that was not answering (502 or 504). Waiting, not failed.
     @Published private(set) var waitingForStorage: Set<String> = []
+    /// Items that cannot be sent as they are: refused for good, or unreadable on this phone. They
+    /// stay here, failed with their reason, and every later try judges them again: while one is
+    /// under way the file is not set aside. Kept in memory like `errors`, so after a restart a
+    /// refused photo holds its job's completion until it has been tried once more.
+    @Published private(set) var setAside: Set<String> = []
     /// How far each big file has got, by item. Kept beside the file, so it is here after a restart.
     @Published private(set) var progress: [String: MediaUploadProgress] = [:]
+    /// Called when a drain ends, whichever screen started it (`FieldOutbox.follow`).
+    var onDrainEnded: (@MainActor () -> Void)?
     /// Said once when a big clip had to be swapped for its 8 MB copy on a server that can't take
     /// big files yet. The screen showing the queue reads it and clears it.
     @Published var fallbackNotice: String?
@@ -71,6 +82,11 @@ final class PendingMediaStore: ObservableObject {
         guard let origin = APIClient.normalizedOrigin(requested.origin),
               scope == PendingMediaScope(actorID: requested.actorID, organizationID: requested.organizationID, origin: origin) else { return nil }
         return captureContext
+    }
+
+    /// Photos of this job that can still reach the server and count in its closeout.
+    func photosToSend(for jobID: String) -> Int {
+        items.filter { $0.jobID == jobID && $0.holdsCompletion(setAside: setAside) }.count
     }
 
     private struct Envelope: Codable {
@@ -97,6 +113,10 @@ final class PendingMediaStore: ObservableObject {
     private var scope: PendingMediaScope?
     private var binding = UUID()
     private var draining = false
+    /// The jobs the running send was asked for, nil for every job. A send asked for while one runs
+    /// joins it, so a photo never waits for the next sync while the phone is online.
+    private var asked: [String?] = []
+    private var watchers: [CheckedContinuation<Void, Never>] = []
     private var validated: Set<PendingMedia> = []
 
     init(directory: URL? = nil) {
@@ -111,7 +131,7 @@ final class PendingMediaStore: ObservableObject {
                   let origin = APIClient.normalizedOrigin(value.origin) else { return nil }
             return PendingMediaScope(actorID: value.actorID, organizationID: value.organizationID, origin: origin)
         }
-        if scope != normalized { binding = UUID(); errors = [:]; validated = []; waitingForConnection = []; waitingForStorage = []; fallbackNotice = nil }
+        if scope != normalized { binding = UUID(); errors = [:]; validated = []; waitingForConnection = []; waitingForStorage = []; setAside = []; fallbackNotice = nil }
         scope = normalized
         reload()
     }
@@ -220,22 +240,22 @@ final class PendingMediaStore: ObservableObject {
     }
 
     /// The server can only take 8 MB: put the smaller copy in the queue in place of the big file.
-    /// Returns the new item, or nil when there is no smaller copy (the big file then stays, failed).
-    private func useFallback(_ item: PendingMedia, owner: PendingMediaScope) -> PendingMedia? {
+    /// False when there is no smaller copy (the big file then stays, failed).
+    private func useFallback(_ item: PendingMedia, owner: PendingMediaScope) -> Bool {
         guard let path = try? unit(item, scope: owner),
               let data = try? Data(contentsOf: path.appendingPathComponent("fallback.json")),
-              let kept = try? JSONDecoder().decode(FallbackEnvelope.self, from: data) else { return nil }
+              let kept = try? JSONDecoder().decode(FallbackEnvelope.self, from: data) else { return false }
         let copy = path.appendingPathComponent("fallback-payload")
         do {
             try commit(kept.media, scope: owner, size: kept.size, hash: kept.hash) { staging in
                 try FileManager.default.copyItem(at: copy, to: staging.appendingPathComponent("payload"))
             }
             try FileManager.default.removeItem(at: path)
-        } catch { return nil }
-        errors[item.id] = nil; progress[item.id] = nil
+        } catch { return false }
+        errors[item.id] = nil; progress[item.id] = nil; setAside.remove(item.id)
         fallbackNotice = MediaUploadWords.keptFirstPart(seconds: kept.trimmedSeconds)
         reload()
-        return kept.media
+        return true
     }
 
     /// A big file's saved size and hash checked against the bytes on disk, without loading them.
@@ -309,7 +329,9 @@ final class PendingMediaStore: ObservableObject {
 
     func reload() {
         storageWarning = nil
-        items = []; unverifiedIDs = []
+        // Listed first and published once: a photo must not look gone while the folder is read.
+        var found: [PendingMedia] = []
+        unverifiedIDs = []
         var kept: [String: MediaUploadProgress] = [:]
         if let scope {
             do {
@@ -324,7 +346,7 @@ final class PendingMediaStore: ObservableObject {
                             let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
                             guard envelope.scope == scope, envelope.media.id == path.lastPathComponent,
                                   UUID(uuidString: envelope.media.id) != nil else { throw StorageError.unreadable }
-                            items.append(envelope.media)
+                            found.append(envelope.media)
                             if let saved = try? Data(contentsOf: path.appendingPathComponent("upload.json")),
                                let far = try? JSONDecoder().decode(MediaUploadProgress.self, from: saved) { kept[envelope.media.id] = far }
                             if !validated.contains(envelope.media) { unverifiedIDs.insert(envelope.media.id) }
@@ -338,12 +360,13 @@ final class PendingMediaStore: ObservableObject {
                         } catch { storageWarning = "Some saved media cannot be read. It remains on this phone and needs recovery." }
                     }
                 }
-                items.sort(by: MediaQueue.sendsBefore)
+                found.sort(by: MediaQueue.sendsBefore)
             } catch { storageWarning = "Saved media could not be opened. Unlock the phone and retry." }
         }
         #if DEBUG
         if previewFrozen { kept = previewProgress; errors = previewErrors; waitingForStorage = previewStorageDown }
         #endif
+        items = found
         progress = kept
         recount()
     }
@@ -375,7 +398,7 @@ final class PendingMediaStore: ObservableObject {
 
     func clearAll() {
         binding = UUID(); scope = nil; items = []; errors = [:]; validated = []; unverifiedIDs = []; waitingForConnection = []
-        waitingForStorage = []; progress = [:]; fallbackNotice = nil
+        waitingForStorage = []; setAside = []; progress = [:]; fallbackNotice = nil
         var failed = false
         for folder in [directory, legacyDirectory] where FileManager.default.fileExists(atPath: folder.path) {
             do { try FileManager.default.removeItem(at: folder) }
@@ -386,25 +409,48 @@ final class PendingMediaStore: ObservableObject {
         recount()
     }
 
+    /// Another try would end the same way: the server refused the file, this phone cannot read it,
+    /// or two different saved photos share its ID.
+    private static func isSetAside(_ error: Error) -> Bool {
+        switch error as? StorageError {
+        case .unreadable, .recoveryConflict: true
+        case nil: MediaTransfer.isRefusedForGood(error)
+        default: false
+        }
+    }
+
+    /// Returns once no send is running, at once when none is: a screen whose files joined another
+    /// screen's send waits here to see how it went.
+    func sendEnded() async {
+        guard draining else { return }
+        await withCheckedContinuation { watchers.append($0) }
+    }
+
     /// One foreground drain for both manual retry and reconnect. Every item keeps its
     /// original client asset ID, bytes and capture date, including an uncertain retry.
     func drain(api: APIClient, jobID: String? = nil, canUpload: @MainActor () -> Bool, storageSession: URLSession? = nil) async {
         #if DEBUG
         if previewFrozen { return }
         #endif
-        guard !draining, let owner = scope, owner.origin == api.normalizedOrigin, canUpload() else { return }
+        guard let owner = scope, owner.origin == api.normalizedOrigin, canUpload() else { return }
+        guard !draining else { asked.append(jobID); return }
+        asked = [jobID]
         let token = binding, generation = api.requestGeneration
         func current() -> Bool { binding == token && scope == owner && api.requestGeneration == generation && api.normalizedOrigin == owner.origin && canUpload() && !Task.isCancelled }
         draining = true
-        defer { draining = false; uploadingID = nil }
+        defer {
+            draining = false; uploadingID = nil; onDrainEnded?()
+            let ended = watchers
+            watchers = []
+            ended.forEach { $0.resume() }
+        }
         reload()
-        var pending = items.filter { jobID == nil || $0.jobID == jobID }
-        var place = 0
-        while place < pending.count {
-            let item = pending[place]
-            place += 1
+        var tried = Set<String>()
+        while let item = items.first(where: { !tried.contains($0.id) && (asked.contains(nil) || asked.contains($0.jobID)) }) {
+            tried.insert(item.id)
             guard current() else { return }
             uploadingID = item.id
+            let wasSetAside = setAside.remove(item.id) != nil
             do {
                 if let size = savedSize(item, owner: owner), MediaParts.isLarge(size) {
                     // A big file: checked and sent from disk in parts, never loaded whole.
@@ -430,15 +476,17 @@ final class PendingMediaStore: ObservableObject {
                 waitingForConnection.remove(item.id); waitingForStorage.remove(item.id)
                 reload()
             } catch {
+                // Stopped before an answer: a file refused earlier is still refused.
+                if wasSetAside, binding == token, error is CancellationError || !current() { setAside.insert(item.id) }
                 guard current() else { return }
-                // A server that can only take 8 MB: send the smaller copy kept beside a big clip.
-                // A file with no smaller copy stays, failed, with the reason; it is never retried
-                // by itself.
-                if MediaTransfer.isTooBigForNow(error), let smaller = useFallback(item, owner: owner) {
-                    pending.append(smaller)
-                    continue
+                // A server that can only take 8 MB: the smaller copy kept beside a big clip takes its
+                // place in this same send. A file with no smaller copy stays, failed, with the
+                // reason; it is never retried by itself.
+                if MediaTransfer.isTooBigForNow(error), useFallback(item, owner: owner) { continue }
+                if !(error is CancellationError) {
+                    errors[item.id] = error.localizedDescription
+                    if Self.isSetAside(error) { setAside.insert(item.id) }
                 }
-                if !(error is CancellationError) { errors[item.id] = error.localizedDescription }
                 if error.isConnectivityFailure { waitingForConnection.insert(item.id) } else { waitingForConnection.remove(item.id) }
                 let storageDown = MediaTransfer.isStorageUnavailable(error)
                 if storageDown { waitingForStorage.insert(item.id) } else { waitingForStorage.remove(item.id) }

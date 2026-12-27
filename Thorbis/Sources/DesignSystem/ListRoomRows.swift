@@ -1,8 +1,8 @@
 import SwiftUI
 
 // v2 List room (design.thorbis.com "Rooms" and "How we show the work", after Linear mobile's lists):
-// rows sit straight on the canvas, with no panel, no line and no card. Space between groups and a
-// 13 Medium label with its count do the grouping. The street (or the name) leads in 15 Medium, a
+// rows sit on one panel per group with no lines between them, under a 13 Medium label with its count
+// (`PaperCardLabel` over `PaperRowsCard`). The street (or the name) leads in 15 Medium, a
 // quieter line says what and who, and the status is a word with its mark at the trailing edge.
 // Used by Jobs, Search, Inbox, Needs attention and a customer's or property's job history.
 // `CustomerListRowContent` (`ListRows.swift`) stays for Book a job's customer picker, on a well.
@@ -12,26 +12,6 @@ enum ListRoom {
     static let gutter: CGFloat = Theme.gutter
     /// The pause above a group's label: generous between groups, tight inside one.
     static let groupGap: CGFloat = 22
-}
-
-/// A group's label on the canvas: 13 Medium in the marker grey with its count ("Scheduled  4"),
-/// more space above than below, and an optional trailing accessory (Clear, +).
-struct ListGroupLabel<Trailing: View>: View {
-    let title: String
-    var count: Int? = nil
-    var first = false
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        SectionHeader(title: title, count: count, horizontalPadding: ListRoom.gutter) { trailing }
-            .padding(.top, first ? 8 : ListRoom.groupGap)
-    }
-}
-
-extension ListGroupLabel where Trailing == EmptyView {
-    init(title: String, count: Int? = nil, first: Bool = false) {
-        self.init(title: title, count: count, first: first) { EmptyView() }
-    }
 }
 
 /// A job in a list room. Street (15 Medium), then the problem · customer, then when and who; the
@@ -168,7 +148,8 @@ struct JobRoomRow: View {
 
 /// Loading in a list room (Paper 73E): shapes stand in for rows while they load. Each row is a
 /// 14pt title bar over one or two 12pt bars, 8 apart, in the quiet accent tone, under a
-/// label-sized bar. Breathes slowly; still under Reduce Motion. One "Loading" for VoiceOver.
+/// label-sized bar, on the same panel the rows arrive on, so nothing jumps when they do. Breathes
+/// slowly; still under Reduce Motion. One "Loading" for VoiceOver.
 struct ListRoomSkeleton: View {
     var count = 6
     /// A third, short bar for the when-and-who line of a job row.
@@ -183,16 +164,18 @@ struct ListRoomSkeleton: View {
                         .frame(minHeight: 32, alignment: .leading)
                         .padding(.horizontal, ListRoom.gutter).padding(.top, 8).padding(.bottom, 2)
                 }
-                ForEach(0..<count, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Capsule().fill(Theme.sidebarAccent).frame(width: Self.titleWidth(index), height: 14)
-                        Capsule().fill(Theme.sidebarAccent).frame(width: Self.lineWidth(index), height: 12)
-                        if threeLines {
-                            Capsule().fill(Theme.sidebarAccent).frame(width: Self.tailWidth(index), height: 12)
+                PaperRowsCard {
+                    ForEach(0..<count, id: \.self) { index in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Capsule().fill(Theme.sidebarAccent).frame(width: Self.titleWidth(index), height: 14)
+                            Capsule().fill(Theme.sidebarAccent).frame(width: Self.lineWidth(index), height: 12)
+                            if threeLines {
+                                Capsule().fill(Theme.sidebarAccent).frame(width: Self.tailWidth(index), height: 12)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PaperCardMetrics.inset).padding(.vertical, 14)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, ListRoom.gutter).padding(.vertical, 18)
                 }
             }
         }

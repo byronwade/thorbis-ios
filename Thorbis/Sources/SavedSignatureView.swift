@@ -19,7 +19,7 @@ struct SavedSignatureView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Saved signature").font(Theme.font(28, weight: .bold)).tracking(-0.56)
+                    Text("Saved signature").font(Theme.font(28, weight: .bold)).tracking(-0.36)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Text("Your sign-off, kept on this phone").font(Theme.font(15)).foregroundStyle(Theme.muted)
@@ -27,7 +27,7 @@ struct SavedSignatureView: View {
                 }
                 .padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 16)
                 if let problem {
-                    Text(problem).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: problem)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).padding(.bottom, 12)
                         .accessibilityIdentifier("saved-signature-problem")
@@ -200,7 +200,7 @@ private struct SavedSignatureDrawSheet: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         // Dragging on the pad draws; it must not also pull the sheet down.
         .interactiveDismissDisabled(!strokes.isEmpty)
     }

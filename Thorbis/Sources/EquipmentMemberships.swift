@@ -294,10 +294,14 @@ struct MemberPricing: Codable, Hashable {
     /// not a member, or when no line would be charged the member price.
     func memberTotal(of lines: [FieldLine]) -> Int? {
         guard isMember, discountPercent > 0, lines.contains(where: { Self.chargesMemberPrice($0) }) else { return nil }
-        return lines.reduce(0) { sum, line in
-            let price = Self.chargesMemberPrice(line) ? memberPrice(line.unitPrice.amount) : line.unitPrice.amount
-            return sum.addingClamped(line.quantity, times: price)
+        let priced = lines.charges.map { line in
+            (cents: Self.chargesMemberPrice(line) ? memberPrice(line.unitPrice.amount) : line.unitPrice.amount,
+             quantity: line.quantity, taxable: line.taxable != false)
         }
+        let total: Int = priced.reduce(0) { $0.addingClamped($1.quantity, times: $1.cents) }
+        // Sales tax follows the lower prices.
+        guard let rate = SalesTax.ratePercent(lines), let taxable = SalesTax.taxableAmount(priced) else { return total }
+        return total.addingClamped(1, times: SalesTax.amount(taxable: taxable, ratePercent: rate))
     }
 }
 

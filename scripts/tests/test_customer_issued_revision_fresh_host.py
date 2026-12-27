@@ -5,7 +5,7 @@ import subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 source = subprocess.check_output(['git', 'show', 'HEAD:Thorbis/Sources/CustomerEstimateReview.swift'], cwd=root, text=True) if '--baseline' in sys.argv else (root / 'Thorbis/Sources/CustomerEstimateReview.swift').read_text()
 start = source.index('    func customerIssuedEstimateRevision(')
-end = source.index('    /// The customer reviewed', start)
+end = source.index('\n    }', start) + len('\n    }')
 template = (root / 'scripts/tests/customer_issued_revision_fresh_host.swift').read_text()
 with tempfile.TemporaryDirectory(prefix='thorbis-issued-fresh-') as tmp:
     swift = Path(tmp) / 'probe.swift'; binary = Path(tmp) / 'probe'

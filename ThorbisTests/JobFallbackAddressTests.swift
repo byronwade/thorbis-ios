@@ -42,6 +42,13 @@ final class JobFallbackAddressTests: XCTestCase {
     func testABillingLocationIsNotAServiceLocation() {
         let billing = location(home, kind: "billing", address: "PO Box 12, Springfield")
         XCTAssertEqual(fallback(locations: [billing], customerAddress: "731 Cassia Way")?.address, "731 Cassia Way")
+        XCTAssertNil(fallback(locations: [billing], customerAddress: "PO Box 12, Springfield"))
+        var stop = NextStopPlace(jobID: "job", organizationID: organization, customerID: customer, locationID: home)
+        stop.setPlace(from: [location(home)], customerAddress: nil)
+        XCTAssertNotNil(stop.directions)
+        stop.setPlace(from: [billing], customerAddress: nil)
+        XCTAssertNil(stop.address)
+        XCTAssertNil(stop.directions)
     }
 
     func testThePropertyMadeFromTheCustomersAddressLeavesItTheirOnlyOne() {
@@ -112,6 +119,15 @@ final class JobFallbackAddressTests: XCTestCase {
         let stop = try JSONDecoder().decode(NextStopPlace.self, from: Data(json.utf8))
         XCTAssertEqual(stop.firstLine, "412 Birchwood Ln")
         XCTAssertNil(stop.caveat)
+    }
+
+    func testASavedStopCannotFollowTheJobToAnotherAddressOrWorkspace() {
+        let stop = NextStopPlace(jobID: "job", organizationID: organization, customerID: customer, locationID: home)
+        XCTAssertTrue(stop.matches(job("job", locationID: home), organizationID: organization))
+        XCTAssertFalse(stop.matches(job("job", locationID: "another"), organizationID: organization))
+        XCTAssertFalse(stop.matches(job("job"), organizationID: organization))
+        XCTAssertFalse(stop.matches(job("job", locationID: home), organizationID: "another"))
+        XCTAssertFalse(stop.matches(job("different", locationID: home), organizationID: organization))
     }
 
     // MARK: Rows (JobAddressBook)

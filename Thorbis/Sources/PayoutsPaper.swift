@@ -26,7 +26,7 @@ struct PayoutsPage: View {
                     }
                     .foregroundStyle(Theme.foreground)
                     .padding(PaperCardMetrics.inset).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .padding(.bottom, 12)
                     .accessibilityElement(children: .combine)
                 }
@@ -42,7 +42,7 @@ struct PayoutsPage: View {
                             payoutRow(payout)
                         }
                     }
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 }
                 Text("Stripe sends these payouts. They can't be changed here.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -78,7 +78,7 @@ struct PayoutsPage: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

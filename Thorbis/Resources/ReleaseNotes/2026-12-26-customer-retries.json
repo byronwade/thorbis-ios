@@ -1,0 +1,21 @@
+{
+  "id": "2026-12-26-customer-retries",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "note.text",
+      "title": "Check a note after a lost connection",
+      "detail": "If the app cannot confirm a save, it asks you to check the customer's notes before adding it again."
+    },
+    {
+      "symbol": "house",
+      "title": "Retry a billing address",
+      "detail": "If you edit a billing address after losing signal, the app checks the first save before updating it."
+    },
+    {
+      "symbol": "percent",
+      "title": "Discounts follow member prices",
+      "detail": "Check the member price again if it was unavailable before presenting a percentage discount."
+    }
+  ]
+}

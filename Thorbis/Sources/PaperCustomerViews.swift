@@ -287,8 +287,9 @@ struct CustomersView: View {
             filterMenu
         }
         .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: 46)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
         .padding(.horizontal, PaperCardMetrics.margin)
     }
 
@@ -548,6 +549,14 @@ struct CustomerDetailView: View {
     @State private var moneyRecordsError: String?
     @State private var moneyRecordsLoadGeneration = 0
     @State private var moneyRecordsPublishedScope: CustomerRecordsScope?
+    /// The payments on the customer's invoices, for the scope they were read in.
+    @State private var received: ReceivedPayments?
+    @State private var showsAllPayments = false
+    private struct ReceivedPayments {
+        let scope: CustomerRecordsScope
+        let payments: [CompanyPayment]
+        let complete: Bool
+    }
     @State private var moneyRecordsRequestedScope: CustomerRecordsScope?
     private var recordsScope: CustomerRecordsScope? { CustomerRecordsScope.capture(session: session, customerID: customer.id) }
     @State private var smsConsent: CustomerSmsConsent?
@@ -585,6 +594,8 @@ struct CustomerDetailView: View {
     @StateObject private var comms = CustomerCommsModel()
     /// Paper 48N "Notes": what this workspace wrote about the customer on this phone.
     @StateObject private var phoneNotes = CustomerNotesModel()
+    /// What the company wrote about the customer, where the server keeps it (`customer_notes`).
+    @StateObject private var sharedNotes = CustomerServerNotes()
     @Environment(\.openURL) private var openURL
     @Environment(\.inboxText) private var inboxText
     @Environment(\.inboxEmail) private var inboxEmail
@@ -671,9 +682,16 @@ struct CustomerDetailView: View {
         .deviceHandoffs($handoff)
         .task { await load() }
         .task { await loadSmsConsent() }
-        .task { await loadJobEmails() }
-        .task(id: customer.id) { pricing = try? await api.memberPricing(customer.id) }
-        .task(id: customer.id) { equipment = try? await api.customerEquipment(customer.id) }
+        .task { await loadJobEmails(); await loadSharedNotes() }
+        // Keyed on the switch too, so turning it on while the page is open fills the rows.
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
+            guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
+            pricing = try? await api.memberPricing(customer.id)
+        }
+        .task(id: "\(customer.id)|\(session.isFeatureOn(AlphaFeature.equipmentMemberships))") {
+            guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
+            equipment = try? await api.customerEquipment(customer.id)
+        }
         // The hub's Texts and calls and Notes rows: this sign-in's call log and on-phone books.
         .task(id: session.generation) {
             comms.messagingOn = InboxMessaging.on(session)
@@ -725,6 +743,7 @@ struct CustomerDetailView: View {
                 await load()
                 await loadActivity(reset: true)
                 await loadSelectedRecords()
+                await loadSharedNotes()
                 if tab == "Jobs" { await loadJobRecords() }
             }
         }
@@ -849,14 +868,17 @@ struct CustomerDetailView: View {
         var rows = [CustomerHubRow(part: .jobs, subtitle: jobsSummary)]
         if session.can("estimate.view", feature: "estimates") { rows.append(CustomerHubRow(part: .estimates, subtitle: nil)) }
         if session.can("invoice.view", feature: "invoicing") { rows.append(CustomerHubRow(part: .money, subtitle: nil)) }
-        rows += [CustomerHubRow(part: .property, subtitle: propertySummary),
-                 CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
-                 CustomerHubRow(part: .membership, subtitle: membershipSummary),
-                 CustomerHubRow(part: .media, subtitle: nil)]
+        rows.append(CustomerHubRow(part: .property, subtitle: propertySummary))
+        // Equipment and the plan are out of the alpha (BYR-2004) until the company has them.
+        if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
+            rows += [CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
+                     CustomerHubRow(part: .membership, subtitle: membershipSummary)]
+        }
+        rows.append(CustomerHubRow(part: .media, subtitle: nil))
         if session.user?.id != nil && session.activeOrganization?.id != nil {
             rows.append(CustomerHubRow(part: .comms, subtitle: commsSummary))
         }
-        if phoneNotes.isOpen { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
+        if phoneNotes.isOpen || CustomerNoteRules.isShared(session) { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
         return rows
     }
 
@@ -869,10 +891,11 @@ struct CustomerDetailView: View {
         return "No texts or calls yet"
     }
 
-    /// "Prefers texts · dog in back yard": the newest notes kept on this phone, else a place's note
-    /// from the server.
+    /// "Prefers texts · dog in back yard": the newest of the company's notes, else of those kept on
+    /// this phone, else a place's note.
     private var notesSummary: String? {
         _ = phoneNotes.revision
+        if CustomerNoteRules.isShared(session), let line = CustomerNoteRules.firstLines((sharedNotes.notes ?? []).map { $0.body }) { return line }
         if let line = CustomerNoteRules.summary(phoneNotes.notes(for: customer.id)) { return line }
         let place = locations.compactMap { $0.notes?.split(whereSeparator: \.isNewline).first.map { String($0) } }
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -1017,7 +1040,7 @@ struct CustomerDetailView: View {
                     recordSection
                 case .notes:
                     CustomerNotesSection(customerID: customer.id, customerName: record?.name ?? customer.name,
-                                         locations: locations, model: phoneNotes)
+                                         locations: locations, model: phoneNotes, shared: sharedNotes)
                 }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
@@ -1082,6 +1105,7 @@ struct CustomerDetailView: View {
                 if part == .activity { await loadActivity(reset: true) }
                 if part.isTabbed && tab == "Jobs" { await loadJobRecords() }
                 if part == .comms && callsAvailable { await comms.refresh(api: api) }
+                if part == .notes { await loadSharedNotes() }
             }
         }
         // The pushed page presents its own New job and location sheets; the covered customer
@@ -1133,7 +1157,7 @@ struct CustomerDetailView: View {
         Button(action: action) {
             PaperIcon(symbol == "phone" ? .handset : .bubble, size: 18)
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: Circle())
+                .background(Theme.panel, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -1173,7 +1197,8 @@ struct CustomerDetailView: View {
     /// Whether Details has a line to show, now that the text and email choices sit under
     /// Contact preferences: an empty card is never drawn.
     private func hasDetailLines(_ record: CustomerRecord) -> Bool {
-        if record.accountType != nil || record.industry != nil || record.preferredContact != nil || record.billingTerms != nil { return true }
+        let words = [record.accountType, record.industry, record.website, record.referralSource, record.preferredContact, record.billingTerms]
+        if words.contains(where: { $0?.isEmpty == false }) || record.creditLimit != nil || record.taxExempt == true { return true }
         if let address = record.address, !address.isEmpty, !CustomerFacts.address(address, isIn: locations.map(\.address)) { return true }
         if let phone = record.phone, !phone.isEmpty, !CustomerFacts.phone(phone, isIn: contacts.compactMap(\.phone)) { return true }
         if let email = record.email, !email.isEmpty, !CustomerFacts.email(email, isIn: contacts.compactMap(\.email)) { return true }
@@ -1196,14 +1221,29 @@ struct CustomerDetailView: View {
                     if let email = record.email, !email.isEmpty, !CustomerFacts.email(email, isIn: contacts.compactMap(\.email)) {
                         detailLine("Email") { ContactActions(phone: nil, email: email, emailContext: "customer:\(customer.id)") }
                     }
-                    if let industry = record.industry { detailLine("Industry") { Text(industry) } }
-                    if let preferred = record.preferredContact { detailLine("Contact preference") { Text(preferred.statusLabel) } }
-                    if let terms = record.billingTerms { detailLine("Billing terms") { Text(terms) } }
+                    accountLines(record)
                 }
                 .padding(.vertical, PaperCardMetrics.edge)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("customer-details")
+        }
+    }
+    /// The rest of the account, as the web's Account card: how to reach them, what was agreed on
+    /// billing and whether they pay tax. A website is read here, not opened.
+    @ViewBuilder private func accountLines(_ record: CustomerRecord) -> some View {
+        if let industry = record.industry, !industry.isEmpty { detailLine("Industry") { Text(industry) } }
+        if let website = record.website, !website.isEmpty { detailLine("Website") { Text(verbatim: website).textSelection(.enabled) } }
+        if let preferred = record.preferredContact, !preferred.isEmpty {
+            detailLine("Contact preference") { Text(EditCustomerDraft.contactLabel(preferred)) }
+        }
+        if let source = record.referralSource, !source.isEmpty { detailLine("How they found us") { Text(source) } }
+        if let terms = record.billingTerms, !terms.isEmpty { detailLine("Billing terms") { Text(terms.statusLabel) } }
+        if let limit = record.creditLimit { detailLine("Credit limit") { Text(summaryMoney(limit, currency: "USD")) } }
+        if record.taxExempt == true {
+            detailLine("Tax exempt") {
+                Text(verbatim: record.taxExemptId.flatMap { $0.isEmpty ? nil : $0 } ?? "Yes").textSelection(.enabled)
+            }
         }
     }
     /// A muted label left, its value right; a long value wraps under the label.
@@ -1409,11 +1449,17 @@ struct CustomerDetailView: View {
             .disabled(!canEdit || jobEmailsSaving || session.isOffline)
             .accessibilityHint("Booking, schedule and cancel emails to this customer")
             if let jobEmailsError {
-                Text(jobEmailsError).font(Theme.font(12)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: jobEmailsError)
             }
         }
         .font(Theme.font(15))
         .frame(minHeight: 44)
+    }
+
+    /// The company's notes on this customer. While the server keeps none, nothing is asked.
+    private func loadSharedNotes() async {
+        guard CustomerNoteRules.isShared(session) else { return }
+        await sharedNotes.load(customer.id, api: api)
     }
 
     private func loadJobEmails() async {
@@ -1486,7 +1532,7 @@ struct CustomerDetailView: View {
     }
 
     private func mutationError(_ message: String, id: String) -> some View {
-        Text(message).font(Theme.font(13)).foregroundStyle(Theme.destructive)
+        ProblemLine(message: message)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.destructiveSurface, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .accessibilityIdentifier(id)
@@ -1582,6 +1628,9 @@ struct CustomerDetailView: View {
                                     AddressLink(address: location.address, coordinates: location.coordinates)
                                         .labelStyle(.titleOnly).font(Theme.font(15)).tint(Theme.foreground)
                                     if let notes = location.notes { Text(notes).font(Theme.font(15)).foregroundStyle(Theme.muted) }
+                                    // What a tech needs at the door, named as on the property's own page.
+                                    if let gate = location.gateCode, !gate.isEmpty { detailRow("Gate code", value: gate) }
+                                    if let alarm = location.alarmCode, !alarm.isEmpty { detailRow("Alarm", value: alarm) }
                                     if let parking = location.parking { detailRow("Parking", value: parking) }
                                     // A hazard on site reads in the warning tint, with its own glyph.
                                     if let dogs = location.dogOnSite { hazardRow("Dogs on site", value: dogs) }
@@ -1830,7 +1879,7 @@ struct CustomerDetailView: View {
                 if let first = open.last { openedRoute = .invoice(first.id) }
             }
             .padding(.top, 20)
-            CustomerTabLabel(title: "Invoices and payments") {
+            CustomerTabLabel(title: "Invoices") {
                 if invoices.count > 5 {
                     Button { withMotion { showsAllInvoices.toggle() } } label: {
                         Text(showsAllInvoices ? "Show fewer" : "See all").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
@@ -1847,9 +1896,7 @@ struct CustomerDetailView: View {
                         if index > 0 { WellDivider(leading: 16) }
                         Button { openedRoute = .invoice(invoice.id) } label: {
                             CustomerFigureRow(title: invoice.heading, line: invoice.line(),
-                                              lineColor: invoice.isOpen ? Theme.warning : Theme.muted,
                                               figure: invoice.isVoid ? nil : invoice.total.map { summaryMoney($0, currency: invoice.currency) },
-                                              figureColor: invoice.status == "paid" ? Theme.success : Theme.foreground,
                                               figureWeight: invoice.isOpen ? .semibold : .medium)
                         }
                         .buttonStyle(RowPressStyle())
@@ -1884,6 +1931,7 @@ struct CustomerDetailView: View {
                 }
             }
         }
+        if compiled.invoicesAccessible { paymentsReceived }
         if let pricing, pricing.isMember {
             // Paper 48E "How she pays": the app keeps no card on file and no autopay, so the
             // membership is the one row, and it opens the Membership page.
@@ -1910,6 +1958,48 @@ struct CustomerDetailView: View {
                 .accessibilityHint("Opens the membership")
             }
         }
+    }
+
+    /// Every payment on the customer's invoices, newest first, as on the web's customer page: how it
+    /// was paid, the invoice it went to and the day, with what was kept.
+    @ViewBuilder private var paymentsReceived: some View {
+        if let received, received.scope == moneyRecordsPublishedScope, !received.payments.isEmpty {
+            let all = received.payments
+            let rows = showsAllPayments ? all : Array(all.prefix(5))
+            CustomerTabLabel(title: "Payments") {
+                Text(received.complete ? money(CompanyPayment.collected(all), currency: "USD") : "Latest \(all.count)")
+                    .font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
+            }
+            CustomerRowsCard {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, payment in
+                    if index > 0 { WellDivider(leading: 16) }
+                    Button { openedRoute = .invoice(payment.invoiceID) } label: {
+                        CustomerFigureRow(title: payment.methodLabel, line: paymentLine(payment),
+                                          figure: payment.fullyRefunded ? "\u{2212}\(summaryMoney(payment.amount, currency: "USD"))"
+                                                                        : summaryMoney(payment.kept, currency: "USD"),
+                                          figureColor: payment.fullyRefunded ? Theme.muted : Theme.foreground)
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .disabled(payment.invoiceID.isEmpty)
+                    .accessibilityHint("Opens the invoice")
+                    .accessibilityIdentifier("customer-payment-\(payment.id)")
+                }
+                if all.count > rows.count {
+                    WellDivider(leading: 16)
+                    PaperSeeAllRow(count: all.count, label: "See all \(all.count) payments", identifier: "customer-payments-all") {
+                        withMotion { showsAllPayments = true }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "INV-002209 · Jul 21", "INV-002209 · Jul 21 · Partly refunded".
+    private func paymentLine(_ payment: CompanyPayment) -> String {
+        let reference = payment.invoiceID.isEmpty ? nil : RecordReference.invoice(payment.invoiceID)
+        let day = JobFiltering.date(payment.recordedAt).map { CustomerTabDates.short($0) }
+        let refund = payment.fullyRefunded ? "Refunded" : payment.refunded ? "Partly refunded" : nil
+        return [reference, day, refund].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     /// "15% off · renews Aug 1".
@@ -1994,6 +2084,11 @@ struct CustomerDetailView: View {
             moneyRecords = compiled
             moneyRecordsPublishedScope = scope
             moneyRecordsError = nil
+            // The invoices already say what is owed, so a payments read that fails is simply left out.
+            guard compiled.invoicesAccessible,
+                  let page = try? await api.payments(onInvoices: billingInvoices(compiled).map(\.id)),
+                  !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
+            received = ReceivedPayments(scope: scope, payments: page.payments, complete: page.complete)
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, moneyRecordsLoadGeneration == request, scope.isCurrent(session: session) else { return }
@@ -2214,9 +2309,9 @@ struct CustomerDetailView: View {
         return Button { openPart = .comms } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "phone").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(missed ? Theme.destructive : Theme.brandText)
+                    .foregroundStyle(missed ? Theme.destructive : Theme.subtle)
                     .frame(width: 32, height: 32)
-                    .background(missed ? Theme.destructiveSurface : Theme.brandSurface, in: Circle())
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2253,13 +2348,13 @@ struct CustomerDetailView: View {
 
     private func activityMark(_ kind: String) -> CustomerActivityMark {
         switch kind {
-        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.successSurface)
-        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.warning, fill: Theme.warningSurface)
-        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.brandText, fill: Theme.brandSurface)
-        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.foreground, fill: Theme.fill)
-        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.foreground, fill: Theme.fill)
-        default: return CustomerActivityMark(symbol: "clock", ink: Theme.foreground, fill: Theme.fill)
+        case "payment": return CustomerActivityMark(symbol: "dollarsign", ink: Theme.success, fill: Theme.fill)
+        case "job": return CustomerActivityMark(symbol: "box.truck", ink: Theme.subtle, fill: Theme.fill)
+        case "contact": return CustomerActivityMark(symbol: "person", ink: Theme.subtle, fill: Theme.fill)
+        case "location": return CustomerActivityMark(symbol: "mappin.and.ellipse", ink: Theme.subtle, fill: Theme.fill)
+        case "estimate": return CustomerActivityMark(symbol: "doc.text", ink: Theme.subtle, fill: Theme.fill)
+        case "invoice": return CustomerActivityMark(symbol: "doc.plaintext", ink: Theme.subtle, fill: Theme.fill)
+        default: return CustomerActivityMark(symbol: "clock", ink: Theme.subtle, fill: Theme.fill)
         }
     }
 
@@ -2443,7 +2538,7 @@ private struct RecentlyArchivedCustomersPage: View {
                 ScrollView { ErrorBanner(message: error, outer: PaperCardMetrics.margin).padding(.top, 12) }
                     .background(Theme.canvas)
             } else {
-                ScrollView { SkeletonRows(count: 4, leading: false, inset: PaperCardMetrics.inset).paperCardMargin().padding(.top, 12) }
+                ScrollView { SkeletonPanel(count: 4).paperCardMargin().padding(.top, 12) }
                     .background(Theme.canvas)
             }
         }

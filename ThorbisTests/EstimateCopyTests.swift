@@ -61,6 +61,23 @@ final class EstimateCopyTests: XCTestCase {
         XCTAssertNotEqual(copied[0].id, copied[1].id)
     }
 
+    /// A copied line is a typed one, and the server taxes a typed line that says nothing.
+    func testACopiedLineWithoutSalesTaxIsSavedWithoutIt() throws {
+        let untaxed = #"{"kind":"price_book","priceBookItemId":"11111111-1111-4111-8111-111111111111","priceBookRevision":7}"#
+        let source = try estimate(lines: [line("Permit", amount: 5_000, extra: #","taxable":false"#),
+                                          line("Inspection", amount: 7_500, source: untaxed, extra: #","taxable":false"#),
+                                          line("Delivery", amount: 2_500, extra: #","taxable":true"#),
+                                          line("Repair", amount: 20_000)])
+        let request = FieldEstimateCreate(customerId: customer, title: "Repipe",
+                                          lines: EstimateCopy.lines(from: source).creationLines(storesGroups: false))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        let sent = try XCTUnwrap(body["lines"] as? [[String: Any]])
+        XCTAssertEqual(sent.map { $0["description"] as? String }, ["Permit", "Inspection", "Delivery", "Repair"])
+        XCTAssertEqual(sent.map { $0["taxable"] as? Bool }, [false, false, true, nil])
+        XCTAssertNil(sent[3]["taxable"], "A server without sales tax never sees the word")
+        XCTAssertEqual(sent.map { ($0["unitPrice"] as? [String: Any])?["amount"] as? Int }, [5_000, 7_500, 2_500, 20_000])
+    }
+
     func testDiscountsCreditsAndUnusableLinesStayBehind() throws {
         let source = try estimate(lines: [line("Repair", amount: 20_000), line("Member discount", amount: -2_000),
                                           line("Huge", amount: 100_000_001), line("  ", amount: 100), line("None", quantity: 0)])

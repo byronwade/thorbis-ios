@@ -26,7 +26,8 @@ struct SettingsView: View {
     private var reachesBusinessSettingsHere: Bool {
         guard !session.can("organization.settings.edit") else { return false }
         return CustomerImportModel.permitted({ session.can($0, feature: "core_crm") })
-            || session.can("organization.performance.view") || MenuItem.notices.permitted(session)
+            || (session.can("organization.performance.view") && session.isFeatureOn(AlphaFeature.teamGoals))
+            || MenuItem.notices.permitted(session)
     }
 
     var body: some View {
@@ -147,6 +148,7 @@ struct SettingsView: View {
                     }
                     .padding(.top, 22)
 
+                    AppUpdateRow()
                     Text("Thorbis \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -157,7 +159,7 @@ struct SettingsView: View {
             #if DEBUG
             .modifier(PaperPreviewScrollAnchor())
             #endif
-            .background(Theme.background.ignoresSafeArea())
+            .background(Theme.canvas)
             .foregroundStyle(Theme.foreground)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -202,7 +204,7 @@ struct SettingsView: View {
             return "24 changes on this phone haven't synced yet. Signing out deletes them. 12 saved photos or documents have not uploaded yet. Signing out deletes all of them, including media in other workspaces and older saved photos."
         }
         #endif
-        return pendingMedia.signOutWarning(outboxWarning: outbox.signOutWarning)
+        return SignOutLoss.words(media: pendingMedia, outbox: outbox)
     }
 
     private var notificationLabel: String? {
@@ -225,7 +227,7 @@ struct SignOutSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 320
 
-    private var unsynced: Bool { warning.contains("Signing out deletes") }
+    private var unsynced: Bool { SignOutLoss.isNamed(in: warning) }
 
     var body: some View {
         // The sheet is as tall as its words. A long warning at the largest text sizes is taller than
@@ -236,8 +238,9 @@ struct SignOutSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(height)])
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(28)
+        .presentationCornerRadius(Theme.cardRadius)
     }
 
     private var content: some View {
@@ -260,7 +263,7 @@ struct SignOutSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
-                .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
@@ -339,8 +342,8 @@ private struct SettingsThemeChoice: View {
             VStack(spacing: 8) {
                 preview
                     .frame(maxWidth: .infinity).frame(height: 110)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                         .strokeBorder(chosen ? Theme.brand : Theme.border, lineWidth: chosen ? 2 : 1))
                 HStack(spacing: 6) {
                     if chosen {

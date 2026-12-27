@@ -36,6 +36,45 @@ extension EstimateCreationRecoveryTests {
         XCTAssertFalse(EstimateCreationRecovery.isDefinitiveRejection(Problem(title: "Server error", status: 500, detail: nil)))
     }
 
+    /// Sends one create over a phone with this connection, and gives the state the screen is in after it.
+    @MainActor
+    private func afterCreate(over reply: URLProtocolFixture.Reply) async -> EstimateCreationRecovery {
+        let api = APIClient(session: URLProtocolFixture.session([reply]), baseURL: "https://app.thorbis.com")
+        let line = FieldEstimateLineInput(description: "Valve", quantity: 1, unitPrice: .init(amount: 1200, currency: "USD"))
+        let request = FieldEstimateCreate(customerId: "01a1fe6a-0f4f-76b0-95ba-c24b732cca6d", title: "Repair", lines: [line])
+        var uncertain = false
+        do {
+            _ = try await api.createFieldEstimate(request)
+            XCTFail("Expected a network error")
+        } catch {
+            uncertain = !EstimateCreationRecovery.isDefinitiveRejection(error)
+        }
+        return EstimateCreationRecovery(isSaving: false, savedEstimateID: nil, createOutcomeUncertain: uncertain)
+    }
+
+    @MainActor
+    func testACreateWithNoSignalKeepsTheDraftAndCanBeSavedAgain() async {
+        let state = await afterCreate(over: URLProtocolFixture.offline)
+        XCTAssertFalse(state.createOutcomeUncertain, "The request never left the phone, so nothing was created")
+        XCTAssertTrue(state.canEdit)
+        XCTAssertTrue(state.mayProceed(validDraft: true), "Save works again once there is signal")
+        XCTAssertTrue(EstimateCreationRecovery.notSent.contains("still here"))
+    }
+
+    @MainActor
+    func testACreateThatGotNoAnswerInTimeStaysLocked() async {
+        let state = await afterCreate(over: URLProtocolFixture.timedOut)
+        XCTAssertTrue(state.createOutcomeUncertain, "The server may have the estimate")
+        XCTAssertFalse(state.mayProceed(validDraft: true), "Saving again could make a second one")
+    }
+
+    func testADroppedConnectionIsNotTakenAsNotCreated() {
+        XCTAssertFalse(EstimateCreationRecovery.isDefinitiveRejection(URLError(.networkConnectionLost)))
+        XCTAssertFalse(EstimateCreationRecovery.isDefinitiveRejection(URLError(.timedOut)))
+        XCTAssertFalse(EstimateCreationRecovery.isDefinitiveRejection(CancellationError()))
+        XCTAssertTrue(EstimateCreationRecovery.isDefinitiveRejection(URLError(.cannotConnectToHost)))
+    }
+
     /// The create response a real server gave for a member customer (10% off): the price-book
     /// line comes back at the member price with the list price kept as the original.
     func testAMemberPricedPriceBookLineIsStillTheSubmittedLine() throws {

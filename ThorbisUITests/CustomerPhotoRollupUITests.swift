@@ -21,9 +21,7 @@ final class CustomerPhotoRollupUITests: XCTestCase {
         for _ in 0..<25 where !other.isHittable { app.swipeUp() }
         XCTAssertTrue(other.waitForExistence(timeout: 20)); XCTAssertTrue(other.isHittable)
         other.tap()
-        XCTAssertTrue(app.navigationBars["File"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Drain report"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["Service report"].exists)
+        assertJobFile(app, from: other, title: "Drain report", excluding: "Service report")
     }
     func testCustomerDocumentOpensItsJobFile() {
         continueAfterFailure = false
@@ -37,8 +35,7 @@ final class CustomerPhotoRollupUITests: XCTestCase {
         XCTAssertTrue(file.isHittable)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Customer document link"; shot.lifetime = .keepAlways; add(shot)
         file.tap()
-        XCTAssertTrue(app.navigationBars["File"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Service report"].waitForExistence(timeout: 10))
+        assertJobFile(app, from: file, title: "Service report", excluding: "Drain report")
     }
     func testCustomerDocumentOpensAtLargestText() {
         continueAfterFailure = false
@@ -52,9 +49,19 @@ final class CustomerPhotoRollupUITests: XCTestCase {
         XCTAssertTrue(file.isHittable)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Customer document link largest text"; shot.lifetime = .keepAlways; add(shot)
         file.tap()
-        XCTAssertTrue(app.navigationBars["File"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Service report"].waitForExistence(timeout: 10))
+        assertJobFile(app, from: file, title: "Service report", excluding: "Drain report")
     }
+
+    private func assertJobFile(_ app: XCUIApplication, from row: XCUIElement, title: String, excluding other: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.navigationBars["File"].waitForExistence(timeout: 15), file: file, line: line)
+        // The navigation title can arrive while the outgoing records page still exposes both captions.
+        // Wait for that page to leave, then check both names on the file itself.
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10), "The records list is still showing", file: file, line: line)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10), file: file, line: line)
+        XCTAssertFalse(app.staticTexts[other].exists, "Opened a different job’s file", file: file, line: line)
+    }
+
     func testLongJobTitleWrapsAndOpensItsJob() {
         continueAfterFailure = false
         let app = XCUIApplication()

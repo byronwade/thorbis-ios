@@ -33,6 +33,72 @@ final class OnboardingTests: XCTestCase {
         return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
+    func testRegistrationWaitsForConfirmationWithoutRequestingASession() async {
+        let session = controller([
+            .init(200, #"{"token":null,"user":{"id":"pending","emailVerified":false}}"#),
+        ])
+
+        let problem = await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+
+        XCTAssertNil(problem)
+        XCTAssertEqual(session.phase, .signedOut)
+        XCTAssertNil(session.user)
+        XCTAssertNil(session.error)
+        XCTAssertEqual(session.confirmationEmail, "dana@example.invalid")
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/api/auth/sign-up/email"])
+        XCTAssertEqual(json(0)?["callbackURL"] as? String, "/app/")
+    }
+
+    func testInvitedRegistrationKeepsTheInvitationInTheConfirmationLink() async {
+        let session = controller([
+            .init(200, #"{"token":null,"user":{"id":"pending"}}"#),
+        ])
+
+        await session.signUp(name: "Dana Owner", email: "dana@example.invalid",
+                             password: "correct-horse", invitationID: "inv_1234")
+
+        XCTAssertEqual(session.confirmationEmail, "dana@example.invalid")
+        XCTAssertEqual(json(0)?["callbackURL"] as? String, "/app/accept-invitation?id=inv_1234")
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+    }
+
+    func testMalformedRegistrationCannotClaimAnEmailWasSent() async {
+        for response in ["{}", #"{"user":{"id":"pending"}}"#, #"{"token":"","user":{"id":"pending"}}"#,
+                         #"{"token":null,"user":{"id":""}}"#, "<html>Login</html>"] {
+            let session = controller([.init(200, response)])
+            await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+            XCTAssertEqual(session.phase, .failed)
+            XCTAssertNil(session.confirmationEmail)
+            XCTAssertNil(session.user)
+        }
+    }
+
+    func testUnverifiedLoginCanRecoverWithoutCarryingTheAddressIntoAnotherLogin() async {
+        let session = controller([
+            .init(403, #"{"code":"EMAIL_NOT_VERIFIED","message":"Email not verified"}"#),
+            .init(401, #"{"code":"INVALID_EMAIL_OR_PASSWORD","message":"Invalid email or password"}"#),
+        ])
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        XCTAssertEqual(session.confirmationEmail, "dana@example.invalid")
+        XCTAssertEqual(session.phase, .signedOut)
+        XCTAssertNil(session.user)
+
+        await session.signIn(email: "different@example.invalid", password: "other-password")
+        XCTAssertNil(session.confirmationEmail)
+        XCTAssertEqual(session.phase, .failed)
+    }
+
+    func testLoginWithoutASessionRaisesAnActionableError() async {
+        let session = controller([
+            .init(200, #"{"token":"t","user":{"id":"fixture"}}"#),
+            .init(200, "null"),
+        ])
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        XCTAssertEqual(session.phase, .failed)
+        XCTAssertNil(session.user)
+        XCTAssertNotNil(session.error)
+    }
+
     func testSignUpLandsOnCreateCompany() async {
         let session = controller([
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid"}}"#),
@@ -51,16 +117,16 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(json(0)?["name"] as? String, "Dana Owner")
     }
 
-    func testTakenEmailStaysSignedOutWithTheServersReason() async {
+    func testOlderHostDuplicateLooksLikeAPendingRegistration() async {
         let session = controller([
             .init(422, #"{"code":"USER_ALREADY_EXISTS","message":"User already exists. Use another email."}"#),
         ])
 
         await session.signUp(name: "Dana", email: "dana@example.invalid", password: "correct-horse")
 
-        XCTAssertEqual(session.phase, .failed)
-        XCTAssertEqual(SignUpView.message(for: session.error),
-                       "That email already has an account. Log in instead, or reset the password.")
+        XCTAssertEqual(session.phase, .signedOut)
+        XCTAssertEqual(session.confirmationEmail, "dana@example.invalid")
+        XCTAssertNil(session.error)
     }
 
     func testRefusedSignUpNameComesBackWithItsProblem() async {
@@ -77,7 +143,7 @@ final class OnboardingTests: XCTestCase {
 
     func testOtherSignUpRefusalsReturnNoNameProblem() async {
         let session = controller([
-            .init(422, #"{"code":"USER_ALREADY_EXISTS","message":"User already exists. Use another email."}"#),
+            .init(429, #"{"code":"TOO_MANY_REQUESTS","message":"Please try again later."}"#),
         ])
 
         let problem = await session.signUp(name: "Dana", email: "dana@example.invalid", password: "correct-horse")
@@ -90,7 +156,7 @@ final class OnboardingTests: XCTestCase {
         let session = controller([
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid"}}"#),
             .init(200, newAccountSession),
-            .init(200, "[]"),
+            .init(200, "[]"), .init(200, "[]"),
             .init(400, #"{"code":"INVALID_COMPANY_NAME","message":"Use 120 characters or fewer for the company name.","problem":"too_long"}"#),
         ])
         await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
@@ -113,7 +179,7 @@ final class OnboardingTests: XCTestCase {
         let session = controller([
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana Owner","email":"dana@example.invalid"}}"#),
             .init(200, newAccountSession),
-            .init(200, "[]"),
+            .init(200, "[]"), .init(200, "[]"),
             .init(200, #"{"id":"019f0000-0000-7000-8000-000000000001","name":"Wade Plumbing","slug":"wade-plumbing-abc123","members":[]}"#),
             .init(200, "{}"),
             .init(200, activeSession),
@@ -128,6 +194,8 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(session.phase, .ready)
         XCTAssertEqual(session.activeOrganization?.id, company)
         XCTAssertTrue(session.startBusinessSetup)
+        XCTAssertTrue(session.consumeBusinessSetup())
+        XCTAssertFalse(session.consumeBusinessSetup())
         XCTAssertTrue(session.can("organization.settings.edit"))
         let paths = URLProtocolFixture.recorded.map { $0.url?.path ?? "" }
         XCTAssertEqual(Array(paths.suffix(5)), [
@@ -137,6 +205,178 @@ final class OnboardingTests: XCTestCase {
         let create = try XCTUnwrap(json(paths.count - 5))
         XCTAssertEqual(create["name"] as? String, "Wade Plumbing")
         XCTAssertTrue((create["slug"] as? String)?.hasPrefix("wade-plumbing-") == true)
+    }
+
+    func testCompanyRetryChecksMembershipBeforeReusingTheSameSlug() async throws {
+        let session = controller([
+            .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011"}}"#),
+            .init(200, newAccountSession), .init(200, "[]"), .init(200, "[]"),
+            URLProtocolFixture.timedOut,
+            .init(200, "[]"),
+            .init(200, #"{"id":"019f0000-0000-7000-8000-000000000001","name":"Wade Plumbing"}"#),
+            .init(200, "{}"), .init(200, activeSession), .init(200, catalog), .init(200, features),
+        ])
+        await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+
+        do {
+            try await session.createCompany(name: "Wade Plumbing")
+            XCTFail("A timeout cannot confirm a company")
+        } catch {
+            XCTAssertFalse(session.startBusinessSetup)
+        }
+        try await session.createCompany(name: "Wade Plumbing")
+        let requests = URLProtocolFixture.recorded
+        XCTAssertEqual(Array(requests.dropFirst(4).prefix(3)).map { $0.url?.path }, [
+            "/api/auth/organization/create", "/api/auth/organization/list", "/api/auth/organization/create",
+        ])
+        guard requests.count > 6 else { return XCTFail("Missing retry") }
+        let original = try XCTUnwrap(json(4)?["slug"] as? String)
+        XCTAssertEqual(json(6)?["slug"] as? String, original)
+        XCTAssertTrue(session.startBusinessSetup)
+        XCTAssertEqual(session.phase, .ready)
+    }
+
+    func testCommittedCompanyWithLostResponseIsOpenedWithoutAnotherWrite() async throws {
+        let session = controller([
+            .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011"}}"#),
+            .init(200, newAccountSession), .init(200, "[]"), .init(200, "[]"), URLProtocolFixture.timedOut,
+        ])
+        await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+        do {
+            try await session.createCompany(name: "Wade Plumbing")
+            XCTFail("A lost response cannot confirm a company")
+        } catch {
+            XCTAssertEqual(session.phase, .noWorkspace)
+        }
+        guard URLProtocolFixture.recorded.count > 4 else { return XCTFail("Missing create request") }
+        let slug = try XCTUnwrap(json(4)?["slug"] as? String)
+        URLProtocolFixture.setRoutes([
+            "/api/auth/organization/list": .init(200, #"[{"id":"\#(company)","name":"Wade Plumbing","slug":"\#(slug)"}]"#),
+            "/api/auth/organization/set-active": .init(200, "{}"),
+            "/api/auth/get-session": .init(200, activeSession),
+            "/v1/query/catalog": .init(200, catalog),
+            "/v1/features": .init(200, features),
+        ])
+        try await session.createCompany(name: "Wade Plumbing")
+        XCTAssertEqual(session.activeOrganization?.id, company)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertTrue(session.startBusinessSetup)
+        XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/api/auth/organization/create" })
+    }
+
+    func testLateCompanyCannotOpenAfterSigningOut() async throws {
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let session = controller([
+            .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011"}}"#),
+            .init(200, newAccountSession), .init(200, "[]"), .init(200, "[]"),
+            .init(200, #"{"id":"019f0000-0000-7000-8000-000000000001","name":"Wade Plumbing"}"#, gate: gate),
+            .init(200, "{}"),
+        ])
+        await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+        let request = Task { try await session.createCompany(name: "Wade Plumbing") }
+        for _ in 0..<100 where URLProtocolFixture.recorded.count < 5 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(URLProtocolFixture.recorded.last?.url?.path, "/api/auth/organization/create")
+        await session.signOut()
+        gate.release()
+        _ = await request.result
+        XCTAssertEqual(session.phase, .signedOut)
+        XCTAssertFalse(session.startBusinessSetup)
+        XCTAssertTrue(session.organizations.isEmpty)
+        XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/api/auth/organization/set-active" })
+    }
+
+    func testImmediateSignupMayNeverAdoptADifferentAccount() async {
+        let session = controller([
+            .init(200, #"{"token":"t","user":{"id":"another-person"}}"#),
+            .init(200, newAccountSession), .init(200, "[]"),
+        ])
+        await session.signUp(name: "Dana Owner", email: "dana@example.invalid", password: "correct-horse")
+        XCTAssertEqual(session.phase, .failed)
+        XCTAssertNil(session.user)
+        XCTAssertNil(session.confirmationEmail)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+    }
+
+    func testCompanyCreatedInSafariIsOpenedWithoutWritingAnother() async throws {
+        let session = controller([
+            .init(200, #"{"token":"t"}"#), .init(200, newAccountSession), .init(200, "[]"),
+            .init(200, #"[{"id":"\#(company)","name":"Wade Plumbing","slug":"created-in-safari"}]"#),
+            .init(200, "{}"), .init(200, activeSession), .init(200, catalog), .init(200, features),
+        ])
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        try await session.createCompany(name: "Wade Plumbing")
+        XCTAssertEqual(session.activeOrganization?.id, company)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/api/auth/organization/create" })
+    }
+
+    func testSetupSurvivesAFailedActivationForTheSameAccountAndCompany() async throws {
+        let session = controller([
+            .init(200, #"{"token":"t"}"#), .init(200, newAccountSession), .init(200, "[]"),
+            .init(200, "[]"),
+            .init(200, #"{"id":"\#(company)","name":"Wade Plumbing"}"#), URLProtocolFixture.timedOut,
+            .init(200, #"{"token":"t"}"#), .init(200, activeSession),
+            .init(200, #"[{"id":"\#(company)","name":"Wade Plumbing"}]"#), .init(200, catalog), .init(200, features),
+        ])
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        try await session.createCompany(name: "Wade Plumbing")
+        XCTAssertEqual(session.phase, .failed)
+        XCTAssertFalse(session.startBusinessSetup)
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertTrue(session.startBusinessSetup)
+    }
+
+    func testConfirmationRefusalKeepsTheSignedInOwnerAndCompanyForm() async throws {
+        let session = controller([
+            .init(200, #"{"token":"t"}"#), .init(200, newAccountSession), .init(200, "[]"),
+            .init(200, "[]"),
+            .init(403, #"{"code":"YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION","message":"Not allowed"}"#),
+        ])
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        do {
+            try await session.createCompany(name: "Wade Plumbing")
+            XCTFail("Expected a confirmation refusal")
+        } catch {
+            XCTAssertEqual(session.phase, .noWorkspace)
+            XCTAssertEqual(session.user?.email, "dana@example.invalid")
+            XCTAssertEqual(session.confirmationEmail, "dana@example.invalid")
+            XCTAssertFalse(session.startBusinessSetup)
+        }
+    }
+
+    func testOpeningAnAcceptedInvitationRetriesWithoutAcceptingTwice() async throws {
+        let transport = URLProtocolFixture.session([
+            .init(200, #"{"token":"t"}"#), .init(200, newAccountSession), .init(200, "[]"),
+            .init(200, #"{"invitation":{"id":"inv_1234","status":"accepted"}}"#),
+            URLProtocolFixture.timedOut,
+            .init(200, activeSession), .init(200, #"[{"id":"\#(company)","name":"Wade Plumbing"}]"#),
+            .init(200, catalog), .init(200, features),
+        ])
+        let api = APIClient(session: transport, baseURL: "https://app.thorbis.com")
+        let session = SessionController(api: api, defaults: UserDefaults(suiteName: "thorbis.join.\(UUID().uuidString)")!)
+        await session.signIn(email: "dana@example.invalid", password: "correct-horse")
+        do {
+            try await InvitationJoin.join(invitationID: "inv_1234", organizationID: company, api: api, session: session)
+            XCTFail("A failed restore cannot report a successful join")
+        } catch let receipt as InvitationJoin.Accepted {
+            XCTAssertEqual(receipt.userID, actor)
+            try await InvitationJoin.join(invitationID: "inv_1234", organizationID: company,
+                                          api: api, session: session, retry: receipt)
+        }
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertEqual(session.activeOrganization?.id, company)
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.url?.path == "/api/auth/organization/accept-invitation" }.count, 1)
+    }
+
+    func testPasswordResetAndConfirmationRequireTheSamePositiveReceipt() throws {
+        for value in ["{}", "null", #"{"status":"true"}"#, #"{"status":false}"#] {
+            XCTAssertThrowsError(try JSONDecoder().decode(IdentityEmailReceipt.self, from: Data(value.utf8)))
+        }
+        XCTAssertNoThrow(try JSONDecoder().decode(IdentityEmailReceipt.self, from: Data(#"{"status":true}"#.utf8)))
     }
 
     func testSlugIsURLSafeAndNeverEmpty() {
@@ -166,7 +406,7 @@ final class BusinessSetupRecoveryTests: XCTestCase {
         let replies: [URLProtocolFixture.Reply] = [
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid"}}"#),
             .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":null,"expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
-            .init(200, "[]"),
+            .init(200, "[]"), .init(200, "[]"),
             .init(200, #"{"id":"019f0000-0000-7000-8000-000000000001","name":"Wade Plumbing","slug":"wade","members":[]}"#),
             .init(200, "{}"),
             .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#),

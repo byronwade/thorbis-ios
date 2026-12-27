@@ -41,6 +41,34 @@ final class WhatsNewTests: XCTestCase {
         }
     }
 
+    // BYR-2016: a note is one file. A file the app cannot read is left out of the sheet without a
+    // word, so every file in the build is read here.
+    func testEveryNoteFileIsReadAndNamedAfterItsId() throws {
+        let files = try XCTUnwrap(Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "ReleaseNotes"))
+        XCTAssertFalse(files.isEmpty, "The build carries no note files")
+        let ids = Set(ReleaseNotes.added().map(\.id))
+        XCTAssertEqual(ids, Set(files.map { $0.deletingPathExtension().lastPathComponent }))
+        XCTAssertTrue(ids.isSubset(of: Set(ReleaseNotes.all.map(\.id))))
+    }
+
+    func testNotesFromFilesAndTheArchiveShowNewestFirst() {
+        func dated(_ id: String, _ date: String) -> ReleaseNote {
+            ReleaseNote(id: id, date: date, highlights: [.init(symbol: "sparkles", title: "Change", detail: "Detail.")])
+        }
+        let sorted = ReleaseNotes.newestFirst([
+            dated("file-new", "2026-12-25"), dated("file-old", "2026-12-08"),
+            dated("archive-a", "2026-12-09"), dated("archive-b", "2026-12-09"), dated("archive-c", "2026-12-08"),
+        ])
+        XCTAssertEqual(sorted.map(\.id), ["file-new", "archive-a", "archive-b", "file-old", "archive-c"])
+    }
+
+    func testANoteFileWithoutFixesCountsNone() throws {
+        let json = #"{"id":"2026-12-25-a","date":"2026-12-25","highlights":[{"symbol":"bolt","title":"T","detail":"D."}]}"#
+        let note = try JSONDecoder().decode(ReleaseNote.self, from: Data(json.utf8))
+        XCTAssertEqual(note, ReleaseNote(id: "2026-12-25-a", date: "2026-12-25",
+                                         highlights: [.init(symbol: "bolt", title: "T", detail: "D.")]))
+    }
+
     // MA-19: a fresh install (signed in through the sign-in screen) never sees the sheet.
     func testFreshInstallMarksEverythingSeen() {
         let store = defaults()
@@ -104,6 +132,42 @@ final class WhatsNewTests: XCTestCase {
         whatsNew.presentIfNeeded(build: "66")
         XCTAssertNil(whatsNew.showing)
         XCTAssertEqual(WhatsNew(defaults: store, notes: [note("b"), note("a")]).pending(signedInThisLaunch: false).map(\.id), ["b"])
+    }
+
+    func testCompanySetupKeepsAnUpdateUnreadUntilTheNextLaunch() {
+        let store = defaults()
+        store.set(["a"], forKey: WhatsNew.seenKey)
+        let notes = [note("b"), note("a")]
+        let first = WhatsNew(defaults: store, notes: notes)
+        first.signedInThisLaunch = true
+        first.deferForCompanySetup()
+        first.presentIfNeeded(build: "66")
+        XCTAssertNil(first.showing)
+        // Returning to the dashboard or rebuilding it after setup is still this launch.
+        first.presentIfNeeded(build: "66")
+        XCTAssertNil(first.showing)
+        XCTAssertEqual(store.stringArray(forKey: WhatsNew.seenKey), ["a"])
+
+        let next = WhatsNew(defaults: store, notes: notes)
+        next.presentIfNeeded(build: "66")
+        XCTAssertEqual(next.showing?.notes.map(\.id), ["b"])
+        next.dismissed()
+        let later = WhatsNew(defaults: store, notes: notes)
+        later.presentIfNeeded(build: "66")
+        XCTAssertNil(later.showing)
+    }
+
+    func testClosingDuringFreshCompanySetupDoesNotTurnItIntoAnUpdate() {
+        let store = defaults()
+        let notes = [note("b"), note("a")]
+        let first = WhatsNew(defaults: store, notes: notes)
+        first.signedInThisLaunch = true
+        first.deferForCompanySetup()
+        // The app closes before the dashboard gets its first chance to offer release notes.
+        let next = WhatsNew(defaults: store, notes: notes)
+        next.presentIfNeeded(build: "66")
+        XCTAssertNil(next.showing)
+        XCTAssertEqual(store.stringArray(forKey: WhatsNew.seenKey), ["a", "b"])
     }
 
     func testSignInAfterAnUpdateStillShowsUnseenNotes() {

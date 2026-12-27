@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run one shard's UI tests, and run a failed test once more only when the simulator itself
-# cancelled the tap, or failed to deliver the key chord, that test failed on.
+# cancelled the tap, failed to deliver the key chord, or never registered the launch that test
+# failed on.
 #
 #   scripts/ci-run-ui-tests.sh <xctestrun> <simulator-id> <result-bundle> <evidence-dir> \
 #       -only-testing:ThorbisUITests/SomeClass [...]
@@ -15,26 +16,38 @@
 # only after the test has pressed twice. Until then it logs a cache miss and hands the app the
 # bare letter, or, for a chord SpringBoard's own table holds, lets SpringBoard take it and sends
 # the app nothing, so the test fails on a chord the app never received (BYR-1843).
+# XCTest also asks the test daemon (testmanagerd) to have runningboardd keep each app it launches
+# running, and waits 10 s for the answer. Now and then runningboardd sees none of those requests for
+# minutes, and every test launched meanwhile fails in Set Up with "Failed to get background assertion
+# ... Timed out", though its app is alive (BYR-1945; scripts/ci_cancelled_taps.py has the detail).
 #
 # What this does NOT do: retry failures. A failed test is run again only when ALL of these hold.
 #   - xcodebuild exited 65, its status for failed tests, and nothing else went wrong.
 #   - The run is fully accounted for: one session, every started test finished, and xcodebuild's
 #     own count of tests and failures matches the log, with no unexpected failure.
 #   - EVERY failed test failed on the wait right after a tap, its first failure speaks of no
-#     crash or launch, and backboardd logged that error at that tap; or it failed on the wait
-#     right after a key chord, XCTest's record shows that wait ran out, and before the app had
-#     registered any key commands backboardd
+#     crash, launch or background assertion, and backboardd logged that error at that tap; or it
+#     failed on the wait right after a key chord, XCTest's record shows that wait ran out, and
+#     before the app had registered any key commands backboardd
 #     either sent every chord of the test to the app as a bare key or matched every one in
 #     SpringBoard's own table and sent the app nothing, matched no command against the app, and
-#     the app's first registration after the last chord lists that chord.
-#   - There are at most three of them, and the job has time left to run them.
+#     the app's first registration after the last chord lists that chord; or it failed in Set Up
+#     on that launch timeout, its only steps were Set Up and opening the app, the simulator's log
+#     shows testmanagerd's request before XCTest gave up, runningboardd tracking the app's process
+#     and marking it ready, runningboardd logging the request only after the test ended, and the
+#     app ending only by SIGTERM after XCTest gave up; and all such tests in the shard belong to
+#     one hold.
+#   - There are at most three taps and chords and at most six launches, and the job has time left
+#     to run them.
 # Each is then run once, by itself. The step passes only if each of those runs shows that one
 # test passing. Anything else leaves the first run's failure standing. Every re-run is announced
 # as a warning on the job, with the reasons, and listed in the step summary.
 #
-# While the tests run, a filter on the simulator's log keeps only backboardd's lines for that
-# error and for how it routes keys: the app's connection, its key command registrations, each
-# key command match and each bare key it hands on. It reads the log; it does not touch the app.
+# While the tests run, a filter on the simulator's log keeps backboardd's lines for that error
+# and for how it routes keys (the app's connection, its key command registrations, each key
+# command match and each bare key it hands on), and testmanagerd's and runningboardd's lines
+# about each launch of the app. Every run prints a census line of those launch lines. It reads
+# the log; it does not touch the app.
 # Evidence (the times, the log lines, the decision, each re-run's times and result bundle) goes
 # to <evidence-dir>, which is created only when a test failed.
 set -uo pipefail
@@ -115,9 +128,11 @@ trap finish EXIT
 
 # The lines, as they are logged. `cat` keeps the stream writing to a pipe: into a pipe it handed
 # over each line as it was logged (seen in run 45119132156), and into a file it may hold lines back.
-# The first clause is the one stop_watcher looks for; keep it first and keep its words.
+# The first clause is the one stop_watcher looks for; keep it first and keep its words. The clauses
+# after it keep testmanagerd's and runningboardd's lines about each launch of the app, for the
+# launch rule and the census.
 xcrun simctl spawn "$simulator_id" log stream --style compact --level default \
-  --predicate 'process == "backboardd" AND (eventMessage CONTAINS "unknown digitizer" OR eventMessage CONTAINS "KCMD: " OR eventMessage CONTAINS "cache miss for Keyboard event" OR eventMessage CONTAINS "sequence starting with Keyboard event" OR eventMessage CONTAINS "new key command registrations for pid:" OR (eventMessage CONTAINS "Connection added: " AND eventMessage CONTAINS " process:Thorbis "))' </dev/null 2>/dev/null |
+  --predicate 'process == "backboardd" AND (eventMessage CONTAINS "unknown digitizer" OR eventMessage CONTAINS "KCMD: " OR eventMessage CONTAINS "cache miss for Keyboard event" OR eventMessage CONTAINS "sequence starting with Keyboard event" OR eventMessage CONTAINS "new key command registrations for pid:" OR (eventMessage CONTAINS "Connection added: " AND eventMessage CONTAINS " process:Thorbis ")) OR (process == "testmanagerd" AND eventMessage CONTAINS "Created process assertion for pid ") OR (process == "runningboardd" AND ((eventMessage CONTAINS "Acquiring assertion targeting " AND eventMessage CONTAINS " from originator [osservice<com.apple.testmanagerd>:") OR eventMessage CONTAINS "Now tracking process: [app<com.thorbis.field" OR eventMessage CONTAINS "Setting client for [app<com.thorbis.field" OR eventMessage CONTAINS "Removing process: [app<com.thorbis.field" OR (eventMessage CONTAINS " that process [app<com.thorbis.field" AND eventMessage CONTAINS " exited with context ")))' </dev/null 2>/dev/null |
   cat >"$taps" &
 watcher=$!
 
@@ -165,6 +180,11 @@ else
   echo "Simulator log filter: the log stream wrote nothing, so no failed test in this shard can be run once more." >&2
 fi
 
+# Say on every run whether the launch lines arrived, and how long runningboardd took to see each
+# request from testmanagerd (BYR-1945). It only reads the stream's copy; it never changes the status.
+census=$(python3 "$here/ci_cancelled_taps.py" census "$taps" 2>/dev/null) || true
+echo "${census:-SETTING launch-hold: read no (the census could not run)}" >&2
+
 if ((status == 0)); then
   exit 0
 fi
@@ -198,6 +218,8 @@ for test in $again; do
   fi
   if grep -qF "$test: the simulator did not deliver the key chord" "$evidence/decision.txt"; then
     why="the simulator did not deliver the key chord it failed on (backboardd sent the app only the bare key, or SpringBoard took the chord, before the app had registered its key commands; the decision says which). BYR-1843."
+  elif grep -qF "$test: the launch was never registered in time" "$evidence/decision.txt"; then
+    why="XCTest's request to keep the app running reached runningboardd only after the test had ended, though the app's process was running and ready while the test waited (the decision gives the times). BYR-1945."
   else
     why="the simulator cancelled the tap it failed on (backboardd logged \"unknown digitizer\"). BYR-1835."
   fi
@@ -211,13 +233,13 @@ for test in $again; do
   fi
 done
 
-echo "Every failed test failed on a tap the simulator cancelled or a key chord it did not deliver, and each passed when run once more by itself:"
+echo "Every failed test failed on a tap the simulator cancelled, a key chord it did not deliver, or a launch that was never registered in time, and each passed when run once more by itself:"
 echo "$again"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
-    echo "### Tests run once more after a cancelled tap or a lost key chord"
+    echo "### Tests run once more after a cancelled tap, a lost key chord or a launch that was never registered"
     echo
-    echo "Each of these failed on the wait right after a tap the simulator cancelled (backboardd logged \"unknown digitizer\", BYR-1835) or right after a key chord it did not deliver (backboardd sent the app only the bare key, or SpringBoard took the chord, before the app had registered its key commands, BYR-1843), and passed when run once more by itself. The decision below says which. The first run's failure is in this shard's result bundle; the times, the log lines and each re-run are in this shard's re-run evidence."
+    echo "Each of these failed on the wait right after a tap the simulator cancelled (backboardd logged \"unknown digitizer\", BYR-1835) or right after a key chord it did not deliver (backboardd sent the app only the bare key, or SpringBoard took the chord, before the app had registered its key commands, BYR-1843), or at launch, when runningboardd logged XCTest's request to keep the app running only after the test had ended, though the app's process was running and ready while the test waited (BYR-1945), and passed when run once more by itself. The decision below says which. The first run's failure is in this shard's result bundle; the times, the log lines and each re-run are in this shard's re-run evidence."
     echo
     while IFS= read -r test; do echo "- \`$test\`"; done <<<"$again"
     echo

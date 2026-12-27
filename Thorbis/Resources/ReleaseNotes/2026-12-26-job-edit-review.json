@@ -1,0 +1,31 @@
+{
+  "id": "2026-12-26-job-edit-review",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "briefcase",
+      "title": "Job titles stay in sync on this phone",
+      "detail": "Job details, Jobs and Schedule show the latest title waiting to send. Refused edits stay in Review."
+    },
+    {
+      "symbol": "mappin.and.ellipse",
+      "title": "See why a job address stays",
+      "detail": "Edit job explains when paperwork locks an address and lets you retry if the check fails."
+    },
+    {
+      "symbol": "doc.text",
+      "title": "Check an estimate before sending",
+      "detail": "If someone changed the draft and you lose signal, you can reload it before you send it."
+    },
+    {
+      "symbol": "arrow.up.to.line",
+      "title": "Return to the top of a job section",
+      "detail": "Switch quickly from Money back to Overview and the job opens at the top of the section."
+    },
+    {
+      "symbol": "location",
+      "title": "Check the address before driving",
+      "detail": "If the job site is missing, choose a service address before Maps opens."
+    }
+  ]
+}

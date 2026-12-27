@@ -23,20 +23,20 @@ final class RefundSendFailureTests: XCTestCase {
         XCTAssertEqual(RefundSendFailure.of(refusal), .refused(RefundSendFailure.roleRefusedMessage))
     }
 
-    func testValidationRefusalShowsTheServerReason() {
+    func testValidationRefusalSaysWhatToCheck() {
         let refusal = Problem(title: "validation", status: 400,
                               detail: "validation failed: reason: Invalid length", category: "validation")
         XCTAssertEqual(RefundSendFailure.of(refusal),
-                       .refusedUpFront("Thorbis refused this refund: validation failed: reason: Invalid length"))
+                       .refusedUpFront("Thorbis refused this refund: Check the reason and try again."))
     }
 
     func testConflictAndNotFoundAreRefusals() {
         let conflict = Problem(title: "conflict", status: 409,
                                detail: "cannot refund payment in status refunded", category: "conflict")
         XCTAssertEqual(RefundSendFailure.of(conflict),
-                       .refused("Thorbis refused this refund: cannot refund payment in status refunded"))
+                       .refused("Thorbis refused this refund: This payment is refunded now, so that can\u{2019}t be done. Refresh to see the latest."))
         let missing = Problem(title: "not found", status: 404, detail: nil, category: "not_found")
-        XCTAssertEqual(RefundSendFailure.of(missing), .refused("Thorbis refused this refund: not found"))
+        XCTAssertEqual(RefundSendFailure.of(missing), .refused("Thorbis refused this refund: This was moved or deleted. Go back and refresh."))
     }
 
     func testRequestTimeoutAndRateLimitStayUnconfirmed() {
@@ -171,6 +171,13 @@ final class RefundSendFailureTests: XCTestCase {
                 return XCTFail("expected unknown for \(payments.count) payments")
             }
         }
+    }
+
+    func testAPartRefundSaysSoOnThePayment() {
+        XCTAssertEqual(payment(refundedAmount: 500).statusWord(kept: "Received"), "Partly refunded")
+        XCTAssertEqual(payment(status: .refunded, refundedAmount: 2_500).statusWord(kept: "Received"), "Refunded")
+        XCTAssertEqual(payment().statusWord(kept: "Received"), "Received")
+        XCTAssertEqual(payment(refundedAmount: 0).statusWord(kept: "Received"), "Received")
     }
 
     private func payment(id: String? = nil, organizationID: String? = nil, invoiceID: String? = nil,

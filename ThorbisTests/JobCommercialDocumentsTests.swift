@@ -802,6 +802,70 @@ final class JobCommercialDocumentsTests: XCTestCase {
         XCTAssertEqual(JobInvoiceMemory.ids(scope.jobID), [])
     }
 
+    func testInvoiceReadCannotPublishAfterItsAuthorityRetires() async throws {
+        let scope = scope()
+        let oldMemory = JobInvoiceMemory.ids(scope.jobID)
+        defer { JobInvoiceMemory.replace(oldMemory, jobID: scope.jobID) }
+        JobInvoiceMemory.replace([], jobID: scope.jobID)
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let client = api([.init(200, page([invoice(50)]), gate: gate)])
+        let documents = JobDocumentCollections()
+        var current = true
+        let load = Task { await documents.loadInvoices(scope: scope, api: client, isCurrent: { current }) }
+        for _ in 0..<300 where URLProtocolFixture.recorded.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+        current = false
+        gate.release()
+        let published = await load.value
+        XCTAssertFalse(published)
+        XCTAssertNil(documents.invoices)
+        XCTAssertEqual(JobInvoiceMemory.ids(scope.jobID), [])
+    }
+
+    func testOlderInvoiceReadCannotReplaceANewerRead() async throws {
+        let scope = scope()
+        let oldMemory = JobInvoiceMemory.ids(scope.jobID)
+        defer { JobInvoiceMemory.replace(oldMemory, jobID: scope.jobID) }
+        JobInvoiceMemory.replace([], jobID: scope.jobID)
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let client = api([.init(200, page([invoice(50)]), gate: gate), .init(200, page([invoice(51)]))])
+        let documents = JobDocumentCollections()
+        let older = Task { await documents.loadInvoices(scope: scope, api: client, isCurrent: { true }) }
+        for _ in 0..<300 where URLProtocolFixture.recorded.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 1)
+        let newer = await documents.loadInvoices(scope: scope, api: client, isCurrent: { true })
+        XCTAssertTrue(newer)
+        XCTAssertEqual(documents.invoices?.records.map(\.id), [id(51)])
+        gate.release()
+        let obsolete = await older.value
+        XCTAssertFalse(obsolete)
+        XCTAssertEqual(documents.invoices?.records.map(\.id), [id(51)])
+        XCTAssertEqual(JobInvoiceMemory.ids(scope.jobID), [id(51)])
+    }
+
+    func testLaterCompleteInvoiceReadReplacesTheEarlierListAndMemory() async throws {
+        let scope = scope()
+        let oldMemory = JobInvoiceMemory.ids(scope.jobID)
+        defer { JobInvoiceMemory.replace(oldMemory, jobID: scope.jobID) }
+        JobInvoiceMemory.replace([], jobID: scope.jobID)
+        let client = api([.init(200, page([invoice(50), invoice(52)])), .init(200, page([invoice(50)])),
+                          .init(200, page([invoice(53), invoice(54)]))])
+        let documents = JobDocumentCollections()
+        await documents.loadInvoices(scope: scope, api: client, isCurrent: { true })
+        await documents.loadInvoices(scope: scope, api: client, isCurrent: { true })
+        XCTAssertEqual(documents.invoices?.records.map(\.id), [id(50)])
+        XCTAssertEqual(documents.invoices?.isComplete, true)
+        XCTAssertEqual(documents.invoices?.freshIDs, [id(50)])
+        XCTAssertEqual(JobInvoiceMemory.ids(scope.jobID), [id(50)])
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
+        await documents.loadInvoices(scope: scope, api: client, isCurrent: { true })
+        XCTAssertEqual(documents.invoices?.records.map(\.id), [id(54), id(53)])
+        XCTAssertEqual(JobInvoiceMemory.ids(scope.jobID), [id(53), id(54)])
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 3)
+    }
+
     func testMarkingEstimateReadStaleKeepsKnownRowsAndUnavailableReferences() async throws {
         let client = APIClient(session: URLProtocolFixture.session(routes: [
             "/v1/jobs/\(id(100))/estimates": .init(200, page([link(11), link(12)])),

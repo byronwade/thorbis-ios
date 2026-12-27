@@ -292,6 +292,11 @@ enum ChecklistDraftStore {
             .filter { $0.hasPrefix(owner + "|") }.map { String($0.dropFirst(owner.count + 1)) }.sorted()
     }
 
+    /// Every job with unsent checklist work, for every company and person: sign-out deletes them all.
+    static func unsentSlots(defaults: UserDefaults = .standard) -> Set<String> {
+        Set((defaults.dictionary(forKey: draftsKey) ?? [:]).keys)
+    }
+
     static func runs(owner: String, jobID: String, defaults: UserDefaults = .standard) -> [ServerChecklistRun] {
         read(runsKey, "\(owner)|\(jobID)", defaults) ?? []
     }

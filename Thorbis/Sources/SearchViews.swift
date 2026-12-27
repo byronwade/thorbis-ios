@@ -17,6 +17,8 @@ struct ServerSearchResult: Decodable, Identifiable, Hashable {
     let status: String?
     /// Which fields matched (schema 2). Optional so an older gateway still decodes.
     var highlights: [Highlight]? = nil
+    /// The page the result opens, as the web names it: "/invoices/{id}" for a payment.
+    var route: String? = nil
     var id: String { "\(sourceId):\(entityId)" }
 }
 
@@ -245,7 +247,7 @@ struct SearchHit: Identifiable {
     enum Target {
         case open(SearchDestination)
         case run(SearchAction)
-        /// A result the phone has no screen for (help, settings pages, payments): shown, not opened.
+        /// A result the phone has no screen for (help, the web's settings pages and commands): never listed.
         case none
     }
     let id: String
@@ -361,10 +363,24 @@ struct SearchResultsBuilder {
         case "estimate": .open(.route(.estimate(result.entityId)))
         case "invoice": .open(.route(.invoice(result.entityId)))
         case "billing_schedule": .open(.route(.billingSchedule(result.entityId)))
-        default: .none
+        default: Self.target(result.route)
         }
         return SearchHit(id: "\(result.resultType):\(result.entityId)", title: result.title, subtitle: result.subtitle,
                          status: status, glyph: glyph, target: target)
+    }
+
+    /// Where a result without a page of its own is read: a payment on its invoice, a visit or a
+    /// file on its job, an address on its property page.
+    static func target(_ route: String?) -> SearchHit.Target {
+        let parts = (route ?? "").split(separator: "/").map { String($0) }
+        guard parts.count == 2, UUID(uuidString: parts[1]) != nil else { return .none }
+        switch parts[0] {
+        case "invoices": return .open(.route(.invoice(parts[1])))
+        case "jobs": return .open(.route(.job(parts[1])))
+        case "estimates": return .open(.route(.estimate(parts[1])))
+        case "properties": return .open(.route(.property(parts[1])))
+        default: return .none
+        }
     }
 
     static func estimateRef(_ id: String) -> String { "EST-\(RecordReference.tail(id))" }
@@ -432,7 +448,10 @@ struct SearchResultsBuilder {
         var jobHits: [SearchHit] = [], customerHits: [SearchHit] = [], estimateHits: [SearchHit] = [], invoiceHits: [SearchHit] = []
         var otherGroups: [String: [SearchHit]] = [:]
         var shown = Set<String>()
+        // The server's index also covers the website: its commands, settings, help, payments and
+        // files. This app has no screen for those, so they are left out rather than shown dead.
         func add(_ hit: SearchHit, to list: inout [SearchHit]) {
+            if case .none = hit.target { return }
             guard shown.insert(hit.id).inserted else { return }
             list.append(hit)
         }
@@ -459,8 +478,11 @@ struct SearchResultsBuilder {
                 if let invoice = invoices.first(where: { $0.id == result.entityId }) { add(invoiceHit(invoice), to: &invoiceHits) }
                 else { add(serverHit(result), to: &invoiceHits) }
             default:
+                let hit = serverHit(result)
+                // A row that leads nowhere is only in the way.
+                if case .none = hit.target { continue }
                 var list = otherGroups[result.resultType] ?? []
-                add(serverHit(result), to: &list)
+                add(hit, to: &list)
                 otherGroups[result.resultType] = list
             }
         }
@@ -512,7 +534,9 @@ struct SearchResultsBuilder {
         case "invoice": "Invoices"
         case "billing_schedule": "Billing schedules"
         case "payment": "Payments"
-        case "location": "Locations"
+        case "location": "Properties"
+        case "file": "Files"
+        case "appointment": "Visits"
         default: type.statusLabel
         }
     }
@@ -704,7 +728,7 @@ private struct SearchScreen: View {
     /// Paper 76: the 34 Bold title, then the field on a 46-tall card (radius 14), its rim in brand
     /// while words are in it.
     private var sheetField: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 14) {
             PaperPageTitle(title: "Search", columnInset: PaperCardMetrics.margin, top: 0)
             HStack(spacing: 8) {
@@ -725,7 +749,7 @@ private struct SearchScreen: View {
             }
             .padding(.leading, 12).padding(.trailing, 6)
             .frame(minHeight: 46)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .overlay { if !model.query.isEmpty { shape.strokeBorder(Theme.brand, lineWidth: 1.5) } }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 4)
@@ -871,7 +895,7 @@ private struct SearchScreen: View {
             .padding(.horizontal, 4).padding(.bottom, 8)
             VStack(alignment: .leading, spacing: 0) { rows() }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
         }
         .padding(.horizontal, 16).padding(.top, 20)
@@ -985,8 +1009,8 @@ private struct SearchScreen: View {
                 .accessibilityLabel("Remove \(words) from recent searches")
             }
         }
-        // The card shows through; the arrow keys' row sits on the brand tint.
-        .background(selected ? Theme.brandSurface : Color.clear)
+        // The card shows through; the arrow keys' row sits on the chosen fill.
+        .background(selected ? Theme.chosen : Color.clear)
         .id(hit.id)
     }
 

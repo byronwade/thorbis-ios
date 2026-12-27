@@ -49,6 +49,27 @@ final class LegacyJobPhotoTests: XCTestCase {
         XCTAssertTrue(JobPhotoMerge.hasConflictingMetadata(modern: [modern("key")], legacy: [first, other], organizationID: org, jobID: job))
     }
 
+    /// The job shows a web photo once: in place of the copy the media list holds, and not at all
+    /// once that copy was archived.
+    func testWebPhotosShowOnceBesideTheMediaList() {
+        func only(_ media: [MediaAssetRecord]) -> [String] {
+            JobWebPhotos.only([legacy("key")], media: media, organizationID: org, jobID: job).map(\.id)
+        }
+        XCTAssertEqual(only([]), [photoID])
+        XCTAssertEqual(only([modern("key")]), [photoID])
+        XCTAssertEqual(only([modern("other")]), [photoID])
+        XCTAssertEqual(only([modern("key", archived: true)]), [])
+        XCTAssertEqual(JobWebPhotos.withoutCopies([modern("key"), modern("other")], web: [legacy("key")]).map(\.storageKey), ["other"])
+        XCTAssertEqual(JobWebPhotos.withoutCopies([modern("key")], web: []).count, 1)
+    }
+
+    func testAJobWithNoWebPhotosReadsNothingElse() async throws {
+        let api = APIClient(session: URLProtocolFixture.session([.init(200, #"{"items":[]}"#)]), baseURL: "https://app.thorbis.com")
+        let photos = try await JobWebPhotos.load(job, organizationID: org, api: api)
+        XCTAssertTrue(photos.isEmpty)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/jobs/\(job)/photos"])
+    }
+
     func testPendingAndForeignMediaCannotHideLegacy() {
         for asset in [modern("key", state: "pending"), modern("key", organization: "foreign"), modern("key", jobID: "foreign")] {
             let merged = JobPhotoMerge.combine(modern: [asset], legacy: [legacy("key")], organizationID: org, jobID: job)

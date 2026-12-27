@@ -493,6 +493,11 @@ final class PriceBookCatalog: ObservableObject {
     private(set) var organizationID: String?
     private var lastRefresh: Date?
     private var hasCompleteSnapshot = false
+    /// A view may observe the new revision before the catalog has adopted it. In either order
+    /// only a complete, still authorized snapshot can carry the current page across the change.
+    var canKeepSnapshot: Bool {
+        hasCompleteSnapshot && !isPartial && !accessDenied && !denialPersistenceFailure
+    }
     private var lastAPIGeneration: UUID?
     private var partialAPIGeneration: UUID?
     private var nonDurableDenials: Set<PriceBookDenialScope> = []
@@ -517,11 +522,10 @@ final class PriceBookCatalog: ObservableObject {
         let requestedOrigin = api.normalizedOrigin
         let requested = PriceBookCatalogContext(organizationID: organizationID, sessionGeneration: sessionGeneration, authority: authority)
         if let previous = context, previous != requested, origin == requestedOrigin,
-           previous.hasSameVerifiedScope(as: requested),
-           hasCompleteSnapshot, !isPartial, !accessDenied, !denialPersistenceFailure,
-           loadingRequest == nil, !loading, lastAPIGeneration == apiGeneration {
-            // The server reverified the same scope. Adopt its local revision without
-            // discarding an idle complete catalog or its existing freshness window.
+           previous.hasSameVerifiedScope(as: requested), canKeepSnapshot, lastAPIGeneration == apiGeneration {
+            // Retire an older revision's request below and restart it, even if a forced reload
+            // began within the freshness window. Its complete, verified rows can stay in place.
+            if loadingRequest != nil { lastRefresh = nil }
             keptSnapshot = true
             context = requested
         } else if context != requested || origin != requestedOrigin {

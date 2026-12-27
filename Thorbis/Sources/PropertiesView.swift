@@ -121,7 +121,7 @@ struct PropertiesView: View {
                 // Web parity: a property opens its own page (property-detail.tsx), not the customer.
                 Button { opened = row } label: {
                     PaperRecordRow(title: row.location.address, subtitle: subtitle(row),
-                                   status: open.contains(row.location.id) ? "Open job" : nil, statusColor: Theme.warning)
+                                   status: open.contains(row.location.id) ? "Open job" : nil, statusColor: Theme.brand)
                 }
                 .buttonStyle(RowPressStyle())
                 .accessibilityElement(children: .combine)
@@ -148,7 +148,7 @@ struct PropertiesView: View {
                           selection: $filter)
                     .padding(.top, 16)
                 if let error { ErrorBanner(message: error) { await load() } }
-                if !loaded && error == nil && rows.isEmpty { SkeletonRows(count: 6, leading: true) }
+                if !loaded && error == nil && rows.isEmpty { SkeletonPanel(count: 6).paperCardMargin().padding(.top, 16) }
                 if loaded && rows.isEmpty && error == nil {
                     PaperEmptyState(symbol: "house", title: "No properties yet",
                                     message: "Service addresses added on a customer show here, across your whole book.")
@@ -192,7 +192,7 @@ struct PropertiesView: View {
         } }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             if store.customers.isEmpty || store.error != nil { _ = await store.refresh(api) }
@@ -258,6 +258,57 @@ struct PropertiesView: View {
     }
 }
 
+/// A property opened by its own id (a search result): whose it is comes first, then the same page
+/// the Properties list opens.
+struct PropertyPage: View {
+    let locationID: String
+    @EnvironmentObject private var api: APIClient
+    @State private var row: PropertyRow?
+    @State private var error: String?
+
+    var body: some View {
+        if let row {
+            PropertyDetailView(row: row)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let error {
+                        ErrorBanner(message: error) { await load() }
+                    } else {
+                        SkeletonRows(count: 4, leading: false)
+                    }
+                }
+                .padding(.top, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Theme.canvas)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            guard let customerID = try await api.customerID(ofLocation: locationID) else {
+                error = "This property is no longer on a customer."
+                return
+            }
+            let record = try await api.fieldCustomer(customerID)
+            let place = try await api.fieldLocations(customerID).first { $0.id == locationID }
+            guard let place else {
+                error = "This property is no longer on a customer."
+                return
+            }
+            row = PropertyRow(location: place, customer: Customer(id: record.id, name: record.name, archived: record.archived,
+                                                                  createdAt: record.createdAt))
+        } catch is CancellationError {
+        } catch {
+            self.error = error.plainMessage(subject: "this property")
+        }
+    }
+}
 
 /// One "Access" fact on a property page.
 private struct PropertyFact: Identifiable {
@@ -300,7 +351,7 @@ struct PropertyDetailView: View {
         return parts.count > 1 ? parts[1] : ""
     }
     private var canEdit: Bool { session.can("customer.edit", feature: "core_crm") }
-    private var canCreateJob: Bool { session.can("job.create", feature: "jobs") }
+    private var canCreateJob: Bool { location.isJobSite && session.can("job.create", feature: "jobs") }
     private var mapsURL: URL? { Directions.url(address: location.address, coordinates: location.coordinates) }
     private var openJobs: [Job] { jobs.filter { !["completed", "canceled"].contains($0.status) } }
     private var pastJobs: [Job] { jobs.filter { ["completed", "canceled"].contains($0.status) } }
@@ -380,7 +431,7 @@ struct PropertyDetailView: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         // Paper 87: "+ New job here" is the page's one commit, pinned at the foot.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if canCreateJob, !typeSize.isAccessibilitySize {
@@ -414,10 +465,10 @@ struct PropertyDetailView: View {
                 .accessibilityHidden(true)
             Button { openURL(url) } label: {
                 HStack(spacing: 6) {
-                    PaperIcon(Self.directionsGlyph, size: 14, color: Theme.brandText)
+                    PaperIcon(Self.directionsGlyph, size: 14, color: Theme.foreground)
                     Text("Directions")
                 }
-                .paperButton(.secondary, tone: .tinted)
+                .paperButton(.secondary, tone: .quiet)
             }
             .buttonStyle(PressStyle())
             .accessibilityHint("Opens Maps")
@@ -425,7 +476,7 @@ struct PropertyDetailView: View {
             .padding(12)
         }
         .frame(maxWidth: .infinity).frame(height: 140)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 87 "Contacts": the name over the role, then Call and Text on quiet 58 × 44 pills.

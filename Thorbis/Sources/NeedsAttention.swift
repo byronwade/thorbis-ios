@@ -56,51 +56,59 @@ struct NeedsAttentionView: View {
                 PaperPageTitle(title: "Needs attention", subtitle: loaded ? summary(unpaid.count + waiting.count + unscheduled.count) : "Checking\u{2026}")
                     .padding(.bottom, 14)
                 if let error { ErrorBanner(message: error) }
-                // v2 List room, like Jobs and Customers: rows on the canvas under a 13 Medium label
-                // with its count. Each row names its state as a word ("Unpaid", "Waiting", "No time").
+                // Like Jobs and Customers: one panel of rows per kind under its label and count. Each row
+                // names its state as a word ("Unpaid", "Waiting", "No time").
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !loaded { ListRoomSkeleton(count: 5, threeLines: false) }
                     let rows = unpaid.map { AttentionInvoice(invoice: $0.0, balance: $0.1) }
                     if !rows.isEmpty {
-                        ListGroupLabel(title: "Unpaid invoices", count: rows.count, first: true)
-                        ForEach(capped(rows, "invoices")) { item in
-                            NavigationLink(value: PaperRoute.invoice(item.invoice.id)) {
-                                MoneyListRow(title: store.customerName(item.invoice.customerId),
-                                             subtitle: "INV-\(RecordReference.tail(item.invoice.id)) · \(since("Issued", item.invoice.issuedAt))",
-                                             status: DocumentStatus(invoice: item.invoice),
-                                             amount: money(item.balance, currency: item.invoice.currency))
-                            }.buttonStyle(RowPressStyle())
+                        PaperCardLabel(title: "Unpaid invoices", count: rows.count)
+                        PaperRowsCard {
+                            ForEach(capped(rows, "invoices")) { item in
+                                NavigationLink(value: PaperRoute.invoice(item.invoice.id)) {
+                                    MoneyListRow(title: store.customerName(item.invoice.customerId),
+                                                 subtitle: "INV-\(RecordReference.tail(item.invoice.id)) · \(since("Issued", item.invoice.issuedAt))",
+                                                 status: DocumentStatus(invoice: item.invoice),
+                                                 amount: money(item.balance, currency: item.invoice.currency))
+                                }.buttonStyle(RowPressStyle())
+                            }
+                            seeAll(rows.count, "invoices", label: "unpaid invoices") { expanded.insert("invoices") }
                         }
-                        seeAll(rows.count, "invoices", label: "unpaid invoices") { expanded.insert("invoices") }
                     }
                     if !waiting.isEmpty {
-                        ListGroupLabel(title: "Estimates waiting on the customer", count: waiting.count, first: rows.isEmpty)
-                        ForEach(capped(waiting, "estimates")) { estimate in
-                            NavigationLink(value: PaperRoute.estimate(estimate.id)) {
-                                MoneyListRow(title: store.customerName(estimate.customerId),
-                                             subtitle: "\(estimate.title) · \(since("Sent", estimate.sentAt))",
-                                             status: DocumentStatus(estimateStatus: estimate.status),
-                                             statusWord: "Waiting",
-                                             amount: paperLinesTotal(estimate.lines).map { money($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") })
-                            }.buttonStyle(RowPressStyle())
+                        PaperCardLabel(title: "Estimates waiting on the customer", count: waiting.count)
+                            .padding(.top, rows.isEmpty ? 0 : ListRoom.groupGap)
+                        PaperRowsCard {
+                            ForEach(capped(waiting, "estimates")) { estimate in
+                                NavigationLink(value: PaperRoute.estimate(estimate.id)) {
+                                    MoneyListRow(title: store.customerName(estimate.customerId),
+                                                 subtitle: "\(estimate.title) · \(since("Sent", estimate.sentAt))",
+                                                 status: DocumentStatus(estimateStatus: estimate.status),
+                                                 statusWord: "Waiting",
+                                                 amount: paperLinesTotal(estimate.lines).map { money($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") })
+                                }.buttonStyle(RowPressStyle())
+                            }
+                            seeAll(waiting.count, "estimates", label: "waiting estimates") { expanded.insert("estimates") }
                         }
-                        seeAll(waiting.count, "estimates", label: "waiting estimates") { expanded.insert("estimates") }
                     }
                     if !unscheduled.isEmpty {
-                        ListGroupLabel(title: "Jobs without a time", count: unscheduled.count, first: rows.isEmpty && waiting.isEmpty)
-                        ForEach(Array(unscheduled.prefix(Self.preview))) { job in
-                            NavigationLink(value: job) {
-                                JobRoomRow(job: job, customer: store.customerName(job.customerId), when: "No time yet")
-                            }.buttonStyle(RowPressStyle())
+                        PaperCardLabel(title: "Jobs without a time", count: unscheduled.count)
+                            .padding(.top, rows.isEmpty && waiting.isEmpty ? 0 : ListRoom.groupGap)
+                        PaperRowsCard {
+                            ForEach(Array(unscheduled.prefix(Self.preview))) { job in
+                                NavigationLink(value: job) {
+                                    JobRoomRow(job: job, customer: store.customerName(job.customerId), when: "No time yet", inset: PaperCardMetrics.inset)
+                                }.buttonStyle(RowPressStyle())
+                            }
+                            seeAll(unscheduled.count, "jobs", label: "jobs without a time") { showsAllWaiting = true }
                         }
-                        seeAll(unscheduled.count, "jobs", label: "jobs without a time") { showsAllWaiting = true }
                     }
                     if loaded && unpaid.isEmpty && waiting.isEmpty && unscheduled.isEmpty {
                         ListRoomEmpty(glyph: .bell, title: "Nothing needs attention",
                                       message: "Unpaid invoices, estimates waiting over a week and jobs with no time land here. Pull down to check again.")
                     }
                 }
-                .environment(\.paperRowInset, ListRoom.gutter)
+                .environment(\.paperRowInset, PaperCardMetrics.inset)
             }
             .padding(.bottom, 24)
         }
@@ -120,7 +128,7 @@ struct NeedsAttentionView: View {
 
     @ViewBuilder private func seeAll(_ count: Int, _ group: String, label: String, action: @escaping () -> Void) -> some View {
         if count > Self.preview && !expanded.contains(group) {
-            PaperSeeAllRow(count: count, label: "See all \(count) \(label)", inset: ListRoom.gutter,
+            PaperSeeAllRow(count: count, label: "See all \(count) \(label)",
                            identifier: "attention-all-\(group)", action: action)
         }
     }

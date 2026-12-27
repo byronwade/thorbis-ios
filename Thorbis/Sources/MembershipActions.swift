@@ -54,7 +54,7 @@ struct CancelMembershipView: View {
     @State private var busy = false
     @State private var error: String?
 
-    private var canEdit: Bool { session.can("customer.edit", feature: "core_crm") }
+    private var canEdit: Bool { session.can("customer.edit", feature: AlphaFeature.equipmentMemberships) }
     private var blocked: String? { MembershipCancellation.blockedReason(membership, canEdit: canEdit) }
 
     var body: some View {
@@ -124,7 +124,7 @@ struct CancelMembershipView: View {
                 Task { await cancel() }
             } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
+                    if busy { ProgressView() }
                     Text("Cancel membership")
                 }
                 .dangerCommit()

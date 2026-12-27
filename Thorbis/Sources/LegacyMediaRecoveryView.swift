@@ -65,7 +65,7 @@ struct LegacyMediaRecoveryView: View {
                                             }
                                             Spacer(minLength: 8)
                                             if recovered.contains(candidate.id) {
-                                                Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                                                Image(systemName: "checkmark").font(.system(size: 15, weight: .medium))
                                                     .foregroundStyle(Theme.statusDone)
                                             }
                                         }

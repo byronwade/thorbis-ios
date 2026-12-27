@@ -265,7 +265,7 @@ final class PriceBookStandaloneUITests: XCTestCase {
         app.buttons["Change sample access shortly"].tap()
         XCTAssertTrue(app.staticTexts["Showing previously loaded items. Refresh to update."].waitForExistence(timeout: 20))
         app.buttons["Refresh"].tap()
-        XCTAssertTrue(app.staticTexts["The price book couldn't be loaded."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Thorbis couldn\u{2019}t answer just now. Try again in a minute."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["51 items"].exists)
         app.buttons["Material, 51"].tap()
         XCTAssertTrue(app.staticTexts["PEX copper crimp ring pack: 1-in. Ten rings for matching-size PEX; tool calibration remains required."].exists)

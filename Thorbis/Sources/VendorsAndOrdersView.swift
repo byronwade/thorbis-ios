@@ -157,7 +157,7 @@ struct VendorsAndOrdersView: View {
                                         message: "Vendors are kept for each workspace. Open one to see them.")
                             .padding(.top, 22)
                     } else {
-                        SkeletonRows(count: 3, leading: false, inset: 0).paperCardMargin().padding(.top, 22)
+                        SkeletonPanel(count: 3).paperCardMargin().padding(.top, 22)
                     }
                 } else if book.isOpen {
                     switch tab {
@@ -172,7 +172,7 @@ struct VendorsAndOrdersView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("vendors-root")
         .placeBarCreate(tab == .vendors ? "Add vendor" : "New purchase order", shows: book.isOpen, action: startCreate)
@@ -358,7 +358,7 @@ struct VendorMark: View {
 
     var body: some View {
         Text(VendorInitials.of(name))
-            .font(.custom("Inter-Regular", fixedSize: size * 0.34).weight(.semibold))
+            .font(.custom("Inter-Regular", fixedSize: max(Theme.minimumSize, size * 0.34)).weight(.medium))
             .foregroundStyle(Theme.subtle)
             .frame(width: size, height: size)
             .background(Theme.quietFill, in: Circle())
@@ -376,7 +376,7 @@ private struct VendorRow: View {
         HStack(alignment: .center, spacing: 12) {
             VendorMark(name: vendor.name)
             VStack(alignment: .leading, spacing: 0) {
-                Text(vendor.name).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(vendor.name).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 let line = vendor.accountLine.isEmpty ? (vendor.contact ?? "") : vendor.accountLine
                 if !line.isEmpty {
@@ -415,15 +415,6 @@ enum PurchaseOrderTone {
         }
     }
 
-    static func surface(_ order: PurchaseOrderRecord) -> Color {
-        if order.isPartlyReceived { return Theme.warningSurface }
-        switch order.status {
-        case .draft: return Theme.fill
-        case .ordered: return Theme.brandSurface
-        case .received: return Theme.successSurface
-        }
-    }
-
     /// "Truck restock · Jul 20": what it is for, then the day that matters for its status.
     static func line(_ order: PurchaseOrderRecord) -> String {
         let day = (order.receivedAt ?? order.orderedAt ?? order.createdAt).formatted(.dateTime.month(.abbreviated).day())
@@ -454,7 +445,7 @@ struct PurchaseOrderRow: View {
                     Text(order.numberLabel).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.subtle)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(order.vendorName).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                    Text(order.vendorName).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(PurchaseOrderMath.money(order.totalCents)).font(Theme.font(16, weight: .medium))
@@ -462,8 +453,7 @@ struct PurchaseOrderRow: View {
                 }
                 Text(PurchaseOrderTone.line(order)).font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                SalesStatusChip(text: PurchaseOrderTone.word(order), ink: PurchaseOrderTone.ink(order),
-                                surface: PurchaseOrderTone.surface(order))
+                SalesStatusChip(text: PurchaseOrderTone.word(order), ink: PurchaseOrderTone.ink(order))
                     .padding(.top, 4)
             }
         }
@@ -502,7 +492,7 @@ struct VendorDetailView: View {
             .paperCardMargin().padding(.top, 8).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Paper 42A: the one commit rides the foot of the screen.
@@ -569,7 +559,7 @@ struct VendorDetailView: View {
         HStack(alignment: .center, spacing: 14) {
             VendorMark(name: vendor.name, size: 52)
             VStack(alignment: .leading, spacing: 2) {
-                Text(vendor.name).font(Theme.heading()).tracking(-0.56)
+                Text(vendor.name).font(Theme.heading()).tracking(-0.36)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 if let terms = vendor.terms, !terms.isEmpty {
@@ -584,7 +574,7 @@ struct VendorDetailView: View {
             tile("Ordered this year", PurchaseOrderMath.money(PurchaseOrderMath.spend(book.orders, vendorID: vendor.id, year: year)),
                  ink: Theme.foreground)
             let onOrder = PurchaseOrderMath.onOrder(book.orders, vendorID: vendor.id)
-            tile("Still on order", PurchaseOrderMath.money(onOrder), ink: onOrder > 0 ? Theme.warning : Theme.foreground)
+            tile("Still on order", PurchaseOrderMath.money(onOrder), ink: Theme.foreground)
         }
         PaperCard {
             VStack(alignment: .leading, spacing: 0) {
@@ -644,9 +634,9 @@ struct VendorDetailView: View {
             .accessibilityElement(children: .combine)
             if let url {
                 Button { openURL(url) } label: {
-                    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.brandText)
+                    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .frame(width: 44, height: 44)
-                        .background(Theme.brandSurface, in: Circle())
+                        .background(Theme.quietFill, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(PressStyle())
@@ -748,7 +738,7 @@ struct VendorEditorSheet: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onChange(of: name) { _, _ in nameMissing = false }
         .onChange(of: email) { _, _ in emailProblem = false }
     }

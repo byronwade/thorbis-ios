@@ -131,6 +131,21 @@ enum JobFiltering {
         }.sortedByDate(\.scheduledFor, missing: .distantFuture)
     }
 
+    /// Everything booked from the start of `days` to its end, finished visits included, by time.
+    static func booked(_ jobs: [Job], in days: DateInterval, assignedTo: String? = nil) -> [Job] {
+        jobs.filter { job in
+            guard job.status != "canceled", assignedTo == nil || job.assignedToUserId == assignedTo,
+                  let scheduled = date(job.scheduledFor) else { return false }
+            return scheduled >= days.start && scheduled < days.end
+        }.sortedByDate(\.scheduledFor, missing: .distantFuture)
+    }
+
+    /// One calendar day of `booked`.
+    static func booked(_ jobs: [Job], on day: Date, assignedTo: String? = nil, calendar: Calendar = .current) -> [Job] {
+        guard let span = calendar.dateInterval(of: .day, for: day) else { return [] }
+        return booked(jobs, in: span, assignedTo: assignedTo)
+    }
+
     static func jobs(_ jobs: [Job], assignedTo: String?, search: String) -> [Job] {
         jobs.filter { job in
             (assignedTo == nil || job.assignedToUserId == assignedTo) &&

@@ -34,6 +34,7 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -632,6 +633,33 @@ class RecorderTests(unittest.TestCase):
         self.assertIn("\tnote\tps exited 1: ps: time: requires entitlement", text)
         self.assertRegex(text, r"\tsample\t\d+\tload \d+\.\d\d .*\tps failed\t")
         self.assertNotIn("\np\t", text)
+
+    def test_a_second_sigterm_during_group_cancellation_still_writes_one_stop_line(self):
+        # The shell's EXIT trap can signal the recorder again while it handles the group signal.
+        # Deliver that second signal immediately before the recorder switches to ignoring SIGTERM.
+        handlers = {}
+        sent = []
+
+        def cancel():
+            sent.append(signal.SIGTERM)
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        def install(which, handler):
+            if which == signal.SIGTERM and handler == signal.SIG_IGN:
+                cancel()
+            handlers[which] = handler
+
+        def sample(args, **kwargs):
+            if args == cpu.PS:
+                cancel()
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+
+        with mock.patch.object(signal, "signal", install), mock.patch.object(os, "nice"), \
+                mock.patch.object(subprocess, "run", sample):
+            self.assertEqual(cpu.record(self.out, max_seconds=10), 0)
+        self.assertEqual(sent, [signal.SIGTERM, signal.SIGTERM])
+        self.assertEqual(self.kinds().count("stop"), 1)
+        self.assertIn("why signal", self.out.read_text().splitlines()[-1])
 
     def test_sigterm_writes_the_stop_line_and_exits_zero(self):
         # Signalled once it has written a sample, however long that takes. record_until asserts that

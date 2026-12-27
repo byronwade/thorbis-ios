@@ -43,7 +43,8 @@ struct JobDetailView: View {
     @ObservedObject private var favorites = ScopedRecordFavorites.shared
     @EnvironmentObject private var pendingMedia: PendingMediaStore
     @Environment(\.dismiss) private var dismiss
-    @State private var job: JobRecord?
+    @State private var detailRecord = JobDetailRecord()
+    private var job: JobRecord? { detailRecord.shown(in: outbox) }
     /// False while `job` is only the phone's own copy, shown at once before the server answers.
     @State private var jobConfirmed = false
     @EnvironmentObject private var estimateHandoffPresenter: JobEstimateHandoffPresenter
@@ -158,13 +159,24 @@ struct JobDetailView: View {
     /// True once visit history answered for this job, so an unread history is never shown as none.
     @State private var visitsLoaded = false
     @State private var bookingCall: BookingCallRecord?
+    /// The company's people by user id, for whoever may assign the job.
+    @State private var teamNames: [String: String] = [:]
+    /// Who did what on the job, newest first, from the server's audit trail; empty when it can't be read.
+    @State private var trail: [RecordActivityItem] = []
+    @State private var trailCursor: String?
+    @State private var trailLoadingMore = false
+    /// What happened to the job's invoices, by invoice, for people who may read their activity.
+    @State private var invoiceTrails: [String: [RecordActivityItem]] = [:]
     @State private var showAssign = false
+    @State private var showEditJob = false
     @State private var pauseReasonProblem: String?
     @State private var pauseNextProblem: String?
     /// Paper 21E: the reason chip picked in the pause sheet; the note under it adds to it.
     @State private var pauseChoice: String?
     /// Paper F2: when the drive should end, pinned when the drive time arrives so it never drifts.
     @State private var driveArrival: Date?
+    /// What "On my way" tells the customer, from the row over the drive's cards.
+    @State private var arrivalEstimate = ArrivalEstimate.drive
     @State private var showFollowUps = false
     @State private var showRunningLate = false
     @State private var showCantStart = false
@@ -173,8 +185,13 @@ struct JobDetailView: View {
     @State private var cantStartNote: String?
     @State private var handoff: DeviceHandoff?
     /// The first page of the visit's photos (the strip on Overview, thumbnails in Activity).
-    @State private var mediaPhotos: [MediaAssetRecord] = []
+    @State private var mediaPhotosRead: [MediaAssetRecord] = []
+    /// A web photo the media list holds a copy of shows once, as the web photo.
+    private var mediaPhotos: [MediaAssetRecord] { JobWebPhotos.withoutCopies(mediaPhotosRead, web: webPhotos) }
     @State private var mediaHasMore = false
+    /// Photos the office added on the web, newest first (`JobWebPhotos`).
+    @State private var webPhotos: [JobPhotoRecord] = []
+    @State private var openedWebPhoto: LegacyCustomerPhoto?
     /// The server's closeout checklist, read while on site for "Before you wrap up". Nil hides it.
     @State private var closeout: FieldCloseout?
     /// The workspace's business phone, when this role can read it, for the on-site call circle.
@@ -289,9 +306,6 @@ struct JobDetailView: View {
     }
 
     var body: some View {
-        #if DEBUG
-        let _ = FirstOpenProbe.count(.jobDetail)
-        #endif
         VStack(alignment: .leading, spacing: 0) {
             OfflineBanner().padding(.top, 4)
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
@@ -309,7 +323,7 @@ struct JobDetailView: View {
                     tabBar(job)
                     // Paper 21A: Activity's filter chips stay over the photos, Photos chosen.
                     activityFilterChips.padding(.horizontal, 16).padding(.bottom, 8)
-                    JobMediaView(jobID: jobId, launch: $mediaLaunch)
+                    JobMediaView(jobID: jobId, launch: $mediaLaunch) { openedWebPhoto = $0 }
                 } else {
                     // At accessibility sizes, the full job header can be taller than the
                     // screen. Keep the section chooser reachable above the scrolling content.
@@ -354,6 +368,9 @@ struct JobDetailView: View {
                     // long, then short again every frame, never settling (the app hung). A scrollTo
                     // from there did not help: the offset never moved.
                     // The field steps coming or going changes the height the same way, so that resets it too.
+                    // A crossfade keeps the old scroll view alive. Tapping back before it finishes
+                    // can reuse that view at the bottom of Overview instead of opening at the tabs.
+                    .transition(.identity)
                     .id("\(selectedTab)-\(inField(job))")
                     // A section opened while the tabs are pinned (the pinned tabs, or Open and See all
                     // far down the page) starts at its top, with the tabs still pinned.
@@ -390,7 +407,7 @@ struct JobDetailView: View {
                     HStack(spacing: 6) {
                         ForEach(0..<3, id: \.self) { _ in Capsule().fill(Theme.fill).frame(width: 80, height: Theme.chipHeight) }
                     }
-                    SkeletonRows(count: 4, leading: false).padding(.horizontal, -Theme.gutter).padding(.top, 12)
+                    SkeletonPanel(count: 4).padding(.horizontal, PaperCardMetrics.margin - Theme.gutter).padding(.top, 12)
                 }
                 .padding(.horizontal, Theme.gutter).padding(.top, 12)
                 .accessibilityElement(children: .ignore)
@@ -536,6 +553,12 @@ struct JobDetailView: View {
                 confirmReopen = job.map(canReopen) == true
                 return
             }
+            // `--paper-preview-edit-job`: Edit job opens over the job.
+            if ProcessInfo.processInfo.arguments.contains("--paper-preview-edit-job") {
+                try? await Task.sleep(for: .seconds(2))
+                showEditJob = true
+                return
+            }
             // `--paper-preview-at-address`: Paper 21O opens over the job.
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-at-address") {
                 try? await Task.sleep(for: .seconds(2))
@@ -611,7 +634,7 @@ struct JobDetailView: View {
         .thorbisDestination(isPresented: $showTime) {
             if let job {
                 JobTimeView(job: job, title: menuTitle(job),
-                            technician: assignedDisplayName(for: job).flatMap { $0 == "Assigned" ? nil : $0 })
+                            technician: people.name(job.assignedToUserId))
             }
         }
         .thorbisDestination(isPresented: $showFollowUps) {
@@ -770,6 +793,9 @@ struct JobDetailView: View {
                 session.can("job.view", feature: "jobs")
             }
         }
+        .onReceive(outbox.deliveredEdits) { entry in
+            detailRecord.accept(entry, actorID: session.user?.id, organizationID: session.activeOrganization?.id)
+        }
         // Coming back from Assign, Wrap up or Follow-ups: the job may have moved on.
         .onAppear {
             customerWindowAnchor.visible = true
@@ -831,7 +857,7 @@ struct JobDetailView: View {
         .sheet(isPresented: $showSchedule, onDismiss: { Task { await load() } }) { SheetSurface {
             if let job {
                 JobScheduleView(job: job, compact: true) { updatedJob in
-                    self.job = updatedJob
+                    detailRecord.confirmed = updatedJob
                 }
             }
         } }
@@ -934,7 +960,7 @@ struct JobDetailView: View {
             // return-visit form; each only when this person can do it on this job.
             InvoicePaymentCollectionSheet(model: route.model, invoice: route.invoice, invoiceReference: route.reference,
                                           onFinishJob: paidFinishJob(job), onBookNextVisit: paidBookNextVisit)
-                .thorbisSheetSurface().presentationDetents([.large]).presentationDragIndicator(.visible)
+                .paperPageGround().presentationDetents([.large]).presentationDragIndicator(.visible)
                 #if DEBUG
                 .overlay(alignment: .topLeading) {
                     if PaperPreview.enabled, ProcessInfo.processInfo.arguments.contains("--paper-preview-payment-revalidate") {
@@ -1022,7 +1048,7 @@ struct JobDetailView: View {
                 ThorbisToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: {
                         Image(systemName: "plus").font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.foreground)
-                            .frame(width: 44, height: 44).background(Theme.card, in: Circle())
+                            .frame(width: 44, height: 44).background(Theme.panel, in: Circle())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Add to job")
@@ -1055,6 +1081,7 @@ struct JobDetailView: View {
             transitions: availableTransitions(job).filter { nextStep != .transition($0) },
             canSchedule: session.can("job.assign", feature: "jobs"),
             canAssign: session.can("job.assign", feature: "jobs"),
+            canEditDetails: EditJob.canOffer(status: shownStatus(job), canEdit: session.can("job.edit", feature: "jobs")),
             canBillWithoutEstimate: invoicesLoaded && !invoicesFailed && invoices.isEmpty && (onSiteWrapsUp || nextStep != .createInvoice)
                 // The server makes the job's invoice at any stage (only a canceled job is refused).
                 && shownStatus(job) != "canceled" && session.can("invoice.create", feature: "invoicing"),
@@ -1271,6 +1298,7 @@ struct JobDetailView: View {
         // The visit's time moves and Assign (they were the header's clock and person chips).
         var moves = whenMenuItems(job)
         if canAssignHere(job) { moves.append(menuActionItem(.assign, job: job)) }
+        if menuGroups(job).contains(where: { $0.contains(.editDetails) }) { moves.append(menuActionItem(.editDetails, job: job)) }
         if !moves.isEmpty {
             moves[0].startsGroup = true
             items.append(contentsOf: moves)
@@ -1475,7 +1503,7 @@ struct JobDetailView: View {
             if target == "paused", isOnSite {
                 // Paper F8: on site the stop says what it is, its mark in the warning tone.
                 // Paper F8: the row is amber, mark and words.
-                return ThorbisMenuItem("Can't finish \u{2014} pause this job", icon: "pause.circle", tint: Theme.warning,
+                return ThorbisMenuItem("Can't finish? Pause this job", icon: "pause.circle", tint: Theme.warning,
                                        isDisabled: busy, tintsTitle: true) { runTransition(target) }
             }
             // Paper 21K: Pause job shares the second card with Cancel job (`moreMenuItems`).
@@ -1491,6 +1519,8 @@ struct JobDetailView: View {
             return ThorbisMenuItem("Email customer", icon: "envelope") { if let mail = customerEmail(job) { inboxEmail(mail, context: "job:\(job.id)") } }
         case .assign:
             return ThorbisMenuItem(job.assignedToUserId == nil ? "Assign technician" : "Reassign technician", icon: "person.crop.circle.badge.plus") { showAssign = true }
+        case .editDetails:
+            return ThorbisMenuItem("Edit job", icon: "pencil", subtitle: "Title, description and address") { showEditJob = true }
         case .billWithoutEstimate:
             return ThorbisMenuItem("Create invoice", icon: "doc.plaintext", subtitle: "Bill without an estimate", isDisabled: creatingInvoice) { run(.createInvoice) }
         case .deposit:
@@ -1643,7 +1673,7 @@ struct JobDetailView: View {
     /// when the place on file has one of its own).
     private func eyebrowParts(_ job: JobRecord) -> [String] {
         var parts = [jobNumber(job)]
-        if let locationID = job.locationId, let place = customerLocations.first(where: { $0.id == locationID }) {
+        if let locationID = job.locationId, let place = customerLocations.first(where: { $0.id == locationID && $0.kind != "billing" }) {
             let label = place.label.trimmingCharacters(in: .whitespacesAndNewlines)
             if !label.isEmpty, label != street(job), label != place.address { parts.append(label) }
         }
@@ -1709,7 +1739,7 @@ struct JobDetailView: View {
     /// The job's own place, when its service location is on file with a position.
     private func jobCoordinates(_ job: JobRecord) -> FieldCoordinates? {
         guard let locationID = job.locationId else { return nil }
-        return customerLocations.first { $0.id == locationID }?.coordinates
+        return customerLocations.first { $0.id == locationID && $0.kind != "billing" }?.coordinates
     }
 
     /// At accessibility sizes each " · " part gets its own line, so a "·" never ends a wrapped line.
@@ -1757,10 +1787,43 @@ struct JobDetailView: View {
         return JobLocationPolicy.accountLocations(locations, customerID: job.customerId, organizationID: job.organizationId)
     }
 
+    /// A missing or partial read cannot prove that the job has no paperwork. Keep the sheet
+    /// connected to the same authorized reads as the job, even if it opened before they finished.
+    private func editAddresses(for editing: JobRecord) -> EditJob.Addresses {
+        guard let job, job.id == editing.id, job.customerId == editing.customerId,
+              job.organizationId == editing.organizationId, let context = customerContext(job) else {
+            return .init(locations: [], lock: EditJob.cannotCheck)
+        }
+        let canRead = session.can("estimate.view", feature: "estimates") && session.can("invoice.view", feature: "invoicing")
+        let offers = estimateRead
+        let bills = invoiceRead.flatMap { read in
+            read.scope == scope(for: job) && documentGeneration == session.generation &&
+                overviewInvoicesAuthority?.isCurrent(api: api, session: session) == true ? read : nil
+        }
+        func hasPaper<T>(_ read: JobDocumentRead<T>?) -> Bool? {
+            guard let read else { return nil }
+            if !read.records.isEmpty || !read.unavailableIDs.isEmpty { return true }
+            return read.isComplete ? false : nil
+        }
+        let failed = locationsFailed || documents.estimatePageError != nil ||
+            offers?.issue != nil || bills?.issue != nil || (offers?.isComplete == false && !documents.loadingEstimatePage)
+        let lock = EditJob.addressLock(estimateID: job.estimateId, hasEstimates: hasPaper(offers),
+                                       hasInvoices: hasPaper(bills), isOffline: session.isOffline,
+                                       locationsReady: locationsContext == context, permitted: canRead, failed: failed)
+        return .init(locations: customerLocations, lock: lock, currentID: job.locationId)
+    }
+
+    private func retryEditAddresses(for editing: JobRecord) async {
+        guard let job, job.id == editing.id, job.customerId == editing.customerId,
+              job.organizationId == editing.organizationId, customerContext(job) != nil else { return }
+        async let places: Void = loadLocations(job)
+        async let offers: Void = loadJobEstimates(job)
+        async let bills: Void = loadInvoices()
+        _ = await (places, offers, bills)
+    }
+
     /// Paper 21's bar: Call, Text and Directions as card circles, 8 apart, after the commit.
-    /// Directions go where the header says: for a job with no site, the customer's own address when
-    /// it is their only one on file (JobFallbackAddress); else the one location on file, or a choice
-    /// of several. No job site is inferred.
+    /// An assigned site must match. If it is missing, ask before opening another address.
     private func reachCircles(_ job: JobRecord) -> some View {
         let phone = customerContext(job) == contactsContext ? customerPhone : nil
         let reach = JobReach(phone: phone, email: nil)
@@ -1785,38 +1848,47 @@ struct JobDetailView: View {
 
     @ViewBuilder
     private var directionsCircle: some View {
-        if let url = job.flatMap({ fallbackAddress($0) })?.directions {
-            // No site on the job: the customer's own address, the one the header shows.
-            Button { openURL(url) } label: { barCircle("location") }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Directions")
-                .accessibilityValue(JobFallbackAddress.caveat)
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-directions")
-        } else if customerLocations.count == 1, let only = customerLocations.first,
-           let url = JobLocationPolicy.directions(for: only.id, in: customerLocations) {
-            Button { openURL(url) } label: { barCircle("location") }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Directions")
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-directions")
-        } else if !customerLocations.isEmpty {
-            ThorbisMenu(items: customerLocations.map { place in
-                ThorbisMenuItem(place.label, icon: place.kind == "billing" ? "creditcard" : "mappin.and.ellipse",
-                                subtitle: "\(place.kind == "billing" ? "Billing" : "Service") · \(place.address)") {
-                    if let url = JobLocationPolicy.directions(for: place.id, in: customerLocations) { openURL(url) }
-                }
-            }, title: "Directions to") {
-                barCircle("location")
-            }
-            .accessibilityLabel("Directions")
-            .accessibilityHint("Choose a customer location")
-            .accessibilityIdentifier("job-directions")
-        } else {
+        if directionsDestination == .unavailable {
             barCircle("location", enabled: false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Directions, no address on file")
+                .accessibilityLabel("Directions, no service address available")
                 .accessibilityIdentifier("job-directions")
+        } else {
+            jobDirections("Directions", id: "job-directions") { barCircle("location") }
+        }
+    }
+
+    private var directionsDestination: JobLocationPolicy.Destination {
+        guard let job else { return .unavailable }
+        return JobLocationPolicy.destination(for: job.locationId, in: customerLocations, fallback: fallbackAddress(job))
+    }
+
+    /// Both the bottom circle and field mode use the job's site. Recheck a menu choice
+    /// against the current list in case the address or the open job changed while it was up.
+    @ViewBuilder
+    private func jobDirections<Label: View>(_ title: String, id: String, @ViewBuilder label: @escaping () -> Label) -> some View {
+        switch directionsDestination {
+        case .direct(let url, let fromAccount):
+            Button {
+                guard directionsDestination == .direct(url, fromAccount: fromAccount) else { return }
+                openURL(url)
+            } label: { label() }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(title)
+            .accessibilityValue(fromAccount ? JobFallbackAddress.caveat : "")
+            .accessibilityHint("Opens driving directions in Maps")
+            .accessibilityIdentifier(id)
+        case .choose(let places, let missingSite):
+            ThorbisMenu(items: places.map { place in
+                ThorbisMenuItem(place.label, icon: "mappin.and.ellipse", subtitle: "Service · \(place.address)") {
+                    if let url = directionsDestination.chosen(place) { openURL(url) }
+                }
+            }, title: missingSite ? "Job site unavailable. Choose an address." : "Directions to",
+                         accessibilityLabel: title, label: label)
+            .accessibilityHint(missingSite ? "Job site unavailable. Choose an address." : "Choose a customer location")
+            .accessibilityIdentifier(id)
+        case .unavailable:
+            EmptyView()
         }
     }
 
@@ -1981,10 +2053,21 @@ struct JobDetailView: View {
         return job.status.statusLabel
     }
 
-    private func assignedDisplayName(for job: JobRecord) -> String? {
-        guard let assignedID = job.assignedToUserId else { return nil }
-        guard assignedID == session.user?.id, let name = session.user?.name, !name.isEmpty else { return "Assigned" }
-        return name
+    /// The names this phone knows: the signed-in person's, the roster's (for someone who may
+    /// assign) and those the job's notes carry.
+    private var people: TeamNames {
+        var known = teamNames
+        for note in notes {
+            if known[note.authorUserId] == nil, let name = note.authorName { known[note.authorUserId] = name }
+        }
+        return TeamNames(me: session.user?.id, myName: session.user?.name, known: known)
+    }
+
+    /// Who has the job, "Assigned" when someone has it but this phone was not told their name, and
+    /// "Unassigned" only when nobody does.
+    private func assigneeWords(for job: JobRecord) -> String {
+        guard let assignedID = job.assignedToUserId else { return "Unassigned" }
+        return people.name(assignedID) ?? "Assigned"
     }
 
     private var invoiceBalanceCents: Int? {
@@ -2223,12 +2306,12 @@ struct JobDetailView: View {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                     Button { run(step) } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: step.symbol).font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                            Image(systemName: step.symbol).font(.system(size: 14, weight: .medium)).accessibilityHidden(true)
                             Text(step.sideTitle).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .paperButton(.secondary, tone: .quiet, fills: true)
                         // The bar fades in over the page; the pill keeps a solid back so rows never show through.
-                        .background(Theme.background, in: Capsule())
+                        .background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                     .disabled(busy || creatingInvoice || preparingEstimate)
@@ -2263,7 +2346,7 @@ struct JobDetailView: View {
         if status == "en_route" || status == "dispatched" {
             openInMaps
         } else if status == "arrived", session.can("job.edit", feature: "jobs") {
-            Button { showCantStart = true } label: { secondaryPill("Can't start \u{2014} tell dispatch") }
+            Button { showCantStart = true } label: { secondaryPill("Can't start? Tell dispatch") }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Tells the office why the work can't start")
                 .accessibilityIdentifier("job-cant-start")
@@ -2344,7 +2427,7 @@ struct JobDetailView: View {
             if let next { openWrapUpRow(next) } else if canCompleteHere { confirmComplete = true } else { showWrapUp = true }
         } label: {
             HStack(spacing: 10) {
-                if busy || creatingInvoice { ProgressView().tint(.white) }
+                if busy || creatingInvoice { ProgressView() }
                 Text(title)
                     .font(Theme.font(17, weight: .semibold)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.7)
@@ -2358,34 +2441,8 @@ struct JobDetailView: View {
         .accessibilityIdentifier("job-commit")
     }
 
-    /// Directions as the bar's circle gives them: the header's fallback address first, else straight
-    /// to Maps with one address on file or a choice with several (no job site is inferred).
     @ViewBuilder private var openInMaps: some View {
-        if let url = job.flatMap({ fallbackAddress($0) })?.directions {
-            // No site on the job: the customer's own address, the one the header shows.
-            Button { openURL(url) } label: { secondaryPill("Open in Maps") }
-                .buttonStyle(PressStyle())
-                .accessibilityValue(JobFallbackAddress.caveat)
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-open-in-maps")
-        } else if customerLocations.count == 1, let only = customerLocations.first,
-           let url = JobLocationPolicy.directions(for: only.id, in: customerLocations) {
-            Button { openURL(url) } label: { secondaryPill("Open in Maps") }
-                .buttonStyle(PressStyle())
-                .accessibilityHint("Opens driving directions in Maps")
-                .accessibilityIdentifier("job-open-in-maps")
-        } else if customerLocations.count > 1 {
-            ThorbisMenu(items: customerLocations.map { place in
-                ThorbisMenuItem(place.label, icon: place.kind == "billing" ? "creditcard" : "mappin.and.ellipse",
-                                subtitle: "\(place.kind == "billing" ? "Billing" : "Service") · \(place.address)") {
-                    if let url = JobLocationPolicy.directions(for: place.id, in: customerLocations) { openURL(url) }
-                }
-            }, title: "Directions to", accessibilityLabel: "Open in Maps") {
-                secondaryPill("Open in Maps")
-            }
-            .accessibilityHint("Choose a customer location")
-            .accessibilityIdentifier("job-open-in-maps")
-        }
+        jobDirections("Open in Maps", id: "job-open-in-maps") { secondaryPill("Open in Maps") }
     }
 
     /// Paper's field-mode second action: a 52pt pill on the field fill, 17 Semibold.
@@ -2399,7 +2456,7 @@ struct JobDetailView: View {
         let glyph: PaperGlyph = symbol == "phone" ? .phone : symbol == "message" ? .message : .navigate
         return PaperIcon(glyph, size: symbol == "location" ? 18 : 20, color: Theme.foreground.opacity(enabled ? 1 : 0.4))
             .frame(width: 48, height: 48)
-            .background(Theme.card, in: Circle())
+            .background(Theme.panel, in: Circle())
             .contentShape(Circle())
     }
 
@@ -2414,8 +2471,8 @@ struct JobDetailView: View {
                 if let next { openWrapUpRow(next) } else if canCompleteHere { confirmComplete = true } else { showWrapUp = true }
             } label: {
                 HStack(spacing: 7) {
-                    if busy || creatingInvoice { ProgressView().tint(.white) }
-                    else { PaperIcon(.jobShieldCheck, size: 18, color: .white) }
+                    if busy || creatingInvoice { ProgressView() }
+                    else { PaperIcon(.jobShieldCheck, size: 18, color: Theme.onInk) }
                     commitLabel(rows).font(Theme.font(16, weight: .semibold))
                 }
                 .inkCommit(height: PaperControl.Size.card.height)
@@ -2428,9 +2485,9 @@ struct JobDetailView: View {
         } else {
             Button { run(step) } label: {
                 HStack(spacing: 7) {
-                    if busy || creatingInvoice { ProgressView().tint(.white) }
-                    else if step == .wrapUp { PaperIcon(.jobShieldCheck, size: 18, color: .white) }
-                    else { Image(systemName: step.symbol).font(.system(size: 15, weight: .semibold)).accessibilityHidden(true) }
+                    if busy || creatingInvoice { ProgressView() }
+                    else if step == .wrapUp { PaperIcon(.jobShieldCheck, size: 18, color: Theme.onInk) }
+                    else { Image(systemName: step.symbol).font(.system(size: 15, weight: .medium)).accessibilityHidden(true) }
                     Text(step.title(resuming: job?.status == "paused")).font(Theme.font(16, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
@@ -2447,7 +2504,7 @@ struct JobDetailView: View {
     private func fieldCommitButton(_ step: TechJobStep) -> some View {
         Button { run(step) } label: {
             HStack(spacing: 10) {
-                if busy || creatingInvoice { ProgressView().tint(.white) }
+                if busy || creatingInvoice { ProgressView() }
                 Text(step.title(resuming: job?.status == "paused"))
                     .font(Theme.font(18, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -2500,7 +2557,7 @@ struct JobDetailView: View {
         defer { busy = false }
         do {
             let updated = try await api.completeFieldJob(jobId, request: .init())
-            job = updated
+            detailRecord.confirmed = updated
             committed += 1
             closeout = nil
             await store.refresh(api)
@@ -2512,6 +2569,15 @@ struct JobDetailView: View {
     /// The reopen confirm, the "add to invoice" confirm and the watchers behind them, each on its
     /// own clear host: kept off the body's modifier chain, which is at the type checker's limit.
     @ViewBuilder private var revisionFlowHosts: some View {
+        Color.clear
+            .sheet(isPresented: $showEditJob, onDismiss: { Task { await load() } }) { SheetSurface {
+                if let job {
+                    EditJobSheet(job: job, addresses: Binding(get: { editAddresses(for: job) }, set: { _ in }),
+                                 retryReads: { await retryEditAddresses(for: job) }) { updated in detailRecord.confirmed = updated }
+                }
+            } }
+        Color.clear
+            .thorbisDestination(item: $openedWebPhoto) { LegacyCustomerPhotoDetail(photo: $0) }
         Color.clear
             .thorbisConfirm("Reopen this job?", message: "It goes back to working, so you can add to it and finish it again.",
                             isPresented: $confirmReopen,
@@ -2555,7 +2621,7 @@ struct JobDetailView: View {
         do {
             let updated = try await api.reopenFieldJob(jobId, request: request)
             guard updated.id == jobId else { await load(); return }
-            job = updated
+            detailRecord.confirmed = updated
             error = nil
             committed += 1
             closeout = nil
@@ -2628,6 +2694,7 @@ struct JobDetailView: View {
     @ViewBuilder private func fieldReference(_ job: JobRecord) -> some View {
         // Arrived, "Know before you knock" already carries the description.
         fieldDescriptionCard(job)
+        webPhotosPanel(job)
         if let bookingCall { JobBookingCallSection(call: bookingCall).id("job-booking-call") }
         if session.can("customer.view", feature: "core_crm") {
             let current = customerContext(job) != nil && customerContext(job) == contactsContext
@@ -2638,6 +2705,38 @@ struct JobDetailView: View {
                                    loaded: true, failed: false, customerID: job.customerId, jobID: job.id,
                                    customerName: linkedCustomer(job)?.name) { await loadContacts(job) }
             }
+        }
+    }
+
+    /// The pictures the office added on the web, beside why it sent the visit. Tap one to open it.
+    @ViewBuilder private func webPhotosPanel(_ job: JobRecord) -> some View {
+        if !webPhotos.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                JobPanelLabel(title: "Photos from the office", count: "\(webPhotos.count)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(webPhotos) { photo in
+                            Button { openedWebPhoto = LegacyCustomerPhoto(record: photo, jobID: job.id) } label: {
+                                Color.clear
+                                    .frame(width: 96, height: 96)
+                                    .overlay(LegacyCustomerThumbnail(record: photo, jobID: job.id))
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Photo from the office")
+                            .accessibilityHint("Opens the photo")
+                            .accessibilityIdentifier("job-web-photo-\(photo.id)")
+                        }
+                    }
+                    .padding(16)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panelBackground(cornerRadius: Theme.cardRadius)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("job-web-photos")
         }
     }
 
@@ -2683,6 +2782,7 @@ struct JobDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 accessCard(job)
                 descriptionCard(job)
+                webPhotosPanel(job)
                 // The call that booked the visit (who called, the recording, what was said) sits
                 // with why the office sent it. The server only returns it with call recording on.
                 if let bookingCall { JobBookingCallSection(call: bookingCall).id("job-booking-call") }
@@ -2725,7 +2825,7 @@ struct JobDetailView: View {
                     .font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 4)
                     VStack(spacing: 0) {
-                        ForEach(Array(open.enumerated()), id: \.element.id) { index, row in
+                        ForEach(open, id: \.id) { row in
                             Button { openWrapUpRow(row) } label: {
                                 HStack(spacing: 12) {
                                     Circle().strokeBorder(Theme.borderStrong, lineWidth: 1.6).frame(width: 32, height: 32)
@@ -2735,12 +2835,11 @@ struct JobDetailView: View {
                                             .fixedSize(horizontal: false, vertical: true)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         if row.step == .afterPhotos || row.step == .beforePhotos {
-                                            Text("Add photo").paperButton(.card, tone: .tinted)
+                                            Text("Add photo").paperButton(.card, tone: .quiet)
                                         }
                                     }
                                     .padding(.trailing, 12).padding(.vertical, 8)
                                     .frame(minHeight: 64)
-                                    .overlay(alignment: .top) { if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) } }
                                 }
                                 .padding(.leading, 16)
                                 .contentShape(Rectangle())
@@ -2760,7 +2859,7 @@ struct JobDetailView: View {
                 PaperSectionLabel(title: "Summary", gap: 0)
                 VStack(spacing: 0) {
                     if session.can("invoice.view", feature: "invoicing"), let bill, let total = paperLinesTotal(bill.lines) {
-                        fieldSummaryRow("Parts and labor", value: money(total, currency: bill.currency), first: true)
+                        fieldSummaryRow("Parts and labor", value: money(total, currency: bill.currency))
                     }
                     if let since {
                         TimelineView(.everyMinute) { context in
@@ -2769,7 +2868,7 @@ struct JobDetailView: View {
                     }
                     if liveMediaCountContext != nil, liveMediaCountContext == mediaCountContext, mediaCount != nil {
                         let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
-                        fieldSummaryRow("Photos", value: "\(mediaPhotos.count + waiting)\(mediaHasMore ? "+" : "")")
+                        fieldSummaryRow("Photos", value: "\(mediaPhotos.count + webPhotos.count + waiting)\(mediaHasMore ? "+" : "")")
                     }
                 }
                 .panelBackground(cornerRadius: Theme.cardRadius)
@@ -2803,7 +2902,7 @@ struct JobDetailView: View {
         .id("job-wrap-up")
     }
 
-    private func fieldSummaryRow(_ label: String, value: String, first: Bool = false) -> some View {
+    private func fieldSummaryRow(_ label: String, value: String) -> some View {
         HStack(spacing: 12) {
             Text(label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2812,7 +2911,6 @@ struct JobDetailView: View {
         }
         .padding(.trailing, 16).padding(.vertical, 8)
         .frame(minHeight: 60)
-        .overlay(alignment: .top) { if !first { Rectangle().fill(Theme.border).frame(height: 1) } }
         .padding(.leading, 16)
         .accessibilityElement(children: .combine)
     }
@@ -2828,7 +2926,7 @@ struct JobDetailView: View {
                         .frame(width: 72, height: 72)
                         .background(Theme.statusDone.opacity(0.22), in: Circle())
                     Text("Paid \(money(bill.amountPaid, currency: bill.currency))")
-                        .font(Theme.font(28, weight: .bold)).tracking(-0.56)
+                        .font(Theme.font(28, weight: .bold)).tracking(-0.36)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 12)
@@ -2846,7 +2944,7 @@ struct JobDetailView: View {
                                 Text("Invoice \(jobInvoiceReference(bill.id))").font(Theme.font(16, weight: .medium))
                                     .foregroundStyle(Theme.foreground)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                Text("Paid").font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.success)
+                                StatusWord(text: "Paid", tint: Theme.success)
                             }
                             .padding(.horizontal, 16).padding(.vertical, 8)
                             .frame(minHeight: 60)
@@ -2860,11 +2958,10 @@ struct JobDetailView: View {
                                 HStack(spacing: 12) {
                                     Text("Follow-up").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text("Book").paperButton(.card, tone: .tinted)
+                                    Text("Book").paperButton(.card, tone: .quiet)
                                 }
                                 .padding(.trailing, 12).padding(.vertical, 8)
                                 .frame(minHeight: 64)
-                                .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
                                 .padding(.leading, 16)
                                 .contentShape(Rectangle())
                             }
@@ -2880,7 +2977,7 @@ struct JobDetailView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(["Next stop", JobFiltering.date(next.scheduledFor)?.tradeTime].compactMap { $0 }.joined(separator: " \u{00B7} "))
                                 .font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
-                            Text(next.title).font(Theme.font(22, weight: .bold)).tracking(-0.44).foregroundStyle(Theme.foreground)
+                            Text(next.title).font(Theme.font(22, weight: .bold)).tracking(-0.2).foregroundStyle(Theme.foreground)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             if let customerID = next.customerId, store.customerName(customerID) != "Customer" {
@@ -2913,7 +3010,7 @@ struct JobDetailView: View {
         } else if let next = nextStopJob {
             NavigationLink(value: next) {
                 HStack(spacing: 10) {
-                    PaperIcon(.navigate, size: 18, color: .white)
+                    PaperIcon(.navigate, size: 18, color: Theme.onInk)
                     Text("Go to next stop").font(Theme.font(18, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .inkCommit(height: PaperControl.Size.field.height)
@@ -2938,8 +3035,8 @@ struct JobDetailView: View {
             let notes = banner.facts.filter { $0.label == "Site notes" }.map(\.value)
             if !codes.isEmpty || !notes.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !codes.isEmpty { accessRow(.jobKey, text: codes, color: Theme.foreground) }
-                    ForEach(notes, id: \.self) { note in accessRow(.jobWarning, text: note, color: Theme.warning) }
+                    if !codes.isEmpty { accessRow(.jobKey, text: codes, mark: Theme.muted) }
+                    ForEach(notes, id: \.self) { note in accessRow(.jobWarning, text: note, mark: Theme.warning) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2950,11 +3047,12 @@ struct JobDetailView: View {
         }
     }
 
-    private func accessRow(_ glyph: PaperGlyph, text: String, color: Color) -> some View {
+    /// The mark carries the hue; the words stay ink.
+    private func accessRow(_ glyph: PaperGlyph, text: String, mark: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            PaperIcon(glyph, size: 20, color: color).frame(width: 24, height: 24)
+            PaperIcon(glyph, size: 20, color: mark).frame(width: 24, height: 24)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            Text(text).font(Theme.font(16, weight: .medium)).foregroundStyle(color)
+            Text(text).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2976,8 +3074,10 @@ struct JobDetailView: View {
                                            headerStreet: headerStreet(job) ?? job.title, accountAddress: fallbackAddress(job)?.address,
                                            factsShownFor: JobPropertyHistory.accessPlace(job: job, locations: customerLocations)?.id) { await loadLocations(job) }
             }
-            CustomerMembershipSection(customerID: job.customerId, editable: false, jobID: job.id)
-                .id("plan-\(planRevision)")
+            if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
+                CustomerMembershipSection(customerID: job.customerId, editable: false, jobID: job.id)
+                    .id("plan-\(planRevision)")
+            }
             followUpsPanel
             detailsGroup(job)
         }
@@ -3003,14 +3103,12 @@ struct JobDetailView: View {
     /// Paper F2's drive pill: a clock in the brand tone and the drive at 17 Semibold, on the canvas tone.
     private func drivePill(_ line: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "clock").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.brandText)
+            Image(systemName: "clock").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
                 .accessibilityHidden(true)
-            Text(line).font(Theme.font(17, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.foreground)
+            Text(line).font(Theme.font(13, weight: .medium)).monospacedDigit().foregroundStyle(Theme.foreground)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 40)
-        .background(Theme.background, in: Capsule())
+        .factChip()
         .padding(12)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("job-drive-pill")
@@ -3025,6 +3123,7 @@ struct JobDetailView: View {
         if status == "en_route" || status == "dispatched" {
             mapStrip(job, driving: true)
             arrivalCard(job)
+            if startsVisit(job) { arrivalEstimateRow }
             drivingCallCard(job)
         }
         if status == "arrived" {
@@ -3070,7 +3169,7 @@ struct JobDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 Button { showRunningLate = true } label: {
-                    Text("Update time").paperButton(.card, tone: .tinted)
+                    Text("Update time").paperButton(.card, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityHint("Text the customer a new arrival time")
@@ -3087,6 +3186,33 @@ struct JobDetailView: View {
                 driveArrival = minutes.map { Date.now.addingTimeInterval(Double($0) * 60) }
             }
         }
+    }
+
+    /// Before "On my way": the time the customer's on-the-way email gives. It starts from the drive
+    /// on the card above, and the tech can pick another or give none.
+    private var arrivalEstimateRow: some View {
+        ThorbisMenu(items: arrivalEstimateItems, title: "Tell the customer you\u{2019}ll arrive in",
+                    accessibilityLabel: "Arrival estimate") {
+            detailValueRow("Arrival estimate", value: arrivalEstimate.words(drive: eta.minutes), glyph: .jobUpDown)
+                .panelBackground(cornerRadius: Theme.cardRadius)
+        }
+        .accessibilityValue(arrivalEstimate.words(drive: eta.minutes))
+        .accessibilityHint("Goes in the customer\u{2019}s on-the-way email")
+        .accessibilityIdentifier("job-arrival-estimate")
+    }
+
+    private var arrivalEstimateItems: [ThorbisMenuItem] {
+        let drive = eta.minutes.flatMap(ArrivalEstimate.rounded)
+        var items: [ThorbisMenuItem] = []
+        if let drive {
+            items.append(ThorbisMenuItem("\(drive) min", subtitle: "From the drive", isSelected: arrivalEstimate == .drive) { arrivalEstimate = .drive })
+        }
+        for minutes in ArrivalEstimate.choices where minutes != drive {
+            items.append(ThorbisMenuItem("\(minutes) min", isSelected: arrivalEstimate == .minutes(minutes)) { arrivalEstimate = .minutes(minutes) })
+        }
+        let givesNone = arrivalEstimate.sent(drive: eta.minutes) == nil
+        items.append(ThorbisMenuItem("No estimate", isSelected: givesNone) { arrivalEstimate = .none })
+        return items
     }
 
     /// Paper F2: one card while driving. "Call Danielle", one tap, then the codes for the door
@@ -3128,12 +3254,6 @@ struct JobDetailView: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-                    .overlay(alignment: .top) {
-                        if call != nil {
-                            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.leading, 56)
-                                .accessibilityHidden(true)
-                        }
-                    }
                     .contentShape(Rectangle())
                     .contextMenu {
                         ForEach((access?.facts ?? []).filter(\.isCode)) { fact in
@@ -3154,7 +3274,7 @@ struct JobDetailView: View {
     private func youAreHere(_ job: JobRecord) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             // Paper F3: 28 Bold, tracked -2%.
-            Text("You're here").font(Theme.heading()).tracking(-0.56).foregroundStyle(Theme.foreground)
+            Text("You're here").font(Theme.heading()).tracking(-0.36).foregroundStyle(Theme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
             if let street = street(job) {
                 Text(street).font(Theme.font(17)).foregroundStyle(Theme.muted)
@@ -3198,7 +3318,7 @@ struct JobDetailView: View {
                                                 .accessibilityHidden(true)
                                         }
                                     }
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                             }
                             .buttonStyle(PressStyle())
                             .accessibilityLabel(photo.caption ?? "Before photo")
@@ -3212,8 +3332,8 @@ struct JobDetailView: View {
                                 }
                                 .foregroundStyle(Theme.foreground)
                                 .frame(width: 96, height: 96)
-                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(Theme.muted, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                                    .strokeBorder(Theme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
@@ -3245,15 +3365,15 @@ struct JobDetailView: View {
             // The customer and the address are the header's (the related pill and the line under
             // the title); Details keeps what the header does not say.
             if showsTechnicianRow(job) {
-                let assignee = assignedDisplayName(for: job).flatMap { $0 == "Assigned" ? nil : $0 }
+                let assignee = assigneeWords(for: job)
                 if canAssignHere(job) {
-                    Button { showAssign = true } label: { detailValueRow("Technician", value: assignee ?? "Unassigned", glyph: .jobUpDown) }
+                    Button { showAssign = true } label: { detailValueRow("Technician", value: assignee, glyph: .jobUpDown) }
                         .buttonStyle(RowPressStyle())
                         .accessibilityLabel(job.assignedToUserId == nil ? "Assign technician" : "Reassign technician")
-                        .accessibilityValue(assignee ?? "Unassigned")
+                        .accessibilityValue(assignee)
                         .accessibilityIdentifier("job-assignee")
                 } else {
-                    detailValueRow("Technician", value: assignee ?? (job.assignedToUserId == nil ? "Unassigned" : "Assigned"))
+                    detailValueRow("Technician", value: assignee)
                         .accessibilityElement(children: .combine)
                 }
             }
@@ -3500,7 +3620,7 @@ struct JobDetailView: View {
                 if let since {
                     TimelineView(.periodic(from: since, by: 1)) { context in
                         Text(JobOnSiteClock.timer(arrived: since, now: context.date))
-                            .font(Theme.font(34, weight: .bold)).tracking(-0.68).monospacedDigit()
+                            .font(Theme.font(34, weight: .bold)).tracking(-0.36).monospacedDigit()
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(1).minimumScaleFactor(0.6)
                             .accessibilityLabel(JobHours.duration(context.date.timeIntervalSince(since)))
@@ -3517,11 +3637,11 @@ struct JobDetailView: View {
             if canPause {
                 Button { runTransition("paused") } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "pause").font(.system(size: 15, weight: .bold))
+                        Image(systemName: "pause").font(.system(size: 15, weight: .medium))
                             .accessibilityHidden(true)
                         Text("Pause").lineLimit(1)
                     }
-                    .paperButton(.card, tone: .tinted)
+                    .paperButton(.card, tone: .quiet)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(busy)
@@ -3593,7 +3713,7 @@ struct JobDetailView: View {
             return "Add to this job"
         }
         let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
-        let total = mediaPhotos.count + waiting
+        let total = mediaPhotos.count + webPhotos.count + waiting
         if total == 0 { return "None yet" }
         return "\(total)\(mediaHasMore ? "+" : "") added"
     }
@@ -3603,8 +3723,7 @@ struct JobDetailView: View {
         guard session.can("invoice.view", feature: "invoicing"),
               let bill = invoices.first(where: { $0.status == "draft" }) ?? WrapUpList.billingInvoice(invoices),
               !bill.lines.isEmpty else { return "From the price book" }
-        let count = bill.lines.count
-        let items = "\(count) \(count == 1 ? "item" : "items")"
+        let items = bill.lines.itemCountText
         guard let total = paperLinesTotal(bill.lines) else { return items }
         return "\(items) \u{00B7} \(money(total, currency: bill.currency))"
     }
@@ -3692,7 +3811,6 @@ struct JobDetailView: View {
            let bill = invoices.first(where: { $0.status == "draft" }) ?? WrapUpList.billingInvoice(invoices), !bill.lines.isEmpty {
             let editable = InvoiceRevisionWords.linesEditable(status: bill.status, flagOn: session.isFeatureOn(InvoiceRevisionWords.flag))
                 && session.can("invoice.edit", feature: "invoicing")
-            let count = bill.lines.count
             // Paper 21 "Line items": the count at the label's trailing edge, "Add from price book or
             // custom" as its own 48pt row, the lines in one card (the line at 16 Medium over its
             // quantity and price), then the total in a card of its own at 22 Bold. Quantities are
@@ -3703,14 +3821,14 @@ struct JobDetailView: View {
                         .font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
-                    Text("\(count) \(count == 1 ? "item" : "items")")
+                    Text(bill.lines.itemCountText)
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 4)
                 if editable {
                     Button { partsInvoice = bill } label: {
                         HStack(spacing: 8) {
-                            PaperIcon(.plusLight, size: 18, color: Theme.brandText)
+                            PaperIcon(.plusLight, size: 18, color: Theme.muted)
                             Text(bill.status == "draft" ? "Add from price book or custom" : "Add or change a line")
                                 .font(Theme.font(16)).foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -3718,25 +3836,35 @@ struct JobDetailView: View {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("job-parts-add")
                 }
                 JobPanel {
-                    ForEach(bill.lines) { line in
+                    ForEach(bill.lines.charges) { line in
                         lineItemRow(line, edit: editable ? { partsInvoice = bill } : nil)
                     }
                 }
                 if let total = paperLinesTotal(bill.lines) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                        Spacer(minLength: 8)
-                        Text(money(total, currency: bill.currency))
-                            .font(Theme.font(22, weight: .bold)).monospacedDigit().tracking(-0.44)
-                            .foregroundStyle(Theme.foreground)
-                            .lineLimit(1).minimumScaleFactor(0.7)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(bill.lines.salesTaxLines) { line in
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(line.description)
+                                Spacer(minLength: 8)
+                                Text(money(paperLinesTotal([line]) ?? 0, currency: bill.currency)).monospacedDigit()
+                            }
+                            .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text("Total").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                            Spacer(minLength: 8)
+                            Text(money(total, currency: bill.currency))
+                                .font(Theme.font(22, weight: .bold)).monospacedDigit().tracking(-0.2)
+                                .foregroundStyle(Theme.foreground)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -3775,8 +3903,8 @@ struct JobDetailView: View {
                             .foregroundStyle(Theme.foreground).frame(minWidth: 18)
                         PaperIcon(.jobStepPlus, size: 14, color: Theme.foreground).frame(width: 44, height: 44)
                     }
-                    .background(Theme.quietFill, in: Capsule())
-                    .contentShape(Capsule())
+                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Quantity \(line.quantity)")
@@ -3785,7 +3913,6 @@ struct JobDetailView: View {
                 Text("\(line.quantity)").font(Theme.font(15, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(Theme.foreground)
                     .frame(minWidth: 44, minHeight: 44)
-                    .background(Theme.quietFill, in: Capsule())
                     .accessibilityHidden(true)
             }
         }
@@ -4129,8 +4256,7 @@ struct JobDetailView: View {
                             if session.can("invoice.create", feature: "invoicing") {
                                 Button { run(.createInvoice) } label: {
                                     PaperMenuRow(creatingInvoice ? "Creating…" : "Create invoice", symbol: "doc.plaintext",
-                                                 subtitle: "Lines come from the approved estimate; edit them before sending")
-                                        .padding(.horizontal, 16)
+                                                 subtitle: "Lines come from the approved estimate; edit them before sending", filled: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                                 .accessibilityIdentifier("job-create-invoice")
@@ -4138,8 +4264,7 @@ struct JobDetailView: View {
                             }
                             if job.estimateId != nil, session.can("invoice.create", feature: "progress_billing") {
                                 Button { showDeposit = true } label: {
-                                    PaperMenuRow("Request a deposit", symbol: "banknote", subtitle: "Bill part up front from the approved estimate")
-                                        .padding(.horizontal, 16)
+                                    PaperMenuRow("Request a deposit", symbol: "banknote", subtitle: "Bill part up front from the approved estimate", filled: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                             }
@@ -4220,13 +4345,13 @@ struct JobDetailView: View {
             .disabled(!fresh || !current)
             .jobPanelJoinsNext(step != nil)
             if let step {
-                // Paper 24: Collect payment is a brand-surface pill in the invoice's card.
+                // Paper 24: Collect payment is a quiet button in the invoice's card.
                 Button { collectFromMoney(step) } label: {
                     HStack(spacing: 8) {
-                        PaperIcon(.jobCard, size: 18, color: Theme.brandText)
+                        PaperIcon(.jobCard, size: 18, color: Theme.foreground)
                         Text("Collect payment")
                     }
-                    .paperButton(.card, tone: .tinted, fills: true)
+                    .paperButton(.card, tone: .quiet, fills: true)
                         .padding(.horizontal, 18).padding(.bottom, 18)
                         .contentShape(Rectangle())
                 }
@@ -4318,12 +4443,66 @@ struct JobDetailView: View {
                     JobPanelLabel(title: dayTitle(group.day))
                     JobPanel {
                         ForEach(Array(group.entries.enumerated()), id: \.element.id) { position, entry in
-                            timelineRow(entry, showsDay: false, isFirst: position == 0, isLast: position == group.entries.count - 1)
+                            VStack(alignment: .leading, spacing: 0) {
+                                timelineRow(entry, showsDay: false, isFirst: position == 0, isLast: position == group.entries.count - 1)
+                                if let offer = entry.offer { offerButton(offer) }
+                            }
                         }
                     }
                 }
             }
+            if trailCursor != nil, activityFilter == "All" || activityFilter == "Status" { earlierActivityButton }
         }
+        .task(id: "\(session.generation)|" + invoices.map(\.id).joined(separator: ",")) { await loadInvoiceTrails() }
+    }
+
+    /// What can be done about the entry above it, lined up with the entry's words.
+    private func offerButton(_ offer: TimelineOffer) -> some View {
+        Button { Task { await take(offer) } } label: { Text(offer.label).paperButton(.secondary, tone: .quiet) }
+            .buttonStyle(PressStyle())
+            .disabled(busy)
+            .padding(.leading, 60).padding(.trailing, 16).padding(.bottom, 14)
+            .accessibilityIdentifier("activity-offer-\(offer.id)")
+    }
+
+    /// Does what the server offered, once, then reads the job and its trail again so the entry and
+    /// the button both show what is true now.
+    private func take(_ offer: TimelineOffer) async {
+        guard !busy else { return }
+        if offer.requiresOnline, session.isOffline {
+            error = "\(offer.label) needs a signal. Try again when you\u{2019}re back online."
+            return
+        }
+        switch offer.step {
+        case .resumeJob(_, let pauseAuditID):
+            await progress(.resume(expectedPauseAuditId: pauseAuditID))
+        case .undoReschedule(let jobID, let sourceAuditID):
+            busy = true
+            defer { busy = false }
+            do {
+                detailRecord.confirmed = try await api.undoFieldReschedule(jobID, sourceAuditId: sourceAuditID)
+                committed += 1
+                await load()
+                await store.refresh(api)
+                error = nil
+            } catch is CancellationError {} catch {
+                // Someone may have moved it since: show what the job says now beside the reason.
+                let reason = error.isConnectivityFailure ? "\(offer.label) needs a signal. Try again when you\u{2019}re back online."
+                                                         : error.localizedDescription
+                await loadTrail(generation: session.generation)
+                self.error = reason
+            }
+        }
+    }
+
+    /// The earlier part of a long job's trail.
+    private var earlierActivityButton: some View {
+        Button { Task { await loadEarlierTrail() } } label: {
+            Text("Load earlier activity").paperButton(.card, tone: .quiet, fills: true)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(trailLoadingMore)
+        .accessibilityIdentifier("activity-load-earlier")
     }
 
     private func activityDays(_ job: JobRecord) -> [(day: Date, entries: [TimelineEntry])] {
@@ -4352,7 +4531,7 @@ struct JobDetailView: View {
     private func timelineRow(_ entry: TimelineEntry, showsDay: Bool, isFirst: Bool = true, isLast: Bool = true,
                              inset: CGFloat = 16) -> some View {
         let content = timelineRowContent(entry, showsDay: showsDay, isFirst: isFirst, isLast: isLast, inset: inset)
-        if !entry.photos.isEmpty {
+        if !entry.photos.isEmpty || !entry.webPhotos.isEmpty {
             Button { openPhotos() } label: { content }
                 .buttonStyle(RowPressStyle())
                 .accessibilityHint("Opens the job's photos")
@@ -4378,7 +4557,7 @@ struct JobDetailView: View {
         // Paper 21B: the mark in a 32pt disc, what happened at 15 with its time at 13 on the same
         // line, then a note's words in a quiet bubble (radius 14) or the photos as 60pt tiles.
         let isNote = entry.subject.kind == "note"
-        return JobTimelineItem(kind: entry.subject.kind, title: entry.title, pending: entry.id.hasPrefix("queued-"),
+        return JobTimelineItem(kind: entry.subject.kind, title: entry.step ?? entry.title, pending: entry.id.hasPrefix("queued-"),
                                isFirst: isFirst, isLast: isLast, verticalPadding: 12, disc: true) {
             VStack(alignment: .leading, spacing: 8) {
                 layout {
@@ -4397,7 +4576,7 @@ struct JobDetailView: View {
                         ExpandableNoteText(text: body, lines: 4)
                             .padding(.horizontal, 14).padding(.vertical, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     } else {
                         ExpandableNoteText(text: body, lines: 4)
                     }
@@ -4407,6 +4586,16 @@ struct JobDetailView: View {
                         ForEach(entry.photos.prefix(3)) { photo in
                             Color.clear.frame(width: 60, height: 60)
                                 .overlay(MediaThumbnail(record: photo))
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !entry.webPhotos.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(entry.webPhotos.prefix(3)) { photo in
+                            Color.clear.frame(width: 60, height: 60)
+                                .overlay(LegacyCustomerThumbnail(record: photo, jobID: jobId))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
@@ -4437,10 +4626,10 @@ struct JobDetailView: View {
         return VStack(alignment: .leading, spacing: roomy ? 8 : 4) {
             HStack(alignment: .bottom, spacing: 4) {
                 Text(initials(session.user?.name ?? session.user?.email ?? "You"))
-                    .font(Theme.font(11, weight: .semibold))
-                    .foregroundStyle(Theme.brandText)
+                    .font(Theme.font(12, weight: .medium))
+                    .foregroundStyle(Theme.subtle)
                     .frame(width: 30, height: 30)
-                    .background(Theme.brandSurface, in: Circle())
+                    .background(Theme.fill, in: Circle())
                     .dynamicTypeSize(...DynamicTypeSize.large)
                     .padding(.bottom, 7).padding(.trailing, 6)
                     .accessibilityHidden(true)
@@ -4465,12 +4654,12 @@ struct JobDetailView: View {
                 }
                 Button { dictation.stop(); Task { await saveNote() } } label: {
                     Group {
-                        if busy { ProgressView().tint(.white) }
-                        else { PaperIcon(.jobSend, size: 16, color: .white) }
+                        if busy { ProgressView() }
+                        else { PaperIcon(.jobSend, size: 16, color: canSaveNote ? Theme.onInk : Theme.muted) }
                     }
-                    .foregroundStyle(Color.white)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.brand.opacity(canSaveNote || busy ? 1 : 0.35), in: Circle())
+                    .tint(Theme.onInk)
+                    .frame(width: 36, height: 36)
+                    .background(canSaveNote || busy ? Theme.ink : Theme.fill, in: Circle())
                     // Paper's circle is 40; the tap target stays 44.
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -4481,7 +4670,7 @@ struct JobDetailView: View {
                 .accessibilityIdentifier("job-note-save")
             }
             .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 3)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             if noteFocused || dictation.isListening || !note.isEmpty {
                 QuickNotesRow { phrase in note = NoteDraftText.joined(note, phrase) }
                     .disabled(dictation.isListening)
@@ -4536,8 +4725,21 @@ struct JobDetailView: View {
         let subject: ActivityFeedSubject
         /// The day's photos, shown inline as thumbnails.
         var photos: [MediaAssetRecord] = []
+        /// The day's photos from the web, shown the same way.
+        var webPhotos: [JobPhotoRecord] = []
         /// The booking call: its recording and transcript live on Overview.
         var opensOverview = false
+        /// The bare status word its mark follows, when the title says more ("Arrived · Jorge Alvarez").
+        var step: String? = nil
+        /// What the server says can be done about this entry now ("Undo reschedule").
+        var offer: TimelineOffer? = nil
+    }
+
+    private struct TimelineOffer: Hashable {
+        let id: String
+        let label: String
+        let step: RecordActivityAction.Step
+        let requiresOnline: Bool
     }
 
     /// Everything that happened on the visit, newest first. `filter` is one of `activityFilters`;
@@ -4550,18 +4752,21 @@ struct JobDetailView: View {
                 let waiting = entry.state == .pending ? "Note · waiting to sync" : "Note · couldn't sync"
                 return TimelineEntry(id: "queued-\(entry.id)", title: waiting, body: payload.body, date: entry.createdAt, subject: ActivityFeedSubject(kind: "note", jobID: job.id))
             }
+            let names = people
             entries += notes.compactMap { record -> TimelineEntry? in
-                // Only the signed-in person can be named; other authors need the roster (BYR-1599).
-                let title = record.authorUserId == session.user?.id ? "Note · You" : "Note"
+                let title = JobTrail.title("Note", who: names.who(record.authorUserId))
                 return JobFiltering.date(record.createdAt).map { TimelineEntry(id: "note-\(record.id)", title: title, body: record.body, date: $0, subject: ActivityFeedSubject(kind: "note", subjectID: record.id, jobID: job.id)) }
             }
         }
         if filter == "All" || filter == "Status" {
-            entries += statusEvents(job).map { TimelineEntry(id: "status-\($0.0)", title: $0.0, body: nil, date: $0.1, subject: ActivityFeedSubject(kind: "status", jobID: job.id)) }
+            entries += trailEvents(job)
         }
         // Paper 21B's "Money" chip: what happened to the job's estimates.
         if filter == "All" || filter == "Money", session.can("estimate.view", feature: "estimates") {
             entries += jobEstimates.flatMap { estimateEvents($0, job: job) }
+        }
+        if filter == "All" || filter == "Money", session.can("invoice.view", feature: "invoicing") {
+            entries += invoices.flatMap { invoiceEvents($0, job: job) }
         }
         if filter == "All", let call = bookingCall, let started = JobFiltering.date(call.startedAt) {
             let minutes = call.durationSeconds.map { max(1, Int((Double($0) / 60).rounded())) }
@@ -4583,7 +4788,81 @@ struct JobDetailView: View {
                                              subject: ActivityFeedSubject(kind: "media", jobID: job.id), photos: photos))
             }
         }
+        if filter == "All" { entries += webPhotoEvents(job) }
         return entries.sorted { $0.date > $1.date }
+    }
+
+    /// One entry for each day the office added photos on the web, with who added them.
+    private func webPhotoEvents(_ job: JobRecord) -> [TimelineEntry] {
+        guard !webPhotos.isEmpty else { return [] }
+        let calendar = Calendar.current
+        let names = people
+        let byDay = Dictionary(grouping: webPhotos) { photo in
+            calendar.startOfDay(for: JobFiltering.date(photo.createdAt) ?? .distantPast)
+        }
+        return byDay.compactMap { day, photos -> TimelineEntry? in
+            guard let newest = photos.compactMap({ JobFiltering.date($0.createdAt) }).max() else { return nil }
+            let authors = Set(photos.map(\.authorUserId))
+            let words = "\(photos.count) \(photos.count == 1 ? "photo" : "photos") added on the web"
+            return TimelineEntry(id: "web-photos-\(day.timeIntervalSince1970)",
+                                 title: JobTrail.title(words, who: authors.count == 1 ? names.who(authors.first) : nil),
+                                 body: nil, date: newest, subject: ActivityFeedSubject(kind: "media", jobID: job.id), webPhotos: photos)
+        }
+    }
+
+    /// Each step of the visit with who did it, moves on the calendar, who it was given to and
+    /// follow-ups, from the server's trail. Steps the trail does not tell come from the job itself.
+    private func trailEvents(_ job: JobRecord) -> [TimelineEntry] {
+        let names = people
+        var lines: [JobTrailLine] = []
+        var entries: [TimelineEntry] = []
+        for item in trail {
+            guard let line = JobTrail.line(item, people: names), let date = JobTrail.date(item) else { continue }
+            lines.append(line)
+            let title = JobTrail.title(line.title, who: JobTrail.who(item, people: names))
+            entries.append(TimelineEntry(id: "trail-\(item.id)", title: title, body: line.detail, date: date,
+                                         subject: ActivityFeedSubject(kind: line.kind, jobID: job.id),
+                                         step: line.step, offer: offer(item, job: job)))
+        }
+        for (word, date) in JobTrail.stampsLeft(statusEvents(job), lines: lines) {
+            entries.append(TimelineEntry(id: "status-\(word)", title: word, body: nil, date: date,
+                                         subject: ActivityFeedSubject(kind: "status", jobID: job.id)))
+        }
+        return entries
+    }
+
+    /// The first thing the server offers about an entry that this app knows how to do.
+    private func offer(_ item: RecordActivityItem, job: JobRecord) -> TimelineOffer? {
+        for action in item.actions {
+            if let step = action.step(jobID: job.id) {
+                return TimelineOffer(id: action.id, label: action.label, step: step, requiresOnline: action.requiresOnline)
+            }
+        }
+        return nil
+    }
+
+    /// An invoice's own steps, and its payments where this person may read them.
+    private func invoiceEvents(_ invoice: InvoiceRecord, job: JobRecord) -> [TimelineEntry] {
+        let names = people
+        let told = invoiceTrails[invoice.id] ?? []
+        var entries: [TimelineEntry] = told.compactMap { item -> TimelineEntry? in
+            guard let line = JobTrail.moneyLine(item), let date = JobTrail.date(item) else { return nil }
+            let subject = ActivityFeedSubject(kind: line.kind, subjectID: item.related["payment"], jobID: job.id, invoiceID: invoice.id)
+            return TimelineEntry(id: "money-\(item.id)", title: JobTrail.title(line.title, who: JobTrail.who(item, people: names)),
+                                 body: line.detail, date: date, subject: subject)
+        }
+        let stamps: [(String, String?, Bool)] = [
+            ("Invoice created", invoice.createdAt, true),
+            ("Invoice issued", invoice.issuedAt, told.isEmpty),
+            ("Invoice paid", invoice.paidAt, told.isEmpty),
+            ("Invoice voided", invoice.voidedAt, told.isEmpty)
+        ]
+        for (title, raw, shown) in stamps where shown {
+            guard let date = JobFiltering.date(raw) else { continue }
+            entries.append(TimelineEntry(id: "invoice-\(invoice.id)-\(title)", title: title, body: nil, date: date,
+                                         subject: ActivityFeedSubject(kind: "invoice", jobID: job.id, invoiceID: invoice.id)))
+        }
+        return entries
     }
 
     private func activityCount(_ job: JobRecord) -> Int { timeline(job, filter: "All").count }
@@ -5013,7 +5292,7 @@ struct JobDetailView: View {
             guard loadedJob.id == jobId, loadedJob.organizationId == session.activeOrganization?.id else {
                 throw Problem(title: "Job could not be verified", status: nil, detail: nil)
             }
-            job = loadedJob
+            detailRecord.confirmed = loadedJob
             jobConfirmed = true
             // Record before the follow-up requests below, while the identity is known to match.
             RecentItems.shared.record(.job, id: loadedJob.id, title: loadedJob.title,
@@ -5064,12 +5343,12 @@ struct JobDetailView: View {
             guard session.generation == generation else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
-                if job == nil { job = JobDetailCache.job(jobId) ?? listRecord() }
+                if job == nil { showWhatThePhoneKnows() }
                 if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
                 if job != nil { self.error = nil; return }
             } else if !jobConfirmed {
                 // The server refused or no longer has it: the phone's own copy must not stay up.
-                job = nil
+                detailRecord.confirmed = nil
             }
             self.error = error.localizedDescription
         }
@@ -5153,11 +5432,64 @@ struct JobDetailView: View {
         // Independent reads, asked for together so the slowest one sets the wait, not their sum.
         async let followUpsRead: Void = loadFollowUps()
         async let mediaRead: Void = loadMediaCount()
+        async let webPhotosRead: Void = loadWebPhotos(generation: generation)
         async let closeoutRead: Void = loadCloseout()
         async let historyRead: Void = loadVisitsAndCall(generation: generation)
         async let customerRead: Void = loadPricingAndEquipment(generation: generation)
         async let officeRead: Void = loadOfficeContact(generation: generation)
+        async let trailRead: Void = loadTrail(generation: generation)
+        async let namesRead: Void = loadTeamNames(generation: generation)
         _ = await (followUpsRead, mediaRead, closeoutRead, historyRead, customerRead, officeRead)
+        _ = await (trailRead, namesRead, webPhotosRead)
+    }
+
+    /// Quiet, like the photo count: a failed read leaves what was there; the Photos screen says so.
+    private func loadWebPhotos(generation: UUID) async {
+        guard session.can("job.view", feature: "jobs"), let organization = session.activeOrganization?.id,
+              let loaded = try? await JobWebPhotos.load(jobId, organizationID: organization, api: api),
+              session.generation == generation else { return }
+        webPhotos = loaded
+    }
+
+    private func loadTeamNames(generation: UUID) async {
+        guard let names = await TeamNames.roster(api, session: session), session.generation == generation else { return }
+        teamNames = names
+    }
+
+    /// Who did what. Quiet: when it can't be read, Activity keeps the job's own time stamps.
+    private func loadTrail(generation: UUID) async {
+        guard let page = try? await api.recordActivity("job", id: jobId), session.generation == generation else { return }
+        trail = page.items
+        trailCursor = page.nextCursor
+    }
+
+    private func loadEarlierTrail() async {
+        guard let cursor = trailCursor, !trailLoadingMore else { return }
+        let generation = session.generation
+        trailLoadingMore = true
+        defer { trailLoadingMore = false }
+        do {
+            let page = try await api.recordActivity("job", id: jobId, cursor: cursor)
+            guard session.generation == generation, trailCursor == cursor else { return }
+            let seen = Set(trail.map(\.id))
+            trail += page.items.filter { !seen.contains($0.id) }
+            trailCursor = page.nextCursor == cursor ? nil : page.nextCursor
+        } catch is CancellationError {} catch {
+            guard session.generation == generation else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Payments and emails live on each invoice's own trail. Technicians are refused it, and then
+    /// the invoice's dates stand in.
+    private func loadInvoiceTrails() async {
+        guard session.can("invoice.view", feature: "invoicing") else { return }
+        let generation = session.generation
+        for invoice in invoices.prefix(8) {
+            guard let page = try? await api.recordActivity("invoice", id: invoice.id) else { continue }
+            guard session.generation == generation, !Task.isCancelled else { return }
+            invoiceTrails[invoice.id] = page.items
+        }
     }
 
     private func loadVisitsAndCall(generation: UUID) async {
@@ -5171,6 +5503,8 @@ struct JobDetailView: View {
 
     private func loadPricingAndEquipment(generation: UUID) async {
         guard let job else { return }
+        // Equipment, plans and member pricing are out of the alpha (BYR-2004) until the company has them.
+        guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { return }
         // The plans on sale, only for someone who may add one to the customer.
         async let plansRead = MembershipAccess.canEditMemberships(session) ? (try? await api.membershipPlans()) : nil
         // The job's own service context first: a technician without customer.view may read it,
@@ -5190,7 +5524,7 @@ struct JobDetailView: View {
         if fallsBack {
             async let pricingRead = try? await api.memberPricing(job.customerId)
             // Quiet: a refused read (technicians on some servers) or an older server leaves the rows out.
-            let wantsEquipment = session.can("customer.view", feature: "core_crm")
+            let wantsEquipment = session.can("customer.view", feature: AlphaFeature.equipmentMemberships)
             async let equipmentRead = wantsEquipment ? (try? await api.customerEquipment(job.customerId)) : nil
             (pricing, loaded) = await (pricingRead, equipmentRead)
         }
@@ -5218,7 +5552,7 @@ struct JobDetailView: View {
         let known: JobRecord?
         if let saved, let row { known = row.updatedAt > saved.updatedAt ? row : saved } else { known = saved ?? row }
         guard let known else { return }
-        job = known
+        detailRecord.confirmed = known
         if notes.isEmpty { notes = JobDetailCache.notes(jobId) }
     }
 
@@ -5244,7 +5578,7 @@ struct JobDetailView: View {
             // A signature image is paperwork, not a job photo: it neither shows nor counts.
             let photos = loaded.items.filter { !$0.isSignature }
             mediaCount = loaded.nextCursor == nil ? "\(photos.count)" : "\(photos.count) loaded"
-            mediaPhotos = photos.filter { !$0.archived }
+            mediaPhotosRead = photos.filter { !$0.archived }
             mediaHasMore = loaded.nextCursor != nil
             mediaCountContext = context
         } catch { }
@@ -5256,7 +5590,7 @@ struct JobDetailView: View {
 
     /// A minimal record from the cached job list, so an unopened job still shows offline.
     private func listRecord() -> JobRecord? {
-        guard let item = store.jobs.first(where: { $0.id == jobId }), let customerID = item.customerId,
+        guard let item = store.confirmedJob(jobId), let customerID = item.customerId,
               let organizationID = session.activeOrganization?.id else { return nil }
         return JobRecord(id: item.id, organizationId: organizationID, customerId: customerID, estimateId: nil, estimateRevisionNumber: nil,
                          locationId: item.locationId, teamId: nil, title: item.title, notes: nil, status: item.status,
@@ -5271,7 +5605,11 @@ struct JobDetailView: View {
         switch target {
         case "scheduled": request = .scheduled
         case "dispatched": request = .dispatched
-        case "en_route": request = .enRoute()
+        case "en_route":
+            // Only a time the tech could see: the row is there when the visit's next step is the drive.
+            let showsRow = job.map { startsVisit($0) } ?? false
+            let minutes = showsRow ? arrivalEstimate.sent(drive: eta.minutes) : nil
+            request = .enRoute(etaMinutes: minutes)
         case "arrived": request = .arrived()
         case "in_progress":
             if job?.status == "paused", let auditID = job?.pauseCycleAuditId, session.can("job.edit", feature: "job_pause_cycle_resume") {
@@ -5311,7 +5649,7 @@ struct JobDetailView: View {
         busy = true
         defer { busy = false }
         do {
-            job = try await api.progressFieldJob(jobId, request: request)
+            detailRecord.confirmed = try await api.progressFieldJob(jobId, request: request)
             committed += 1
             // The progress response carries no allowedTransitions; re-read the job so the
             // next step (Mark arrived, Start work, ...) appears without a manual refresh.
@@ -5405,9 +5743,7 @@ private struct JobInvoiceItemsDisclosure: View {
         _expanded = State(initialValue: startsExpanded)
     }
 
-    private var itemCount: String {
-        "\(invoice.lines.count) \(invoice.lines.count == 1 ? "item" : "items")"
-    }
+    private var itemCount: String { invoice.lines.itemCountText }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -5493,8 +5829,43 @@ enum JobLocationPolicy {
         locations.filter { $0.customerId == customerID && $0.organizationId == organizationID }
     }
 
+    /// Map pins and address labels have no place for a chooser. A named site must match
+    /// exactly. With no site assigned, only one service address can be shown unambiguously.
+    static func serviceSite(for locationID: String?, in locations: [ServiceLocationRecord]) -> ServiceLocationRecord? {
+        let service = locations.filter { $0.kind != "billing" }
+        if let locationID { return service.first { $0.id == locationID } }
+        return service.count == 1 ? service.first : nil
+    }
+
+    enum Destination: Equatable {
+        case direct(URL, fromAccount: Bool)
+        case choose([ServiceLocationRecord], missingSite: Bool)
+        case unavailable
+
+        func chosen(_ place: ServiceLocationRecord) -> URL? {
+            guard case .choose(let places, _) = self, places.contains(place) else { return nil }
+            return JobLocationPolicy.directions(for: place.id, in: places)
+        }
+    }
+
+    /// The caller supplies this customer and workspace's locations, whether live or saved.
+    /// A missing assigned site is different from a job with no site. Never replace it silently.
+    static func destination(for locationID: String?, in locations: [ServiceLocationRecord],
+                            fallback: JobFallbackAddress? = nil) -> Destination {
+        let service = locations.filter { $0.kind != "billing" && !$0.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if let locationID {
+            if let url = directions(for: locationID, in: service) { return .direct(url, fromAccount: false) }
+            return service.isEmpty ? .unavailable : .choose(service, missingSite: true)
+        }
+        if let url = fallback?.directions { return .direct(url, fromAccount: true) }
+        if service.count == 1, let only = service.first, let url = directions(for: only.id, in: service) {
+            return .direct(url, fromAccount: false)
+        }
+        return service.isEmpty ? .unavailable : .choose(service, missingSite: false)
+    }
+
     static func directions(for locationID: String?, in locations: [ServiceLocationRecord]) -> URL? {
-        guard let locationID, let place = locations.first(where: { $0.id == locationID }),
+        guard let locationID, let place = locations.first(where: { $0.id == locationID && $0.kind != "billing" }),
               !place.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return Directions.url(address: place.address, coordinates: place.coordinates)
     }

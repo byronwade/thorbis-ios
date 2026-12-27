@@ -7,42 +7,40 @@ import WidgetKit
 // 2026-10-30 design: cream ground, ink text, street first, status as a dot and a word, one ink
 // commit. Compiled into the app and the widget extension so the app's DEBUG preview can draw them.
 
-/// Thorbis tokens for the widget extension, which cannot see the app's `Theme`. Same hex values.
+/// Thorbis tokens for the widget extension, which cannot see the app's `Theme`. Same hex values
+/// (design.thorbis.com's palette).
 enum WidgetInk {
-    // Paper v2 (2026-11-16), the same values as `Theme`.
-    static let ground = adaptive(light: 0xFAF9F6, dark: 0x1F1F1F)
-    static let panel = adaptive(light: 0xFFFFFF, dark: 0x232323)
-    static let field = adaptive(light: 0xECEAE5, dark: 0x2A2A2A)
-    static let ink = adaptive(light: 0x1A1A1A, dark: 0xEDEDED)
-    static let onInk = adaptive(light: 0xFFFFFF, dark: 0x1A1A1A)
-    static let body = adaptive(light: 0x555555, dark: 0xA0A0A0)
-    static let accent = adaptive(light: 0x1F55E0, dark: 0x6494FF)
-    static let success = adaptive(light: 0x137333, dark: 0x4ADE80)
-    static let warning = adaptive(light: 0xA44A08, dark: 0xFBBF24)
-    /// Paper `secondary-foreground` (`Theme.subtle`): the line under a title.
-    static let subtle = adaptive(light: 0x555555, dark: 0xB4B4B4)
-    /// Paper `brand` (`Theme.brand`, one shade off Paper's #2F6BFF so white type on it holds 4.5:1).
-    static let brand = Color(hex6: 0x2F6AFF)
-    /// The ground of a brand action pill (Paper brand at 16 to 24%, `Theme.brandSurface`); its
-    /// label is `accent`.
-    static let brandSurface = adaptive(light: 0xE3ECFF, dark: 0x182642)
+    static let ground = adaptive(light: 0xF7F4EE, dark: 0x0A0A0A)
+    static let panel = adaptive(light: 0xFDFCFA, dark: 0x171717)
+    static let field = adaptive(light: 0xEDE9E2, dark: 0x262626)
+    static let ink = adaptive(light: 0x201B14, dark: 0xF7F4EE)
+    static let onInk = adaptive(light: 0xFDFCFA, dark: 0x0A0A0A)
+    static let body = adaptive(light: 0x66615A, dark: 0x9A9A9A)
+    /// The one accent as a mark: the live thing's dot.
+    static let accent = adaptive(light: 0x3561C9, dark: 0x4E7DE8)
+    static let success = adaptive(light: 0x0B9441, dark: 0x16A34A)
+    static let warning = adaptive(light: 0xB57300, dark: 0xFFB800)
+    /// `Theme.subtle`: the line under a title.
+    static let subtle = adaptive(light: 0x534D46, dark: 0xB7B7B7)
     /// Kept for older callers: the muted line colour.
     static let muted = body
+    /// Controls step at 12, cards at 14, like the app.
+    static let controlRadius: CGFloat = 12
+    static let cardRadius: CGFloat = 14
 
     /// The Dynamic Island is always black, so its tokens are fixed light-on-dark.
     enum Island {
         static let text = Color.white
         static let body = Color.white.opacity(0.62)
         static let track = Color.white.opacity(0.16)
-        static let accent = Color(hex6: 0x6090FF)
-        static let success = Color(hex6: 0x22C55E)
-        static let warning = Color(hex6: 0xF59E0B)
+        static let accent = Color(hex6: 0x4E7DE8)
+        static let success = Color(hex6: 0x16A34A)
+        static let warning = Color(hex6: 0xFFB800)
     }
 
-    /// Inter (bundled in both targets) at weights 400 to 700, like `Theme.font`.
+    /// Inter (bundled in both targets) at 400 and 500, like `Theme.font`.
     static func font(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
-        let resolved: Font.Weight = [.heavy, .black].contains(weight) ? .bold
-            : [.ultraLight, .thin, .light].contains(weight) ? .regular : weight
+        let resolved: Font.Weight = [.ultraLight, .thin, .light, .regular].contains(weight) ? .regular : .medium
         return Font.custom("Inter-Regular", size: size, relativeTo: style).weight(resolved)
     }
 
@@ -123,12 +121,12 @@ struct JobLockScreenView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(attributes.cardTitle)
-                    .font(WidgetInk.font(17, weight: .semibold, relativeTo: .headline))
+                    .font(WidgetInk.font(17, weight: .medium, relativeTo: .headline))
                     .foregroundStyle(WidgetInk.ink)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(state.label)
-                    .font(WidgetInk.font(13, weight: .semibold, relativeTo: .footnote))
+                    .font(WidgetInk.font(13, weight: .medium, relativeTo: .footnote))
                     .foregroundStyle(WidgetInk.tint(state.status))
                     .lineLimit(1)
                     .layoutPriority(1)
@@ -170,7 +168,7 @@ private struct TimerRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             ElapsedText(since: state.since, alignment: .leading)
-                .font(WidgetInk.number(26, weight: .bold, relativeTo: .title))
+                .font(WidgetInk.number(26, weight: .medium, relativeTo: .title))
                 .foregroundStyle(WidgetInk.ink)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: 130, alignment: .leading)
@@ -229,16 +227,17 @@ struct NextStepButton: View {
         }
     }
 
-    /// Paper 94: a 44pt pill, brand type on the brand surface; white on the always-black island.
+    /// The one next step: the ink commit, 44 tall; white on the always-black island.
     private func label(_ title: String) -> some View {
         Text(title)
-            .font(WidgetInk.font(15, weight: .semibold, relativeTo: .subheadline))
-            .foregroundStyle(island ? Color.black : WidgetInk.accent)
+            .font(WidgetInk.font(15, weight: .medium, relativeTo: .subheadline))
+            .foregroundStyle(island ? Color.black : WidgetInk.onInk)
             .lineLimit(1)
             .padding(.horizontal, compact ? 18 : 0)
             .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)
-            .background(Capsule().fill(island ? Color.white : WidgetInk.brandSurface))
-            .contentShape(Capsule())
+            .background(RoundedRectangle(cornerRadius: WidgetInk.controlRadius, style: .continuous)
+                .fill(island ? Color.white : WidgetInk.ink))
+            .contentShape(Rectangle())
     }
 }
 
@@ -325,7 +324,7 @@ struct TodayJobsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(TodaySnapshot.liveStatuses.contains(next.status) ? "Now" : "Next stop")
-                        .font(WidgetInk.font(13, weight: .semibold, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
+                        .font(WidgetInk.font(13, weight: .medium, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
                     Spacer(minLength: 4)
                     if let countText {
                         Text(countText).font(WidgetInk.number(12, weight: .regular, relativeTo: .caption))
@@ -375,12 +374,12 @@ struct TodayJobsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(TodaySnapshot.liveStatuses.contains(next.status) ? "Now" : glanceTime(next))
-                                .font(WidgetInk.number(14, weight: .semibold, relativeTo: .subheadline))
-                                .foregroundStyle(WidgetInk.accent)
+                                .font(WidgetInk.number(14, weight: .medium, relativeTo: .subheadline))
+                                .foregroundStyle(WidgetInk.body)
                             Spacer(minLength: 8)
                             GlanceStatusWord(text: WidgetInk.word(next.status), tint: WidgetInk.tint(next.status))
                         }
-                        Text(next.headline).font(WidgetInk.font(20, weight: .semibold, relativeTo: .title3))
+                        Text(next.headline).font(WidgetInk.font(20, weight: .medium, relativeTo: .title3))
                             .foregroundStyle(WidgetInk.ink).lineLimit(2)
                         Text(next.subline).font(WidgetInk.font(15, relativeTo: .subheadline))
                             .foregroundStyle(WidgetInk.subtle).lineLimit(1)
@@ -388,11 +387,11 @@ struct TodayJobsView: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // The widget's own ground is the card now, so the lead stop sits on the fill.
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(WidgetInk.field))
+                    .background(RoundedRectangle(cornerRadius: WidgetInk.cardRadius, style: .continuous).fill(WidgetInk.field))
                 }
                 let rest = Array(entry.items.dropFirst().prefix(4))
                 if !rest.isEmpty {
-                    Text("Later today").font(WidgetInk.font(13, weight: .semibold, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
+                    Text("Later today").font(WidgetInk.font(13, weight: .medium, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
                     rows(rest, leadFirst: false)
                 }
                 Spacer(minLength: 0)
@@ -405,7 +404,7 @@ struct TodayJobsView: View {
     /// Paper 94D: "Today's jobs" and, trailing, "3 of 4 left".
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("Today's jobs").font(WidgetInk.font(15, weight: .semibold, relativeTo: .subheadline))
+            Text("Today's jobs").font(WidgetInk.font(15, weight: .medium, relativeTo: .subheadline))
                 .foregroundStyle(WidgetInk.ink).lineLimit(1)
             Spacer(minLength: 4)
             Text(leftOfTotalText)
@@ -428,8 +427,8 @@ struct TodayJobsView: View {
         Link(destination: JobActivityLink.url(jobID: item.id) ?? Self.scheduleURL) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(TodaySnapshot.liveStatuses.contains(item.status) ? "Now" : glanceTime(item))
-                    .font(WidgetInk.number(14, weight: lead ? .semibold : .medium, relativeTo: .subheadline))
-                    .foregroundStyle(lead ? WidgetInk.accent : WidgetInk.body)
+                    .font(WidgetInk.number(14, weight: lead ? .medium : .medium, relativeTo: .subheadline))
+                    .foregroundStyle(lead ? WidgetInk.ink : WidgetInk.body)
                     .frame(width: 70, alignment: .leading)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text(item.title.isEmpty ? item.headline : item.title)
@@ -519,10 +518,10 @@ struct GlanceEmpty: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Today").font(WidgetInk.font(13, weight: .semibold, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
+            Text("Today").font(WidgetInk.font(13, weight: .medium, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
             Spacer(minLength: 0)
             Text(signedOut ? "Open Thorbis to sign in" : "No more jobs today")
-                .font(WidgetInk.font(17, weight: .semibold, relativeTo: .headline)).foregroundStyle(WidgetInk.ink)
+                .font(WidgetInk.font(17, weight: .medium, relativeTo: .headline)).foregroundStyle(WidgetInk.ink)
             Text(signedOut ? "Your day shows here." : doneText)
                 .font(WidgetInk.font(13, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
         }
@@ -548,7 +547,7 @@ struct NextStopView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(TodaySnapshot.liveStatuses.contains(next.status) ? "Now" : "Next stop")
-                        .font(WidgetInk.font(13, weight: .semibold, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
+                        .font(WidgetInk.font(13, weight: .medium, relativeTo: .footnote)).foregroundStyle(WidgetInk.body)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     if let count = entry.progress, case .visit(let index, let total) = count {
@@ -564,7 +563,7 @@ struct NextStopView: View {
                 // Paper draws the drive time here; the widget has no route, so it is the booked
                 // time, or the status word once the job is under way.
                 Text(glanceTime(next))
-                    .font(WidgetInk.number(30, weight: .bold, relativeTo: .largeTitle))
+                    .font(WidgetInk.number(30, weight: .medium, relativeTo: .largeTitle))
                     .foregroundStyle(WidgetInk.ink)
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 2)
@@ -594,11 +593,11 @@ struct NextStopView: View {
 
     private func pill(_ title: String) -> some View {
         Text(title)
-            .font(WidgetInk.font(14, weight: .semibold, relativeTo: .subheadline))
-            .foregroundStyle(WidgetInk.accent)
+            .font(WidgetInk.font(14, weight: .medium, relativeTo: .subheadline))
+            .foregroundStyle(WidgetInk.ink)
             .lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(Capsule().fill(WidgetInk.brandSurface))
-            .contentShape(Capsule())
+            .background(RoundedRectangle(cornerRadius: WidgetInk.controlRadius, style: .continuous).fill(WidgetInk.field))
+            .contentShape(Rectangle())
     }
 }

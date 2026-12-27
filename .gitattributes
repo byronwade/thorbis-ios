@@ -1,0 +1,3 @@
+# These two files are checked against the exact bytes reviewed with the web project.
+ThorbisTests/person-name-vectors.json text eol=lf
+scripts/ios-endpoints.json text eol=lf

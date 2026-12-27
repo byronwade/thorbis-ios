@@ -86,7 +86,7 @@ struct RolePickerSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-            .background(selected ? Theme.brand.opacity(0.14) : Color.clear)
+            .background(selected ? Theme.chosen : Color.clear)
             .contentShape(Rectangle())
             .opacity(usable ? 1 : 0.55)
         }

@@ -133,10 +133,7 @@ struct InboxLocalDraftView: View {
                              .compactMap { $0 }.joined(separator: " · "),
                          meta: message.scheduledAt.map { "Scheduled locally for \($0) · Will not auto-send" },
                          subtitleLines: 2) {
-                Text(queued ? "Queued" : "Draft")
-                    .font(Theme.font(14, weight: .medium))
-                    .foregroundStyle(queued ? Theme.warning : Theme.muted)
-                    .lineLimit(1).fixedSize()
+                StatusWord(text: queued ? "Queued" : "Draft", tint: queued ? Theme.warning : nil)
             }
             if !items.isEmpty {
                 ThorbisMenu(items: items, accessibilityLabel: "Options for the draft to \(message.recipient)") {
@@ -159,7 +156,7 @@ struct InboxLocalDraftView: View {
                 PaperHeader(title: "Message drafts", subtitle: subtitle(bound: bound))
                 VStack(alignment: .leading, spacing: 12) {
                     if let actionError {
-                        Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: actionError)
                             .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
                     }
                     if bound {
@@ -188,7 +185,7 @@ struct InboxLocalDraftView: View {
             }
             .padding(.bottom, 24)
         }
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             PaperActionBar(title: "New draft", symbol: "square.and.pencil", disabled: !bound) { present(InboxComposer()) }
@@ -262,7 +259,7 @@ private struct InboxLocalComposerView: View {
                     }
                     Text("Queued means held on this screen. No message will be delivered or sent automatically.")
                         .font(Theme.font(13)).foregroundStyle(Theme.muted)
-                    if let error { Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive) }
+                    if let error { ProblemLine(message: error) }
                 }
                 .padding(.horizontal, Theme.gutter).padding(.top, 8).padding(.bottom, 24)
             }

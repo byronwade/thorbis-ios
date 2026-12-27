@@ -8,7 +8,7 @@ import UIKit
 enum QuickNotes {
     static let phrases = [
         "Customer not home",
-        "Needs part — returning",
+        "Needs a part, returning",
         "Photos added",
         "Explained options to customer",
         "Work complete, tested",
@@ -162,8 +162,8 @@ private final class DictationEngine: @unchecked Sendable {
     private enum DictationError: Error { case noInput }
 }
 
-/// The quiet row of one-tap phrases above the note field. Paper F7's chips: a pill on the field
-/// fill with a Semibold word and no rim, a full 44pt tall so a gloved thumb lands on it.
+/// The quiet row of one-tap phrases above the note field: the same chips as every filter row, with a
+/// target 44 tall so a gloved thumb lands on them.
 struct QuickNotesRow: View {
     let insert: (String) -> Void
     var body: some View {
@@ -171,7 +171,7 @@ struct QuickNotesRow: View {
             HStack(spacing: 8) {
                 ForEach(QuickNotes.phrases, id: \.self) { phrase in
                     Button { insert(phrase) } label: {
-                        Text(phrase).paperButton(.secondary, tone: .quiet)
+                        PaperChoiceChipLabel(title: phrase, isOn: false)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Add “\(phrase)”")

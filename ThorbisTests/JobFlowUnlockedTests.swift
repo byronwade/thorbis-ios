@@ -269,6 +269,13 @@ final class JobFlowUnlockedTests: XCTestCase {
         XCTAssertEqual(EstimateCreationRecovery.refusalMessage(invalid, creating: true), invalid.localizedDescription)
     }
 
+    func testARefusedDiscountOnANewEstimateIsNotCalledASwitchedOffFeature() {
+        let overLimit = Problem(title: "authorization", status: 403, detail: "not permitted: estimate.discount (condition_exceeded)", category: "authorization")
+        for creating in [true, false] {
+            XCTAssertEqual(EstimateCreationRecovery.refusalMessage(overLimit, creating: creating), EstimateSaveFailure.discountOverLimitMessage)
+        }
+    }
+
     // MARK: Media limits, order and retry
 
     func testAllowedTypesAreTheServers() {

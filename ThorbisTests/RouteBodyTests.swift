@@ -92,6 +92,34 @@ final class RouteBodyTests: XCTestCase {
         XCTAssertEqual((body["grants"] as? [Any])?.count, 0)
     }
 
+    func testReadyMadeRoleNamesItsPresetAndSendsNoGrantsOfItsOwn() async throws {
+        let roleID = "00000000-0000-4000-8000-000000000779"
+        let catalog = #"{"capabilities":[],"presets":[{"id":"owner","version":3,"label":"Owner","description":"Everything","grants":[]},{"id":"manager","version":3,"label":"Manager","description":"Runs the day","grants":[{"capability":"invoice.refund","scope":"organization","conditions":{"maxRefundAmount":50000}}]},{"id":"csr","version":1,"label":"CSR","description":"Books jobs","grants":[]}]}"#
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, catalog), .init(201, #"{"id":"\#(roleID)","currentRevision":1}"#)]),
+                               baseURL: "https://app.thorbis.com")
+        let presets = try await client.roleBuilderCatalog().presets
+        // Owner has its own page, and a role the company already has is not offered twice.
+        XCTAssertEqual(RoleBuilderCatalog.offered(presets, besides: ["csr"]).map(\.id), ["manager"])
+        let manager = try XCTUnwrap(RoleBuilderCatalog.offered(presets, besides: []).first)
+        XCTAssertEqual(manager.grants.first?.conditions?["maxRefundAmount"], 50_000)
+        let created = try await client.createOrganizationRole(from: manager, idempotencyKey: "k-preset")
+        XCTAssertEqual(created.id, roleID)
+        let request = try XCTUnwrap(URLProtocolFixture.recorded.last)
+        XCTAssertEqual(request.url?.path, "/v1/organization/roles")
+        let body = try json(request.body)
+        XCTAssertEqual(body["name"] as? String, "Manager")
+        XCTAssertEqual((body["sourcePreset"] as? [String: Any])?["id"] as? String, "manager")
+        XCTAssertEqual((body["sourcePreset"] as? [String: Any])?["version"] as? Int, 3)
+        XCTAssertNil(body["grants"])
+    }
+
+    func testAnOlderCatalogWithoutPresetsStillReads() async throws {
+        let client = APIClient(session: URLProtocolFixture.session([.init(200, #"{"capabilities":[]}"#)]), baseURL: "https://app.thorbis.com")
+        let presets = try await client.roleBuilderCatalog().presets
+        XCTAssertNil(presets)
+        XCTAssertTrue(RoleBuilderCatalog.offered(presets, besides: []).isEmpty)
+    }
+
     func testPersonOverrideRevokesWithNullPolicyAndTargetsTheMember() async throws {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, "{}"), .init(200, "{}")]), baseURL: "https://app.thorbis.com")
         try await client.saveMemberOverride("mem_42", grants: [RoleGrant(capability: "job.assign", scope: "team")], denies: ["invoice.refund"],

@@ -44,6 +44,8 @@ struct JobMediaView: View {
     let jobID: String
     /// One-shot capture request from the job screen; nil leaves the screen as it opens today.
     var launch: Binding<JobMediaLaunch?> = .constant(nil)
+    /// Opens a photo the office added on the web; the job screen owns that page.
+    var openWebPhoto: (LegacyCustomerPhoto) -> Void = { _ in }
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var pendingMedia: PendingMediaStore
@@ -59,6 +61,10 @@ struct JobMediaView: View {
     @State private var pageError: String?
     @State private var pageErrorScope: JobMediaReadScope?
     @State private var retryPage = false
+    /// Photos the office added on the web, and the scope they were read in.
+    @State private var webPhotos: [JobPhotoRecord] = []
+    @State private var webPhotosScope: JobMediaReadScope?
+    @State private var webPhotosFailed = false
     @State private var previewScope: JobMediaReadScope?
     @State private var previewRecord: MediaAssetRecord?
     @State private var selection: PhotosPickerItem?
@@ -140,7 +146,11 @@ struct JobMediaView: View {
     }
     private var visible: [MediaAssetRecord] {
         guard let scope = readScope, scope == sourceScope else { return [] }
-        return records.filter { !$0.archived && !$0.isSignature }
+        return JobWebPhotos.withoutCopies(records.filter { !$0.archived && !$0.isSignature }, web: shownWebPhotos)
+    }
+    private var shownWebPhotos: [JobPhotoRecord] {
+        guard let scope = readScope, scope == webPhotosScope else { return [] }
+        return webPhotos
     }
     private var hasMore: Bool { readScope != nil && readScope == sourceScope && nextCursor != nil }
     private var previewIsCurrent: Bool {
@@ -197,6 +207,7 @@ struct JobMediaView: View {
                 justCapturedRow
                 emptyStates
                 if showsPhotos { photoSections }
+                if filter == .all && !selecting { webPhotoSection }
                 if showsDocuments { documentSection }
                 loadMoreRow
                 // Paper 21A has no caption under the grid; only what happened to a clip is said.
@@ -387,7 +398,7 @@ struct JobMediaView: View {
     /// Documents) under Activity's own chips. A page keeps one chip row, so the stage is one
     /// "Show" control over the grid at every text size; the untagged warning stays beside it.
     @ViewBuilder private var selectorRow: some View {
-        if readScope != nil && !(allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && !hasMore) {
+        if readScope != nil && !(allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && shownWebPhotos.isEmpty && !hasMore) {
             let counts = photoCounts
             let documentCount = documents.count + waitingDocuments.count
             let large = dynamicTypeSize.isAccessibilitySize
@@ -401,16 +412,10 @@ struct JobMediaView: View {
                 }, title: "Show", accessibilityLabel: "Show, \(filter.rawValue)") {
                     HStack(spacing: 6) {
                         Text("\(filter.rawValue) \u{00B7} \(stageCount(filter, counts: counts, documents: documentCount))")
-                            .font(Theme.font(14, weight: .medium)).monospacedDigit()
-                            .foregroundStyle(Theme.foreground)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .monospacedDigit().fixedSize(horizontal: false, vertical: true)
                         PaperIcon(.chevronDown, size: 12, color: Theme.muted).accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: PaperControl.chipHeight)
-                    .background(Theme.quietFill, in: Capsule())
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .choiceChip(isOn: true)
                 }
                 .accessibilityIdentifier("photo-filter-menu")
                 if counts.untagged > 0 || filter == .untagged { untaggedChip(counts.untagged) }
@@ -436,13 +441,14 @@ struct JobMediaView: View {
         }
     }
 
-    /// Loaded photos by stage, the ones still on this phone included.
+    /// Loaded photos by stage, the ones still on this phone included. Photos from the web have no
+    /// stage and can't be given one here, so they count only toward all of them.
     private var photoCounts: (all: Int, before: Int, after: Int, untagged: Int) {
         let tags = allPhotos.map(\.tags) + waiting.filter { $0.kind == "photo" }.map(\.tags)
         let before = tags.filter { $0.contains("Before") }.count
         let after = tags.filter { $0.contains("After") }.count
         let untagged = tags.filter { !$0.contains("Before") && !$0.contains("After") }.count
-        return (tags.count, before, after, untagged)
+        return (tags.count + shownWebPhotos.count, before, after, untagged)
     }
 
     /// "1 untagged": the warning chip; tapping it shows only the photos with no stage.
@@ -454,16 +460,9 @@ struct JobMediaView: View {
             HStack(spacing: 6) {
                 Circle().fill(Theme.warning).frame(width: 6, height: 6).accessibilityHidden(true)
                 Text("\(count) untagged")
-                    .font(Theme.font(14, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Theme.warning)
-                    .lineLimit(1)
+                    .monospacedDigit().lineLimit(1)
             }
-            .padding(.horizontal, 11)
-            .frame(minHeight: 40)
-            .background(Theme.warningSurface, in: Capsule())
-            .overlay { Capsule().strokeBorder(chosen ? Theme.warning : Color.clear, lineWidth: 1.5) }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .choiceChip(isOn: chosen)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Untagged")
@@ -500,7 +499,7 @@ struct JobMediaView: View {
                         Image(systemName: "doc.viewfinder").font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Theme.foreground)
                             .frame(width: 48, height: 48)
-                            .background(Theme.card, in: Circle())
+                            .background(Theme.panel, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(PressStyle())
@@ -565,9 +564,10 @@ struct JobMediaView: View {
                     Spacer(minLength: 8)
                     if pendingMedia.uploadingID == nil && !session.isOffline {
                         Button("Send now") { Task { await retryWaiting() } }
-                            .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
+                            .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                             .padding(.horizontal, 16).frame(minHeight: 44)
-                            .background(Theme.quietFill, in: Capsule())
+                            .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                             .buttonStyle(PressStyle())
                             .disabled(sends.isSending || !canAdd)
                             .accessibilityIdentifier("job-media-send-now")
@@ -599,9 +599,10 @@ struct JobMediaView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("OK") { self.importNotice = nil }
-                        .font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
+                        .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(Theme.quietFill, in: Capsule())
+                        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                         .buttonStyle(PressStyle())
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
@@ -634,7 +635,7 @@ struct JobMediaView: View {
 
     @ViewBuilder private var emptyStates: some View {
         // One empty state for the whole tab instead of two empty sections.
-        if allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && (currentPendingContext == nil || (pendingMedia.legacyCount == 0 && pendingMedia.storageWarning == nil)) && !loading && !hasMore && pageError == nil && readScope == sourceScope && readScope != nil {
+        if allPhotos.isEmpty && documents.isEmpty && waiting.isEmpty && shownWebPhotos.isEmpty && (currentPendingContext == nil || (pendingMedia.legacyCount == 0 && pendingMedia.storageWarning == nil)) && !loading && !hasMore && pageError == nil && readScope == sourceScope && readScope != nil {
             PaperEmptyState(symbol: "camera", title: "No photos yet",
                             message: canAdd ? "Take a before photo when you arrive. \(limitNote)" : nil)
         } else if !loading && showsPhotos && (!allPhotos.isEmpty || hasMore || !waiting.isEmpty) && photos.isEmpty && waitingPhotos.isEmpty {
@@ -686,6 +687,38 @@ struct JobMediaView: View {
                 }
             }
         }
+    }
+
+    /// What the office added on the web, on its own under the phone's photos: they can be opened,
+    /// not tagged or archived.
+    @ViewBuilder private var webPhotoSection: some View {
+        let shown = shownWebPhotos
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                JobPanelLabel(title: "Added on the web", count: "\(shown.count)")
+                LazyVGrid(columns: gridColumns, spacing: MediaGridMetrics.spacing) {
+                    ForEach(shown) { photo in webPhotoTile(photo) }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("job-media-web-photos")
+        }
+        if webPhotosFailed {
+            ErrorBanner(message: "Photos added on the web couldn\u{2019}t be loaded.") {
+                if let scope = readScope { await loadWebPhotos(scope) }
+            }
+            .padding(.horizontal, -16)
+        }
+    }
+
+    private func webPhotoTile(_ photo: JobPhotoRecord) -> some View {
+        Button { openWebPhoto(LegacyCustomerPhoto(record: photo, jobID: jobID)) } label: {
+            MediaTile(stage: nil, state: .stored) { LegacyCustomerThumbnail(record: photo, jobID: jobID) }
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Photo added on the web")
+        .accessibilityValue(JobFiltering.date(photo.createdAt).map { photoDayLabel($0) } ?? "")
+        .accessibilityIdentifier("job-media-web-photo-\(photo.id)")
     }
 
     private func photoGroupLabel(_ group: JobPhotoDateGroups.Group, first: Bool) -> some View {
@@ -888,14 +921,14 @@ struct JobMediaView: View {
                     ThorbisMenuItem("No stage", icon: "tag.slash") { Task { await retagPicked(.other) } },
                 ], title: "Tag", accessibilityLabel: "Tag") {
                     HStack(spacing: 6) {
-                        Image(systemName: "tag").font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                        Image(systemName: "tag").font(.system(size: 14, weight: .medium)).accessibilityHidden(true)
                         if !compact { Text("Tag").lineLimit(1) }
                     }
                     .paperButton(.secondary, tone: .quiet)
                 }
                 .accessibilityIdentifier("job-media-tag-picked")
                 Button { Task { await sharePicked() } } label: {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.foreground)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -903,7 +936,7 @@ struct JobMediaView: View {
                 .accessibilityLabel("Share")
                 Button { confirmBulkArchive = true } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "trash").font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                        Image(systemName: "trash").font(.system(size: 14, weight: .medium)).accessibilityHidden(true)
                         if !compact { Text("Delete").font(Theme.font(15, weight: .semibold)).lineLimit(1) }
                     }
                     .foregroundStyle(Theme.destructive)
@@ -919,7 +952,7 @@ struct JobMediaView: View {
         }
         .padding(.leading, 20).padding(.trailing, 8)
         .frame(minHeight: 52)
-        .background(Theme.card, in: Capsule())
+        .background(Theme.panel, in: Capsule())
         .shadow(color: .black.opacity(0.35), radius: 14, y: 10)
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
@@ -1098,6 +1131,7 @@ struct JobMediaView: View {
         loading = true
         loadingMore = false
         defer { if pageRequest == request { loading = false } }
+        async let web: Void = loadWebPhotos(scope)
         do {
             let page = try await api.fieldMediaPage(jobID)
             guard !Task.isCancelled, pageRequest == request, readScope == scope else { return }
@@ -1109,6 +1143,21 @@ struct JobMediaView: View {
         } catch {
             guard pageRequest == request, readScope == scope else { return }
             pageError = error.localizedDescription; pageErrorScope = scope; retryPage = false
+        }
+        await web
+    }
+
+    private func loadWebPhotos(_ scope: JobMediaReadScope) async {
+        do {
+            let loaded = try await JobWebPhotos.load(scope.job, organizationID: scope.organization, api: api)
+            guard readScope == scope else { return }
+            webPhotos = loaded
+            webPhotosScope = scope
+            webPhotosFailed = false
+        } catch is CancellationError {
+        } catch {
+            guard readScope == scope else { return }
+            webPhotosFailed = !JobWebPhotos.isQuiet(error)
         }
     }
 
@@ -1376,6 +1425,8 @@ struct JobMediaView: View {
             attempted.formUnion(batch.map(\.id))
             let before = Set(waiting.map(\.id))
             await pendingMedia.drain(api: api, jobID: jobID, canUpload: { session.can("job.edit", feature: "jobs") })
+            // Another screen's send may have taken these in: wait for it, so the grid shows them.
+            await pendingMedia.sendEnded()
             let after = Set(waiting.map(\.id))
             if !before.subtracting(after).isEmpty { sent = true }
             // A failure or lost connection leaves items behind; try again on the next save or reconnect.
@@ -1730,7 +1781,7 @@ struct MediaAddDocumentSheet: View {
                 VStack(spacing: 8) {
                     if canScan {
                         row("Camera scan", detail: "Turns paper into a clean PDF", brand: true, source: .scan) {
-                            PaperIcon(.documentScan, size: 22, color: Theme.brandText)
+                            PaperIcon(.documentScan, size: 22)
                         }
                     }
                     row("Photos", detail: "Pick from your photo library", brand: false, source: .photos) {
@@ -1752,7 +1803,8 @@ struct MediaAddDocumentSheet: View {
         .foregroundStyle(Theme.foreground)
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
+        .thorbisSheetSurface()
+        .presentationCornerRadius(Theme.cardRadius)
         .accessibilityIdentifier("media-add-document")
     }
 
@@ -1761,7 +1813,7 @@ struct MediaAddDocumentSheet: View {
             HStack(spacing: 14) {
                 mark()
                     .frame(width: 44, height: 44)
-                    .background(brand ? Theme.brandSurface : Theme.quietFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(Theme.font(16, weight: .semibold))
@@ -1773,8 +1825,8 @@ struct MediaAddDocumentSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
     }

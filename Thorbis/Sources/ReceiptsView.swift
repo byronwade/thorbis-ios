@@ -268,14 +268,14 @@ struct ReceiptsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             Button { share(chosen) } label: {
-                Text("Share CSV").paperButton(.secondary, tone: .brand)
+                Text("Share CSV").paperButton(.secondary, tone: .ink)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("receipts-share")
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 60)
-        .background(Theme.card, in: Capsule())
+        .background(Theme.panel, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
         .shadow(color: .black.opacity(0.25), radius: 12, y: 8)
         .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 8)
@@ -297,12 +297,12 @@ struct ReceiptsView: View {
                     }
                 }
                 if let message = actionError ?? model.error {
-                    Text(message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: message)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, Theme.gutter).padding(.top, 14)
                 }
                 if !model.bound {
-                    if model.error == nil { SkeletonRows(count: 3, leading: false, inset: 0).paperCardMargin().padding(.top, 22) }
+                    if model.error == nil { SkeletonPanel(count: 3).paperCardMargin().padding(.top, 22) }
                 } else if model.receipts.isEmpty {
                     PaperEmptyState(symbol: "doc.text", title: "No receipts yet",
                                     message: "Photograph a receipt and its merchant, date and total are read for you to check. Receipts stay on this phone; the office doesn\u{2019}t see them.",
@@ -321,7 +321,7 @@ struct ReceiptsView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("receipts-root")
         .placeBarCreate("Add receipt", shows: model.bound) { editor = ReceiptEditorRequest() }
@@ -451,7 +451,7 @@ private struct ReceiptDetailView: View {
                 }
                 // Paper 46A: the total in 28 Bold, the merchant in 16 Semibold, then when.
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(ReceiptFormat.amount(receipt.totalCents)).font(Theme.heading()).tracking(-0.56)
+                    Text(ReceiptFormat.amount(receipt.totalCents)).font(Theme.heading()).tracking(-0.36)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Text(receipt.merchant).font(Theme.font(16, weight: .semibold))
@@ -460,7 +460,7 @@ private struct ReceiptDetailView: View {
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if receipt.imageFile != nil, photo == nil {
-                        Text("Photo not found on this phone").font(Theme.font(14)).foregroundStyle(Theme.warning)
+                        Text("Photo not found on this phone").font(Theme.font(13)).foregroundStyle(Theme.foreground)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -468,7 +468,7 @@ private struct ReceiptDetailView: View {
             }
             .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.gutter - PaperCardMetrics.margin)
             }
@@ -499,7 +499,7 @@ private struct ReceiptDetailView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityElement(children: .combine)
             }
             Text("Saved on this phone only. The office doesn\u{2019}t see it.")
@@ -525,7 +525,7 @@ private struct ReceiptDetailView: View {
             .paperCardMargin().padding(.top, 14).padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if receipt != nil {
@@ -592,7 +592,7 @@ private struct ReceiptPhotoSheet: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 }
 
@@ -674,7 +674,7 @@ private struct ReceiptEditor: View {
                     PaperPageTitle(title: existing == nil ? "Add receipt" : "Edit receipt",
                                    columnInset: PaperCardMetrics.margin, underBar: false)
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                     }
@@ -711,7 +711,7 @@ private struct ReceiptEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Never pre-disabled: pressed with the merchant or total missing, it says which under it.
             PaperActionBar(title: "Save receipt", identifier: "receipts-save") { save() }
@@ -773,13 +773,13 @@ private struct ReceiptEditor: View {
     private func noteCard(title: String, body: String, busy: Bool) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Group {
-                if busy { ProgressView().tint(Theme.brandText) } else {
-                    PaperIcon(.placeBolt, size: 16, color: Theme.brandText)
+                if busy { ProgressView().tint(Theme.muted) } else {
+                    PaperIcon(.placeBolt, size: 16, color: Theme.muted)
                 }
             }
             .frame(width: 16, height: 16).padding(.top, 2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.brandText)
+                Text(title).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(body).font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -787,7 +787,7 @@ private struct ReceiptEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.brandSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("receipts-reading-note")
     }
@@ -840,7 +840,7 @@ private struct ReceiptEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 44 "Receipt details": the label on the left, the answer on the right, 56 tall.
@@ -883,7 +883,7 @@ private struct ReceiptEditor: View {
                 .accessibilityLabel("Date, \(Self.dayAndTime(date))")
                 .accessibilityIdentifier("receipts-date")
             }
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
     }
@@ -933,7 +933,7 @@ private struct ReceiptEditor: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Keeps the photo and fills in what Vision could read, leaving anything typed by hand alone.

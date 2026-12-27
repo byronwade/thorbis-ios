@@ -94,8 +94,13 @@ XCRUN = COMMON + textwrap.dedent("""\
             now = time.time()
             stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)) + ".%03d" % int((now % 1) * 1000)
             if tag.startswith("{"):
-                for message in json.loads(tag)["key"]:
+                event = json.loads(tag)
+                for message in event.get("key", []):
                     print(f"{stamp} Df backboardd[5334:466d] [com.apple.BackBoard:EventDelivery] {message}", flush=True)
+                # testmanagerd's and runningboardd's lines about a launch of the app (BYR-1945).
+                for process, message in event.get("daemon", []):
+                    pid = {"testmanagerd": 9342, "runningboardd": 3413}[process]
+                    print(f"{stamp} Df {process}[{pid}:1a2b] {message}", flush=True)
                 continue
             print(f"{stamp} E  backboardd[5334:3fcd5] [com.apple.BackBoard:TouchEvents] *** unknown digitizer <BKIOHIDService: 0x{tag}>", flush=True)
         sent = len(wanted)
@@ -171,6 +176,48 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
         keyed += 1
         key_lines(f"(r{keyed})", f"new key command registrations for pid:{pid} environment: keyboardFocus; token: "
                   f"0xBDCDB732; keyCommands: {{\\n    cmd: (f, k, n),\\n    cmd|shft: (n),\\n    glb: (r{keyed})\\n}}")
+    def daemon(marker, *pairs):
+        # testmanagerd's and runningboardd's lines, as [process, message]. The stand-in goes on only once
+        # they are in the file.
+        with open(os.path.join(STUB, "events"), "a") as handle:
+            handle.write(json.dumps({"daemon": [list(pair) for pair in pairs]}) + "\\n")
+        wait_for(lambda: contains("cancelled-taps.log", marker), f"the launch lines {marker} in the log")
+        time.sleep(0.02)
+    def app_target(pid):
+        return f"[app<com.thorbis.field((null))>:{pid}]"
+    def runner_grant():
+        # A request from testmanagerd for the test runner that went through, before any launch of the app.
+        runner = "[app<com.thorbis.field.uitests.xctrunner((null))>:9769]"
+        daemon(runner, ["runningboardd", f"Acquiring assertion targeting {runner} from originator "
+                                         "[osservice<com.apple.testmanagerd>:9342] with description x"])
+    def held_launch(name, pid):
+        # A test that failed in Set Up because runningboardd never saw testmanagerd's request for the app it
+        # launched, while the app was alive and ready; xcodebuild ended the app with SIGTERM after the test
+        # gave up. XCTest writes step times to 10 ms, so the end lines wait 20 ms after the Tear Down step.
+        started(name)
+        step("Set Up")
+        step("Open com.thorbis.field")
+        daemon(f"{app_target(pid)} as ready", ["runningboardd", f"Now tracking process: {app_target(pid)}"],
+               ["testmanagerd", f"Created process assertion for pid {pid}: <BKSProcessAssertion: 0x600002102120>, "
+                                "waiting for response from assertiond."],
+               ["runningboardd", f"Setting client for {app_target(pid)} as ready"])
+        say(f"<unknown>:0: error: {case_name(name)} : Failed to get background assertion for target app with pid "
+            f"{pid}: Timed out while acquiring background assertion.")
+        step("Tear Down")
+        time.sleep(0.02)
+        daemon(f"process {app_target(pid)} exited with context",
+               ["runningboardd", f"Removing process: {app_target(pid)}"],
+               ["runningboardd", f"Notifying connection [osservice<com.apple.SpringBoard>:3410] that process "
+                                 f"{app_target(pid)} exited with context <RBSProcessExitContext| specific, "
+                                 "status:<RBSProcessExitStatus| domain:signal(2) code:SIGTERM(15)>>"])
+        say(f"Test Case '{case_name(name)}' failed ({time.time() - began:.3f} seconds).")
+    def release(*pids):
+        # runningboardd at last logs the held requests, after the tests ended (20 ms on, past the end's
+        # millisecond).
+        time.sleep(0.02)
+        daemon(f"targeting {pids[-1]} from originator",
+               *[["runningboardd", f"Acquiring assertion targeting {pid} from originator "
+                                   "[osservice<com.apple.testmanagerd>:9342] with description x"] for pid in pids])
     def started(name):
         global began
         say(f"Test Case '{case_name(name)}' started.")
@@ -215,6 +262,12 @@ XCODEBUILD = COMMON + textwrap.dedent("""\
             chord(*item[1:])
         elif kind == "register":
             register(item[1])
+        elif kind == "runner_grant":
+            runner_grant()
+        elif kind == "held_launch":
+            held_launch(item[1], item[2])
+        elif kind == "release":
+            release(*item[1:])
         elif kind == "started":
             started(item[1])
         elif kind == "say":
@@ -574,6 +627,59 @@ class RunUITestsTests(unittest.TestCase):
             self.assertIn(clause, predicate)
         self.assertEqual(predicate.count("("), predicate.count(")"))
         self.assertIn('eventMessage CONTAINS "unknown digitizer"', SCRIPT.read_text().split("stop_watcher() {", 1)[1])
+
+    # A launch the test daemon never registered (BYR-1945).
+
+    def test_the_stream_also_keeps_the_launch_lines(self):
+        self.run_script(run_case(A, "passed") + summary(1, 0) + [["exit", 0]])
+        stream = [call for call in self.calls() if call[0] == "xcrun"][0]
+        predicate = stream[stream.index("--predicate") + 1]
+        self.assertTrue(predicate.startswith('process == "backboardd" AND (eventMessage CONTAINS "unknown digitizer" OR '))
+        for clause in ('(process == "testmanagerd" AND eventMessage CONTAINS "Created process assertion for pid ")',
+                       '(process == "runningboardd" AND ((eventMessage CONTAINS "Acquiring assertion targeting " AND '
+                       'eventMessage CONTAINS " from originator [osservice<com.apple.testmanagerd>:")',
+                       'eventMessage CONTAINS "Now tracking process: [app<com.thorbis.field"',
+                       'eventMessage CONTAINS "Setting client for [app<com.thorbis.field"',
+                       'eventMessage CONTAINS "Removing process: [app<com.thorbis.field"',
+                       '(eventMessage CONTAINS " that process [app<com.thorbis.field" AND '
+                       'eventMessage CONTAINS " exited with context ")'):
+            self.assertIn(clause, predicate)
+        self.assertEqual(predicate.count("("), predicate.count(")"))
+        self.assertIn('eventMessage CONTAINS "unknown digitizer"', SCRIPT.read_text().split("stop_watcher() {", 1)[1])
+
+    def test_every_run_prints_the_launch_hold_census(self):
+        result = self.run_script(run_case(A, "passed") + summary(1, 0) + [["exit", 0]])
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("SETTING launch-hold: read no (the log stream holds no request from testmanagerd)", result.stderr)
+        broken = self.run_script(run_case(A, "passed") + summary(1, 0) + [["exit", 0]], stream_broken=True)
+        self.assertEqual(broken.returncode, 0)
+        self.assertIn("SETTING launch-hold: read no (the log stream wrote nothing)", broken.stderr)
+
+    def test_a_held_launch_runs_once_more_and_passes_if_it_does(self):
+        first = [["runner_grant"], ["held_launch", A, 4242], ["release", 4242]] + summary(1, 1) + [["exit", 65]]
+        result = self.run_script(first)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reruns = self.reruns()
+        self.assertEqual(len(reruns), 1)
+        self.assert_rerun_of(reruns[0], A, 1)
+        self.assertIn(f"::warning::Running {A} once more by itself: XCTest's request to keep the app running reached "
+                      "runningboardd only after the test had ended", result.stdout)
+        self.assertIn("only after the test had ended, though the app's process was running and ready while the test "
+                      "waited (the decision gives the times). BYR-1945.", result.stdout)
+        self.assertIn("the launch was never registered in time", (self.evidence / "decision.txt").read_text())
+        self.assertIn(f"- `{A}`", self.summary.read_text())
+        self.assertIn("only after the test had ended, though the app's process was running and ready while the test "
+                      "waited (BYR-1945),", self.summary.read_text())
+        self.assertIn("### Tests run once more after a cancelled tap, a lost key chord or a launch that was never registered",
+                      self.summary.read_text())
+
+    def test_a_held_launch_that_fails_again_stands(self):
+        first = [["runner_grant"], ["held_launch", A, 4242], ["release", 4242]] + summary(1, 1) + [["exit", 65]]
+        result = self.run_script(first, reruns=["failed"])
+        self.assertEqual(result.returncode, 65)
+        self.assertEqual(len(self.reruns()), 1)
+        self.assertIn(f"::error::{A} did not pass when run once more", result.stdout)
+        self.assertFalse(self.summary.exists())
 
     def test_a_wrong_command_line_is_refused(self):
         result = subprocess.run(["bash", str(SCRIPT), "a", "b", "c", "d"], capture_output=True, text=True, timeout=30)

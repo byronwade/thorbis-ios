@@ -265,8 +265,8 @@ struct MediaPhotoViewer: View {
             .foregroundStyle(danger ? Theme.destructive : Color.white)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 64)
-            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(title)
@@ -301,7 +301,7 @@ private struct MediaViewerCircle: View {
     let symbol: String
 
     var body: some View {
-        Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+        Image(systemName: symbol).font(.system(size: 16, weight: .medium))
             .foregroundStyle(.white)
             .frame(width: 44, height: 44)
             .background(Color.white.opacity(0.14), in: Circle())
@@ -317,6 +317,9 @@ enum MediaCaptionWords {
     static func notSaved(_ error: Error?) -> String {
         guard let error, !(error is CancellationError) else { return "The caption wasn\u{2019}t saved. Try again." }
         if error.isConnectivityFailure { return "The caption wasn\u{2019}t saved. Check your connection and try again." }
+        if ProblemKind(error) == .forbidden {
+            return "The caption wasn\u{2019}t saved. Your role can\u{2019}t change this photo\u{2019}s caption. Ask your office for access."
+        }
         return "The caption wasn\u{2019}t saved. " + error.plainMessage()
     }
 }
@@ -564,7 +567,7 @@ struct MediaCompareView: View {
             // Paper 21P: a 2pt rule and a 40pt handle in the foreground tone; 56pt to grab.
             Rectangle().fill(Theme.foreground).frame(width: 2).offset(x: x - 1)
             Image(systemName: "chevron.left.chevron.right")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.background)
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.background)
                 .frame(width: 40, height: 40).background(Theme.foreground, in: Circle())
                 .frame(width: 56, height: 56).contentShape(Circle())
                 .offset(x: x - 28)

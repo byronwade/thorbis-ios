@@ -49,6 +49,9 @@ struct PendingOrganizationFacts {
         defaults.set(try? JSONEncoder().encode(all), forKey: storageKey)
     }
 
+    /// Changes not sent yet, for every company and person.
+    var count: Int { load().values.reduce(0) { $0 + $1.count } }
+
     func changes(actorID: String, organizationID: String) -> [Change] {
         load()[scope(actorID: actorID, organizationID: organizationID)] ?? []
     }
