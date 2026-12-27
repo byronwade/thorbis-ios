@@ -517,8 +517,8 @@ struct CreateCompanyForm: View {
 
 // MARK: - Company details (organization facts)
 
-struct OrganizationProfile: Decodable, Equatable {
-    struct Fact: Decodable, Equatable {
+struct OrganizationProfile: Decodable, Equatable, Sendable {
+    struct Fact: Decodable, Equatable, Sendable {
         let factKey: String
         let label: String
         let value: String?
@@ -537,7 +537,7 @@ struct OrganizationProfile: Decodable, Equatable {
             else { value = nil }
         }
     }
-    struct Entry: Decodable, Equatable {
+    struct Entry: Decodable, Equatable, Sendable {
         let factKey: String
         let label: String
         let tier: Int
@@ -999,7 +999,7 @@ struct CompanyFeaturesView: View {
 
 @MainActor
 final class BusinessSetupModel: ObservableObject {
-    enum Step: String, CaseIterable, Identifiable {
+    enum Step: String, CaseIterable, Identifiable, Sendable {
         case details, payments, services, team
         var id: String { rawValue }
 
@@ -1035,7 +1035,7 @@ final class BusinessSetupModel: ObservableObject {
     @Published var loaded = false
     @Published private(set) var unavailable: Set<Step> = []
     private var refreshID = UUID()
-    private struct Scope: Equatable {
+    private struct Scope: Equatable, Sendable {
         let actor: String
         let organization: String
         let sessionGeneration: UUID
@@ -1074,6 +1074,68 @@ final class BusinessSetupModel: ObservableObject {
         }
     }
 
+    private enum StepCheck: Sendable {
+        case done, incomplete, unknown
+    }
+
+    private func isRefreshCurrent(id: UUID, binding: Scope, api: APIClient, session: SessionController) -> Bool {
+        refreshID == id && binding == scope(api: api, session: session) && !Task.isCancelled
+    }
+
+    private func checkDetails(api: APIClient, session: SessionController, id: UUID, binding: Scope) async -> StepCheck {
+        do {
+            let profile = try await api.organizationProfile(requireFresh: true)
+            guard isRefreshCurrent(id: id, binding: binding, api: api, session: session) else { return .unknown }
+            if profile.organizationId != binding.organization { return .unknown }
+            return profile.coreReady ? .done : .incomplete
+        } catch {
+            return .unknown
+        }
+    }
+
+    private func checkPayments(api: APIClient, session: SessionController, id: UUID, binding: Scope) async -> StepCheck {
+        do {
+            let ready = try await api.merchantReadiness(requireFresh: true).chargesReady
+            guard isRefreshCurrent(id: id, binding: binding, api: api, session: session) else { return .unknown }
+            return ready ? .done : .incomplete
+        } catch {
+            return .unknown
+        }
+    }
+
+    private func checkServices(api: APIClient, session: SessionController, id: UUID, binding: Scope) async -> StepCheck {
+        do {
+            let page = try await api.priceBookItems(limit: 1, requireFresh: true)
+            guard isRefreshCurrent(id: id, binding: binding, api: api, session: session) else { return .unknown }
+            return page.items.isEmpty ? .incomplete : .done
+        } catch {
+            return .unknown
+        }
+    }
+
+    private func fetchTeamInvitations(api: APIClient, session: SessionController, id: UUID, binding: Scope) async -> [TeamInvitation]? {
+        try? await api.pendingInvitations(requireComplete: true, whileCurrent: { [weak self] in
+            self?.isRefreshCurrent(id: id, binding: binding, api: api, session: session) ?? false
+        })
+    }
+
+    private func fetchTeamMembers(api: APIClient, session: SessionController, id: UUID, binding: Scope) async -> [RoleMember]? {
+        try? await api.roleMembers(requireComplete: true, whileCurrent: { [weak self] in
+            self?.isRefreshCurrent(id: id, binding: binding, api: api, session: session) ?? false
+        })
+    }
+
+    private func checkTeam(api: APIClient, session: SessionController, id: UUID, binding: Scope) async -> StepCheck {
+        async let invitedTask = fetchTeamInvitations(api: api, session: session, id: id, binding: binding)
+        async let membersTask = fetchTeamMembers(api: api, session: session, id: id, binding: binding)
+        let invited = await invitedTask
+        let members = await membersTask
+        guard isRefreshCurrent(id: id, binding: binding, api: api, session: session) else { return .unknown }
+        if invited?.isEmpty == false || (members?.count ?? 0) > 1 { return .done }
+        if invited == nil || members == nil { return .unknown }
+        return .incomplete
+    }
+
     /// An unsuccessful read is unknown, never evidence that setup is incomplete.
     func refresh(api: APIClient, session: SessionController) async {
         let id = UUID()
@@ -1085,43 +1147,32 @@ final class BusinessSetupModel: ObservableObject {
         let visible = binding.visible
         loaded = false
         resultScope = nil
+        async let detailsOutcome: StepCheck? = visible.contains(.details)
+            ? checkDetails(api: api, session: session, id: id, binding: binding)
+            : nil
+        async let paymentsOutcome: StepCheck? = visible.contains(.payments)
+            ? checkPayments(api: api, session: session, id: id, binding: binding)
+            : nil
+        async let servicesOutcome: StepCheck? = visible.contains(.services)
+            ? checkServices(api: api, session: session, id: id, binding: binding)
+            : nil
+        async let teamOutcome: StepCheck? = visible.contains(.team)
+            ? checkTeam(api: api, session: session, id: id, binding: binding)
+            : nil
+        let detailsCheck = await detailsOutcome
+        let paymentsCheck = await paymentsOutcome
+        let servicesCheck = await servicesOutcome
+        let teamCheck = await teamOutcome
+        guard isRefreshCurrent(id: id, binding: binding, api: api, session: session) else { return }
         var next: Set<Step> = []
         var unknown: Set<Step> = []
-        func stillCurrent() -> Bool {
-            refreshID == id && binding == scope(api: api, session: session) && !Task.isCancelled
-        }
-        if visible.contains(.details) {
-            do {
-                let profile = try await api.organizationProfile(requireFresh: true)
-                guard stillCurrent() else { return }
-                if profile.organizationId != binding.organization { unknown.insert(.details) }
-                else if profile.coreReady { next.insert(.details) }
-            } catch { unknown.insert(.details) }
-            guard stillCurrent() else { return }
-        }
-        if visible.contains(.payments) {
-            do { if try await api.merchantReadiness(requireFresh: true).chargesReady { next.insert(.payments) } }
-            catch { unknown.insert(.payments) }
-            guard stillCurrent() else { return }
-        }
-        if visible.contains(.services) {
-            do { let page = try await api.priceBookItems(limit: 1, requireFresh: true); if !page.items.isEmpty { next.insert(.services) } }
-            catch { unknown.insert(.services) }
-            guard stillCurrent() else { return }
-        }
-        if visible.contains(.team) {
-            let invited = try? await api.pendingInvitations(requireComplete: true, whileCurrent: stillCurrent)
-            guard stillCurrent() else { return }
-            if invited?.isEmpty == false {
-                next.insert(.team)
-            } else {
-                let members = try? await api.roleMembers(requireComplete: true, whileCurrent: stillCurrent)
-                guard stillCurrent() else { return }
-                if let members, members.count > 1 { next.insert(.team) }
-                else if invited == nil || members == nil { unknown.insert(.team) }
+        for (step, outcome) in [(.details, detailsCheck), (.payments, paymentsCheck), (.services, servicesCheck), (.team, teamCheck)] {
+            switch outcome {
+            case .done: next.insert(step)
+            case .unknown: unknown.insert(step)
+            case .incomplete, nil: break
             }
         }
-        guard stillCurrent() else { return }
         resultScope = binding
         done = next
         unavailable = unknown

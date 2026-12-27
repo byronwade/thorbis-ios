@@ -218,27 +218,44 @@ struct WorkspacePriceBookView: View {
     private var currentItems: [PriceBookListItem] { hasCurrentOwner ? items : [] }
     private var currentCursor: String? { hasCurrentOwner ? nextCursor : nil }
 
-    private var categories: [String] {
-        ["All"] + Array(Set(currentItems.map { $0.kind.capitalized })).sorted()
+    private struct Grouping {
+        let categories: [String]
+        let groups: [(name: String, items: [PriceBookListItem])]
+        var firstVisibleGroup: String? { groups.first?.name }
     }
 
-    /// The first group with rows on screen; its label sits closer to the search field.
-    private var firstVisibleGroup: String? {
-        categories.first { name in
-            name != "All" && (category == "All" || category == name) && visibleItems.contains { $0.kind.capitalized == name }
+    /// Single-pass O(N) scan producing the kind tabs and filtered, pre-grouped items.
+    private func makeGrouping(for items: [PriceBookListItem]) -> Grouping {
+        var kindSet = Set<String>()
+        var buckets: [String: [PriceBookListItem]] = [:]
+        let activeCategory = category
+        let query = search
+        let hasSearch = !query.isEmpty
+        for item in items {
+            let kindName = item.kind.capitalized
+            kindSet.insert(kindName)
+            guard activeCategory == "All" || kindName == activeCategory else { continue }
+            if hasSearch {
+                guard item.description.localizedCaseInsensitiveContains(query) ||
+                      item.kind.localizedCaseInsensitiveContains(query) ||
+                      item.unit.localizedCaseInsensitiveContains(query) else { continue }
+            }
+            buckets[kindName, default: []].append(item)
         }
-    }
-
-    private var visibleItems: [PriceBookListItem] {
-        currentItems.filter { item in
-            (category == "All" || item.kind.capitalized == category) &&
-            (search.isEmpty || item.description.localizedCaseInsensitiveContains(search) ||
-             item.kind.localizedCaseInsensitiveContains(search) ||
-             item.unit.localizedCaseInsensitiveContains(search))
+        let sortedKinds = kindSet.sorted()
+        let categories = ["All"] + sortedKinds
+        let groups: [(name: String, items: [PriceBookListItem])] = sortedKinds.compactMap { name in
+            guard let grouped = buckets[name], !grouped.isEmpty else { return nil }
+            return (name: name, items: grouped)
         }
+        return Grouping(categories: categories, groups: groups)
     }
 
     var body: some View {
+        let itemsToShow = currentItems
+        let grouping = makeGrouping(for: itemsToShow)
+        let categories = grouping.categories
+        let firstVisibleGroup = grouping.firstVisibleGroup
         VStack(spacing: 0) {
             if !canList || localScope == nil {
                 PaperEmptyState(symbol: "book.closed", title: "You can't see the price book",
@@ -247,9 +264,9 @@ struct WorkspacePriceBookView: View {
                 // Paper 34: the title and count, the search field on the card, then one segment per
                 // kind ("All · 212" first). The chosen kind also reads in the subtitle.
                 PaperHeader(title: "Price book",
-                            subtitle: "\(currentItems.count) item\(currentItems.count == 1 ? "" : "s")\(currentCursor == nil ? "" : " loaded")\(category == "All" ? "" : " · showing \(category.lowercased())")")
+                            subtitle: "\(itemsToShow.count) item\(itemsToShow.count == 1 ? "" : "s")\(currentCursor == nil ? "" : " loaded")\(category == "All" ? "" : " · showing \(category.lowercased())")")
                     .environment(\.paperMenuButton, false)
-                searchBar.padding(.top, 2)
+                searchBar(categories: categories).padding(.top, 2)
                 if categories.count > 1 {
                     PaperTabs(options: categories.map { $0 == "All" ? allLabel : $0 }, selection: categorySelection)
                         .padding(.top, 12)
@@ -266,61 +283,60 @@ struct WorkspacePriceBookView: View {
                                     .disabled(loading)
                             }.frame(minHeight: 44).padding(.horizontal, ListRoom.gutter)
                         }
-                        if (loading || !hasCurrentOwner) && currentItems.isEmpty && error == nil { ListRoomSkeleton(count: 6, threeLines: false) }
-                        ForEach(categories.filter { $0 != "All" && (category == "All" || category == $0) }, id: \.self) { groupName in
-                            let grouped = visibleItems.filter { $0.kind.capitalized == groupName }
-                            if !grouped.isEmpty {
-                                // v2 List room, like Jobs and Customers: the group's 13 Medium label with
-                                // its count on the canvas (it folds the group), then the rows, no panel.
-                                Button {
-                                    if collapsedGroups.contains(groupName) { collapsedGroups.remove(groupName) }
-                                    else { collapsedGroups.insert(groupName) }
-                                } label: {
-                                    // Paper 34: the fold chevron leads, the label in 13 Semibold, the count
-                                    // trails; 22 above (16 under the segments) and 8 above the card.
-                                    HStack(alignment: .center, spacing: 6) {
-                                        PaperIcon(.chevronDown, size: 12, color: Theme.muted)
-                                            .rotationEffect(.degrees(collapsedGroups.contains(groupName) ? -90 : 0))
-                                        Text(groupName).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        Text("\(grouped.count)").font(Theme.font(13)).foregroundStyle(Theme.muted)
-                                    }
-                                    .padding(.horizontal, PaperCardMetrics.margin + 4)
-                                    .padding(.top, groupName == firstVisibleGroup ? 16 : 22).padding(.bottom, 8)
-                                    .frame(minHeight: 44, alignment: .bottom)
-                                    .contentShape(Rectangle())
+                        if (loading || !hasCurrentOwner) && itemsToShow.isEmpty && error == nil { ListRoomSkeleton(count: 6, threeLines: false) }
+                        ForEach(grouping.groups, id: \.name) { entry in
+                            let groupName = entry.name
+                            let grouped = entry.items
+                            // v2 List room, like Jobs and Customers: the group's 13 Medium label with
+                            // its count on the canvas (it folds the group), then the rows, no panel.
+                            Button {
+                                if collapsedGroups.contains(groupName) { collapsedGroups.remove(groupName) }
+                                else { collapsedGroups.insert(groupName) }
+                            } label: {
+                                // Paper 34: the fold chevron leads, the label in 13 Semibold, the count
+                                // trails; 22 above (16 under the segments) and 8 above the card.
+                                HStack(alignment: .center, spacing: 6) {
+                                    PaperIcon(.chevronDown, size: 12, color: Theme.muted)
+                                        .rotationEffect(.degrees(collapsedGroups.contains(groupName) ? -90 : 0))
+                                    Text(groupName).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text("\(grouped.count)").font(Theme.font(13)).foregroundStyle(Theme.muted)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("\(groupName), \(grouped.count)\(currentCursor == nil ? "" : " loaded")")
-                                .accessibilityValue(collapsedGroups.contains(groupName) ? "Collapsed" : "Expanded")
-                                if !collapsedGroups.contains(groupName) {
-                                    // Paper 34: the group's items on one card (radius 20, 16 from the
-                                    // edges), a hairline between rows.
-                                    LazyVStack(spacing: 0) {
-                                        ForEach(Array(grouped.enumerated()), id: \.element.id) { index, item in
-                                            Group {
-                                                if canViewDetail {
-                                                    NavigationLink {
-                                                        WorkspacePriceBookDetailView(api: api, id: item.id, canEdit: canEdit).thorbisBackButton()
-                                                    } label: { row(item, showFullDescription: showingPreviousItems) }
-                                                    .buttonStyle(RowPressStyle())
-                                                } else if showingPreviousItems {
-                                                    // Preserve the previously visible description without opening new detail under stale authority.
-                                                    row(item, showFullDescription: true)
-                                                } else {
-                                                    Button {
-                                                        if let scope = localScope { localDetail = PriceBookLocalSelection(item: item, scope: scope) }
-                                                    } label: { row(item) }.buttonStyle(RowPressStyle())
-                                                }
+                                .padding(.horizontal, PaperCardMetrics.margin + 4)
+                                .padding(.top, groupName == firstVisibleGroup ? 16 : 22).padding(.bottom, 8)
+                                .frame(minHeight: 44, alignment: .bottom)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(groupName), \(grouped.count)\(currentCursor == nil ? "" : " loaded")")
+                            .accessibilityValue(collapsedGroups.contains(groupName) ? "Collapsed" : "Expanded")
+                            if !collapsedGroups.contains(groupName) {
+                                // Paper 34: the group's items on one card (radius 20, 16 from the
+                                // edges), a hairline between rows.
+                                LazyVStack(spacing: 0) {
+                                    ForEach(Array(grouped.enumerated()), id: \.element.id) { index, item in
+                                        Group {
+                                            if canViewDetail {
+                                                NavigationLink {
+                                                    WorkspacePriceBookDetailView(api: api, id: item.id, canEdit: canEdit).thorbisBackButton()
+                                                } label: { row(item, showFullDescription: showingPreviousItems) }
+                                                .buttonStyle(RowPressStyle())
+                                            } else if showingPreviousItems {
+                                                // Preserve the previously visible description without opening new detail under stale authority.
+                                                row(item, showFullDescription: true)
+                                            } else {
+                                                Button {
+                                                    if let scope = localScope { localDetail = PriceBookLocalSelection(item: item, scope: scope) }
+                                                } label: { row(item) }.buttonStyle(RowPressStyle())
                                             }
-                                            .environment(\.paperRowInset, PaperCardMetrics.inset)
-                                            .overlay(alignment: .top) { if index > 0 { WellDivider() } }
                                         }
+                                        .environment(\.paperRowInset, PaperCardMetrics.inset)
+                                        .overlay(alignment: .top) { if index > 0 { WellDivider() } }
                                     }
-                                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-                                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-                                    .padding(.horizontal, PaperCardMetrics.margin)
                                 }
+                                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                                .padding(.horizontal, PaperCardMetrics.margin)
                             }
                         }
                         if currentCursor != nil {
@@ -332,8 +348,8 @@ struct WorkspacePriceBookView: View {
                             .disabled(loading)
                             .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
                         }
-                        if hasCurrentOwner && visibleItems.isEmpty && !loading && error == nil {
-                            if currentItems.isEmpty {
+                        if hasCurrentOwner && grouping.groups.isEmpty && !loading && error == nil {
+                            if itemsToShow.isEmpty {
                                 ListRoomEmpty(glyph: .priceBook, title: "No price book items",
                                               message: canEdit ? "Services, parts and fees you add here fill estimates and invoices." : "Services, parts and fees your office adds show up here.",
                                               actionTitle: canEdit ? "Add an item" : nil, action: { creating = true })
@@ -438,7 +454,7 @@ struct WorkspacePriceBookView: View {
 
     /// Paper 34: the search field on the card (46 tall, radius 14), under the title. It narrows the
     /// items already on the phone, so it says what it searches.
-    private var searchBar: some View {
+    private func searchBar(categories: [String]) -> some View {
         HStack(spacing: 8) {
             PaperIcon(.search, size: 18, color: Theme.muted).accessibilityHidden(true)
             TextField("Search price book", text: $search, prompt: .placeholder("Search or ask"))

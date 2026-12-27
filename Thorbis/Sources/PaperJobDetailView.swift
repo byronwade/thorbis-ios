@@ -175,6 +175,7 @@ struct JobDetailView: View {
     /// The first page of the visit's photos (the strip on Overview, thumbnails in Activity).
     @State private var mediaPhotos: [MediaAssetRecord] = []
     @State private var mediaHasMore = false
+    @State private var thumbnailEpoch = UUID()
     /// The server's closeout checklist, read while on site for "Before you wrap up". Nil hides it.
     @State private var closeout: FieldCloseout?
     /// The workspace's business phone, when this role can read it, for the on-site call circle.
@@ -581,6 +582,9 @@ struct JobDetailView: View {
         }
         .task(id: job?.status) {
             if let job, JobFieldSteps.step(for: job.status) != nil { visitSeen = true }
+        }
+        .onChange(of: liveMediaCountContext) { _, nextContext in
+            if nextContext == nil { thumbnailEpoch = UUID() }
         }
         .thorbisDestination(isPresented: $showAtAddress) {
             if let job { atAddressScreen(job) }
@@ -3185,7 +3189,7 @@ struct JobDetailView: View {
                             Button { openPhotos() } label: {
                                 Color.clear
                                     .frame(width: 96, height: 96)
-                                    .overlay(MediaThumbnail(record: photo))
+                                    .overlay(MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch))
                                     // Paper F3: the photo's own caption sits on its tile ("Condenser").
                                     .overlay(alignment: .bottomLeading) {
                                         if let caption = photo.caption, !caption.isEmpty {
@@ -4406,7 +4410,7 @@ struct JobDetailView: View {
                     HStack(spacing: 8) {
                         ForEach(entry.photos.prefix(3)) { photo in
                             Color.clear.frame(width: 60, height: 60)
-                                .overlay(MediaThumbnail(record: photo))
+                                .overlay(MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }

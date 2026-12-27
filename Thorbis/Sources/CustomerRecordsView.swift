@@ -21,6 +21,7 @@ struct CustomerRecordsView: View {
     @State private var mediaFilter = "All"
     /// Older jobs fold to one line until "Show".
     @State private var shownMediaJobs: Set<String> = []
+    @State private var thumbnailEpoch = UUID()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.paperGroupedWells) private var wells
     @State private var openedLegacy: LegacyCustomerPhoto?
@@ -76,6 +77,7 @@ struct CustomerRecordsView: View {
             }
             if parts.contains(.activity) { activitySection }
         }
+        .onChange(of: customerID) { _, _ in thumbnailEpoch = UUID() }
         .thorbisDestination(item: $openedLegacy) { photo in
             LegacyCustomerPhotoDetail(photo: photo)
         }
@@ -195,7 +197,7 @@ struct CustomerRecordsView: View {
             } else {
                 Button { openedRoute = .media(jobID: jobID, assetID: asset.id) } label: {
                     mediaTileBody(stage: stage, caption: large ? (asset.uploadState == "stored" ? title : asset.uploadState.statusLabel) : nil, large: large) {
-                        MediaThumbnail(record: asset)
+                        MediaThumbnail(record: asset, authorizationEpoch: thumbnailEpoch)
                     }
                 }
                 .buttonStyle(.plain).disabled(asset.uploadState != "stored")
@@ -310,7 +312,7 @@ struct CustomerRecordsView: View {
             } else {
                 Button { openedRoute = .media(jobID: jobID, assetID: asset.id) } label: {
                     photoCardBody(title: title, status: asset.uploadState == "stored" ? nil : asset.uploadState.statusLabel) {
-                        MediaThumbnail(record: asset)
+                        MediaThumbnail(record: asset, authorizationEpoch: thumbnailEpoch)
                     }
                 }
                 .buttonStyle(.plain).disabled(asset.uploadState != "stored")

@@ -63,10 +63,11 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.customers.map(\.id), ["new"])
     }
 
-    func testAuthorizedFetchDoesNotStartSecondResourceAfterSessionInvalidation() async throws {
+    func testAuthorizedFetchDoesNotStartFollowUpReadsAfterSessionInvalidation() async throws {
         let gate = URLProtocolFixture.Gate()
         let actor = "019f0000-0000-7000-8000-000000000011"
         let organization = "019f0000-0000-7000-8000-000000000001"
+        let missingCustomer = "019f0000-0000-7000-8000-000000000099"
         let sessionJSON = #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Fixture technician"},"session":{"userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00Z"}}"#
         let membershipJSON = #"[{"id":"019f0000-0000-7000-8000-000000000001","name":"Fixture workspace"}]"#
         let catalogJSON = """
@@ -77,15 +78,19 @@ final class StoreTests: XCTestCase {
             """
         let transport = URLProtocolFixture.session([
             .init(200, sessionJSON), .init(200, membershipJSON), .init(200, catalogJSON),
-            .init(200, featureJSON), .init(200, #"{"items":[],"nextCursor":null}"#, gate: gate),
-            .init(200, "{}")
+            .init(200, featureJSON)
         ])
         let api = APIClient(session: transport, baseURL: "https://app.thorbis.com")
         let session = SessionController(api: api, defaults: UserDefaults(suiteName: "thorbis.store.tests.\(UUID().uuidString)")!)
         await session.restore()
         XCTAssertEqual(session.phase, .ready)
+        URLProtocolFixture.setRoutes([
+            "/v1/jobs": .init(200, #"{"items":[{"id":"019f0000-0000-7000-8000-000000000101","customerId":"\#(missingCustomer)","title":"Repair","status":"scheduled"}],"nextCursor":null}"#, gate: gate),
+            "/v1/customers": .init(200, #"{"items":[],"nextCursor":null}"#),
+            "/api/auth/sign-out": .init(200, "{}")
+        ])
         let fetch = Task { try await Store.fetchAuthorized(api: api, session: session) }
-        for _ in 0..<100 where URLProtocolFixture.recorded.count < 5 {
+        for _ in 0..<100 where !URLProtocolFixture.recorded.contains(where: { $0.url?.path == "/v1/jobs" }) {
             try await Task.sleep(for: .milliseconds(10))
         }
 
@@ -96,6 +101,6 @@ final class StoreTests: XCTestCase {
             XCTFail("Expected invalidated fetch to stop")
         } catch is CancellationError {}
         catch { XCTFail("Unexpected error: \(error)") }
-        XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/v1/customers" })
+        XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/v1/customers/\(missingCustomer)" })
     }
 }

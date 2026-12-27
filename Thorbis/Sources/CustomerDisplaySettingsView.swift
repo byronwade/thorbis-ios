@@ -190,20 +190,27 @@ struct CustomerDisplaySettingsView: View {
     private func load() async {
         let generation = session.generation
         guard canEdit else { loaded = true; return }
+        let api = self.api
+        async let profileTask = api.organizationProfile()
+        async let logoBytes: Data? = try? await api.logoData()
+        async let readinessState: MerchantReadiness? = try? await api.merchantReadiness()
         do {
-            let fresh = try await api.organizationProfile()
-            guard session.generation == generation else { return }
+            let fresh = try await profileTask
+            guard !Task.isCancelled, session.generation == generation else { return }
             profile = fresh
             error = nil
         } catch is CancellationError {
             return
         } catch {
-            guard session.generation == generation else { return }
+            guard !Task.isCancelled, session.generation == generation else { return }
             if profile == nil { self.error = error.plainMessage(subject: "company details") }
         }
+        let data = await logoBytes
+        let state = await readinessState
+        guard !Task.isCancelled, session.generation == generation else { return }
         loaded = true
         // The logo and payment state are extras: a failed read leaves the row's plain words.
-        if let data = try? await api.logoData(), session.generation == generation { logo = UIImage(data: data) }
-        if let state = try? await api.merchantReadiness(), session.generation == generation { readiness = state }
+        if let data { logo = UIImage(data: data) }
+        if let state { readiness = state }
     }
 }

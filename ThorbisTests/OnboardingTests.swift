@@ -163,82 +163,128 @@ final class BusinessSetupRecoveryTests: XCTestCase {
     func testOfflineChecksAreUnknownAndOnlyPermittedChecksRun() async throws {
         let gate = URLProtocolFixture.Gate()
         let authorityGate = URLProtocolFixture.Gate()
-        let replies: [URLProtocolFixture.Reply] = [
+        let authSessionBody = #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#
+        let profileReady = #"{"organizationId":"019f0000-0000-7000-8000-000000000001","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#
+        let profileWrongOrg = #"{"organizationId":"019f0000-0000-7000-8000-000000000099","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#
+        let paymentsActionRequired = #"{"state":"action_required","chargesReady":false,"payoutsReady":false,"actionRequired":true,"requirements":{"eventuallyDueCount":1,"currentlyDueCount":2,"pastDueCount":0}}"#
+        let emptyPage = #"{"items":[],"nextCursor":null}"#
+        let paginatedPage = #"{"items":[],"nextCursor":"page-2"}"#
+        let setupPaths = Set(["/v1/organization/profile", "/v1/organization/merchant-readiness", "/v1/organization/invitations", "/v1/organization/role-members"])
+
+        let bootstrapReplies: [URLProtocolFixture.Reply] = [
             .init(200, #"{"token":"t","user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid"}}"#),
             .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":null,"expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
             .init(200, "[]"),
             .init(200, #"{"id":"019f0000-0000-7000-8000-000000000001","name":"Wade Plumbing","slug":"wade","members":[]}"#),
             .init(200, "{}"),
-            .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
+            .init(200, authSessionBody),
             .init(200, #"{"authority":{"actorId":"019f0000-0000-7000-8000-000000000011","organizationId":"019f0000-0000-7000-8000-000000000001","policyVersion":1,"generation":"fixture"},"capabilities":["organization.settings.edit","organization.members.manage"],"resources":[],"views":[]}"#),
             .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","evaluatedAt":"2026-10-28T12:00:00.000Z","features":{"jobs":{"enabled":true,"released":true,"entitled":true}}}"#),
-            URLProtocolFixture.offline, URLProtocolFixture.offline, URLProtocolFixture.offline, URLProtocolFixture.offline,
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#),
-            URLProtocolFixture.offline, .init(200, #"{"items":[],"nextCursor":null}"#), URLProtocolFixture.offline,
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#),
-            .init(200, #"{"state":"action_required","chargesReady":false,"payoutsReady":false,"actionRequired":true,"requirements":{"eventuallyDueCount":1,"currentlyDueCount":2,"pastDueCount":0}}"#),
-            .init(200, #"{"items":[],"nextCursor":null}"#), .init(200, #"{"items":[],"nextCursor":null}"#),
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000099","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#),
-            .init(200, #"{"state":"action_required","chargesReady":false,"payoutsReady":false,"actionRequired":true,"requirements":{"eventuallyDueCount":1,"currentlyDueCount":2,"pastDueCount":0}}"#),
-            .init(200, #"{"items":[],"nextCursor":null}"#), .init(200, #"{"items":[],"nextCursor":null}"#),
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#, gate: authorityGate),
-            .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
-            .init(200, #"{"authority":{"actorId":"019f0000-0000-7000-8000-000000000011","organizationId":"019f0000-0000-7000-8000-000000000001","policyVersion":2,"generation":"revoked"},"capabilities":[],"resources":[],"views":[]}"#),
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","evaluatedAt":"2026-10-28T12:00:00.000Z","features":{}}"#),
-            .init(200, #"{"user":{"id":"019f0000-0000-7000-8000-000000000011","name":"Dana","email":"dana@example.invalid","emailVerified":false},"session":{"id":"s","userId":"019f0000-0000-7000-8000-000000000011","activeOrganizationId":"019f0000-0000-7000-8000-000000000001","expiresAt":"2099-10-27T12:00:00.000Z"}}"#),
-            .init(200, #"{"authority":{"actorId":"019f0000-0000-7000-8000-000000000011","organizationId":"019f0000-0000-7000-8000-000000000001","policyVersion":3,"generation":"restored"},"capabilities":["organization.settings.edit","organization.members.manage"],"resources":[],"views":[]}"#),
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","evaluatedAt":"2026-10-28T12:00:00.000Z","features":{}}"#),
-            .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","facts":[],"catalog":[],"coreReady":true,"missingCore":[]}"#, gate: gate),
         ]
-        let api = APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com")
+        let api = APIClient(session: URLProtocolFixture.session(bootstrapReplies), baseURL: "https://app.thorbis.com")
         let session = SessionController(api: api, defaults: UserDefaults(suiteName: "thorbis.setup.\(UUID().uuidString)")!)
         await session.signUp(name: "Dana", email: "dana@example.invalid", password: "correct-horse")
         try await session.createCompany(name: "Wade Plumbing")
         let model = BusinessSetupModel()
+
+        URLProtocolFixture.setRoutes([
+            "/v1/organization/profile": URLProtocolFixture.offline,
+            "/v1/organization/merchant-readiness": URLProtocolFixture.offline,
+            "/v1/organization/invitations": URLProtocolFixture.offline,
+            "/v1/organization/role-members": URLProtocolFixture.offline,
+        ])
         await model.refresh(api: api, session: session)
         XCTAssertEqual(Set(model.steps(session)), Set([.details, .payments, .team]))
         XCTAssertEqual(model.done, [])
         XCTAssertEqual(model.unavailable, Set([.details, .payments, .team]), "Offline status checks must remain unknown")
+        XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/v1/query" })
+
+        URLProtocolFixture.setRoutes([
+            "/v1/organization/profile": .init(200, profileReady),
+            "/v1/organization/merchant-readiness": URLProtocolFixture.offline,
+            "/v1/organization/invitations": .init(200, emptyPage),
+            "/v1/organization/role-members": URLProtocolFixture.offline,
+        ])
         await model.refresh(api: api, session: session)
         XCTAssertEqual(model.done, [.details])
         XCTAssertEqual(model.unavailable, [.payments, .team], "A single failed team source cannot prove incomplete")
+
+        URLProtocolFixture.setRoutes([
+            "/v1/organization/profile": .init(200, profileReady),
+            "/v1/organization/merchant-readiness": .init(200, paymentsActionRequired),
+            "/v1/organization/invitations": .init(200, emptyPage),
+            "/v1/organization/role-members": .init(200, emptyPage),
+        ])
         await model.refresh(api: api, session: session)
         XCTAssertEqual(model.done, [.details])
         XCTAssertEqual(model.unavailable, [], "A successful retry resolves unknown statuses")
         XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/v1/query" })
-        let setupPaths = Set(["/v1/organization/profile", "/v1/organization/merchant-readiness", "/v1/organization/invitations", "/v1/organization/role-members"])
+        XCTAssertEqual(Set(URLProtocolFixture.recorded.compactMap { $0.url?.path }), setupPaths)
         XCTAssertTrue(URLProtocolFixture.recorded.filter { setupPaths.contains($0.url?.path ?? "") }.allSatisfy { $0.header("Cache-Control") == "no-cache" })
+
+        URLProtocolFixture.setRoutes([
+            "/v1/organization/profile": .init(200, profileWrongOrg),
+            "/v1/organization/merchant-readiness": .init(200, paymentsActionRequired),
+            "/v1/organization/invitations": .init(200, emptyPage),
+            "/v1/organization/role-members": .init(200, emptyPage),
+        ])
         await model.refresh(api: api, session: session)
         XCTAssertFalse(model.done.contains(.details), "A different organization's profile cannot complete this setup")
         XCTAssertEqual(model.unavailable, [.details])
-        let beforeAuthority = URLProtocolFixture.recorded.count
+
+        URLProtocolFixture.setRoutes([
+            "/v1/organization/profile": .init(200, profileReady, gate: authorityGate),
+            "/v1/organization/merchant-readiness": .init(200, paymentsActionRequired, gate: authorityGate),
+            "/v1/organization/invitations": .init(200, paginatedPage, gate: authorityGate),
+            "/v1/organization/role-members": .init(200, paginatedPage, gate: authorityGate),
+        ])
         let stale = Task { await model.refresh(api: api, session: session) }
-        for _ in 0..<100 where URLProtocolFixture.recorded.count == beforeAuthority {
+        for _ in 0..<100 where URLProtocolFixture.recorded.count < 4 {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(URLProtocolFixture.recorded.count, beforeAuthority + 1)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 4)
         let revision = session.authorityRevision
+
+        URLProtocolFixture.setRoutes([
+            "/api/auth/get-session": .init(200, authSessionBody),
+            "/v1/query/catalog": .init(200, #"{"authority":{"actorId":"019f0000-0000-7000-8000-000000000011","organizationId":"019f0000-0000-7000-8000-000000000001","policyVersion":2,"generation":"revoked"},"capabilities":[],"resources":[],"views":[]}"#),
+            "/v1/features": .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","evaluatedAt":"2026-10-28T12:00:00.000Z","features":{}}"#),
+        ])
         await session.revalidate()
         XCTAssertFalse(session.can("organization.settings.edit"))
+
+        URLProtocolFixture.setRoutes([
+            "/api/auth/get-session": .init(200, authSessionBody),
+            "/v1/query/catalog": .init(200, #"{"authority":{"actorId":"019f0000-0000-7000-8000-000000000011","organizationId":"019f0000-0000-7000-8000-000000000001","policyVersion":3,"generation":"restored"},"capabilities":["organization.settings.edit","organization.members.manage"],"resources":[],"views":[]}"#),
+            "/v1/features": .init(200, #"{"organizationId":"019f0000-0000-7000-8000-000000000001","evaluatedAt":"2026-10-28T12:00:00.000Z","features":{}}"#),
+        ])
         await session.revalidate()
         XCTAssertTrue(session.can("organization.settings.edit"))
         XCTAssertNotEqual(session.authorityRevision, revision)
+
+        let beforeRelease = URLProtocolFixture.recorded.count
         authorityGate.release()
         await stale.value
         XCTAssertFalse(model.isCurrent(api: api, session: session))
-        XCTAssertEqual(URLProtocolFixture.recorded.count, beforeAuthority + 7, "Old authority must not continue the refresh")
-        let count = URLProtocolFixture.recorded.count
+        XCTAssertEqual(URLProtocolFixture.recorded.count, beforeRelease, "Old authority must not continue the refresh")
+
+        URLProtocolFixture.setRoutes([
+            "/v1/organization/profile": .init(200, profileReady, gate: gate),
+            "/v1/organization/merchant-readiness": .init(200, paymentsActionRequired, gate: gate),
+            "/v1/organization/invitations": .init(200, paginatedPage, gate: gate),
+            "/v1/organization/role-members": .init(200, paginatedPage, gate: gate),
+        ])
         let refresh = Task { await model.refresh(api: api, session: session) }
-        for _ in 0..<100 where URLProtocolFixture.recorded.count == count {
+        for _ in 0..<100 where URLProtocolFixture.recorded.count < 4 {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(URLProtocolFixture.recorded.count, count + 1)
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 4)
         api.baseURL = "https://other.example.invalid"
         gate.release()
         await refresh.value
         XCTAssertFalse(model.isCurrent(api: api, session: session))
         XCTAssertFalse(model.loaded)
-        XCTAssertEqual(URLProtocolFixture.recorded.count, count + 1, "A stale refresh must not start later checks")
+        XCTAssertEqual(URLProtocolFixture.recorded.count, 4, "A stale refresh must not start later checks")
     }
 }
 

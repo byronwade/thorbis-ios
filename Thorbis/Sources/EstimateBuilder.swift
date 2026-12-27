@@ -341,7 +341,11 @@ struct PriceBookResultsList: View {
     @State private var pageOffset = 0
     @State private var partialPageAnchorID: String?
     @State private var usageSnapshot: [String: PriceBookUsage] = [:]
-    @State private var rankingTime = Date()
+    @State private var rankingTime = Self.quantizedRankingTime()
+
+    private static func quantizedRankingTime(_ date: Date = Date()) -> Date {
+        Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded(.down) * 60)
+    }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -492,9 +496,10 @@ struct PriceBookResultsList: View {
     }
 
     private func resetPage() {
-        pageOffset = 0
-        usageSnapshot = catalog.usage
-        rankingTime = Date()
+        if pageOffset != 0 { pageOffset = 0 }
+        if usageSnapshot != catalog.usage { usageSnapshot = catalog.usage }
+        let bucket = Self.quantizedRankingTime()
+        if rankingTime != bucket { rankingTime = bucket }
         partialPageAnchorID = nil
         if catalog.isPartial, catalog.isCurrent(context, api: api) {
             let browsing = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

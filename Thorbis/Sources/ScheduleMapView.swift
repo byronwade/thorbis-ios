@@ -245,10 +245,32 @@ struct ScheduleMapView: View {
 
     /// One locations request per customer; the job's own location wins, else the customer's first.
     private func loadPlaces() async {
+        let customerIDs = Array(Set(jobs.compactMap(\.customerId)))
+        let client = api
+        let maxConcurrency = 6
         var byCustomer: [String: [ServiceLocationRecord]] = [:]
-        for customerID in Set(jobs.compactMap(\.customerId)) where !Task.isCancelled {
-            byCustomer[customerID] = (try? await api.fieldLocations(customerID)) ?? []
+        await withTaskGroup(of: (String, [ServiceLocationRecord]).self) { group in
+            var next = 0
+            while next < min(customerIDs.count, maxConcurrency) {
+                let customerID = customerIDs[next]
+                group.addTask { @MainActor in
+                    (customerID, (try? await client.fieldLocations(customerID)) ?? [])
+                }
+                next += 1
+            }
+            while let (customerID, locations) = await group.next() {
+                guard !Task.isCancelled else { group.cancelAll(); return }
+                byCustomer[customerID] = locations
+                if next < customerIDs.count {
+                    let nextID = customerIDs[next]
+                    group.addTask { @MainActor in
+                        (nextID, (try? await client.fieldLocations(nextID)) ?? [])
+                    }
+                    next += 1
+                }
+            }
         }
+        guard !Task.isCancelled else { return }
         var found: [String: ServiceLocationRecord] = [:]
         for job in jobs {
             let options = job.customerId.flatMap { byCustomer[$0] } ?? []

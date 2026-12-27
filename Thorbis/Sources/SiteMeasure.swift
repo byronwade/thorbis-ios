@@ -15,16 +15,11 @@ enum MeasureDistanceFormatter {
             totalInches -= feet * 12
             return "\(feet) ft \(totalInches) in"
         }
-        let number = NumberFormatter()
-        number.locale = locale
-        number.numberStyle = .decimal
         if meters < 1 {
-            number.maximumFractionDigits = 0
-            return "\(number.string(from: NSNumber(value: (meters * 100).rounded())) ?? "0") cm"
+            let cm = (meters * 100).rounded()
+            return "\(cm.formatted(.number.locale(locale).precision(.fractionLength(0)))) cm"
         }
-        number.minimumFractionDigits = 2
-        number.maximumFractionDigits = 2
-        return "\(number.string(from: NSNumber(value: meters)) ?? "0") m"
+        return "\(meters.formatted(.number.locale(locale).precision(.fractionLength(2)))) m"
     }
 
     /// Caption filed with the saved measurement photo.
@@ -52,13 +47,8 @@ enum MeasureDistanceFormatter {
         case .feetInches:
             return format(meters: meters, locale: Locale(identifier: "en_US"))
         case .inches:
-            let number = NumberFormatter()
-            number.locale = locale
-            number.numberStyle = .decimal
-            number.maximumFractionDigits = 1
-            number.minimumFractionDigits = 0
             let inches = (meters / 0.0254 * 2).rounded() / 2
-            return "\(number.string(from: NSNumber(value: inches)) ?? "0") in"
+            return "\(inches.formatted(.number.locale(locale).precision(.fractionLength(0...1)))) in"
         case .metric:
             var metric = Locale.Components(locale: locale)
             metric.measurementSystem = .metric

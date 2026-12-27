@@ -665,7 +665,7 @@ struct CommsLocalThreadView: View {
         let thread = store.thread(threadID)
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     if let thread {
                         if thread.messages.isEmpty {
                             Text("No messages yet. What you write below is saved as a draft on this device.")
@@ -878,6 +878,7 @@ struct CommsTextComposer: View {
     @State private var managing = false
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let ready = !body_.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -932,7 +933,9 @@ struct CommsTextComposer: View {
             body_ = thread.composing ?? ""
             loaded = true
         }
-        .onChange(of: body_) { _, value in if loaded { store.setComposing(thread.id, value) } }
+        .onChange(of: body_) { _, value in if loaded { store.setComposing(thread.id, value, debounced: true) } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { store.flushComposing() } }
+        .onDisappear { store.flushComposing() }
         .sheet(isPresented: $scheduling) {
             CommsScheduleSheet { date in
                 scheduling = false

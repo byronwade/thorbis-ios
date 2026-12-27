@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// `GET /v1/organization/role-members` item (access-control RoleMemberListItem).
-struct RoleMember: Codable, Identifiable, Hashable {
-    struct Identity: Codable, Hashable {
-        struct LegalRole: Codable, Hashable { let id: String; let label: String }
+struct RoleMember: Codable, Identifiable, Hashable, Sendable {
+    struct Identity: Codable, Hashable, Sendable {
+        struct LegalRole: Codable, Hashable, Sendable { let id: String; let label: String }
         let memberId: String
         let userId: String
         let displayName: String
@@ -11,14 +11,14 @@ struct RoleMember: Codable, Identifiable, Hashable {
         let isLegalOwner: Bool
         let legalMembershipRoles: [LegalRole]
     }
-    struct Authority: Codable, Hashable {
-        struct Role: Codable, Hashable {
+    struct Authority: Codable, Hashable, Sendable {
+        struct Role: Codable, Hashable, Sendable {
             let name: String
             let description: String?
             var roleId: String? = nil
             var currentRevision: Int? = nil
         }
-        struct LegalRole: Codable, Hashable { let label: String }
+        struct LegalRole: Codable, Hashable, Sendable { let label: String }
         let kind: String
         let role: Role?
         let roles: [LegalRole]?
@@ -39,9 +39,9 @@ struct RoleMember: Codable, Identifiable, Hashable {
 }
 
 /// One custom role from GET /v1/organization/roles (role plus its current revision).
-struct OrganizationRole: Codable, Identifiable, Hashable {
-    struct Role: Codable, Hashable { let id: String; let currentRevision: Int }
-    struct Revision: Codable, Hashable { let name: String; let description: String? }
+struct OrganizationRole: Codable, Identifiable, Hashable, Sendable {
+    struct Role: Codable, Hashable, Sendable { let id: String; let currentRevision: Int }
+    struct Revision: Codable, Hashable, Sendable { let name: String; let description: String? }
     let role: Role
     let revision: Revision
     var id: String { role.id }
@@ -344,14 +344,22 @@ struct TeamView: View {
 
     private func load() async {
         let generation = session.generation
+        let canManage = self.canManage
+        let canInvite = self.canInvite
+        let api = self.api
         loading = true
         defer { loading = false }
         do {
-            let loaded = try await api.roleMembers()
-            guard session.generation == generation else { return }
+            async let loadedMembers = api.roleMembers()
+            async let loadedRoles: [OrganizationRole]? = canManage ? (try? await api.organizationRoles()) : nil
+            async let loadedInvites: (items: [TeamInvitation], more: Bool)? = canInvite ? (try? await api.openInvitations()) : nil
+            let loaded = try await loadedMembers
+            let roles = await loadedRoles
+            let open = await loadedInvites
+            guard !Task.isCancelled, session.generation == generation else { return }
             members = loaded
-            if canManage { customRoles = (try? await api.organizationRoles()) ?? customRoles }
-            if canInvite, let open = try? await api.openInvitations() {
+            if let roles { customRoles = roles }
+            if let open {
                 invitations = open.items
                 invitationsMore = open.more
             }

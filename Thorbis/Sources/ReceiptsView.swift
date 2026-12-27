@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -106,8 +107,7 @@ enum ReceiptFormat {
 
 /// The photo on disk: made small enough to keep, and read back off the main thread.
 enum ReceiptPhoto {
-    @MainActor
-    static func jpeg(_ image: UIImage, maxSide: CGFloat = 2000) -> Data? {
+    nonisolated static func jpeg(_ image: UIImage, maxSide: CGFloat = 2000) -> Data? {
         let longest = max(image.size.width, image.size.height)
         guard longest > 0 else { return nil }
         let scale = min(1, maxSide / longest)
@@ -120,10 +120,41 @@ enum ReceiptPhoto {
         }
     }
 
-    @MainActor
+    private nonisolated static func decode(_ source: CGImageSource, maxSide: Int = 2000) -> UIImage? {
+        guard CGImageSourceGetCount(source) > 0 else { return nil }
+        var targetMax = maxSide
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+            let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+            let longest = max(width, height)
+            if longest > 0 { targetMax = min(maxSide, longest) }
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetMax,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
     static func load(_ url: URL) async -> UIImage? {
-        let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
-        return data.flatMap { UIImage(data: $0) }
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+                return nil
+            }
+            return decode(source)
+        }.value
+    }
+
+    static func load(data: Data) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+                return nil
+            }
+            return decode(source)
+        }.value
     }
 }
 
@@ -626,6 +657,7 @@ private struct ReceiptEditor: View {
     @State private var dateTouched: Bool
     @State private var shownPhoto: UIImage?
     @State private var newPhoto: UIImage?
+    @State private var newPhotoJPEG: Data?
     @State private var removedPhoto = false
     @State private var reading: Reading = .none
     @State private var showCamera = false
@@ -729,7 +761,8 @@ private struct ReceiptEditor: View {
             guard let item else { return }
             Task {
                 defer { picked = nil }
-                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      let image = await ReceiptPhoto.load(data: data) else {
                     error = "That photo couldn\u{2019}t be opened."
                     return
                 }
@@ -826,6 +859,7 @@ private struct ReceiptEditor: View {
                             quietPill("Remove", symbol: "trash", identifier: "receipts-remove-photo") {
                                 shownPhoto = nil
                                 newPhoto = nil
+                                newPhotoJPEG = nil
                                 removedPhoto = true
                                 reading = .none
                             }
@@ -941,11 +975,17 @@ private struct ReceiptEditor: View {
         error = nil
         shownPhoto = image
         newPhoto = image
+        newPhotoJPEG = nil
         removedPhoto = false
         reading = .working
-        let result = await DataPlateOCR.read(image)
+        async let encodedTask = Task.detached(priority: .userInitiated) {
+            ReceiptPhoto.jpeg(image)
+        }.value
+        async let ocrTask = DataPlateOCR.read(image)
+        let (encoded, result) = await (encodedTask, ocrTask)
         // Removed or retaken while it was being read: this reading is for a photo no longer shown.
         guard newPhoto === image else { return }
+        newPhotoJPEG = encoded
         let read = ReceiptTextParser.parse(lines: result.lines)
         var names: [String] = []
         if let name = read.merchant, merchant.trimmingCharacters(in: .whitespaces).isEmpty || fromPhoto.contains(.merchant) {
@@ -980,7 +1020,7 @@ private struct ReceiptEditor: View {
         }
         var change = ReceiptImageChange.keep
         if let newPhoto {
-            guard let data = ReceiptPhoto.jpeg(newPhoto) else {
+            guard let data = newPhotoJPEG ?? ReceiptPhoto.jpeg(newPhoto) else {
                 error = "The photo couldn\u{2019}t be saved. Take it again, or remove it and save without it."
                 return
             }

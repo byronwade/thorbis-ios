@@ -3,8 +3,8 @@ import SwiftUI
 
 /// `GET /v1/organization/merchant-readiness` (organization MerchantReadiness). Provider-neutral:
 /// no account id, KYC data or hosted URL ever appears here.
-struct MerchantReadiness: Decodable, Equatable {
-    struct Requirements: Decodable, Equatable {
+struct MerchantReadiness: Decodable, Equatable, Sendable {
+    struct Requirements: Decodable, Equatable, Sendable {
         let eventuallyDueCount: Int
         let currentlyDueCount: Int
         let pastDueCount: Int

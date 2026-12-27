@@ -5,8 +5,8 @@ import WidgetKit
 
 /// The few fields of today's jobs the Home Screen widget shows. The app writes it to the
 /// shared App Group container whenever the job list changes; the widget only reads it.
-struct TodaySnapshot: Codable, Equatable {
-    struct Item: Codable, Equatable, Identifiable {
+struct TodaySnapshot: Codable, Equatable, Sendable {
+    struct Item: Codable, Equatable, Identifiable, Sendable {
         let id: String
         let at: Date?
         let title: String
@@ -25,7 +25,7 @@ struct TodaySnapshot: Codable, Equatable {
     }
 
     /// Where the person is in today's visits, mirroring the Today header ("visit 3 of 6").
-    enum DayProgress: Equatable {
+    enum DayProgress: Equatable, Sendable {
         case visit(Int, of: Int)
         case allDone(Int)
 
@@ -36,6 +36,15 @@ struct TodaySnapshot: Codable, Equatable {
             }
         }
     }
+
+    private final class WriteState: @unchecked Sendable {
+        let lock = NSLock()
+        let queue = DispatchQueue(label: "com.thorbis.field.today-snapshot", qos: .utility)
+        var epoch: UInt64 = 0
+        var lastItems: [Item]?
+    }
+
+    private static let writeState = WriteState()
 
     var items: [Item]
     var writtenAt: Date
@@ -81,15 +90,59 @@ struct TodaySnapshot: Codable, Equatable {
     }
 
     static func save(_ snapshot: TodaySnapshot) {
-        guard let url = fileURL, load()?.items != snapshot.items,
-              let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        reloadWidget()
+        guard let url = fileURL, let data = try? JSONEncoder().encode(snapshot) else { return }
+        let wrote = writeState.lock.withLock { () -> Bool in
+            let existing = writeState.lastItems ?? load()?.items
+            guard existing != snapshot.items else {
+                writeState.lastItems = snapshot.items
+                return false
+            }
+            do {
+                try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                writeState.lastItems = snapshot.items
+                return true
+            } catch {
+                return false
+            }
+        }
+        if wrote { reloadWidget() }
+    }
+
+    static func saveAsync(_ snapshot: TodaySnapshot) {
+        guard let url = fileURL else { return }
+        let capturedEpoch = writeState.lock.withLock { () -> UInt64? in
+            if writeState.lastItems == snapshot.items { return nil }
+            return writeState.epoch
+        }
+        guard let capturedEpoch else { return }
+        writeState.queue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            let wrote = writeState.lock.withLock { () -> Bool in
+                guard writeState.epoch == capturedEpoch else { return false }
+                let existing = writeState.lastItems ?? load()?.items
+                guard existing != snapshot.items else {
+                    writeState.lastItems = snapshot.items
+                    return false
+                }
+                do {
+                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    writeState.lastItems = snapshot.items
+                    return true
+                } catch {
+                    return false
+                }
+            }
+            if wrote { reloadWidget() }
+        }
     }
 
     static func clear() {
         guard let url = fileURL else { return }
-        try? FileManager.default.removeItem(at: url)
+        writeState.lock.withLock {
+            writeState.epoch &+= 1
+            writeState.lastItems = nil
+            try? FileManager.default.removeItem(at: url)
+        }
         reloadWidget()
     }
 

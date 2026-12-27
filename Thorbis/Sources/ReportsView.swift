@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// `GET /v1/reports/operations` (services/api composition/reports.ts OperationsReport).
-struct OperationsReport: Decodable {
-    struct Estimates: Decodable { let drafts, presented, approved, declined, conversionBps: Int }
-    struct Jobs: Decodable { let booked, completed, canceled, open: Int }
-    struct Month: Decodable, Identifiable { let month: String; let booked, completed: Int; var id: String { month } }
+struct OperationsReport: Decodable, Sendable {
+    struct Estimates: Decodable, Sendable { let drafts, presented, approved, declined, conversionBps: Int }
+    struct Jobs: Decodable, Sendable { let booked, completed, canceled, open: Int }
+    struct Month: Decodable, Identifiable, Sendable { let month: String; let booked, completed: Int; var id: String { month } }
     let generatedAt: String
     let reportVersion: Int
     let estimates: Estimates
@@ -14,9 +14,9 @@ struct OperationsReport: Decodable {
 }
 
 /// `GET /v1/reports/schedule` (ScheduleReport). Booked time only; no invented capacity.
-struct ScheduleReport: Decodable {
-    struct Day: Decodable, Identifiable { let day: String; let scheduled, completed: Int; var id: String { day } }
-    struct Backlog: Decodable { let unscheduledOpenJobs, overdueScheduledJobs: Int }
+struct ScheduleReport: Decodable, Sendable {
+    struct Day: Decodable, Identifiable, Sendable { let day: String; let scheduled, completed: Int; var id: String { day } }
+    struct Backlog: Decodable, Sendable { let unscheduledOpenJobs, overdueScheduledJobs: Int }
     let generatedAt: String
     let reportVersion: Int
     let days: [Day]
@@ -25,13 +25,13 @@ struct ScheduleReport: Decodable {
 }
 
 /// `GET /v1/reports/payment-activity` (PaymentActivityReport). Integer minor units; reversals never netted.
-struct PaymentActivityReport: Decodable {
-    struct Month: Decodable, Identifiable {
+struct PaymentActivityReport: Decodable, Sendable {
+    struct Month: Decodable, Identifiable, Sendable {
         let month: String
         let recorded, refunded, discounts, depositCredits, retainageWithheld, otherAdjustments: Int
         var id: String { month }
     }
-    struct Totals: Decodable {
+    struct Totals: Decodable, Sendable {
         let recordedCount, recorded, refundedCount, refunded, discountCount, discounts: Int
         let depositCreditCount, depositCredits, retainageWithheldCount, retainageWithheld: Int
         let otherAdjustmentCount, otherAdjustments: Int
@@ -44,8 +44,8 @@ struct PaymentActivityReport: Decodable {
 }
 
 /// `GET /v1/reports/activity` (CustomerActivityReport): all-time counts and invoice revenue per customer.
-struct CustomerActivityReport: Decodable {
-    struct Row: Decodable, Identifiable {
+struct CustomerActivityReport: Decodable, Sendable {
+    struct Row: Decodable, Identifiable, Sendable {
         let customerId: String
         let estimates, jobs, invoices, revenue: Int
         var id: String { customerId }
@@ -351,38 +351,35 @@ struct ReportsView: View {
         return date.formatted(.dateTime.month(.wide).year())
     }
 
+    private static let dayParser = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+
     private func dayName(_ raw: String) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = .gmt
-        guard let date = formatter.date(from: raw) else { return raw }
+        guard let date = try? Self.dayParser.parse(raw) else { return raw }
         return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     private func load() async {
         let generation = session.generation
+        let canOperations = session.can("estimate.view", feature: "estimates")
+        let canActivity = session.can("invoice.view", feature: "invoicing")
+            && session.isFeatureOn("estimates") && session.isFeatureOn("jobs")
+        let canSchedule = session.can("job.view", feature: "jobs")
+        let canPayments = session.can("invoice.view", feature: "invoicing")
+        let client = api
         do {
-            if session.can("estimate.view", feature: "estimates") {
-                let loaded = try await api.operationsReport()
-                guard session.generation == generation else { return }
-                operations = loaded
-            }
-            if session.can("invoice.view", feature: "invoicing"), session.isFeatureOn("estimates"), session.isFeatureOn("jobs") {
-                // Optional extra: the funnel still shows if this one fails.
-                let loaded = try? await api.customerActivityReport()
-                guard session.generation == generation else { return }
-                activity = loaded
-            }
-            if session.can("job.view", feature: "jobs") {
-                let loaded = try await api.scheduleReport()
-                guard session.generation == generation else { return }
-                schedule = loaded
-            }
-            if session.can("invoice.view", feature: "invoicing") {
-                let loaded = try await api.paymentActivityReport()
-                guard session.generation == generation else { return }
-                payments = loaded
-            }
+            async let operationsTask: OperationsReport? = canOperations ? try await client.operationsReport() : nil
+            // Optional extra: the funnel still shows if this one fails.
+            async let activityTask: CustomerActivityReport? = canActivity ? (try? await client.customerActivityReport()) : nil
+            async let scheduleTask: ScheduleReport? = canSchedule ? try await client.scheduleReport() : nil
+            async let paymentsTask: PaymentActivityReport? = canPayments ? try await client.paymentActivityReport() : nil
+            let (loadedOps, loadedActivity, loadedSchedule, loadedPayments) = try await (
+                operationsTask, activityTask, scheduleTask, paymentsTask
+            )
+            guard session.generation == generation else { return }
+            if canOperations { operations = loadedOps }
+            if canActivity { activity = loadedActivity }
+            if canSchedule { schedule = loadedSchedule }
+            if canPayments { payments = loadedPayments }
             error = nil
         } catch is CancellationError {} catch {
             guard session.generation == generation else { return }

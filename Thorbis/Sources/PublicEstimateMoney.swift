@@ -72,13 +72,11 @@ enum PublicEstimateMoney {
         guard currency == "USD", let cents = validated(value) else { return nil }
         return format(cents: cents)
     }
+    private static let usdCurrencyStyle = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        .precision(.fractionLength(2))
+
     static func format(cents: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        let dollars = NSDecimalNumber(value: cents).dividing(by: NSDecimalNumber(value: 100))
-        return formatter.string(from: dollars) ?? "Amount unavailable"
+        let dollars = Decimal(sign: cents < 0 ? .minus : .plus, exponent: -2, significand: Decimal(cents.magnitude))
+        return dollars.formatted(usdCurrencyStyle)
     }
 }

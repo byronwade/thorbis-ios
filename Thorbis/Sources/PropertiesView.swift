@@ -217,22 +217,63 @@ struct PropertiesView: View {
             if let storeError = store.error { error = storeError; return }
         }
         let (customers, isCapped) = PropertiesUnion.customers(from: store.customers)
+        let client = api
         var pairs: [(Customer, [ServiceLocationRecord])] = []
         var failures = 0
         var lastError: Error?
-        // One customer at a time, like the web page's bounded fan-out; the list fills as it goes.
-        for (index, customer) in customers.enumerated() {
-            do {
-                pairs.append((customer, try await api.fieldLocations(customer.id)))
-            } catch is CancellationError {
-                return
-            } catch {
-                failures += 1
-                lastError = error
+        var cancelled = false
+        var completed = 0
+        let maxConcurrency = 6
+        await withTaskGroup(of: (Customer, Result<[ServiceLocationRecord], Error>).self) { group in
+            var next = 0
+            while next < min(customers.count, maxConcurrency) {
+                let customer = customers[next]
+                group.addTask { @MainActor in
+                    do {
+                        return (customer, .success(try await client.fieldLocations(customer.id)))
+                    } catch {
+                        return (customer, .failure(error))
+                    }
+                }
+                next += 1
             }
-            guard session.generation == generation, !Task.isCancelled else { return }
-            if index % 8 == 7, !loaded { rows = PropertiesUnion.rows(pairs) }
+            while let (customer, outcome) = await group.next() {
+                switch outcome {
+                case .success(let locations):
+                    pairs.append((customer, locations))
+                case .failure(let failure) where failure is CancellationError:
+                    cancelled = true
+                    group.cancelAll()
+                case .failure(let failure):
+                    if Task.isCancelled {
+                        cancelled = true
+                        group.cancelAll()
+                    } else {
+                        failures += 1
+                        lastError = failure
+                    }
+                }
+                if cancelled || session.generation != generation || Task.isCancelled {
+                    cancelled = true
+                    group.cancelAll()
+                    break
+                }
+                completed += 1
+                if completed % 8 == 0, !loaded { rows = PropertiesUnion.rows(pairs) }
+                if next < customers.count {
+                    let nextCustomer = customers[next]
+                    group.addTask { @MainActor in
+                        do {
+                            return (nextCustomer, .success(try await client.fieldLocations(nextCustomer.id)))
+                        } catch {
+                            return (nextCustomer, .failure(error))
+                        }
+                    }
+                    next += 1
+                }
+            }
         }
+        guard !cancelled, session.generation == generation, !Task.isCancelled else { return }
         rows = PropertiesUnion.rows(pairs)
         #if DEBUG
         // `--paper-preview-screen property-detail`: open the first property once the list has loaded.
@@ -242,13 +283,15 @@ struct PropertiesView: View {
         failedCustomers = failures
         loaded = true
         error = (pairs.isEmpty && failures > 0) ? lastError?.localizedDescription : nil
-        // Who is commercial, and what is installed where: one read each, after the list shows.
-        if let records = try? await api.fieldCustomers() {
-            guard session.generation == generation, !Task.isCancelled else { return }
+        // Who is commercial, and what is installed where: one read each, in parallel after the list shows.
+        async let recordsTask = try? client.fieldCustomers()
+        async let equipmentTask = try? client.allEquipment()
+        let (records, equipment) = await (recordsTask, equipmentTask)
+        guard session.generation == generation, !Task.isCancelled else { return }
+        if let records {
             commercialIDs = Set(records.filter { $0.accountType == "commercial" }.map(\.id))
         }
-        if let equipment = try? await api.allEquipment() {
-            guard session.generation == generation, !Task.isCancelled else { return }
+        if let equipment {
             var counts: [String: Int] = [:]
             for item in equipment {
                 if let place = item.locationId { counts[place, default: 0] += 1 }

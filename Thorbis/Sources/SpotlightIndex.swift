@@ -6,14 +6,14 @@ import UniformTypeIdentifiers
 /// status and visit time, and customer names. Never notes, money or phone numbers.
 /// Pure so the scoping rules can be tested without the system index.
 enum SpotlightCatalog {
-    struct Entry: Equatable {
+    struct Entry: Equatable, Sendable {
         let identifier: String
         let title: String
         let detail: String
         let keywords: [String]
     }
 
-    enum Target: Equatable {
+    enum Target: Equatable, Sendable {
         case job(String)
         case customer(String)
     }
@@ -53,10 +53,11 @@ enum SpotlightCatalog {
         var entries: [Entry] = []
         if includeJobs {
             let names = Dictionary(customers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let style = visitTimeStyle(timeZone: timeZone, locale: locale)
             for job in jobs {
                 let customer = job.customerId.flatMap { names[$0] }
                 let status = job.status.statusLabel
-                let time = visitTime(job.scheduledFor, timeZone: timeZone, locale: locale)
+                let time = JobFiltering.date(job.scheduledFor)?.formatted(style)
                 let street = streets[job.id]
                 let detail = [street == nil ? nil : job.title, customer, status, time].compactMap { $0 }.filter { !$0.isEmpty }
                     .joined(separator: " · ")
@@ -74,14 +75,18 @@ enum SpotlightCatalog {
         return entries
     }
 
+    private static func visitTimeStyle(timeZone: TimeZone, locale: Locale) -> Date.FormatStyle {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = timeZone
+        return Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+            .month(.abbreviated).day().hour().minute()
+    }
+
     /// An absolute time ("Oct 31 at 9:00 AM"): the index is rebuilt on refresh, so "Today" would go stale.
     static func visitTime(_ raw: String?, timeZone: TimeZone, locale: Locale) -> String? {
         guard let date = JobFiltering.date(raw) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate("MMMdjmm")
-        return formatter.string(from: date)
+        return date.formatted(visitTimeStyle(timeZone: timeZone, locale: locale))
     }
 }
 
@@ -96,6 +101,7 @@ final class SpotlightIndex {
     private(set) var scope: String?
     private var pending: String?
     private var queue: Task<Void, Never>?
+    private var replaceRevision = UUID()
     private let scopeKey = "thorbis.spotlight.scope"
     private var enabled: Bool {
         #if DEBUG
@@ -110,7 +116,7 @@ final class SpotlightIndex {
     func bind(actorID: String?, organizationID: String?) {
         let next = SpotlightCatalog.scope(actorID: actorID, organizationID: organizationID)
         // Another person or workspace: never re-index the previous one's lists or streets.
-        if next != scope { last = nil; streets = [:] }
+        if next != scope { last = nil; streets = [:]; replaceRevision = UUID() }
         guard enabled else { scope = next; return }
         let indexed = UserDefaults.standard.string(forKey: scopeKey)
         scope = next
@@ -129,6 +135,7 @@ final class SpotlightIndex {
         pending = nil
         streets = [:]
         last = nil
+        replaceRevision = UUID()
         UserDefaults.standard.removeObject(forKey: scopeKey)
         guard enabled else { return }
         enqueue { try? await CSSearchableIndex.default().deleteAllSearchableItems() }
@@ -148,17 +155,24 @@ final class SpotlightIndex {
     func replace(jobs: [Job], customers: [Customer], includeJobs: Bool, includeCustomers: Bool) {
         guard enabled, let scope else { return }
         last = (jobs, customers, includeJobs, includeCustomers)
-        let items = SpotlightCatalog.entries(jobs: jobs, customers: customers, scope: scope,
-                                             includeJobs: includeJobs, includeCustomers: includeCustomers,
-                                             streets: streets).map { entry in
-            let attributes = CSSearchableItemAttributeSet(contentType: .content)
-            attributes.title = entry.title
-            attributes.contentDescription = entry.detail
-            attributes.keywords = entry.keywords
-            return CSSearchableItem(uniqueIdentifier: entry.identifier, domainIdentifier: scope, attributeSet: attributes)
-        }
+        let currentStreets = streets
+        let revision = UUID()
+        replaceRevision = revision
         enqueue { [weak self] in
-            guard let self, self.scope == scope else { return }
+            guard let self, self.scope == scope, self.replaceRevision == revision else { return }
+            let entries = await Task.detached(priority: .utility) {
+                SpotlightCatalog.entries(jobs: jobs, customers: customers, scope: scope,
+                                         includeJobs: includeJobs, includeCustomers: includeCustomers,
+                                         streets: currentStreets)
+            }.value
+            guard self.scope == scope, self.replaceRevision == revision else { return }
+            let items = entries.map { entry in
+                let attributes = CSSearchableItemAttributeSet(contentType: .content)
+                attributes.title = entry.title
+                attributes.contentDescription = entry.detail
+                attributes.keywords = entry.keywords
+                return CSSearchableItem(uniqueIdentifier: entry.identifier, domainIdentifier: scope, attributeSet: attributes)
+            }
             let index = CSSearchableIndex.default()
             try? await index.deleteSearchableItems(withDomainIdentifiers: [scope])
             // A sign-out or switch while deleting wins; its delete-all is queued behind this.

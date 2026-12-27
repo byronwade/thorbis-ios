@@ -173,30 +173,74 @@ final class JobAddressBook: ObservableObject {
         var seen = Set<String>()
         let sited = jobs.filter { $0.locationId != nil }.compactMap(\.customerId)
         let unsited = customerAddresses == nil ? [] : jobs.filter { $0.locationId == nil }.compactMap(\.customerId)
-        let customers = (sited + unsited).filter { !loaded.contains($0) && seen.insert($0).inserted }.prefix(limit)
-        for customerID in customers {
-            guard !Task.isCancelled else { return }
-            let places: [ServiceLocationRecord]
-            do { places = try await api.fieldLocations(customerID) } catch {
-                // Cancelled (the list changed) or offline: leave it unread so the next pass tries again.
-                if Task.isCancelled { return }
-                continue
-            }
-            guard identity == key else { return }
-            loaded.insert(customerID)
-            for place in places where place.customerId == customerID && place.organizationId == organizationID {
-                let line = NextStopPlace.firstLine(place.address)
-                if !place.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.places["\(customerID)|\(place.id)"] = (place.address, place.coordinates)
+        let customers = Array((sited + unsited).filter { !loaded.contains($0) && seen.insert($0).inserted }.prefix(limit))
+        guard !customers.isEmpty, !Task.isCancelled else { return }
+        let maxConcurrency = 6
+        var fetched: [(index: Int, customerID: String, locations: [ServiceLocationRecord])] = []
+        var cancelled = false
+        await withTaskGroup(of: (Int, String, [ServiceLocationRecord]?, Bool).self) { group in
+            var next = 0
+            while next < min(customers.count, maxConcurrency) {
+                let index = next
+                let customerID = customers[index]
+                group.addTask { @MainActor in
+                    do {
+                        return (index, customerID, try await api.fieldLocations(customerID), false)
+                    } catch {
+                        return (index, customerID, nil, Task.isCancelled || error is CancellationError)
+                    }
                 }
-                if let line { streets["\(customerID)|\(place.id)"] = line }
+                next += 1
             }
-            read[customerID] = places
-            if let customerAddresses {
-                fallbacks[customerID] = JobFallbackAddress.make(locationID: nil, customerID: customerID, organizationID: organizationID,
-                                                                locations: places, customerAddress: customerAddresses[customerID])
+            while let (index, customerID, locations, wasCancelled) = await group.next() {
+                if wasCancelled || Task.isCancelled {
+                    cancelled = true
+                    group.cancelAll()
+                    break
+                }
+                if let locations {
+                    fetched.append((index, customerID, locations))
+                }
+                if next < customers.count {
+                    let nextIndex = next
+                    let nextCustomer = customers[nextIndex]
+                    group.addTask { @MainActor in
+                        do {
+                            return (nextIndex, nextCustomer, try await api.fieldLocations(nextCustomer), false)
+                        } catch {
+                            return (nextIndex, nextCustomer, nil, Task.isCancelled || error is CancellationError)
+                        }
+                    }
+                    next += 1
+                }
             }
         }
+        guard !cancelled, !Task.isCancelled, identity == key else { return }
+        var nextStreets = streets
+        var nextPlaces = places
+        var nextRead = read
+        var nextLoaded = loaded
+        var nextFallbacks = fallbacks
+        for (_, customerID, locations) in fetched.sorted(by: { $0.index < $1.index }) {
+            nextLoaded.insert(customerID)
+            for place in locations where place.customerId == customerID && place.organizationId == organizationID {
+                let line = NextStopPlace.firstLine(place.address)
+                if !place.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    nextPlaces["\(customerID)|\(place.id)"] = (place.address, place.coordinates)
+                }
+                if let line { nextStreets["\(customerID)|\(place.id)"] = line }
+            }
+            nextRead[customerID] = locations
+            if let customerAddresses {
+                nextFallbacks[customerID] = JobFallbackAddress.make(locationID: nil, customerID: customerID, organizationID: organizationID,
+                                                                    locations: locations, customerAddress: customerAddresses[customerID])
+            }
+        }
+        places = nextPlaces
+        read = nextRead
+        loaded = nextLoaded
+        if nextStreets != streets { streets = nextStreets }
+        if nextFallbacks != fallbacks { fallbacks = nextFallbacks }
     }
 
     /// Works out every read customer's fallback again from `customerAddresses` (nil: none shown).

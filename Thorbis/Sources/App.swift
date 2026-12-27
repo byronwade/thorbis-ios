@@ -119,7 +119,7 @@ struct ThorbisApp: App {
             guard let session, session.phase == .ready else { return }
             // An emptied list replaces the widgets' old rows; the writer skips an empty store so a
             // cold launch does not flash "No more jobs today".
-            if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.save(TodaySnapshot(items: [], writtenAt: Date())) }
+            if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.saveAsync(TodaySnapshot(items: [], writtenAt: Date())) }
             if let api { DayPrefetch.shared.start(jobs: jobs, api: api, session: session) }
             SpotlightIndex.shared.replace(jobs: jobs, customers: customers,
                                           includeJobs: session.can("job.view", feature: "jobs"),
@@ -427,19 +427,24 @@ final class Store: ObservableObject {
     static func fetchAuthorized(api: APIClient, session: SessionController) async throws -> ([Job], [Customer]) {
         let identity = session.generation
         guard session.phase == .ready else { throw CancellationError() }
-        let jobs = session.can("job.view", feature: "jobs") ? try await api.jobs() : []
-        guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
-        var customers = session.can("customer.view", feature: "core_crm") ? try await api.customers() : []
+        let canViewJobs = session.can("job.view", feature: "jobs")
+        let canViewCustomers = session.can("customer.view", feature: "core_crm")
+        async let jobsTask: [Job] = canViewJobs ? api.jobs() : []
+        async let customersTask: [Customer] = canViewCustomers ? api.customers() : []
+        let (jobs, initialCustomers) = try await (jobsTask, customersTask)
+        var customers = initialCustomers
         guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
         // Technicians get an empty customer list by design and read each customer through their
         // assigned job, so fill in the names their jobs need one by one.
         if session.can("customer.view", feature: "core_crm") {
             let known = Set(customers.map(\.id))
             let missing = Array(Array(Set(jobs.compactMap(\.customerId)).subtracting(known)).sorted().prefix(40))
-            // Six at a time instead of one after another: up to 40 round trips on every refresh.
-            let found = await api.customerNames(missing)
-            customers += missing.compactMap { found[$0] }
-            guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
+            if !missing.isEmpty {
+                // Six at a time instead of one after another: up to 40 round trips on every refresh.
+                let found = await api.customerNames(missing)
+                customers += missing.compactMap { found[$0] }
+                guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
+            }
         }
         return (jobs, customers)
     }

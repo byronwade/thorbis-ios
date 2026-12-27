@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import PhotosUI
 import SwiftUI
 
@@ -249,7 +250,7 @@ final class TrainingModel: ObservableObject {
 
 /// The card's photo, sized for a phone and written as JPEG.
 enum TrainingCardPhoto {
-    static func jpeg(_ image: UIImage, maxSide: CGFloat = 1600) -> Data? {
+    nonisolated static func jpeg(_ image: UIImage, maxSide: CGFloat = 1600) -> Data? {
         let longest = max(image.size.width, image.size.height)
         guard longest > 0 else { return nil }
         let scale = min(1, maxSide / longest)
@@ -260,6 +261,44 @@ enum TrainingCardPhoto {
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         return drawn.jpegData(compressionQuality: 0.8)
+    }
+
+    private nonisolated static func decode(_ source: CGImageSource, maxSide: Int = 1600) -> UIImage? {
+        guard CGImageSourceGetCount(source) > 0 else { return nil }
+        var targetMax = maxSide
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+            let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+            let longest = max(width, height)
+            if longest > 0 { targetMax = min(maxSide, longest) }
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetMax,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    static func load(_ url: URL) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+                return nil
+            }
+            return decode(source)
+        }.value
+    }
+
+    static func load(data: Data) async -> (image: UIImage, jpeg: Data?)? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let image = decode(source) else {
+                return nil
+            }
+            return (image, image.jpegData(compressionQuality: 0.8))
+        }.value
     }
 }
 
@@ -690,7 +729,7 @@ private struct TrainingCredentialDetail: View {
         }
         .task(id: "\(model.revision)|\(credential?.photoFile ?? "")") {
             guard let url = model.photoURL(credential?.photoFile) else { photo = nil; return }
-            photo = UIImage(contentsOfFile: url.path)
+            photo = await TrainingCardPhoto.load(url)
         }
         .thorbisConfirm("Remove this license?", message: "It and its card photo are deleted from this phone.",
                         isPresented: $confirmRemove, actions: [
@@ -726,6 +765,7 @@ private struct TrainingCredentialEditor: View {
     @State private var error: String?
     /// A photo chosen in this sheet, not yet saved.
     @State private var picked: UIImage?
+    @State private var pickedJPEG: Data?
     @State private var removed = false
     @State private var existing: UIImage?
     @State private var pick: PhotosPickerItem?
@@ -786,13 +826,15 @@ private struct TrainingCredentialEditor: View {
         .foregroundStyle(Theme.foreground)
         .background(Theme.background.ignoresSafeArea())
         .task {
-            if let photoURL { existing = UIImage(contentsOfFile: photoURL.path) }
+            if let photoURL { existing = await TrainingCardPhoto.load(photoURL) }
         }
         .onChange(of: pick) { _, item in
             guard let item else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    picked = image
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let loaded = await TrainingCardPhoto.load(data: data) {
+                    picked = loaded.image
+                    pickedJPEG = loaded.jpeg
                     removed = false
                     error = nil
                 } else {
@@ -804,7 +846,18 @@ private struct TrainingCredentialEditor: View {
         .fullScreenCover(isPresented: $showCamera) {
             CameraCapture { image in
                 showCamera = false
-                if let image { picked = image; removed = false; error = nil }
+                if let image {
+                    picked = image
+                    pickedJPEG = nil
+                    removed = false
+                    error = nil
+                    Task {
+                        let encoded = await Task.detached(priority: .userInitiated) {
+                            TrainingCardPhoto.jpeg(image)
+                        }.value
+                        if picked === image { pickedJPEG = encoded }
+                    }
+                }
             }
             .ignoresSafeArea()
         }
@@ -845,7 +898,7 @@ private struct TrainingCredentialEditor: View {
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("training-license-photo")
         if shown != nil {
-            Button { picked = nil; removed = true } label: { TrainingCapsuleLabel(title: "Remove", symbol: "trash") }
+            Button { picked = nil; pickedJPEG = nil; removed = true } label: { TrainingCapsuleLabel(title: "Remove", symbol: "trash") }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Remove photo")
         }
@@ -860,7 +913,7 @@ private struct TrainingCredentialEditor: View {
         guard let title = clean(name) else { missingName = true; return }
         var change = CredentialPhotoChange.keep
         if let picked {
-            guard let data = TrainingCardPhoto.jpeg(picked) else {
+            guard let data = pickedJPEG ?? TrainingCardPhoto.jpeg(picked) else {
                 error = "That photo could not be saved. Choose another."
                 return
             }

@@ -3,7 +3,7 @@ import SwiftUI
 // Team invitations (GET/POST /v1/organization/invitations, POST .../{id}/cancel).
 // Needs organization.members.manage; the invitee accepts from the email on the web.
 
-struct TeamInvitation: Codable, Identifiable, Hashable {
+struct TeamInvitation: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let email: String
     let role: String

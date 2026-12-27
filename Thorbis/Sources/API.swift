@@ -28,7 +28,7 @@ struct CustomerConditionalRead {
 }
 extension APIRead: Sendable where Value: Sendable {}
 
-struct Customer: Codable, Identifiable, Hashable {
+struct Customer: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let archived: Bool?
@@ -48,7 +48,7 @@ struct NewCustomerRequest: Encodable, Equatable {
     var preferredContact: String? = nil
 }
 
-struct Job: Codable, Identifiable, Hashable {
+struct Job: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let customerId: String?
     let title: String
@@ -67,6 +67,7 @@ struct Items<T: Codable>: Codable {
     let items: [T]
     let nextCursor: String?
 }
+extension Items: Sendable where T: Sendable {}
 
 /// A list the app stopped reading while the server still had another page. Screens show `note`
 /// under such a list so it never looks complete when it is not.
@@ -408,7 +409,7 @@ final class APIClient: ObservableObject {
         try await send("POST", "/v1/customers", body: request)
     }
 
-    struct EmptyResponse: Decodable { init(from decoder: Decoder) throws {} }
+    struct EmptyResponse: Decodable, Sendable { nonisolated init(from decoder: Decoder) throws {} }
     /// Better Auth's error body. `code` and `message` are read strictly, as before; `problem` (the
     /// name rule's reason on a name refusal) leniently, so an odd `problem` never loses the other two.
     private struct AuthError: Decodable {
@@ -806,6 +807,5 @@ extension String {
 
 func relativeDay(_ iso: String?) -> String {
     guard let iso, let d = JobFiltering.isoFractional.date(from: iso) else { return "" }
-    let r = RelativeDateTimeFormatter(); r.unitsStyle = .short
-    return r.localizedString(for: d, relativeTo: Date())
+    return d.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
 }

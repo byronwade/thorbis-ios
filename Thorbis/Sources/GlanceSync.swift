@@ -9,14 +9,23 @@ struct GlanceSnapshotWriter: ViewModifier {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
     @StateObject private var streets = JobAddressBook()
+    @State private var writeTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: store.jobs, initial: true) { write() }
-            .onChange(of: store.customers) { write() }
+            .onChange(of: store.jobs, initial: true) { scheduleWrite() }
+            .onChange(of: store.customers) { scheduleWrite() }
             .onChange(of: streets.streets) {
-                write()
+                scheduleWrite()
                 SpotlightIndex.shared.update(streets: jobStreets(store.jobs))
+            }
+            .onChange(of: session.generation) {
+                writeTask?.cancel()
+                writeTask = nil
+            }
+            .onDisappear {
+                writeTask?.cancel()
+                writeTask = nil
             }
             .task(id: "glance|\(today.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)|\(session.isOffline)") {
                 guard session.can("customer.view", feature: "core_crm"), !today.isEmpty else { return }
@@ -35,9 +44,11 @@ struct GlanceSnapshotWriter: ViewModifier {
 
     /// The jobs the widgets can show: under way, or booked today.
     private var today: [Job] {
-        scoped.filter { job in
-            TodaySnapshot.liveStatuses.contains(job.status) ||
-                (JobFiltering.date(job.scheduledFor).map { Calendar.current.isDateInToday($0) } ?? false)
+        let calendar = Calendar.current
+        return scoped.filter { job in
+            guard job.status != "canceled" else { return false }
+            return TodaySnapshot.liveStatuses.contains(job.status) ||
+                (JobFiltering.date(job.scheduledFor).map { calendar.isDateInToday($0) } ?? false)
         }
     }
 
@@ -45,12 +56,22 @@ struct GlanceSnapshotWriter: ViewModifier {
         Dictionary(jobs.compactMap { job in streets.street(job).map { (job.id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
+    private func scheduleWrite() {
+        writeTask?.cancel()
+        let generation = session.generation
+        writeTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, session.generation == generation else { return }
+            write()
+        }
+    }
+
     private func write() {
-        guard !store.jobs.isEmpty, session.can("job.view", feature: "jobs") else { return }
-        let items = scoped.map {
+        guard session.phase == .ready, !store.jobs.isEmpty, session.can("job.view", feature: "jobs") else { return }
+        let items = today.map {
             TodaySnapshot.Item(id: $0.id, at: JobFiltering.date($0.scheduledFor), title: $0.title,
                                customer: store.customerName($0.customerId), status: $0.status, street: streets.street($0))
         }
-        TodaySnapshot.save(TodaySnapshot(items: items, writtenAt: Date()))
+        TodaySnapshot.saveAsync(TodaySnapshot(items: items, writtenAt: Date()))
     }
 }

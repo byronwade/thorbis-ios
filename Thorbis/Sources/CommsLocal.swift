@@ -38,7 +38,7 @@ enum CommsQuickFilter: String, CaseIterable {
 }
 
 /// Per-conversation marks the person sets on this device (web's `${flag}At` fields).
-struct CommsThreadFlags: Codable, Equatable {
+struct CommsThreadFlags: Codable, Equatable, Sendable {
     var starredAt: String?
     var archivedAt: String?
     var binnedAt: String?
@@ -49,11 +49,11 @@ struct CommsThreadFlags: Codable, Equatable {
     var place: CommsFolder { binnedAt != nil ? .bin : archivedAt != nil ? .archive : .inbox }
 }
 
-struct CommsLocalMessage: Codable, Identifiable, Equatable {
-    enum Channel: String, Codable { case sms, email }
-    enum Direction: String, Codable { case inbound, outbound }
+struct CommsLocalMessage: Codable, Identifiable, Equatable, Sendable {
+    enum Channel: String, Codable, Sendable { case sms, email }
+    enum Direction: String, Codable, Sendable { case inbound, outbound }
     /// received: from the contact (screenshots only). draft / queued: ours, never sent.
-    enum Status: String, Codable { case received, draft, queued }
+    enum Status: String, Codable, Sendable { case received, draft, queued }
 
     var id: String
     var channel: Channel
@@ -68,7 +68,7 @@ struct CommsLocalMessage: Codable, Identifiable, Equatable {
     var bcc: [String]? = nil
 }
 
-struct CommsLocalThread: Codable, Identifiable, Equatable {
+struct CommsLocalThread: Codable, Identifiable, Equatable, Sendable {
     var id: String
     var contactName: String
     var phone: String
@@ -131,7 +131,7 @@ struct CommsLocalThread: Codable, Identifiable, Equatable {
 }
 
 /// A saved reply (web CannedReply), kept on this device.
-struct CommsCannedReply: Codable, Identifiable, Equatable {
+struct CommsCannedReply: Codable, Identifiable, Equatable, Sendable {
     var id: String
     var name: String
     var body: String
@@ -173,11 +173,23 @@ final class CommsLocalStore: ObservableObject {
     @Published private var persistenceUncertain = false
     private let now: () -> Date
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, Sendable {
         var threads: [CommsLocalThread]
         var callFlags: [String: CommsThreadFlags]
         var cannedReplies: [CommsCannedReply]?
     }
+
+    private final class DiskGate: @unchecked Sendable {
+        let queue = DispatchQueue(label: "com.thorbis.field.comms-local-io", qos: .utility)
+        let lock = NSLock()
+        var active = true
+        var diskBlocked = false
+    }
+
+    private let diskGate = DiskGate()
+    private var composingSaveTask: Task<Void, Never>?
+    private var composingDirty = false
+    private var writeEpoch: UInt64 = 0
 
     init(file: URL?, requiresPersistence: Bool = false, now: @escaping () -> Date = Date.init) {
         self.file = file
@@ -196,6 +208,7 @@ final class CommsLocalStore: ObservableObject {
                 // must not turn an existing, possibly recoverable inbox into an empty one.
                 if failure.domain != NSCocoaErrorDomain || failure.code != NSFileReadNoSuchFileError {
                     persistenceUncertain = true
+                    diskGate.lock.withLock { diskGate.diskBlocked = true }
                     lastMailSaveFailure = .storage
                 }
             }
@@ -251,6 +264,9 @@ final class CommsLocalStore: ObservableObject {
 
     /// A retained view must not revive an old session's local data after sign-out.
     func invalidate() {
+        cancelPendingComposingSave()
+        diskGate.lock.withLock { diskGate.active = false }
+        diskGate.queue.sync {}
         isActive = false
         threads = []
         callFlags = [:]
@@ -261,23 +277,44 @@ final class CommsLocalStore: ObservableObject {
     private var canMutate: Bool { isActive && !storageBlocked }
     private var stamp: String { ISO8601DateFormatter().string(from: now()) }
 
-    @discardableResult private func save(threads candidate: [CommsLocalThread]? = nil,
-                                         flags candidateFlags: [String: CommsThreadFlags]? = nil,
-                                         replies candidateReplies: [CommsCannedReply]? = nil) -> Bool {
-        guard canMutate else { return false }
-        guard let file else { return !requiresPersistence }
-        do {
-            let snapshot = Snapshot(threads: candidate ?? threads, callFlags: candidateFlags ?? callFlags,
-                                    cannedReplies: candidateReplies ?? cannedReplies)
-            let data = try JSONEncoder().encode(snapshot)
-            try data.write(to: file, options: [.atomic, .completeFileProtection])
-            return true
-        } catch {
+    private func cancelPendingComposingSave() {
+        composingSaveTask?.cancel()
+        composingSaveTask = nil
+        composingDirty = false
+        writeEpoch &+= 1
+    }
+
+    private func writeSnapshotSynchronously(_ snapshot: Snapshot, to targetFile: URL) -> Bool {
+        let gate = diskGate
+        let wrote = gate.queue.sync { () -> Bool in
+            let allowed = gate.lock.withLock { gate.active && !gate.diskBlocked }
+            guard allowed else { return false }
+            do {
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: targetFile, options: [.atomic, .completeFileProtection])
+                return true
+            } catch {
+                gate.lock.withLock { gate.diskBlocked = true }
+                return false
+            }
+        }
+        if !wrote, isActive {
             // Atomic writes can fail with an unknown outcome. Preserve memory for recovery,
             // and do not overwrite the last durable snapshot without reloading it first.
             persistenceUncertain = true
-            return false
         }
+        return wrote
+    }
+
+    @discardableResult private func save(threads candidate: [CommsLocalThread]? = nil,
+                                         flags candidateFlags: [String: CommsThreadFlags]? = nil,
+                                         replies candidateReplies: [CommsCannedReply]? = nil) -> Bool {
+        cancelPendingComposingSave()
+        guard canMutate else { return false }
+        guard let file else { return !requiresPersistence }
+        let snapshot = Snapshot(threads: candidate ?? threads, callFlags: candidateFlags ?? callFlags,
+                                cannedReplies: candidateReplies ?? cannedReplies)
+        return writeSnapshotSynchronously(snapshot, to: file)
     }
 
     func thread(_ id: String) -> CommsLocalThread? { threads.first { $0.id == id } }
@@ -318,11 +355,75 @@ final class CommsLocalStore: ObservableObject {
 
     // MARK: Texts
 
-    func setComposing(_ id: String, _ body: String) {
+    func setComposing(_ id: String, _ body: String, debounced: Bool = false) {
         let composing: String? = body.isEmpty ? nil : body
         guard isActive, let index = threads.firstIndex(where: { $0.id == id }), threads[index].composing != composing else { return }
         threads[index].composing = composing
-        if !storageBlocked { save() }
+        guard !storageBlocked else { return }
+        if debounced {
+            scheduleComposingSave()
+        } else {
+            save()
+        }
+    }
+
+    /// Flushes any debounced composing draft synchronously before closing, backgrounding, or sending.
+    func flushComposing() {
+        composingSaveTask?.cancel()
+        composingSaveTask = nil
+        guard composingDirty else { return }
+        composingDirty = false
+        writeEpoch &+= 1
+        guard isActive, !storageBlocked else { return }
+        save()
+    }
+
+    private func scheduleComposingSave() {
+        guard file != nil else { return }
+        composingDirty = true
+        composingSaveTask?.cancel()
+        writeEpoch &+= 1
+        let epoch = writeEpoch
+        composingSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            await self.performAsyncComposingSave(epoch: epoch)
+        }
+    }
+
+    private func performAsyncComposingSave(epoch: UInt64) async {
+        guard isActive, !storageBlocked, composingDirty, writeEpoch == epoch, let targetFile = file else { return }
+        composingDirty = false
+        let snapshot = Snapshot(threads: threads, callFlags: callFlags, cannedReplies: cannedReplies)
+        let gate = diskGate
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
+            gate.queue.async {
+                let allowed = gate.lock.withLock { gate.active && !gate.diskBlocked }
+                guard allowed else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                do {
+                    let data = try JSONEncoder().encode(snapshot)
+                    let stillAllowed = gate.lock.withLock { gate.active && !gate.diskBlocked }
+                    guard stillAllowed else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    try data.write(to: targetFile, options: [.atomic, .completeFileProtection])
+                    continuation.resume(returning: true)
+                } catch {
+                    gate.lock.withLock { gate.diskBlocked = true }
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+        if outcome == false, isActive {
+            composingSaveTask?.cancel()
+            composingSaveTask = nil
+            composingDirty = false
+            persistenceUncertain = true
+        }
     }
 
     /// web commitDraft: the text lands as a Draft, or Queued with the time it was scheduled for.
@@ -428,14 +529,11 @@ final class CommsLocalStore: ObservableObject {
             resultID = thread.id
         }
         if let file {
-            do {
-                let snapshot = Snapshot(threads: candidate, callFlags: callFlags, cannedReplies: cannedReplies)
-                let data = try JSONEncoder().encode(snapshot)
-                try data.write(to: file, options: [.atomic, .completeFileProtection])
-            } catch {
+            cancelPendingComposingSave()
+            let snapshot = Snapshot(threads: candidate, callFlags: callFlags, cannedReplies: cannedReplies)
+            guard writeSnapshotSynchronously(snapshot, to: file) else {
                 // A failed atomic write can have an unknown outcome. Freeze further writes
                 // until a fresh store reloads the disk; never overwrite or retry blindly.
-                persistenceUncertain = true
                 lastMailSaveFailure = .storage
                 return nil
             }

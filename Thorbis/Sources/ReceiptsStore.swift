@@ -246,6 +246,29 @@ struct ReceiptReading: Equatable {
 enum ReceiptTextParser {
     private static let amountPattern = #"(?<![\d.,])\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?!\d)"#
     private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let amountRegex = try! NSRegularExpression(pattern: amountPattern, options: [.caseInsensitive])
+    private static let isoDateRegex = try! NSRegularExpression(
+        pattern: #"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)"#,
+        options: [.caseInsensitive]
+    )
+    private static let numericDateRegex = try! NSRegularExpression(
+        pattern: #"(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d/.-])"#,
+        options: [.caseInsensitive]
+    )
+    private static let monthFirstDateRegex: NSRegularExpression = {
+        let names = months.joined(separator: "|")
+        return try! NSRegularExpression(
+            pattern: "(?<![a-z])(\(names))[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})",
+            options: [.caseInsensitive]
+        )
+    }()
+    private static let dayFirstDateRegex: NSRegularExpression = {
+        let names = months.joined(separator: "|")
+        return try! NSRegularExpression(
+            pattern: "(?<!\\d)(\\d{1,2})\\s+(\(names))[a-z]*\\.?,?\\s+(\\d{4})",
+            options: [.caseInsensitive]
+        )
+    }()
     /// Lines that carry an amount which is not what was paid for the goods.
     private static let notTotals = ["subtotal", "sub total", "sub-total", "tax", "savings", "saved", "discount",
                                     "change", "cash", "tender", "points", "items", "tip suggest"]
@@ -260,8 +283,7 @@ enum ReceiptTextParser {
                               totalCents: total(lines))
     }
 
-    private static func groups(_ pattern: String, in text: String) -> [[String]] {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+    private static func groups(_ regex: NSRegularExpression, in text: String) -> [[String]] {
         let source = text as NSString
         return regex.matches(in: text, range: NSRange(location: 0, length: source.length)).map { match in
             (0..<match.numberOfRanges).map { index in
@@ -273,7 +295,7 @@ enum ReceiptTextParser {
 
     /// Every "12.34" on a line, in cents.
     static func amounts(in line: String) -> [Int] {
-        groups(amountPattern, in: line).compactMap { match in
+        groups(amountRegex, in: line).compactMap { match in
             guard match.count == 3, let whole = Int(match[1].replacingOccurrences(of: ",", with: "")),
                   let cents = Int(match[2]), whole <= 1_000_000 else { return nil }
             return whole * 100 + cents
@@ -340,20 +362,19 @@ enum ReceiptTextParser {
             // `date(from:)` rolls 31 February into March; only keep a day that exists.
             if let date = calendar.date(from: parts), calendar.component(.day, from: date) == day { found.append(date) }
         }
-        for match in groups(#"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)"#, in: line) {
+        for match in groups(isoDateRegex, in: line) {
             if let year = Int(match[1]), let month = Int(match[2]), let day = Int(match[3]) { add(year: year, month: month, day: day) }
         }
         // Month first, as US receipts print it.
-        for match in groups(#"(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d/.-])"#, in: line) {
+        for match in groups(numericDateRegex, in: line) {
             if let month = Int(match[1]), let day = Int(match[2]), let year = Int(match[3]) { add(year: year, month: month, day: day) }
         }
-        let names = months.joined(separator: "|")
-        for match in groups("(?<![a-z])(\(names))[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})", in: line) {
+        for match in groups(monthFirstDateRegex, in: line) {
             if let month = months.firstIndex(of: match[1].lowercased()), let day = Int(match[2]), let year = Int(match[3]) {
                 add(year: year, month: month + 1, day: day)
             }
         }
-        for match in groups("(?<!\\d)(\\d{1,2})\\s+(\(names))[a-z]*\\.?,?\\s+(\\d{4})", in: line) {
+        for match in groups(dayFirstDateRegex, in: line) {
             if let day = Int(match[1]), let month = months.firstIndex(of: match[2].lowercased()), let year = Int(match[3]) {
                 add(year: year, month: month + 1, day: day)
             }

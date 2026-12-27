@@ -722,10 +722,12 @@ struct CustomerDetailView: View {
         }
         .refreshable {
             await SavedCopies.$liveOnly.withValue(true) {
-                await load()
-                await loadActivity(reset: true)
-                await loadSelectedRecords()
-                if tab == "Jobs" { await loadJobRecords() }
+                let isJobsTab = tab == "Jobs"
+                async let customerLoad: Void = load()
+                async let activityLoad: Void = loadActivity(reset: true)
+                async let recordsLoad: Void = loadSelectedRecords()
+                async let jobsLoad: Void = isJobsTab ? loadJobRecords() : ()
+                _ = await (customerLoad, activityLoad, recordsLoad, jobsLoad)
             }
         }
         // New job and the location sheets present from whichever screen is showing: here, or the
@@ -2358,15 +2360,16 @@ struct CustomerDetailView: View {
         let requestGeneration = loadGeneration
         let locationRequestGeneration = locationState.beginLoad()
         let contactRequestGeneration = contactState.beginLoading()
+        let api = self.api
+        let customerID = customer.id
         do {
-            let loadedRecord = try await api.fieldCustomer(customer.id)
-            guard currentAuthority(), loadGeneration == requestGeneration else { return }
+            async let recordTask = api.fieldCustomer(customerID)
+            async let contactsTask = api.fieldContacts(customerID)
+            async let locationsTask = api.fieldLocations(customerID)
+            let (loadedRecord, loadedContacts, loadedLocations) = try await (recordTask, contactsTask, locationsTask)
+            guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
             record = loadedRecord
-            let loadedContacts = try await api.fieldContacts(customer.id)
-            guard currentAuthority(), loadGeneration == requestGeneration else { return }
             contactState.receive(loadedContacts, generation: contactRequestGeneration)
-            let loadedLocations = try await api.fieldLocations(customer.id)
-            guard currentAuthority(), loadGeneration == requestGeneration else { return }
             if locationState.receive(loadedLocations, generation: locationRequestGeneration) {
                 locationError = nil
             }

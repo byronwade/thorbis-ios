@@ -256,23 +256,65 @@ struct PriceBookSearchIndex {
         guard query.count >= 4 else { return nil }
         if abs(word.count - query.count) <= 1, editDistanceAtMostOne(query, word) { return .typo }
         // While typing, a typo inside the part typed so far still counts ("capicit" → "capacitor").
-        if typing, word.count > query.count, editDistanceAtMostOne(query, String(word.prefix(query.count))) { return .typo }
+        if typing, word.count > query.count, editDistanceAtMostOne(query, word.prefix(query.count)) { return .typo }
         return nil
     }
 
     /// Damerau-Levenshtein distance ≤ 1: one insertion, deletion, substitution or swap of neighbours.
-    static func editDistanceAtMostOne(_ a: String, _ b: String) -> Bool {
-        let x = Array(a), y = Array(b)
-        if x == y { return true }
-        if abs(x.count - y.count) > 1 { return false }
-        var i = 0
-        while i < min(x.count, y.count), x[i] == y[i] { i += 1 }
-        if x.count == y.count {
-            if Array(x[(i + 1)...]) == Array(y[(i + 1)...]) { return true }
-            return i + 1 < x.count && x[i] == y[i + 1] && x[i + 1] == y[i] && Array(x[(i + 2)...]) == Array(y[(i + 2)...])
+    static func editDistanceAtMostOne(_ a: some StringProtocol, _ b: some StringProtocol) -> Bool {
+        let au = a.utf8, bu = b.utf8
+        if isSimpleASCII(au), isSimpleASCII(bu) {
+            return editDistanceAtMostOneUTF8(au, bu)
         }
-        let (short, long) = x.count < y.count ? (x, y) : (y, x)
-        return Array(short[i...]) == Array(long[(i + 1)...])
+        return editDistanceAtMostOneCharacters(a, b)
+    }
+
+    private static func isSimpleASCII(_ utf8: some Collection<UInt8>) -> Bool {
+        utf8.allSatisfy { $0 < 0x80 && $0 != 0x0D }
+    }
+
+    private static func editDistanceAtMostOneUTF8<A: BidirectionalCollection, B: BidirectionalCollection>(
+        _ x: A,
+        _ y: B
+    ) -> Bool where A.Element == UInt8, B.Element == UInt8 {
+        let xCount = x.count, yCount = y.count
+        if abs(xCount - yCount) > 1 { return false }
+        var xi = x.startIndex, yi = y.startIndex
+        while xi < x.endIndex, yi < y.endIndex, x[xi] == y[yi] {
+            x.formIndex(after: &xi)
+            y.formIndex(after: &yi)
+        }
+        if xi == x.endIndex, yi == y.endIndex { return true }
+        if xCount == yCount {
+            let xMismatch = x[xi], yMismatch = y[yi]
+            let xNext = x.index(after: xi), yNext = y.index(after: yi)
+            if x[xNext...].elementsEqual(y[yNext...]) { return true }
+            guard xNext < x.endIndex, xMismatch == y[yNext], x[xNext] == yMismatch else { return false }
+            return x[x.index(after: xNext)...].elementsEqual(y[y.index(after: yNext)...])
+        }
+        if xCount < yCount {
+            return x[xi...].elementsEqual(y[y.index(after: yi)...])
+        }
+        return y[yi...].elementsEqual(x[x.index(after: xi)...])
+    }
+
+    private static func editDistanceAtMostOneCharacters(_ x: some StringProtocol, _ y: some StringProtocol) -> Bool {
+        var xi = x.startIndex, yi = y.startIndex
+        while xi < x.endIndex, yi < y.endIndex, x[xi] == y[yi] {
+            x.formIndex(after: &xi)
+            y.formIndex(after: &yi)
+        }
+        if xi == x.endIndex, yi == y.endIndex { return true }
+        if xi == x.endIndex { return y.index(after: yi) == y.endIndex }
+        if yi == y.endIndex { return x.index(after: xi) == x.endIndex }
+        let xNext = x.index(after: xi), yNext = y.index(after: yi)
+        if x[xNext...].elementsEqual(y[yNext...]) { return true }
+        if x[xi...].elementsEqual(y[yNext...]) { return true }
+        if x[xNext...].elementsEqual(y[yi...]) { return true }
+        if xNext < x.endIndex, yNext < y.endIndex, x[xi] == y[yNext], x[xNext] == y[yi] {
+            return x[x.index(after: xNext)...].elementsEqual(y[y.index(after: yNext)...])
+        }
+        return false
     }
 
     // MARK: Text

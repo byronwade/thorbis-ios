@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The API filters this list to members in the caller's assignment reach.
 /// It intentionally exposes no role, contact, or policy fields.
-struct FieldAssignee: Decodable, Identifiable, Hashable {
+struct FieldAssignee: Decodable, Identifiable, Hashable, Sendable {
     let userId: String
     let displayName: String
     var id: String { userId }
@@ -249,6 +249,11 @@ struct JobAssignmentView: View {
         Task { await save() }
     }
 
+    private func prefetchLocations(_ customerID: String?) async -> [ServiceLocationRecord]? {
+        guard let customerID, !customerID.isEmpty else { return nil }
+        return try? await api.fieldLocations(customerID)
+    }
+
     private func load(keepError: Bool = false) async {
         let generation = session.generation
         let operation = UUID()
@@ -260,19 +265,26 @@ struct JobAssignmentView: View {
         street = nil
         guard session.can("job.assign", feature: "jobs"),
               let organizationID = session.activeOrganization?.id else { return }
+        let canViewCustomer = session.can("customer.view", feature: "core_crm")
+        let knownCustomerID = canViewCustomer ? store.jobs.first(where: { $0.id == jobID })?.customerId : nil
+        let api = self.api
+        let targetJobID = jobID
         loading = true
         defer { if loadID == operation { loading = false } }
         do {
-            let freshJob = try await api.fieldJob(jobID)
-            guard operation == loadID, generation == session.generation,
+            async let jobTask = api.fieldJob(targetJobID)
+            async let rosterTask = api.fieldAssignees()
+            async let prefetchedPlaces = prefetchLocations(knownCustomerID)
+            let freshJob = try await jobTask
+            guard !Task.isCancelled, operation == loadID, generation == session.generation,
                   session.can("job.assign", feature: "jobs"),
                   session.activeOrganization?.id == organizationID else { return }
             guard freshJob.organizationId == organizationID else {
                 error = "This job is unavailable in the current workspace."
                 return
             }
-            let roster = try await api.fieldAssignees()
-            guard operation == loadID, generation == session.generation,
+            let roster = try await rosterTask
+            guard !Task.isCancelled, operation == loadID, generation == session.generation,
                   session.can("job.assign", feature: "jobs"),
                   session.activeOrganization?.id == organizationID else { return }
             job = freshJob
@@ -283,14 +295,23 @@ struct JobAssignmentView: View {
             loadedGeneration = generation
             if !keepError { error = nil }
             // The street for the line under the title; the sheet is already usable without it.
-            if session.can("customer.view", feature: "core_crm"),
-               let places = try? await api.fieldLocations(freshJob.customerId) {
-                guard operation == loadID, generation == session.generation else { return }
-                let mine = places.filter { $0.customerId == freshJob.customerId && $0.organizationId == organizationID }
-                let place = mine.first(where: { $0.id == freshJob.locationId }) ?? (mine.count == 1 ? mine.first : nil)
-                street = place.flatMap {
-                    NextStopPlace(jobID: freshJob.id, organizationID: organizationID, customerID: freshJob.customerId,
-                                  address: $0.address).firstLine
+            if canViewCustomer {
+                let places: [ServiceLocationRecord]?
+                if knownCustomerID == freshJob.customerId {
+                    places = await prefetchedPlaces
+                } else {
+                    places = try? await api.fieldLocations(freshJob.customerId)
+                }
+                guard !Task.isCancelled, operation == loadID, generation == session.generation,
+                      session.can("customer.view", feature: "core_crm"),
+                      session.activeOrganization?.id == organizationID else { return }
+                if let places {
+                    let mine = places.filter { $0.customerId == freshJob.customerId && $0.organizationId == organizationID }
+                    let place = mine.first(where: { $0.id == freshJob.locationId }) ?? (mine.count == 1 ? mine.first : nil)
+                    street = place.flatMap {
+                        NextStopPlace(jobID: freshJob.id, organizationID: organizationID, customerID: freshJob.customerId,
+                                      address: $0.address).firstLine
+                    }
                 }
             }
         } catch is CancellationError {

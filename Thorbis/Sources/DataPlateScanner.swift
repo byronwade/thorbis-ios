@@ -47,23 +47,44 @@ enum DataPlateParser {
     private static let token = #"^[\s:#.\-]*([A-Z0-9][A-Z0-9\-/.]*[A-Z0-9])"#
     private static let date = #"\b(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{1,2}[/\-.]\d{4}|\d{4}[/\-.]\d{1,2}(?:[/\-.]\d{1,2})?|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s*\d{4}|(?:19[7-9]\d|20\d\d))\b"#
 
+    private static let whitespaceRegex = try! NSRegularExpression(pattern: #"\s+"#)
+    private static let modelLabelRegex = try! NSRegularExpression(pattern: modelLabel)
+    private static let serialLabelRegex = try! NSRegularExpression(pattern: serialLabel)
+    private static let dateLabelRegex = try! NSRegularExpression(pattern: dateLabel)
+    private static let allLabelRegexes = [modelLabelRegex, serialLabelRegex, dateLabelRegex]
+    private static let tokenRegex = try! NSRegularExpression(pattern: token)
+    private static let dateValueRegex = try! NSRegularExpression(pattern: date)
+    private static let barcodeRegex = try! NSRegularExpression(pattern: #"^[A-Z0-9\-]+$"#)
+    private static let brandRegexes: [(brand: String, regex: NSRegularExpression)] = brands.map { brand in
+        let pattern = #"(?<![A-Z0-9])"# + NSRegularExpression.escapedPattern(for: brand.uppercased()) + #"(?![A-Z0-9])"#
+        return (brand == "AO Smith" ? "A.O. Smith" : brand, try! NSRegularExpression(pattern: pattern))
+    }
+
     static func parse(lines raw: [String], barcodes: [String] = []) -> DataPlateReading {
-        let lines = raw.map { $0.uppercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let lines = raw.map { rawLine -> String in
+            let upper = rawLine.uppercased()
+            let collapsed = whitespaceRegex.stringByReplacingMatches(
+                in: upper,
+                range: NSRange(upper.startIndex..<upper.endIndex, in: upper),
+                withTemplate: " "
+            )
+            return collapsed.trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
         var reading = DataPlateReading()
         for (index, line) in lines.enumerated() {
             let next = lines.indices.contains(index + 1) ? lines[index + 1] : nil
-            reading.models += values(after: modelLabel, in: line, next: next)
-            reading.serials += values(after: serialLabel, in: line, next: next)
-            reading.dates += dates(after: dateLabel, in: line, next: next)
-            for brand in brands where line.range(of: #"(?<![A-Z0-9])"# + NSRegularExpression.escapedPattern(for: brand.uppercased()) + #"(?![A-Z0-9])"#,
-                                                  options: .regularExpression) != nil {
-                reading.brands.append(brand == "AO Smith" ? "A.O. Smith" : brand)
+            reading.models += values(after: modelLabelRegex, in: line, next: next)
+            reading.serials += values(after: serialLabelRegex, in: line, next: next)
+            reading.dates += dates(after: dateLabelRegex, in: line, next: next)
+            let lineRange = NSRange(line.startIndex..<line.endIndex, in: line)
+            for (brand, regex) in brandRegexes where regex.firstMatch(in: line, range: lineRange) != nil {
+                reading.brands.append(brand)
             }
         }
         for code in barcodes {
             let payload = code.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard (6...30).contains(payload.count), payload.range(of: #"^[A-Z0-9\-]+$"#, options: .regularExpression) != nil,
+            let payloadRange = NSRange(payload.startIndex..<payload.endIndex, in: payload)
+            guard (6...30).contains(payload.count), barcodeRegex.firstMatch(in: payload, range: payloadRange) != nil,
                   payload.contains(where: \.isNumber), !reading.models.contains(payload) else { continue }
             reading.serials.append(payload)
         }
@@ -85,7 +106,7 @@ enum DataPlateParser {
         return parts.isEmpty ? nil : "Data plate: " + parts.joined(separator: ", ")
     }
 
-    private static func values(after label: String, in line: String, next: String?) -> [String] {
+    private static func values(after label: NSRegularExpression, in line: String, next: String?) -> [String] {
         var found: [String] = []
         for remainder in remainders(after: label, in: line) {
             if let value = firstToken(remainder) { found.append(value) }
@@ -94,7 +115,7 @@ enum DataPlateParser {
         return found
     }
 
-    private static func dates(after label: String, in line: String, next: String?) -> [String] {
+    private static func dates(after label: NSRegularExpression, in line: String, next: String?) -> [String] {
         var found: [String] = []
         for remainder in remainders(after: label, in: line) {
             if let value = firstDate(remainder) ?? next.flatMap(firstDate) { found.append(value) }
@@ -103,13 +124,14 @@ enum DataPlateParser {
     }
 
     /// The text after each occurrence of the label, up to the next label of any kind.
-    private static func remainders(after label: String, in line: String) -> [String] {
-        guard let expression = try? NSRegularExpression(pattern: label) else { return [] }
+    private static func remainders(after expression: NSRegularExpression, in line: String) -> [String] {
         let text = line as NSString
         return expression.matches(in: line, range: NSRange(location: 0, length: text.length)).map { match in
             var rest = text.substring(from: match.range.location + match.range.length)
-            for other in [modelLabel, serialLabel, dateLabel] {
-                if let cut = rest.range(of: other, options: .regularExpression), cut.lowerBound > rest.startIndex {
+            for other in allLabelRegexes {
+                let restRange = NSRange(rest.startIndex..<rest.endIndex, in: rest)
+                if let found = other.firstMatch(in: rest, range: restRange),
+                   let cut = Range(found.range, in: rest), cut.lowerBound > rest.startIndex {
                     rest = String(rest[..<cut.lowerBound])
                 }
             }
@@ -118,8 +140,7 @@ enum DataPlateParser {
     }
 
     private static func firstToken(_ text: String) -> String? {
-        guard let expression = try? NSRegularExpression(pattern: token),
-              let match = expression.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else { return nil }
+        guard let match = tokenRegex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else { return nil }
         let value = (text as NSString).substring(with: match.range(at: 1))
         // A label word read as a value ("NO", "NUMBER") or something too short to be a part number.
         guard (4...30).contains(value.count), value.contains(where: \.isNumber) else { return nil }
@@ -127,8 +148,10 @@ enum DataPlateParser {
     }
 
     private static func firstDate(_ text: String) -> String? {
-        guard let range = text.range(of: date, options: .regularExpression) else { return nil }
-        return String(text[range])
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = dateValueRegex.firstMatch(in: text, range: range),
+              let matchRange = Range(match.range, in: text) else { return nil }
+        return String(text[matchRange])
     }
 
     private static func unique(_ values: [String]) -> [String] {

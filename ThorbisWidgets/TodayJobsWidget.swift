@@ -11,22 +11,28 @@ struct TodayProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (TodayEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : Self.entry(at: .now))
+        completion(context.isPreview ? placeholder(in: context) : Self.entry(at: .now, snapshot: TodaySnapshot.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<TodayEntry>) -> Void) {
         let now = Date()
+        let snapshot = TodaySnapshot.load()
         // Redraw as each booking passes and again at midnight; the app reloads on every change.
-        let upcoming = TodaySnapshot.load()?.upcoming(on: now).compactMap(\.at).filter { $0 > now } ?? []
+        let upcoming = snapshot?.upcoming(on: now).compactMap(\.at).filter { $0 > now } ?? []
         // The next calendar day, not now + 24h: on a 25-hour day that is still today.
         let calendar = Calendar.current
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(86_400)
         let dates = [now] + upcoming.prefix(6) + [midnight]
-        completion(Timeline(entries: dates.map(Self.entry(at:)), policy: .after(now.addingTimeInterval(1_800))))
+        let entries = dates.map { Self.entry(at: $0, snapshot: snapshot) }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(1_800))))
     }
 
     static func entry(at date: Date) -> TodayEntry {
-        guard let snapshot = TodaySnapshot.load() else { return TodayEntry(date: date, items: [], signedOut: true) }
+        entry(at: date, snapshot: TodaySnapshot.load())
+    }
+
+    static func entry(at date: Date, snapshot: TodaySnapshot?) -> TodayEntry {
+        guard let snapshot else { return TodayEntry(date: date, items: [], signedOut: true) }
         return TodayEntry(date: date, items: snapshot.upcoming(on: date), signedOut: false, progress: snapshot.progress(on: date))
     }
 }

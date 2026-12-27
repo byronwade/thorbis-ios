@@ -182,18 +182,14 @@ enum CustomerComms {
     /// The row's time: the clock today, "Mar 12" this year, "Mar 12, 2025" before it.
     static func when(_ raw: String?, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
         guard let date = JobFiltering.date(raw) else { return "" }
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
+        let base = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
         if calendar.isDate(date, inSameDayAs: now) {
-            formatter.setLocalizedDateFormatFromTemplate("jmm")
+            return date.formatted(base.hour().minute())
         } else if calendar.isDate(date, equalTo: now, toGranularity: .year) {
-            formatter.setLocalizedDateFormatFromTemplate("MMMd")
+            return date.formatted(base.month(.abbreviated).day())
         } else {
-            formatter.setLocalizedDateFormatFromTemplate("MMMdyyyy")
+            return date.formatted(base.month(.abbreviated).day().year())
         }
-        return formatter.string(from: date)
     }
 
     /// The hub row's line (Paper: "Running 10 min late?" · 9:39 AM): the newest thing, and when.

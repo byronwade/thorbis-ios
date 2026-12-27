@@ -91,7 +91,7 @@ struct FieldJobDraft: Equatable {
     }
 }
 
-struct CustomerRecord: Codable, Identifiable, Hashable {
+struct CustomerRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let organizationId: String
     let name: String
@@ -153,7 +153,7 @@ struct CustomerHistoryEntry: Decodable, Identifiable, Hashable {
     var id: String { "\(occurredAt)|\(kind)|\(subjectId)|\(summary)" }
 }
 
-struct CustomerContactRecord: Codable, Identifiable, Hashable {
+struct CustomerContactRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let organizationId: String
     let customerId: String
@@ -166,12 +166,12 @@ struct CustomerContactRecord: Codable, Identifiable, Hashable {
     let updatedAt: String
 }
 
-struct FieldCoordinates: Codable, Hashable {
+struct FieldCoordinates: Codable, Hashable, Sendable {
     let latitude: Double
     let longitude: Double
 }
 
-struct ServiceLocationRecord: Codable, Identifiable, Hashable {
+struct ServiceLocationRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let organizationId: String
     let customerId: String

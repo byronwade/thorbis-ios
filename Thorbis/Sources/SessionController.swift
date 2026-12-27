@@ -11,7 +11,7 @@ struct SessionOrganization: Codable, Identifiable, Equatable {
     let name: String
 }
 
-struct FeatureDecision: Codable, Equatable {
+struct FeatureDecision: Codable, Equatable, Sendable {
     let enabled: Bool
     let released: Bool
     let entitled: Bool
@@ -19,8 +19,8 @@ struct FeatureDecision: Codable, Equatable {
     let reason: String?
 }
 
-private struct SessionPayload: Decodable {
-    struct Session: Decodable {
+private struct SessionPayload: Decodable, Sendable {
+    struct Session: Decodable, Sendable {
         let userId: String?
         let activeOrganizationId: String?
         let expiresAt: String
@@ -29,8 +29,8 @@ private struct SessionPayload: Decodable {
     let session: Session
 }
 
-private struct CatalogPayload: Decodable {
-    struct Authority: Decodable {
+private struct CatalogPayload: Decodable, Sendable {
+    struct Authority: Decodable, Sendable {
         let actorId: String
         let organizationId: String
         let policyVersion: Int
@@ -44,7 +44,7 @@ private struct CatalogPayload: Decodable {
     let views: [APIClient.EmptyResponse]
 }
 
-private struct FeaturesPayload: Decodable {
+private struct FeaturesPayload: Decodable, Sendable {
     let organizationId: String
     let evaluatedAt: String
     let features: [String: FeatureDecision]
@@ -199,6 +199,24 @@ final class SessionController: ObservableObject {
     /// Foreground and reconnect check. Keeps the session, the loaded work and the
     /// user's place in the app; only a changed identity, a signed-out or expired
     /// session, or a 401 falls back to a full restore. No signal keeps the session.
+    private func fetchCatalogResult(started: AsyncStream<Void>.Continuation) async -> Result<CatalogPayload, Error> {
+        defer { started.finish() }
+        started.yield()
+        do {
+            return .success(try await api.send("GET", "/v1/query/catalog", authed: false))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func fetchFeaturesResult() async -> Result<FeaturesPayload, Error> {
+        do {
+            return .success(try await api.send("GET", "/v1/features", authed: false))
+        } catch {
+            return .failure(error)
+        }
+    }
+
     func revalidate() async {
         guard !signingOut else { return }
         guard phase == .ready, let currentUser = user, let currentOrganization = activeOrganization else {
@@ -215,7 +233,11 @@ final class SessionController: ObservableObject {
                   payload.session.activeOrganizationId == currentOrganization.id,
                   let sessionExpiry = Self.date(payload.session.expiresAt), Date() < sessionExpiry
             else { await restore(); return }
-            let catalog: CatalogPayload = try await api.send("GET", "/v1/query/catalog", authed: false)
+            let (ready, started) = AsyncStream<Void>.makeStream()
+            async let catalogResult = fetchCatalogResult(started: started)
+            for await _ in ready { break }
+            async let exposureResult = fetchFeaturesResult()
+            let catalog = try (await catalogResult).get()
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             let binding = catalog.authority
             guard binding.actorId == currentUser.id, binding.organizationId == currentOrganization.id,
@@ -226,7 +248,7 @@ final class SessionController: ObservableObject {
                 guard let parsed = Self.date(raw), Date() < parsed else { await restore(); return }
                 authorityExpiry = parsed
             }
-            let exposure: FeaturesPayload = try await api.send("GET", "/v1/features", authed: false)
+            let exposure = try (await exposureResult).get()
             guard revalidation == token, generation == sessionGeneration, phase == .ready else { return }
             guard exposure.organizationId == currentOrganization.id else { await restore(); return }
             let held = SessionAuthority(capabilities: capabilities, features: features,
@@ -569,7 +591,11 @@ final class SessionController: ObservableObject {
     private func loadAuthority(for actor: SessionUser, organization: SessionOrganization,
                                sessionExpiry: Date, generation requestGeneration: UUID) async {
         do {
-            let catalog: CatalogPayload = try await api.send("GET", "/v1/query/catalog", authed: false)
+            let (ready, started) = AsyncStream<Void>.makeStream()
+            async let catalogResult = fetchCatalogResult(started: started)
+            for await _ in ready { break }
+            async let exposureResult = fetchFeaturesResult()
+            let catalog = try (await catalogResult).get()
             guard generation == requestGeneration else { return }
             let binding = catalog.authority
             guard binding.actorId == actor.id, binding.organizationId == organization.id,
@@ -586,7 +612,7 @@ final class SessionController: ObservableObject {
             } else {
                 authorityExpiry = nil
             }
-            let exposure: FeaturesPayload = try await api.send("GET", "/v1/features", authed: false)
+            let exposure = try (await exposureResult).get()
             guard generation == requestGeneration else { return }
             guard exposure.organizationId == organization.id,
                   Self.date(exposure.evaluatedAt) != nil

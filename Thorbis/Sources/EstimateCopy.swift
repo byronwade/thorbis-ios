@@ -77,10 +77,12 @@ enum EstimateCopy {
         let total = paperLinesTotal(estimate.lines).map { money($0, currency: "USD") }
         var day: String?
         if let date = JobFiltering.date(estimate.updatedAt) {
-            let formatter = DateFormatter()
-            formatter.timeZone = timeZone
-            formatter.dateFormat = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
-            day = formatter.string(from: date)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let style = Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: calendar, timeZone: timeZone)
+            day = calendar.isDate(date, equalTo: .now, toGranularity: .year)
+                ? date.formatted(style.month(.abbreviated).day())
+                : date.formatted(style.month(.abbreviated).day().year())
         }
         return [customerName, total, day].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
     }
