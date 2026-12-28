@@ -120,6 +120,34 @@ class AlreadyTestedTests(unittest.TestCase):
         self.assertIn(rule + " && needs.ipad-scope.outputs.run == 'true'", WORKFLOW)
         self.assertIn('[[ "$UI" == "success" || ( "$UI" == "skipped" && "$TESTED" == "true" ) ]]', WORKFLOW)
 
+    def test_both_ui_matrices_wait_for_a_passing_guard(self):
+        for name in ("ui", "ui-ipad"):
+            job = WORKFLOW.split(f"\n  {name}:\n", 1)[1].split("    steps:", 1)[0]
+            self.assertIn("needs: [build, controls-lint,", job)
+            self.assertIn("needs.controls-lint.result == 'success'", job)
+            self.assertIn("needs.already-tested.result == 'success'", job)
+
+    def test_ui_verdict_rejects_failed_and_missing_inputs(self):
+        job = WORKFLOW.split("\n  ui-tests:\n", 1)[1]
+        self.assertIn("if: always()", job)
+        self.assertIn("needs: [ui, controls-lint, already-tested]", job)
+        script = job.split("        run: |\n", 1)[1]
+        for ui, tested, expect in (("success", "false", True), ("skipped", "true", True),
+                                  ("skipped", "false", False), ("cancelled", "true", False),
+                                  ("failure", "true", False), ("", "true", False),
+                                  ("success", "", False), ("skipped", "unknown", False)):
+            env = dict(os.environ, UI=ui, TESTED=tested, GUARD="success", CLASSIFIER="success")
+            with self.subTest(ui=ui, tested=tested):
+                self.assertEqual(subprocess.run(["bash", "-c", script], env=env,
+                                                capture_output=True).returncode == 0, expect)
+        for key in ("GUARD", "CLASSIFIER"):
+            for state in ("failure", "cancelled", "skipped", ""):
+                env = dict(os.environ, UI="skipped", TESTED="true", GUARD="success", CLASSIFIER="success")
+                env[key] = state
+                with self.subTest(key=key, state=state):
+                    self.assertNotEqual(subprocess.run(["bash", "-c", script], env=env,
+                                                       capture_output=True).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
