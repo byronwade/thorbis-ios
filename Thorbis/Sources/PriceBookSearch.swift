@@ -150,17 +150,20 @@ struct PriceBookSearchIndex {
         guard !queryWords.isEmpty else {
             return candidates.sorted { $0.item.description.localizedStandardCompare($1.item.description) == .orderedAscending }
         }
-        // "R-410A" typed against a book that writes "R410A": try the query with each letter word
-        // joined to its neighbouring number too, the same join the index makes.
         // "R-410A" against "R410A", or "pipe 10 mm" against "Pipe 10mm": also try each typed number
         // joined to the word before it and to the word after it.
         let spellings = Set([
             queryWords, Self.joinedModelWords(queryWords, after: false), Self.joinedModelWords(queryWords, after: true),
-        ]).map { ($0, $0.joined(separator: " ")) }
+        ]).map { (words: $0.map(QueryWord.init), text: $0.joined(separator: " ")) }
         var scored: [(entry: Entry, tier: Int, frecency: Double)] = []
         for entry in candidates {
-            guard let tier = spellings.compactMap({ Self.tier(of: entry, queryWords: $0.0, normalizedQuery: $0.1) }).min()
-            else { continue }
+            var best: Int?
+            for spelling in spellings {
+                guard let tier = Self.tier(of: entry, queryWords: spelling.words, normalizedQuery: spelling.text) else { continue }
+                best = min(best ?? tier, tier)
+                if tier == 0 { break }
+            }
+            guard let tier = best else { continue }
             scored.append((entry, tier, usage[entry.item.id]?.frecency(now: now) ?? 0))
         }
         scored.sort { lhs, rhs in
@@ -226,17 +229,39 @@ struct PriceBookSearchIndex {
         return joined
     }
 
+    /// Properties of the typed word are identical across the whole catalog.
+    private struct QueryWord {
+        let text: String
+        let count: Int
+        let hasNumber: Bool
+
+        init(_ text: String) {
+            self.text = text
+            count = text.count
+            hasNumber = text.contains(where: \.isNumber)
+        }
+    }
+
     /// 0 whole description, 1 description starts with the query, 2 every word a word start,
     /// 3 some word only contained, 4 some word only within one typo. Nil when any word misses.
-    private static func tier(of entry: Entry, queryWords: [String], normalizedQuery: String) -> Int? {
+    private static func tier(of entry: Entry, queryWords: [QueryWord], normalizedQuery: String) -> Int? {
+        // The description is built from the same space-separated words. A
+        // prefix can only shorten the last word, which is still being typed.
+        if entry.normalizedDescription == normalizedQuery { return 0 }
+        if entry.normalizedDescription.hasPrefix(normalizedQuery) { return 1 }
         var worst = WordMatch.exact
         for (index, word) in queryWords.enumerated() {
             let typing = index == queryWords.count - 1
-            guard let match = entry.words.compactMap({ match(word, against: $0, typing: typing) }).max() else { return nil }
-            worst = min(worst, match)
+            var best: WordMatch?
+            for candidate in entry.words {
+                guard let quality = match(word, against: candidate, typing: typing) else { continue }
+                best = max(best ?? quality, quality)
+                // Prefix and exact have the same tier after the checks above.
+                if quality >= .prefix { break }
+            }
+            guard let best else { return nil }
+            worst = min(worst, best)
         }
-        if entry.normalizedDescription == normalizedQuery { return 0 }
-        if entry.normalizedDescription.hasPrefix(normalizedQuery) { return 1 }
         switch worst {
         case .exact, .prefix: return 2
         case .contains: return 3
@@ -248,15 +273,17 @@ struct PriceBookSearchIndex {
     /// takes a typo or a contains match, and only the word still being typed may match a longer
     /// one as a prefix. So "R420A" never finds "R410A", "10mm" never finds "110mm", and "12"
     /// stops finding "120" once the next word is typed.
-    private static func match(_ query: String, against word: String, typing: Bool) -> WordMatch? {
+    private static func match(_ term: QueryWord, against word: String, typing: Bool) -> WordMatch? {
+        let query = term.text
         if word == query { return .exact }
-        if query.contains(where: \.isNumber) { return typing && word.hasPrefix(query) ? .prefix : nil }
+        if term.hasNumber { return typing && word.hasPrefix(query) ? .prefix : nil }
         if word.hasPrefix(query) { return .prefix }
-        if query.count >= 3, word.contains(query) { return .contains }
-        guard query.count >= 4 else { return nil }
-        if abs(word.count - query.count) <= 1, editDistanceAtMostOne(query, word) { return .typo }
+        if term.count >= 3, word.contains(query) { return .contains }
+        guard term.count >= 4 else { return nil }
+        let length = word.count
+        if abs(length - term.count) <= 1, editDistanceAtMostOne(query, word) { return .typo }
         // While typing, a typo inside the part typed so far still counts ("capicit" → "capacitor").
-        if typing, word.count > query.count, editDistanceAtMostOne(query, word.prefix(query.count)) { return .typo }
+        if typing, length > term.count, editDistanceAtMostOne(query, word.prefix(term.count)) { return .typo }
         return nil
     }
 
@@ -273,7 +300,7 @@ struct PriceBookSearchIndex {
         utf8.allSatisfy { $0 < 0x80 && $0 != 0x0D }
     }
 
-    private static func editDistanceAtMostOneUTF8<A: BidirectionalCollection, B: BidirectionalCollection>(
+    private static func editDistanceAtMostOneUTF8<A: Collection, B: Collection>(
         _ x: A,
         _ y: B
     ) -> Bool where A.Element == UInt8, B.Element == UInt8 {

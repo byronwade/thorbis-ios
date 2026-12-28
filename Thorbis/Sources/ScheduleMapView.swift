@@ -253,7 +253,7 @@ struct ScheduleMapView: View {
             var next = 0
             while next < min(customerIDs.count, maxConcurrency) {
                 let customerID = customerIDs[next]
-                group.addTask { @MainActor in
+                group.addTask {
                     (customerID, (try? await client.fieldLocations(customerID)) ?? [])
                 }
                 next += 1
@@ -263,7 +263,7 @@ struct ScheduleMapView: View {
                 byCustomer[customerID] = locations
                 if next < customerIDs.count {
                     let nextID = customerIDs[next]
-                    group.addTask { @MainActor in
+                    group.addTask {
                         (nextID, (try? await client.fieldLocations(nextID)) ?? [])
                     }
                     next += 1

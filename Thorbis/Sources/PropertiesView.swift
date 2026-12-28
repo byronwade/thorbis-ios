@@ -228,7 +228,7 @@ struct PropertiesView: View {
             var next = 0
             while next < min(customers.count, maxConcurrency) {
                 let customer = customers[next]
-                group.addTask { @MainActor in
+                group.addTask {
                     do {
                         return (customer, .success(try await client.fieldLocations(customer.id)))
                     } catch {
@@ -262,7 +262,7 @@ struct PropertiesView: View {
                 if completed % 8 == 0, !loaded { rows = PropertiesUnion.rows(pairs) }
                 if next < customers.count {
                     let nextCustomer = customers[next]
-                    group.addTask { @MainActor in
+                    group.addTask {
                         do {
                             return (nextCustomer, .success(try await client.fieldLocations(nextCustomer.id)))
                         } catch {

@@ -183,7 +183,7 @@ final class JobAddressBook: ObservableObject {
             while next < min(customers.count, maxConcurrency) {
                 let index = next
                 let customerID = customers[index]
-                group.addTask { @MainActor in
+                group.addTask {
                     do {
                         return (index, customerID, try await api.fieldLocations(customerID), false)
                     } catch {
@@ -204,7 +204,7 @@ final class JobAddressBook: ObservableObject {
                 if next < customers.count {
                     let nextIndex = next
                     let nextCustomer = customers[nextIndex]
-                    group.addTask { @MainActor in
+                    group.addTask {
                         do {
                             return (nextIndex, nextCustomer, try await api.fieldLocations(nextCustomer), false)
                         } catch {

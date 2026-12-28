@@ -3,6 +3,37 @@ import XCTest
 
 @MainActor
 final class CommsInboxTests: XCTestCase {
+    func testBackgroundFlushMakesTheLatestEditReadableBeforeReturning() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = CommsLocalStore(file: file, requiresPersistence: true)
+        let id = try XCTUnwrap(store.threadForPhone("5550101000"))
+        store.setComposing(id, "First version", debounced: true)
+        store.setComposing(id, "Latest edit", debounced: true)
+        store.flushComposing()
+        let saved = CommsLocalStore(file: file, requiresPersistence: true)
+        XCTAssertEqual(saved.thread(id)?.composing, "Latest edit")
+        store.setComposing(id, "", debounced: true)
+        store.flushComposing()
+        XCTAssertNil(CommsLocalStore(file: file, requiresPersistence: true).thread(id)?.composing)
+    }
+
+    func testDebounceCannotRestoreDraftAfterCommitOrSignOut() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = CommsLocalStore(file: file, requiresPersistence: true)
+        let id = try XCTUnwrap(store.threadForPhone("5550101000"))
+        store.setComposing(id, "Do not restore", debounced: true)
+        XCTAssertTrue(store.commitText(id, body: "Saved"))
+        store.setComposing(id, "Discarded with the session", debounced: true)
+        store.invalidate()
+        store.flushComposing()
+        try await Task.sleep(for: .milliseconds(400))
+        let saved = CommsLocalStore(file: file, requiresPersistence: true)
+        XCTAssertNil(saved.thread(id)?.composing)
+        XCTAssertEqual(saved.thread(id)?.messages.last?.body, "Saved")
+    }
+
     func testDiscardEmailDraftReportsFailedWriteAndKeepsDiskCopy() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let active = root.appendingPathComponent("active", isDirectory: true)

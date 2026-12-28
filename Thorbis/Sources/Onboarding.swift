@@ -1166,7 +1166,11 @@ final class BusinessSetupModel: ObservableObject {
         guard isRefreshCurrent(id: id, binding: binding, api: api, session: session) else { return }
         var next: Set<Step> = []
         var unknown: Set<Step> = []
-        for (step, outcome) in [(.details, detailsCheck), (.payments, paymentsCheck), (.services, servicesCheck), (.team, teamCheck)] {
+        let checks: [(Step, StepCheck?)] = [
+            (.details, detailsCheck), (.payments, paymentsCheck),
+            (.services, servicesCheck), (.team, teamCheck)
+        ]
+        for (step, outcome) in checks {
             switch outcome {
             case .done: next.insert(step)
             case .unknown: unknown.insert(step)

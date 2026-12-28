@@ -369,15 +369,9 @@ final class CommsLocalStore: ObservableObject {
 
     /// Flushes any debounced composing draft synchronously before closing, backgrounding, or sending.
     func flushComposing() {
-        composingSaveTask?.cancel()
-        composingSaveTask = nil
-        guard composingDirty else {
-            if file != nil { diskGate.queue.sync {} }
-            return
-        }
-        composingDirty = false
-        writeEpoch &+= 1
-        guard isActive, !storageBlocked else { return }
+        guard composingDirty, canMutate else { return }
+        // save() cancels the pending epoch and writes the latest snapshot on
+        // the same serial queue, after any earlier write already in flight.
         save()
     }
 
@@ -396,7 +390,6 @@ final class CommsLocalStore: ObservableObject {
 
     private func performAsyncComposingSave(epoch: UInt64) async {
         guard isActive, !storageBlocked, composingDirty, writeEpoch == epoch, let targetFile = file else { return }
-        composingDirty = false
         let snapshot = Snapshot(threads: threads, callFlags: callFlags, cannedReplies: cannedReplies)
         let gate = diskGate
         let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
@@ -421,12 +414,13 @@ final class CommsLocalStore: ObservableObject {
                 }
             }
         }
-        if outcome == false, isActive {
-            composingSaveTask?.cancel()
-            composingSaveTask = nil
-            composingDirty = false
-            persistenceUncertain = true
-        }
+        guard isActive else { return }
+        // A failed atomic write blocks the store even if a newer edit arrived.
+        // Only this edit can retire its pending task and mark its draft clean.
+        if outcome == false { persistenceUncertain = true }
+        guard writeEpoch == epoch else { return }
+        composingSaveTask = nil
+        if outcome == true { composingDirty = false }
     }
 
     /// web commitDraft: the text lands as a Draft, or Queued with the time it was scheduled for.

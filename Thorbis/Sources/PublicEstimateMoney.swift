@@ -72,7 +72,7 @@ enum PublicEstimateMoney {
         guard currency == "USD", let cents = validated(value) else { return nil }
         return format(cents: cents)
     }
-    private static let usdCurrencyStyle = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+    private static let usdCurrencyStyle = Decimal.FormatStyle.Currency(code: "USD", locale: .autoupdatingCurrent)
         .precision(.fractionLength(2))
 
     static func format(cents: Int) -> String {

@@ -351,10 +351,15 @@ struct ReportsView: View {
         return date.formatted(.dateTime.month(.wide).year())
     }
 
-    private static let dayParser = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+    private static let dayParser: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = .gmt
+        return formatter
+    }()
 
     private func dayName(_ raw: String) -> String {
-        guard let date = try? Self.dayParser.parse(raw) else { return raw }
+        guard let date = Self.dayParser.date(from: raw) else { return raw }
         return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
