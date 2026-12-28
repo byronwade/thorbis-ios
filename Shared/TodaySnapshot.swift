@@ -37,11 +37,11 @@ struct TodaySnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    private final class WriteState: @unchecked Sendable {
-        let lock = NSLock()
+    final class WriteState: @unchecked Sendable {
+        fileprivate let lock = NSLock()
         let queue = DispatchQueue(label: "com.thorbis.field.today-snapshot", qos: .utility)
-        var epoch: UInt64 = 0
-        var lastItems: [Item]?
+        fileprivate var epoch: UInt64 = 0
+        fileprivate var lastItems: [Item]?
     }
 
     private static let writeState = WriteState()
@@ -85,66 +85,76 @@ struct TodaySnapshot: Codable, Equatable, Sendable {
     }
 
     static func load() -> TodaySnapshot? {
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = fileURL else { return nil }
+        return load(from: url)
+    }
+
+    static func load(from url: URL) -> TodaySnapshot? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(TodaySnapshot.self, from: data)
     }
 
     static func save(_ snapshot: TodaySnapshot) {
         guard let url = fileURL, let data = try? JSONEncoder().encode(snapshot) else { return }
-        let wrote = writeState.lock.withLock { () -> Bool in
+        let wrote = writeState.lock.withLock {
             writeState.epoch &+= 1
-            let existing = writeState.lastItems ?? load()?.items
-            guard existing != snapshot.items else {
-                writeState.lastItems = snapshot.items
-                return false
-            }
-            do {
-                try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                writeState.lastItems = snapshot.items
-                return true
-            } catch {
-                return false
-            }
+            return persistIfChanged(snapshot, data: data, to: url, using: writeState)
         }
         if wrote { reloadWidget() }
     }
 
     static func saveAsync(_ snapshot: TodaySnapshot) {
         guard let url = fileURL else { return }
-        let capturedEpoch = writeState.lock.withLock { () -> UInt64? in
-            if writeState.lastItems == snapshot.items { return nil }
-            return writeState.epoch
-        }
-        guard let capturedEpoch else { return }
+        saveAsync(snapshot, to: url, using: writeState, onWrite: reloadWidget)
+    }
+
+    static func saveAsync(_ snapshot: TodaySnapshot, to url: URL, using writeState: WriteState,
+                          onWrite: @escaping @Sendable () -> Void) {
+        let capturedEpoch = writeState.lock.withLock { writeState.epoch }
         writeState.queue.async {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            // An earlier job list can still be queued. Deduplicate only after it
+            // has written, so an empty -> populated -> empty sequence ends empty.
+            let unchanged = writeState.lock.withLock {
+                writeState.epoch != capturedEpoch || writeState.lastItems == snapshot.items
+            }
+            guard !unchanged, let data = try? JSONEncoder().encode(snapshot) else { return }
             let wrote = writeState.lock.withLock { () -> Bool in
                 guard writeState.epoch == capturedEpoch else { return false }
-                let existing = writeState.lastItems ?? load()?.items
-                guard existing != snapshot.items else {
-                    writeState.lastItems = snapshot.items
-                    return false
-                }
-                do {
-                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    writeState.lastItems = snapshot.items
-                    return true
-                } catch {
-                    return false
-                }
+                return persistIfChanged(snapshot, data: data, to: url, using: writeState)
             }
-            if wrote { reloadWidget() }
+            if wrote { onWrite() }
+        }
+    }
+
+    /// Called under the write lock, after checking for a concurrent clear.
+    private static func persistIfChanged(_ snapshot: TodaySnapshot, data: Data, to url: URL,
+                                         using state: WriteState) -> Bool {
+        let existing = state.lastItems ?? load(from: url)?.items
+        guard existing != snapshot.items else {
+            state.lastItems = snapshot.items
+            return false
+        }
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            state.lastItems = snapshot.items
+            return true
+        } catch {
+            return false
         }
     }
 
     static func clear() {
         guard let url = fileURL else { return }
-        writeState.lock.withLock {
-            writeState.epoch &+= 1
-            writeState.lastItems = nil
+        clear(at: url, using: writeState)
+        reloadWidget()
+    }
+
+    static func clear(at url: URL, using state: WriteState) {
+        state.lock.withLock {
+            state.epoch &+= 1
+            state.lastItems = nil
             try? FileManager.default.removeItem(at: url)
         }
-        reloadWidget()
     }
 
     private static func reloadWidget() {

@@ -4,6 +4,46 @@ import XCTest
 
 @MainActor
 final class WidgetRenderTests: XCTestCase {
+    func testLatestEmptySnapshotWinsOverAQueuedJob() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let state = TodaySnapshot.WriteState()
+        let day = Date(timeIntervalSince1970: 1_793_000_000)
+        let item = TodaySnapshot.Item(id: "job", at: day, title: "Visit", customer: "", status: "scheduled")
+        let original = TodaySnapshot(items: [], writtenAt: day)
+        let queued = TodaySnapshot(items: [item], writtenAt: day.addingTimeInterval(1))
+        let latest = TodaySnapshot(items: [], writtenAt: day.addingTimeInterval(2))
+        TodaySnapshot.saveAsync(original, to: file, using: state, onWrite: {})
+        state.queue.sync {}
+        XCTAssertEqual(TodaySnapshot.load(from: file), original)
+        state.queue.suspend()
+        TodaySnapshot.saveAsync(queued, to: file, using: state, onWrite: {})
+        TodaySnapshot.saveAsync(latest, to: file, using: state, onWrite: {})
+        state.queue.resume()
+        state.queue.sync {}
+        XCTAssertEqual(TodaySnapshot.load(from: file), latest)
+    }
+
+    func testIdenticalItemsSkipWritesAndClearInvalidatesQueuedWork() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let state = TodaySnapshot.WriteState()
+        let day = Date(timeIntervalSince1970: 1_793_000_000)
+        let item = TodaySnapshot.Item(id: "job", at: day, title: "Visit", customer: "", status: "scheduled")
+        let original = TodaySnapshot(items: [item], writtenAt: day)
+        let sameJobs = TodaySnapshot(items: [item], writtenAt: day.addingTimeInterval(1))
+        TodaySnapshot.saveAsync(original, to: file, using: state, onWrite: {})
+        TodaySnapshot.saveAsync(sameJobs, to: file, using: state) { XCTFail("No widget reload for unchanged jobs") }
+        state.queue.sync {}
+        XCTAssertEqual(TodaySnapshot.load(from: file), original)
+        state.queue.suspend()
+        TodaySnapshot.saveAsync(sameJobs, to: file, using: state) { XCTFail("A cleared workspace must stay cleared") }
+        TodaySnapshot.clear(at: file, using: state)
+        state.queue.resume()
+        state.queue.sync {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     func testTodaySnapshotPutsTheJobUnderWayFirstAndDropsOtherDays() {
         let calendar = Calendar(identifier: .gregorian)
         let day = Date(timeIntervalSince1970: 1_793_000_000)

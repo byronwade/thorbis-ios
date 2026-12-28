@@ -222,15 +222,20 @@ final class CommsLocalStore: ObservableObject {
             .appendingPathComponent("inbox", isDirectory: true)
     }
 
-    /// Sign-out: the conversations, drafts and marks on this device go with the session, like the
-    /// other on-device copies (saved copies, the outbox).
+    /// Expiry and workspace switches revoke the view but retain that person's
+    /// scoped file. Finish the last edit (including a deletion) before revoking it.
     static func invalidateCached() {
-        for store in stores.values { store.invalidate() }
+        for store in stores.values {
+            store.flushComposing()
+            store.invalidate()
+        }
         stores = [:]
     }
 
+    /// Explicit sign-out purges drafts. Cancel pending edits without writing them.
     static func clearAll() {
-        invalidateCached()
+        for store in stores.values { store.invalidate() }
+        stores = [:]
         if let folder { try? FileManager.default.removeItem(at: folder) }
     }
 

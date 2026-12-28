@@ -18,6 +18,27 @@ final class CommsInboxTests: XCTestCase {
         XCTAssertNil(CommsLocalStore(file: file, requiresPersistence: true).thread(id)?.composing)
     }
 
+    func testWorkspaceInvalidationPreservesLatestEditAndDeletionOnlyForOriginalScope() throws {
+        let actor = UUID().uuidString, workspace = UUID().uuidString
+        defer { CommsLocalStore.clearAll() }
+        let old = CommsLocalStore.shared(actorID: actor, organizationID: workspace)
+        let id = try XCTUnwrap(old.threadForPhone("5550101000"))
+        old.setComposing(id, "Last edit", debounced: true)
+        CommsLocalStore.invalidateCached()
+        XCTAssertFalse(old.isActive)
+        XCTAssertTrue(old.threads.isEmpty)
+        XCTAssertTrue(CommsLocalStore.shared(actorID: actor, organizationID: UUID().uuidString).threads.isEmpty)
+        XCTAssertTrue(CommsLocalStore.shared(actorID: UUID().uuidString, organizationID: workspace).threads.isEmpty)
+        let reopened = CommsLocalStore.shared(actorID: actor, organizationID: workspace)
+        XCTAssertEqual(reopened.thread(id)?.composing, "Last edit")
+        reopened.setComposing(id, "Saved")
+        reopened.setComposing(id, "", debounced: true)
+        CommsLocalStore.invalidateCached()
+        let deleted = CommsLocalStore.shared(actorID: actor, organizationID: workspace)
+        XCTAssertNotNil(deleted.thread(id))
+        XCTAssertNil(deleted.thread(id)?.composing)
+    }
+
     func testDebounceCannotRestoreDraftAfterCommitOrSignOut() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

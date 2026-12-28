@@ -281,6 +281,8 @@ final class SessionControllerTests: XCTestCase {
         let old = CommsLocalStore.shared(actorID: actor, organizationID: first)
         let mail = CommsLocalStore.Mail(to: ["person@example.invalid"], subject: "Private", body: "Old workspace")
         XCTAssertNotNil(old.commitMail(mail, send: false))
+        let textID = try XCTUnwrap(old.threadForPhone("5550101000"))
+        old.setComposing(textID, "Last edit", debounced: true)
         let task = Task { await session.signOut() }
         for _ in 0..<100 where URLProtocolFixture.recorded.count < 5 { try await Task.sleep(for: .milliseconds(10)) }
         defer { gate.release() }
@@ -312,6 +314,8 @@ final class SessionControllerTests: XCTestCase {
         let old = CommsLocalStore.shared(actorID: actor, organizationID: first)
         let mail = CommsLocalStore.Mail(to: ["person@example.invalid"], subject: "Private", body: "Old workspace")
         XCTAssertNotNil(old.commitMail(mail, send: false))
+        let textID = try XCTUnwrap(old.threadForPhone("5550101000"))
+        old.setComposing(textID, "Last edit", debounced: true)
         let task = Task { await session.selectOrganization(id: second) }
         for _ in 0..<100 where URLProtocolFixture.recorded.count < 5 { try await Task.sleep(for: .milliseconds(10)) }
         defer { gate.release() }
@@ -324,6 +328,8 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(session.activeOrganization?.id, second)
         let other = CommsLocalStore.shared(actorID: actor, organizationID: second)
         XCTAssertTrue(other.threads.isEmpty, "The next workspace cannot see the old workspace's draft")
+        let reopened = CommsLocalStore.shared(actorID: actor, organizationID: first)
+        XCTAssertEqual(reopened.thread(textID)?.composing, "Last edit")
         CommsLocalStore.clearAll()
     }
 
