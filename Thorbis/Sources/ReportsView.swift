@@ -75,12 +75,8 @@ struct ReportsView: View {
     var includesRevenue = false
     @State private var tab: String
     @State private var refreshes = 0
-    @State private var operations: OperationsReport?
-    @State private var schedule: ScheduleReport?
-    @State private var payments: PaymentActivityReport?
-    @State private var activity: CustomerActivityReport?
+    @StateObject private var reports = ReportReads()
     @EnvironmentObject private var store: Store
-    @State private var error: String?
 
     init(includesRevenue: Bool = false, initialTab: String? = nil) {
         self.includesRevenue = includesRevenue
@@ -114,7 +110,7 @@ struct ReportsView: View {
                     .environment(\.paperMenuButton, false)
                 // Paper's segmented control; wrapping keeps every report reachable on a narrow phone.
                 if tabs.count > 1 { PaperTabs(options: tabs, selection: $tab, wrapOverflow: true).padding(.top, 4) }
-                if let error { ErrorBanner(message: error) }
+                if reports.isCurrent(session), let error = reports.error { ErrorBanner(message: error) }
                 Group {
                     if tabs.isEmpty {
                         PaperEmptyState(symbol: "chart.bar", title: "You can't see reports", message: "Your role doesn't include estimates, jobs or invoices. Ask an owner for access.")
@@ -124,11 +120,11 @@ struct ReportsView: View {
                         // Rebuilt on pull to refresh, so its figures reload with the rest.
                         WorkspaceRevenueView(api: api, available: true, embedded: true).id(refreshes)
                     } else if (tabs.contains(tab) ? tab : tabs[0]) == "Operations" {
-                        if let operations { operationsContent(operations) } else { loadingState }
+                        if reports.isCurrent(session), let operations = reports.operations { operationsContent(operations) } else { loadingState }
                     } else if (tabs.contains(tab) ? tab : tabs[0]) == "Payments" {
-                        if let payments { paymentsContent(payments) } else { loadingState }
+                        if reports.isCurrent(session), let payments = reports.payments { paymentsContent(payments) } else { loadingState }
                     } else {
-                        if let schedule { scheduleContent(schedule) } else { loadingState }
+                        if reports.isCurrent(session), let schedule = reports.schedule { scheduleContent(schedule) } else { loadingState }
                     }
                 }
                 .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
@@ -139,8 +135,8 @@ struct ReportsView: View {
         .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .reportExports()
-        .refreshable { refreshes += 1; await load() }
-        .task { await load() }
+        .refreshable { refreshes += 1; await reports.load(api: api, session: session) }
+        .task(id: session.authorityRevision) { await reports.load(api: api, session: session) }
     }
 
     /// "Wade's Plumbing · Tue, Jul 21" (Paper 59); Reports leads with what it covers (Paper 60).
@@ -186,7 +182,7 @@ struct ReportsView: View {
                         })
                     }
                 }
-                if let activity, !activity.truncated, !activity.topCustomers.isEmpty {
+                if let activity = reports.visibleActivity(session), !activity.truncated, !activity.topCustomers.isEmpty {
                     PaperSection("Who buys", count: activity.topCustomers.count) {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(activity.topCustomers) { row in
@@ -362,12 +358,50 @@ struct ReportsView: View {
         guard let date = Self.dayParser.date(from: raw) else { return raw }
         return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
+}
 
-    private func load() async {
-        let generation = session.generation
-        let canOperations = session.can("estimate.view", feature: "estimates")
-        let canActivity = session.can("invoice.view", feature: "invoicing")
+/// Keep partial report results on a failed refresh only while the same authority still owns them.
+@MainActor
+final class ReportReads: ObservableObject {
+    @Published private(set) var operations: OperationsReport?
+    @Published private(set) var schedule: ScheduleReport?
+    @Published private(set) var payments: PaymentActivityReport?
+    @Published private var activity: CustomerActivityReport?
+    @Published private(set) var error: String?
+    private var revision: UUID?
+    private var requestID = UUID()
+
+    func isCurrent(_ session: SessionController) -> Bool {
+        session.phase == .ready && revision == session.authorityRevision
+    }
+
+    private func canReadActivity(_ session: SessionController) -> Bool {
+        session.can("invoice.view", feature: "invoicing")
             && session.isFeatureOn("estimates") && session.isFeatureOn("jobs")
+    }
+
+    func visibleActivity(_ session: SessionController) -> CustomerActivityReport? {
+        isCurrent(session) && canReadActivity(session) ? activity : nil
+    }
+
+    func load(api: APIClient, session: SessionController) async {
+        guard !Task.isCancelled, session.phase == .ready else { return }
+        let generation = session.generation
+        let request = UUID()
+        requestID = request
+        if !isCurrent(session) {
+            operations = nil
+            schedule = nil
+            payments = nil
+            activity = nil
+            error = nil
+            revision = session.authorityRevision
+        }
+        func mayPublish() -> Bool {
+            !Task.isCancelled && requestID == request && session.generation == generation && isCurrent(session)
+        }
+        let canOperations = session.can("estimate.view", feature: "estimates")
+        let canActivity = canReadActivity(session)
         let canSchedule = session.can("job.view", feature: "jobs")
         let canPayments = session.can("invoice.view", feature: "invoicing")
         let client = api
@@ -379,27 +413,28 @@ struct ReportsView: View {
             async let paymentsTask: PaymentActivityReport? = canPayments ? try await client.paymentActivityReport() : nil
             if canOperations {
                 let loadedOps = try await operationsTask
-                guard session.generation == generation else { return }
+                guard mayPublish() else { return }
                 operations = loadedOps
             }
             if canActivity {
                 let loadedActivity = await activityTask
-                guard session.generation == generation else { return }
-                activity = loadedActivity
+                guard mayPublish() else { return }
+                activity = canReadActivity(session) ? loadedActivity : nil
             }
             if canSchedule {
                 let loadedSchedule = try await scheduleTask
-                guard session.generation == generation else { return }
+                guard mayPublish() else { return }
                 schedule = loadedSchedule
             }
             if canPayments {
                 let loadedPayments = try await paymentsTask
-                guard session.generation == generation else { return }
+                guard mayPublish() else { return }
                 payments = loadedPayments
             }
+            guard mayPublish() else { return }
             error = nil
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard mayPublish() else { return }
             self.error = error.localizedDescription
         }
     }

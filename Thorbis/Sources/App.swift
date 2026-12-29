@@ -57,7 +57,7 @@ struct ThorbisApp: App {
         #else
         let pendingMedia = PendingMediaStore.shared
         #endif
-        let store = Store { [weak session] api in
+        let store = Store(session: session) { [weak session] api in
             guard let session else { throw CancellationError() }
             return try await Store.fetchAuthorized(api: api, session: session)
         }
@@ -480,19 +480,23 @@ final class Store: ObservableObject {
     private var cacheIdentity: (actorID: String, organizationID: String)?
     var cache = WorkspaceCache()
     private var refreshID = UUID()
+    private weak var session: SessionController?
+    private var customerRevision: UUID?
     private let fetch: @MainActor (APIClient) async throws -> ([Job], [Customer])
     var onUnauthorized: (() -> Void)?
 
-    init(fetch: @escaping @MainActor (APIClient) async throws -> ([Job], [Customer]) = { api in
+    init(session: SessionController? = nil, fetch: @escaping @MainActor (APIClient) async throws -> ([Job], [Customer]) = { api in
         async let jobs = api.jobs()
         async let customers = api.customers()
         return try await (jobs, customers)
     }) {
+        self.session = session
         self.fetch = fetch
     }
 
     static func fetchAuthorized(api: APIClient, session: SessionController) async throws -> ([Job], [Customer]) {
         let identity = session.generation
+        let revision = session.authorityRevision
         guard session.phase == .ready else { throw CancellationError() }
         let canViewJobs = session.can("job.view", feature: "jobs")
         let canViewCustomers = session.can("customer.view", feature: "core_crm")
@@ -500,7 +504,7 @@ final class Store: ObservableObject {
         async let customersTask: [Customer] = canViewCustomers ? api.customers() : []
         let (jobs, initialCustomers) = try await (jobsTask, customersTask)
         var customers = initialCustomers
-        guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
+        guard !Task.isCancelled, session.generation == identity, session.authorityRevision == revision, session.phase == .ready else { throw CancellationError() }
         // Technicians get an empty customer list by design and read each customer through their
         // assigned job, so read the names today's, upcoming and open jobs need, in that order. The
         // first ones come with the jobs; every other one follows once they show (`fillNames`).
@@ -510,7 +514,7 @@ final class Store: ObservableObject {
             if !missing.isEmpty {
                 let found = await api.customerNames(missing)
                 customers += missing.compactMap { found[$0] }
-                guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
+                guard !Task.isCancelled, session.generation == identity, session.authorityRevision == revision, session.phase == .ready else { throw CancellationError() }
             }
         }
         return (jobs, customers)
@@ -533,11 +537,15 @@ final class Store: ObservableObject {
         let missing = order.open.filter { !fresh.contains($0) } + order.finished.filter { !known.contains($0) }
         guard !missing.isEmpty, let lookUpNames else { return }
         let currentGeneration = generation
+        let revision = session?.authorityRevision
         nameFill = Task { [weak self] in
             for start in stride(from: 0, to: missing.count, by: Self.nameBatch) {
+                guard !Task.isCancelled, self?.session?.authorityRevision == revision else { return }
                 let ids = Array(missing[start..<min(start + Self.nameBatch, missing.count)])
                 let found = await lookUpNames(api, ids)
-                guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
+                guard let self, !Task.isCancelled, self.generation == currentGeneration,
+                      self.session?.authorityRevision == revision,
+                      self.session?.can("customer.view", feature: "core_crm") != false else { return }
                 let updated = CustomerNameLookup.keepingRead(self.customers, read: ids.compactMap { found[$0] })
                 if updated != self.customers { self.customers = updated }
             }
@@ -563,6 +571,7 @@ final class Store: ObservableObject {
         error = nil
         loading = false
         cachedAt = nil
+        customerRevision = nil
         cacheIdentity = nil
     }
 
@@ -581,7 +590,8 @@ final class Store: ObservableObject {
         if listedJobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
             listedJobs = cached.jobs
             showJobs()
-            customers = cached.customers
+            customerRevision = session?.authorityRevision
+            customers = session?.can("customer.view", feature: "core_crm") == false ? [] : cached.customers
             cachedAt = cached.savedAt
         }
         if let edits {
@@ -595,6 +605,7 @@ final class Store: ObservableObject {
     @discardableResult
     func refresh(_ api: APIClient) async -> StoreRefreshResult {
         let currentGeneration = generation
+        let revision = session?.authorityRevision
         let requestID = UUID()
         refreshID = requestID
         loading = true
@@ -604,8 +615,13 @@ final class Store: ObservableObject {
             let (newJobs, newCustomers) = try await PerfProbe.measure("store-refresh") {
                 try await SavedCopies.$liveOnly.withValue(true) { try await fetch(api) }
             }
-            guard generation == currentGeneration, refreshID == requestID else { return .superseded }
-            let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: customers)
+            guard !Task.isCancelled, generation == currentGeneration, refreshID == requestID,
+                  session?.authorityRevision == revision else { return .superseded }
+            // A same-session role or scope change also retires names retained for assigned jobs.
+            let known = customerRevision == revision ? customers : []
+            let named = session?.can("customer.view", feature: "core_crm") == false ? [] :
+                CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: known)
+            customerRevision = revision
             listedJobs = newJobs
             showJobs()
             customers = named
@@ -622,7 +638,8 @@ final class Store: ObservableObject {
         } catch is CancellationError {
             return .superseded
         } catch {
-            guard generation == currentGeneration, refreshID == requestID else { return .superseded }
+            guard !Task.isCancelled, generation == currentGeneration, refreshID == requestID,
+                  session?.authorityRevision == revision else { return .superseded }
             if let problem = error as? Problem, problem.status == 401 {
                 invalidate()
                 onUnauthorized?()

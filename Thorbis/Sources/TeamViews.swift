@@ -107,6 +107,8 @@ struct TeamView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.openURL) private var openURL
     @State private var members: [RoleMember] = []
+    @State private var loadID = UUID()
+    @State private var loadedRevision: UUID?
     @State private var loading = true
     @State private var error: String?
     @State private var search = ""
@@ -293,7 +295,7 @@ struct TeamView: View {
             }
         }
         .refreshable { await load() }
-        .task {
+        .task(id: session.authorityRevision) {
             #if DEBUG
             if PaperPreview.opensSheet("team-invite") || PaperPreview.opensSheet("team-role-picker") { inviting = true }
             #endif
@@ -343,12 +345,24 @@ struct TeamView: View {
     }
 
     private func load() async {
+        guard !Task.isCancelled, session.phase == .ready else { return }
         let generation = session.generation
+        let revision = session.authorityRevision
+        let request = UUID()
+        loadID = request
+        if loadedRevision != revision {
+            members = []
+            customRoles = []
+            invitations = []
+            invitationsMore = false
+            error = nil
+            loadedRevision = revision
+        }
         let canManage = self.canManage
         let canInvite = self.canInvite
         let api = self.api
         loading = true
-        defer { loading = false }
+        defer { if loadID == request { loading = false } }
         do {
             async let loadedMembers = api.roleMembers()
             async let loadedRoles: [OrganizationRole]? = canManage ? (try? await api.organizationRoles()) : nil
@@ -356,7 +370,8 @@ struct TeamView: View {
             let loaded = try await loadedMembers
             let roles = await loadedRoles
             let open = await loadedInvites
-            guard !Task.isCancelled, session.generation == generation else { return }
+            guard !Task.isCancelled, loadID == request, session.generation == generation,
+                  session.authorityRevision == revision else { return }
             members = loaded
             if let roles { customRoles = roles }
             if let open {
@@ -365,7 +380,8 @@ struct TeamView: View {
             }
             error = nil
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard !Task.isCancelled, loadID == request, session.generation == generation,
+                  session.authorityRevision == revision else { return }
             self.error = error.localizedDescription
         }
     }

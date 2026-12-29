@@ -605,7 +605,14 @@ private struct TrainingCredentialDetail: View {
     @State private var editing: TrainingCredentialEditing?
     @State private var confirmRemove = false
     @State private var actionError: String?
-    @State private var photo: UIImage?
+    private struct CardKey: Equatable {
+        let revision: Int
+        let url: URL?
+    }
+    private var cardKey: CardKey {
+        CardKey(revision: model.revision, url: model.photoURL(model.credential(id)?.photoFile))
+    }
+    @State private var photo: (key: CardKey, image: UIImage)?
     @State private var copied = false
 
     private func facts(_ credential: TrainingCredential) -> [TrainingFact] {
@@ -638,9 +645,9 @@ private struct TrainingCredentialDetail: View {
                 ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
-            if let photo {
+            if let photo, photo.key == cardKey {
                 PaperSection("Card") {
-                    Image(uiImage: photo).resizable().scaledToFit()
+                    Image(uiImage: photo.image).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 320)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .padding(12)
@@ -723,9 +730,12 @@ private struct TrainingCredentialDetail: View {
                 }
             }
         }
-        .task(id: "\(model.revision)|\(credential?.photoFile ?? "")") {
-            guard let url = model.photoURL(credential?.photoFile) else { photo = nil; return }
-            photo = await TrainingCardPhoto.load(url)
+        .task(id: cardKey) {
+            let key = cardKey
+            guard let url = key.url else { photo = nil; return }
+            let loaded = await TrainingCardPhoto.load(url)
+            guard !Task.isCancelled, key == cardKey else { return }
+            photo = loaded.map { (key, $0) }
         }
         .thorbisConfirm("Remove this license?", message: "It and its card photo are deleted from this phone.",
                         isPresented: $confirmRemove, actions: [
@@ -745,6 +755,35 @@ private struct TrainingCredentialDetail: View {
 
 // MARK: - Editors
 
+/// File decoding can outlive a selection. Removing a photo or taking another one
+/// retires any older picker result, even when the same file is selected twice.
+struct TrainingPhotoSelection {
+    private(set) var picked: UIImage?
+    var jpeg: Data?
+    private(set) var removed = false
+    private(set) var pending: UUID?
+
+    mutating func begin() -> UUID {
+        let id = UUID()
+        pending = id
+        return id
+    }
+
+    mutating func replace(_ image: UIImage?, jpeg: Data? = nil) {
+        pending = nil
+        picked = image
+        self.jpeg = jpeg
+        removed = image == nil
+    }
+
+    mutating func finish(_ id: UUID, with result: (image: UIImage, jpeg: Data?)?) -> Bool {
+        guard pending == id else { return false }
+        pending = nil
+        if let result { replace(result.image, jpeg: result.jpeg) }
+        return true
+    }
+}
+
 /// Add or edit a license: its name and number, who issued it, the day it expires, a photo of
 /// the card and a note. Saved on this phone only, and it says so under the cards.
 private struct TrainingCredentialEditor: View {
@@ -760,9 +799,7 @@ private struct TrainingCredentialEditor: View {
     @State private var missingName = false
     @State private var error: String?
     /// A photo chosen in this sheet, not yet saved.
-    @State private var picked: UIImage?
-    @State private var pickedJPEG: Data?
-    @State private var removed = false
+    @State private var selection = TrainingPhotoSelection()
     @State private var existing: UIImage?
     @State private var pick: PhotosPickerItem?
     @State private var showCamera = false
@@ -779,7 +816,7 @@ private struct TrainingCredentialEditor: View {
         _notes = State(initialValue: record?.notes ?? "")
     }
 
-    private var shown: UIImage? { picked ?? (removed ? nil : existing) }
+    private var shown: UIImage? { selection.picked ?? (selection.removed ? nil : existing) }
     private var cameraReady: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera)
             && ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
@@ -821,37 +858,36 @@ private struct TrainingCredentialEditor: View {
         }
         .foregroundStyle(Theme.foreground)
         .background(Theme.canvas)
-        .task {
-            if let photoURL { existing = await TrainingCardPhoto.load(photoURL) }
+        .task(id: photoURL) {
+            existing = nil
+            guard let photoURL else { return }
+            let loaded = await TrainingCardPhoto.load(photoURL)
+            guard !Task.isCancelled else { return }
+            existing = loaded
         }
-        .onChange(of: pick) { _, item in
-            guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let loaded = await TrainingCardPhoto.load(data: data) {
-                    picked = loaded.image
-                    pickedJPEG = loaded.jpeg
-                    removed = false
-                    error = nil
-                } else {
-                    error = "That photo could not be read. Choose another."
-                }
-                pick = nil
-            }
+        .task(id: pick) {
+            guard !Task.isCancelled, let item = pick else { return }
+            let id = selection.begin()
+            let data = try? await item.loadTransferable(type: Data.self)
+            guard !Task.isCancelled, pick == item, selection.pending == id else { return }
+            let loaded: (image: UIImage, jpeg: Data?)?
+            if let data { loaded = await TrainingCardPhoto.load(data: data) } else { loaded = nil }
+            guard !Task.isCancelled, pick == item, selection.finish(id, with: loaded) else { return }
+            error = loaded == nil ? "That photo could not be read. Choose another." : nil
+            pick = nil
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraCapture { image in
                 showCamera = false
                 if let image {
-                    picked = image
-                    pickedJPEG = nil
-                    removed = false
+                    pick = nil
+                    selection.replace(image)
                     error = nil
                     Task {
                         let encoded = await Task.detached(priority: .userInitiated) {
                             TrainingCardPhoto.jpeg(image)
                         }.value
-                        if picked === image { pickedJPEG = encoded }
+                        if selection.picked === image { selection.jpeg = encoded }
                     }
                 }
             }
@@ -894,7 +930,7 @@ private struct TrainingCredentialEditor: View {
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("training-license-photo")
         if shown != nil {
-            Button { picked = nil; pickedJPEG = nil; removed = true } label: { TrainingCapsuleLabel(title: "Remove", symbol: "trash") }
+            Button { pick = nil; selection.replace(nil) } label: { TrainingCapsuleLabel(title: "Remove", symbol: "trash") }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Remove photo")
         }
@@ -908,13 +944,13 @@ private struct TrainingCredentialEditor: View {
     private func save() {
         guard let title = clean(name) else { missingName = true; return }
         var change = CredentialPhotoChange.keep
-        if let picked {
-            guard let data = pickedJPEG ?? TrainingCardPhoto.jpeg(picked) else {
+        if let picked = selection.picked {
+            guard let data = selection.jpeg ?? TrainingCardPhoto.jpeg(picked) else {
                 error = "That photo could not be saved. Choose another."
                 return
             }
             change = .replace(data)
-        } else if removed {
+        } else if selection.removed {
             change = .remove
         }
         let saved = TrainingCredential(id: record?.id ?? UUID().uuidString, name: title, number: clean(number),

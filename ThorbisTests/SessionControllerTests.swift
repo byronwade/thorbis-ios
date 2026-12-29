@@ -37,6 +37,106 @@ final class SessionControllerTests: XCTestCase {
         return (SessionController(api: api, defaults: isolatedDefaults()), api)
     }
 
+    private var readingFeatures: String {
+        let enabled = #"{"enabled":true,"released":true,"entitled":true,"stage":"general"}"#
+        return """
+        {"organizationId":"\(first)","evaluatedAt":"2026-10-26T12:00:00.000Z","features":{"jobs":\(enabled),"core_crm":\(enabled),"invoicing":\(enabled),"estimates":\(enabled)}}
+        """
+    }
+
+    private func recheck(_ session: SessionController, catalog: String) async {
+        URLProtocolFixture.setRoutes([
+            "/api/auth/get-session": .init(200, activeSession),
+            "/v1/query/catalog": .init(200, catalog),
+            "/v1/features": .init(200, readingFeatures)
+        ])
+        await session.revalidate()
+        XCTAssertEqual(session.phase, .ready)
+    }
+
+    private func waitForRequests(_ paths: Set<String>) async throws {
+        for _ in 0..<200 {
+            if paths.isSubset(of: Set(URLProtocolFixture.recorded.compactMap { $0.url?.path })) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Expected simultaneous requests for \(paths)")
+    }
+
+    func testHeldJobsCannotPublishCustomersAfterSameSessionRevokeAndRegrant() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        XCTAssertTrue(session.can("customer.view", feature: "core_crm"))
+        let generation = session.generation
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        URLProtocolFixture.setRoutes([
+            "/v1/jobs": .init(200, #"{"items":[],"nextCursor":null}"#, gate: gate),
+            "/v1/customers": .init(200, #"{"items":[{"id":"019f0000-0000-7000-8000-000000000099","name":"Prior access","archived":false}],"nextCursor":null}"#)
+        ])
+        let store = Store(session: session) { try await Store.fetchAuthorized(api: $0, session: session) }
+        let cache = WorkspaceCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { cache.clearAll() }
+        store.cache = cache
+        store.bindCache(actorID: actor, organizationID: first)
+        let read = Task { await store.refresh(api) }
+        try await waitForRequests(["/v1/jobs", "/v1/customers"])
+        await recheck(session, catalog: catalog.replacingOccurrences(of: #","customer.view""#, with: ""))
+        XCTAssertFalse(session.can("customer.view", feature: "core_crm"))
+        await recheck(session, catalog: catalog)
+        XCTAssertTrue(session.can("customer.view", feature: "core_crm"))
+        XCTAssertEqual(session.generation, generation)
+        gate.release()
+        let result = await read.value
+        XCTAssertEqual(result, .superseded)
+        XCTAssertTrue(store.customers.isEmpty)
+        XCTAssertNil(cache.load(actorID: actor, organizationID: first))
+    }
+
+    func testRevenueHiddenAndDelayedReportRetiredWhenInvoiceAccessChanges() async throws {
+        let full = catalog.replacingOccurrences(of: #"["job.view","customer.view"]"#, with: #"["estimate.view","invoice.view"]"#)
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, full), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let generation = session.generation
+        let operations = #"{"generatedAt":"2026-10-26T00:00:00Z","reportVersion":1,"estimates":{"drafts":0,"presented":0,"approved":0,"declined":0,"conversionBps":0},"jobs":{"booked":0,"completed":0,"canceled":0,"open":0},"months":[],"truncated":false}"#
+        let activity = #"{"generatedAt":"2026-10-26T00:00:00Z","customers":[{"customerId":"private","estimates":1,"jobs":1,"invoices":1,"revenue":12500}],"truncated":false}"#
+        func routes(_ gate: URLProtocolFixture.Gate?) {
+            URLProtocolFixture.setRoutes([
+                "/v1/reports/operations": .init(200, operations, gate: gate),
+                "/v1/reports/activity": .init(200, activity),
+                "/v1/reports/payment-activity": .init(403, #"{"status":403,"title":"Unavailable"}"#)
+            ])
+        }
+        let shown = ReportReads()
+        routes(nil)
+        await shown.load(api: api, session: session)
+        XCTAssertEqual(shown.visibleActivity(session)?.topCustomers.first?.revenue, 12500)
+
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        routes(gate)
+        let delayed = ReportReads()
+        let read = Task {
+            await SavedCopies.$liveOnly.withValue(true) { await delayed.load(api: api, session: session) }
+        }
+        try await waitForRequests(["/v1/reports/operations", "/v1/reports/activity"])
+        await recheck(session, catalog: full.replacingOccurrences(of: #","invoice.view""#, with: ""))
+        XCTAssertEqual(session.generation, generation)
+        XCTAssertTrue(session.can("estimate.view", feature: "estimates"))
+        XCTAssertFalse(session.can("invoice.view", feature: "invoicing"))
+        XCTAssertNil(shown.visibleActivity(session))
+        gate.release()
+        await read.value
+        XCTAssertNil(delayed.operations)
+        XCTAssertNil(delayed.visibleActivity(session))
+        await recheck(session, catalog: full)
+        XCTAssertNil(shown.visibleActivity(session))
+        XCTAssertNil(delayed.visibleActivity(session))
+    }
+
     func testActivityRetirementNotifiedOnRevalidationRevocation() async {
         let revoked = catalog.replacingOccurrences(of: #"["job.view","customer.view"]"#, with: #"["customer.view"]"#)
         let (session, _) = controller([
