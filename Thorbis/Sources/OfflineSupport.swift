@@ -63,6 +63,10 @@ struct WorkspaceCache {
         }
     }
 
+    func remove(actorID: String, organizationID: String) {
+        try? FileManager.default.removeItem(at: file(actorID: actorID, organizationID: organizationID))
+    }
+
     func clearAll() {
         try? FileManager.default.removeItem(at: directory)
     }

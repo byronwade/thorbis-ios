@@ -123,6 +123,96 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNil(delayed.directions(job))
     }
 
+    func testRevokedCustomerCannotReturnThroughDispatchFallbackWhenRefreshFails() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let job = Job(id: "019f0000-0000-7000-8000-000000000101", customerId: first, title: "Repair",
+                      status: "in_progress", createdAt: nil, updatedAt: nil, allowedTransitions: nil)
+        let customer = Customer(id: first, name: "Prior customer", archived: false, createdAt: nil, address: "412 Birchwood Ln")
+        let cache = WorkspaceCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { cache.clearAll() }
+        let rows = WorkspaceCache.Contents(savedAt: Date(), jobs: [job], customers: [customer])
+        cache.save(rows, actorID: actor, organizationID: first)
+        cache.save(rows, actorID: actor, organizationID: second)
+        let store = Store(session: session) { try await Store.fetchAuthorized(api: $0, session: session) }
+        store.cache = cache
+        store.bindCache(actorID: actor, organizationID: first)
+        session.onRevalidatedScopeChange = { [weak store] in store?.retireWorkspaceReads() }
+        let addresses = JobAddressBook()
+        let search = SearchModel()
+        let response = #"{"items":[{"sourceId":"customers","resultType":"customer","entityId":"\#(first)","title":"Prior customer"}],"nextCursor":null}"#
+        URLProtocolFixture.setRoutes([
+            "/v1/customers/\(first)/locations": .init(200, #"{"items":[]}"#),
+            "/v1/search": .init(200, response)
+        ])
+        await search.runServer("Prior", api: api, session: session)
+        XCTAssertEqual(search.server.first?.title, customer.name)
+        await addresses.load([job], api: api, session: session, customerAddresses: store.customerAddresses)
+        XCTAssertEqual(addresses.street(job), "412 Birchwood Ln")
+        XCTAssertEqual(store.customerName(first), customer.name)
+        await recheck(session, catalog: catalog)
+        XCTAssertEqual(store.customerName(first), customer.name)
+
+        func verifyHidden() {
+            // Dispatch title, VoiceOver, waiting rows and search all use these lookups.
+            XCTAssertEqual(addresses.street(job) ?? store.customerName(job.customerId), "Customer")
+            XCTAssertNil(store.customerAddress(first))
+            XCTAssertTrue(search.server.isEmpty)
+            XCTAssertTrue(search.serverQuery.isEmpty)
+            XCTAssertTrue(store.customers.isEmpty)
+            XCTAssertTrue(store.jobs.isEmpty)
+            XCTAssertNil(cache.load(actorID: actor, organizationID: first))
+            XCTAssertNotNil(cache.load(actorID: actor, organizationID: second))
+        }
+        await recheck(session, catalog: catalog.replacingOccurrences(of: #","customer.view""#, with: ""))
+        XCTAssertTrue(session.can("job.view", feature: "jobs"))
+        XCTAssertFalse(session.can("customer.view", feature: "core_crm"))
+        verifyHidden()
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        URLProtocolFixture.setRoutes(["/v1/jobs": .init(503, #"{"status":503,"title":"Unavailable"}"#, gate: gate)])
+        let pending = Task { await store.refresh(api) }
+        try await waitForRequests(["/v1/jobs"])
+        verifyHidden()
+        gate.release()
+        let result = await pending.value
+        XCTAssertEqual(result, .failed)
+        verifyHidden()
+        await recheck(session, catalog: catalog)
+        store.bindCache(actorID: actor, organizationID: first)
+        verifyHidden()
+        URLProtocolFixture.setRoutes([
+            "/v1/jobs": .init(200, #"{"items":[],"nextCursor":null}"#),
+            "/v1/customers": .init(200, #"{"items":[{"id":"\#(first)","name":"Fresh customer","archived":false}],"nextCursor":null}"#)
+        ])
+        let success = await store.refresh(api)
+        XCTAssertEqual(success, .applied)
+        XCTAssertEqual(store.customerName(first), "Fresh customer")
+    }
+
+    func testLateSearchCannotRestoreResultsAfterRegrant() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let search = SearchModel()
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let response = #"{"items":[{"sourceId":"customers","resultType":"customer","entityId":"\#(first)","title":"Prior customer"}],"nextCursor":null}"#
+        URLProtocolFixture.setRoutes(["/v1/search": .init(200, response, gate: gate)])
+        let delayed = Task { await search.runServer("Prior", api: api, session: session) }
+        try await waitForRequests(["/v1/search"])
+        await recheck(session, catalog: catalog.replacingOccurrences(of: #","customer.view""#, with: ""))
+        await recheck(session, catalog: catalog)
+        gate.release()
+        await delayed.value
+        XCTAssertTrue(search.server.isEmpty)
+        XCTAssertTrue(search.serverQuery.isEmpty)
+        XCTAssertFalse(search.searching)
+    }
+
     func testHeldJobsCannotPublishCustomersAfterSameSessionRevokeAndRegrant() async throws {
         let (session, api) = controller([
             .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)

@@ -177,6 +177,15 @@ final class SessionController: ObservableObject {
     var onInvalidate: (() -> Void)?
     /// Retire externally visible copies before a changed capability set becomes visible.
     var onReadAuthorityChanged: (() -> Void)?
+    /// Only a changed scope within the same session retires the offline lists.
+    /// A normal restore can still need them when the network is unavailable.
+    var onRevalidatedScopeChange: (() -> Void)?
+
+    private func reviseReadAuthority() {
+        authorityRevision = UUID()
+        onRevalidatedScopeChange?()
+    }
+
     /// Called as soon as an authoritative answer retires access to saved job details.
     var onJobAuthorityRevoked: (() -> Void)?
     /// Non-nil only after actor and workspace authority are verified. A nil pair
@@ -288,7 +297,7 @@ final class SessionController: ObservableObject {
             if held != fresh || authorityOrigin != api.normalizedOrigin {
                 api.forgetRefusedReads()
                 // Changed before the new authority is published, so work captured under the old one retires.
-                authorityRevision = UUID()
+                reviseReadAuthority()
             } else {
                 // Per-job records (media, a customer's lists) are re-checked on every answered check.
                 recheckRevision = UUID()
@@ -348,7 +357,7 @@ final class SessionController: ObservableObject {
         }
         if phase == .ready, !capabilities.isSubset(of: allowed) {
             retiredJobs = retiredJobs || (capabilities.contains("job.view") && !allowed.contains("job.view"))
-            authorityRevision = UUID()
+            reviseReadAuthority()
             capabilities.formIntersection(allowed)
         }
         if retiredJobs { onJobAuthorityRevoked?() }

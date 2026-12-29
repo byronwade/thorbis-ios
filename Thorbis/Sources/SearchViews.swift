@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -567,6 +568,28 @@ final class SearchModel: ObservableObject {
     @Published private(set) var submits = 0
     let addresses = JobAddressBook()
     private var loadedFor: String?
+    private weak var readSession: SessionController?
+    private var authorityLink: AnyCancellable?
+
+    private func observeAuthority(_ session: SessionController) {
+        guard readSession !== session else { return }
+        readSession = session
+        clearResults()
+        authorityLink = session.$authorityRevision.dropFirst().sink { [weak self] _ in self?.clearResults() }
+    }
+
+    private func clearResults() {
+        loadedFor = nil
+        server = []
+        serverQuery = ""
+        serverFailed = false
+        phoneMatch = nil
+        customerRecords = nil
+        estimates = nil
+        invoices = nil
+        selection = nil
+        searching = false
+    }
 
     /// Return in the field.
     func submit() { submits += 1 }
@@ -575,6 +598,7 @@ final class SearchModel: ObservableObject {
     func opened() { loadedFor = nil }
 
     func loadRecords(api: APIClient, session: SessionController, store: Store) async {
+        observeAuthority(session)
         let read = SessionRead(session)
         let identity = "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.authorityRevision)"
         guard loadedFor != identity else { return }
@@ -598,18 +622,20 @@ final class SearchModel: ObservableObject {
     /// The company-wide search, after a pause in typing. A whole phone number also asks the
     /// exact phone lookup the intake form uses, so the right customer can lead.
     func runServer(_ text: String, api: APIClient, session: SessionController) async {
+        observeAuthority(session)
         guard !text.isEmpty, !session.isOffline else { return }
+        let read = SessionRead(session)
         try? await Task.sleep(nanoseconds: 250_000_000)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, read.isCurrent(session) else { return }
         searching = true
-        defer { searching = false }
+        defer { if read.isCurrent(session) { searching = false } }
         let terms = SearchTerms(text)
         let lookPhone = terms.phoneShaped && terms.digits.count >= 7 && session.can("customer.view", feature: "core_crm")
         async let phone: CustomerPhoneLookup? = lookPhone ? try? await api.lookupCustomer(phone: text) : nil
         do {
             let page = try await api.search(text)
             let lookup = await phone
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, read.isCurrent(session), readSession === session else { return }
             server = page.items
             serverQuery = text
             serverFailed = false
@@ -617,7 +643,7 @@ final class SearchModel: ObservableObject {
         } catch is CancellationError {
         } catch {
             _ = await phone
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, read.isCurrent(session), readSession === session else { return }
             serverFailed = true
         }
     }
@@ -825,11 +851,11 @@ private struct SearchScreen: View {
                 if hits.indices.contains(selection) { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(hits[selection].id) } }
             }
         }
-        .task(id: terms.text) {
+        .task(id: "\(session.authorityRevision)|\(terms.text)") {
             await model.runServer(terms.text, api: api, session: session)
         }
         // Read once per opening, so recent jobs lead with their street and typing answers at once.
-        .task(id: "records|\(session.generation)") {
+        .task(id: "records|\(session.authorityRevision)") {
             await model.loadRecords(api: api, session: session, store: store)
         }
         .onChange(of: model.submits) { openSelected() }

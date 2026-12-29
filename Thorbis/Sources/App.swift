@@ -73,6 +73,7 @@ struct ThorbisApp: App {
             JobLiveActivity.retire()
         }
         session.onJobAuthorityRevoked = { JobLiveActivity.retire(); TodaySnapshot.clear() }
+        session.onRevalidatedScopeChange = { [weak store] in store?.retireWorkspaceReads() }
         session.onReadAuthorityChanged = {
             TodaySnapshot.clear()
             SpotlightIndex.shared.update(streets: [:])
@@ -563,6 +564,25 @@ final class Store: ObservableObject {
     /// Lets a test wait for the names that are read after the jobs show.
     func waitForNames() async { await nameFill?.value }
 
+    /// A narrower scope can leave both list permissions enabled. Retire the old
+    /// rows and their name/address indexes before a replacement read can fail.
+    /// Keep the bound identity, edit subscriptions and pending title overlays.
+    func retireWorkspaceReads() {
+        nameFill?.cancel()
+        nameFill = nil
+        refreshID = UUID()
+        loading = false
+        listedJobs = []
+        jobs = []
+        customers = []
+        cachedAt = nil
+        if let identity = cacheIdentity {
+            cache.remove(actorID: identity.actorID, organizationID: identity.organizationID)
+        }
+        // Keep the old workspaceRevision until the new authorized lists arrive.
+        // GlanceSync uses the mismatch to refresh and suppress stale writes.
+    }
+
     func invalidate() {
         nameFill?.cancel()
         nameFill = nil
@@ -593,7 +613,7 @@ final class Store: ObservableObject {
         }
         cacheIdentity = (actorID, organizationID)
         if listedJobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
-            listedJobs = cached.jobs
+            listedJobs = session?.can("job.view", feature: "jobs") == false ? [] : cached.jobs
             showJobs()
             workspaceRevision = session?.authorityRevision
             customers = session?.can("customer.view", feature: "core_crm") == false ? [] : cached.customers
