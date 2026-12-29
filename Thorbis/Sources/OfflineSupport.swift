@@ -33,6 +33,7 @@ struct WorkspaceCache {
         let savedAt: Date
         let jobs: [Job]
         let customers: [Customer]
+        var readCacheID: UUID? = nil
     }
 
     private let directory: URL

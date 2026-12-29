@@ -295,8 +295,14 @@ final class APIClient: ObservableObject {
 
     /// A permission or scope change retires prior answers, including refusals and offline
     /// copies. Keep the request generation so in-flight writes still receive their outcome.
-    func retireAuthorityReads() {
-        if let savedCopyScope { SavedCopyStore.shared.clear(scope: savedCopyScope) }
+    func retireAuthorityReads(nextScope: String? = nil) {
+        if let savedCopyScope {
+            SavedCopyStore.shared.clear(scope: savedCopyScope)
+            if let nextScope, nextScope != savedCopyScope {
+                self.savedCopyScope = nextScope
+                return
+            }
+        }
         retireReadScope()
     }
 

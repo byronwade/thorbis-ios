@@ -133,7 +133,7 @@ final class SessionControllerTests: XCTestCase {
         let customer = Customer(id: first, name: "Prior customer", archived: false, createdAt: nil, address: "412 Birchwood Ln")
         let cache = WorkspaceCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { cache.clearAll() }
-        let rows = WorkspaceCache.Contents(savedAt: Date(), jobs: [job], customers: [customer])
+        let rows = WorkspaceCache.Contents(savedAt: Date(), jobs: [job], customers: [customer], readCacheID: session.readCacheID)
         cache.save(rows, actorID: actor, organizationID: first)
         cache.save(rows, actorID: actor, organizationID: second)
         let store = Store(session: session) { try await Store.fetchAuthorized(api: $0, session: session) }
@@ -190,6 +190,127 @@ final class SessionControllerTests: XCTestCase {
         let success = await store.refresh(api)
         XCTAssertEqual(success, .applied)
         XCTAssertEqual(store.customerName(first), "Fresh customer")
+    }
+
+    func testChangedCatalogRetiresSearchEvenIfFeaturesCannotLoad() async {
+        for change in ["generation", "policy"] {
+            let snapshots = MemorySessionSnapshotStore()
+            let api = APIClient(session: URLProtocolFixture.session([
+                .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+            ]), baseURL: "https://app.thorbis.com")
+            let session = SessionController(api: api, defaults: isolatedDefaults(), snapshots: snapshots)
+            await session.restore()
+            let old = SessionRead(session)
+            let search = SearchModel()
+            let response = #"{"items":[{"sourceId":"customers","resultType":"customer","entityId":"\#(first)","title":"Prior customer"}],"nextCursor":null}"#
+            URLProtocolFixture.setRoutes(["/v1/search": .init(200, response)])
+            await search.runServer("Prior", api: api, session: session)
+            XCTAssertEqual(search.server.first?.title, "Prior customer")
+            let changed = change == "generation"
+                ? catalog.replacingOccurrences(of: "fixture-generation", with: "narrower")
+                : catalog.replacingOccurrences(of: #""policyVersion":1"#, with: #""policyVersion":2"#)
+            URLProtocolFixture.setRoutes([
+                "/api/auth/get-session": .init(200, activeSession),
+                "/v1/query/catalog": .init(200, changed),
+                "/v1/features": .init(503, #"{"status":503}"#)
+            ])
+            await session.revalidate()
+            XCTAssertTrue(session.isOffline)
+            XCTAssertFalse(old.isCurrent(session))
+            XCTAssertTrue(search.server.isEmpty)
+            XCTAssertTrue(search.serverQuery.isEmpty)
+            XCTAssertNil(snapshots.snapshot)
+            await recheck(session, catalog: changed)
+            XCTAssertFalse(session.isOffline)
+            XCTAssertTrue(session.can("customer.view", feature: "core_crm"))
+            XCTAssertFalse(old.isCurrent(session))
+            XCTAssertTrue(search.server.isEmpty)
+        }
+    }
+
+    func testColdLaunchCannotFallBackAfterCatalogChangedAndFeaturesFailed() async throws {
+        let snapshots = MemorySessionSnapshotStore()
+        func restore(_ replies: [URLProtocolFixture.Reply]) async -> SessionController {
+            let api = APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com")
+            let session = SessionController(api: api, defaults: isolatedDefaults(), snapshots: snapshots)
+            await session.restore()
+            return session
+        }
+        let previous = await restore([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        let oldScope = try XCTUnwrap(previous.savedCopyScope)
+        defer { SavedCopyStore.shared.clear(scope: oldScope) }
+        SavedCopyStore.shared.write(Data("{}".utf8), scope: oldScope, key: "detail")
+        SavedCopyStore.shared.waitForQueuedWrites()
+        let offline = await restore([URLProtocolFixture.offline])
+        XCTAssertEqual(offline.savedCopyScope, oldScope)
+        XCTAssertTrue(offline.isOffline)
+        let narrowed = catalog.replacingOccurrences(of: "fixture-generation", with: "narrower-generation")
+        let partial = await restore([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, narrowed), URLProtocolFixture.offline
+        ])
+        XCTAssertFalse(partial.can("customer.view", feature: "core_crm"))
+        XCTAssertNil(snapshots.snapshot)
+        XCTAssertFalse(SavedCopyStore.shared.exists(scope: oldScope, key: "detail"))
+        let reopened = await restore([URLProtocolFixture.offline])
+        XCTAssertNotEqual(reopened.phase, .ready)
+    }
+
+    func testColdLaunchRespectsPriorAuthorityAndKeepsPendingEdits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = WorkspaceCache(directory: directory)
+        let snapshots = MemorySessionSnapshotStore()
+        let job = Job(id: "019f0000-0000-7000-8000-000000000101", customerId: first, title: "Repair",
+                      status: "in_progress", createdAt: nil, updatedAt: nil, allowedTransitions: nil)
+        let customer = Customer(id: first, name: "Prior customer", archived: false, createdAt: nil)
+        let box = FieldOutbox(directory: directory, defaults: isolatedDefaults())
+        box.bind(actorID: actor, organizationID: first)
+        let edit = try XCTUnwrap(box.enqueue(.edit(.init(jobId: job.id, title: "Pending repair")), policyVersion: 1))
+        func launch(_ responses: [URLProtocolFixture.Reply]) async -> (SessionController, APIClient, Store) {
+            let api = APIClient(session: URLProtocolFixture.session(responses), baseURL: "https://app.thorbis.com")
+            let session = SessionController(api: api, defaults: isolatedDefaults(), snapshots: snapshots)
+            let store = Store(session: session) { _ in ([job], [customer]) }
+            store.cache = cache
+            session.onVerifiedIdentity = { [weak store, weak session, weak api] actor, org in
+                store?.bindCache(actorID: actor, organizationID: org, edits: box)
+                api?.savedCopyScope = session?.savedCopyScope
+            }
+            await session.restore()
+            return (session, api, store)
+        }
+        let initial: [URLProtocolFixture.Reply] = [
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ]
+        let (session, api, store) = await launch(initial)
+        XCTAssertEqual(session.phase, .ready)
+        _ = await store.refresh(api)
+        XCTAssertEqual(store.jobs.first?.title, "Pending repair")
+        let originalScope = try XCTUnwrap(api.savedCopyScope)
+        defer { SavedCopyStore.shared.clear(scope: originalScope) }
+        SavedCopyStore.shared.write(Data("{}".utf8), scope: originalScope, key: "detail")
+        SavedCopyStore.shared.waitForQueuedWrites()
+        let (same, sameAPI, restored) = await launch(initial)
+        XCTAssertEqual(sameAPI.savedCopyScope, originalScope)
+        XCTAssertTrue(SavedCopyStore.shared.exists(scope: originalScope, key: "detail"))
+        XCTAssertEqual(same.phase, .ready)
+        XCTAssertEqual(restored.customers.first?.name, "Prior customer")
+        XCTAssertEqual(restored.jobs.first?.title, "Pending repair")
+        let narrower = catalog.replacingOccurrences(of: "fixture-generation", with: "narrower-generation")
+        let (changed, changedAPI, hidden) = await launch([initial[0], initial[1], .init(200, narrower), initial[3]])
+        XCTAssertNotEqual(changedAPI.savedCopyScope, originalScope)
+        XCTAssertFalse(SavedCopyStore.shared.exists(scope: originalScope, key: "detail"))
+        XCTAssertTrue(changed.can("customer.view", feature: "core_crm"))
+        XCTAssertTrue(changed.can("job.view", feature: "jobs"))
+        XCTAssertTrue(hidden.jobs.isEmpty)
+        XCTAssertTrue(hidden.customers.isEmpty)
+        let (offline, offlineAPI, reopened) = await launch([URLProtocolFixture.offline])
+        XCTAssertTrue(offline.isOffline)
+        XCTAssertEqual(offlineAPI.savedCopyScope, changedAPI.savedCopyScope)
+        XCTAssertTrue(reopened.jobs.isEmpty)
+        XCTAssertTrue(reopened.customers.isEmpty)
+        XCTAssertEqual(box.entries.map(\.id), [edit.id])
     }
 
     func testRepeatedSearchCannotReuseDataAfterAccessChanges() async {

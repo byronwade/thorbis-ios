@@ -17,6 +17,9 @@ struct SessionSnapshot: Codable, Equatable {
     // Optional for legacy snapshots; missing fields cannot authorize scoped caches.
     var authorityGeneration: String? = nil
     var authorityOrigin: String? = nil
+    /// Persists across launches only for the same verified read authority. Pending edits
+    /// use the outbox's actor/workspace identity and never depend on this identifier.
+    var readCacheID: UUID? = nil
 }
 
 protocol SessionSnapshotStoring: AnyObject {

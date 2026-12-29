@@ -32,8 +32,9 @@ enum SavedCopies {
         return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func scope(actorID: String, organizationID: String) -> String {
-        "\(actorID)_\(organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+    static func scope(actorID: String, organizationID: String, readCacheID: UUID? = nil) -> String {
+        let identity = "\(actorID)_\(organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return readCacheID.map { "\(identity)_\($0.uuidString)" } ?? identity
     }
 }
 

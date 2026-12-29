@@ -108,8 +108,7 @@ struct ThorbisApp: App {
             }
             outbox?.bind(actorID: actorID, organizationID: organizationID)
             store?.bindCache(actorID: actorID, organizationID: organizationID, edits: outbox)
-            if let actorID, let organizationID {
-                let scope = SavedCopies.scope(actorID: actorID, organizationID: organizationID)
+            if actorID != nil, organizationID != nil, let scope = session?.savedCopyScope {
                 if api?.savedCopyScope != scope { SavedCopyStore.shared.prune(scope: scope) }
                 api?.savedCopyScope = scope
             } else {
@@ -556,7 +555,7 @@ final class Store: ObservableObject {
                 if updated != self.customers { self.customers = updated }
             }
             guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
-            self.cache.save(.init(savedAt: Date(), jobs: self.listedJobs, customers: self.customers),
+            self.cache.save(.init(savedAt: Date(), jobs: self.listedJobs, customers: self.customers, readCacheID: self.session?.readCacheID),
                             actorID: identity.actorID, organizationID: identity.organizationID)
         }
     }
@@ -613,11 +612,17 @@ final class Store: ObservableObject {
         }
         cacheIdentity = (actorID, organizationID)
         if listedJobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
-            listedJobs = session?.can("job.view", feature: "jobs") == false ? [] : cached.jobs
-            showJobs()
-            workspaceRevision = session?.authorityRevision
-            customers = session?.can("customer.view", feature: "core_crm") == false ? [] : cached.customers
-            cachedAt = cached.savedAt
+            // A role can keep both list capabilities while losing access to individual rows.
+            // Never stamp a previous scope's lists with this session's revision.
+            if cached.readCacheID == session?.readCacheID {
+                listedJobs = session?.can("job.view", feature: "jobs") == false ? [] : cached.jobs
+                showJobs()
+                workspaceRevision = session?.authorityRevision
+                customers = session?.can("customer.view", feature: "core_crm") == false ? [] : cached.customers
+                cachedAt = cached.savedAt
+            } else {
+                cache.remove(actorID: actorID, organizationID: organizationID)
+            }
         }
         if let edits {
             edits.$entries.sink { [weak self] entries in self?.followEdits(entries) }.store(in: &editLinks)
@@ -654,7 +659,7 @@ final class Store: ObservableObject {
             cachedAt = nil
             onServerReached?()
             if let identity = cacheIdentity {
-                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named),
+                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named, readCacheID: session?.readCacheID),
                            actorID: identity.actorID, organizationID: identity.organizationID)
                 onRefreshed?(newJobs, named)
             }
