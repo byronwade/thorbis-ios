@@ -144,7 +144,8 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
         let search = app.textFields["price-book-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Replace capacitor")
+        app.waitForPriceBookFocus()
+        search.typeText("Replace capacitor")
         let item = app.buttons["price-book-item-00000000-0000-4000-8000-000000009201"]
         XCTAssertTrue(item.waitForExistence(timeout: 10)); item.tap()
         let doneWithItem = app.buttons.matching(identifier: "price-book-done")
@@ -155,7 +156,8 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Option package title"].exists)
         openPicker(add, in: app)
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Replace capacitor")
+        app.waitForPriceBookFocus()
+        search.typeText("Replace capacitor")
         let selected = app.buttons.matching(identifier: "price-book-item-00000000-0000-4000-8000-000000009201")
             .matching(NSPredicate(format: "value == %@", "1 in draft")).firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 10), "The added item must remain in the chosen option")
@@ -167,7 +169,8 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         openPicker(other, in: app)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "To ", "Second system option")).firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Replace capacitor")
+        app.waitForPriceBookFocus()
+        search.typeText("Replace capacitor")
         let otherItem = app.buttons["price-book-item-00000000-0000-4000-8000-000000009201"]
         XCTAssertTrue(otherItem.waitForExistence(timeout: 10))
         XCTAssertEqual(otherItem.value as? String, "Not added", "A different option must not inherit the first option's draft quantity")
@@ -269,7 +272,7 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         app.openPriceBook(from: app.buttons.matching(identifier: "estimate-add-item").firstMatch)
         let search = app.waitForPriceBookSearch()
         XCTAssertTrue(search.exists)
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("Replace capacitor")
         let item = app.buttons["price-book-item-00000000-0000-4000-8000-000000009201"]
         XCTAssertTrue(item.waitForExistence(timeout: 15))
@@ -387,7 +390,7 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         XCTAssertTrue(destination.exists, "The picker names the option it adds to")
         let search = app.waitForPriceBookSearch()
         XCTAssertTrue(search.exists)
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("Replace capacitor")
         let item = app.buttons["price-book-item-00000000-0000-4000-8000-000000009201"]
         XCTAssertTrue(item.waitForExistence(timeout: 10))
@@ -398,7 +401,7 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         app.openPriceBook(from: optionAdd)
         let searchAgain = app.waitForPriceBookSearch()
         XCTAssertTrue(searchAgain.exists)
-        searchAgain.tap()
+        app.waitForPriceBookFocus()
         searchAgain.typeText("Replace capacitor")
         let added = app.buttons.matching(identifier: "price-book-item-00000000-0000-4000-8000-000000009201")
             .matching(NSPredicate(format: "value == %@", "1 in draft")).firstMatch
@@ -417,7 +420,7 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         app.openPriceBook(from: app.buttons.matching(identifier: "estimate-add-item").firstMatch)
         let search = app.waitForPriceBookSearch()
         XCTAssertTrue(search.exists)
-        search.tap()
+        app.waitForPriceBookFocus()
         XCTAssertFalse(app.staticTexts["Draft changes can't be saved yet."].exists)
         app.buttons["price-book-done"].tap()
         XCTAssertTrue(search.waitForNonExistence(timeout: 5))

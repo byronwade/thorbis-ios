@@ -97,6 +97,13 @@ final class SavedCopyStore: @unchecked Sendable {
         queue.sync {}
     }
 
+    /// Remove only the affected actor and workspace, after any in-flight saves for it.
+    func clear(scope: String) {
+        guard !scope.isEmpty, scope.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return }
+        let folder = directory.appendingPathComponent(scope, isDirectory: true)
+        queue.sync { try? FileManager.default.removeItem(at: folder) }
+    }
+
     /// Sign-out. Runs after every queued write, and synchronously, so nothing survives it.
     func clearAll() {
         queue.sync { try? FileManager.default.removeItem(at: directory) }

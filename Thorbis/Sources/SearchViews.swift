@@ -302,7 +302,8 @@ struct SearchResultsBuilder {
     let canInvoices: Bool
 
     private func customerName(_ id: String?) -> String {
-        customers.first { $0.id == id }?.name ?? customerRecords.first { $0.id == id }?.name ?? "Customer"
+        guard canCustomers else { return "Customer" }
+        return customers.first { $0.id == id }?.name ?? customerRecords.first { $0.id == id }?.name ?? "Customer"
     }
     private func record(_ id: String?) -> CustomerRecord? { customerRecords.first { $0.id == id } }
 
@@ -465,17 +466,21 @@ struct SearchResultsBuilder {
         for result in server ?? [] {
             switch result.resultType {
             case "job":
+                guard canJobs else { continue }
                 if let job = jobs.first(where: { $0.id == result.entityId }) { add(jobHit(job), to: &jobHits) }
                 else { add(serverHit(result), to: &jobHits) }
             case "customer":
+                guard canCustomers else { continue }
                 if let customer = customers.first(where: { $0.id == result.entityId }) { add(customerHit(customer), to: &customerHits) }
                 else if let record = record(result.entityId) {
                     add(customerHit(Customer(id: record.id, name: record.name, archived: record.archived, createdAt: record.createdAt)), to: &customerHits)
                 } else { add(serverHit(result), to: &customerHits) }
             case "estimate":
+                guard canEstimates else { continue }
                 if let estimate = estimates.first(where: { $0.id == result.entityId }) { add(estimateHit(estimate), to: &estimateHits) }
                 else { add(serverHit(result), to: &estimateHits) }
             case "invoice":
+                guard canInvoices else { continue }
                 if let invoice = invoices.first(where: { $0.id == result.entityId }) { add(invoiceHit(invoice), to: &invoiceHits) }
                 else { add(serverHit(result), to: &invoiceHits) }
             default:
@@ -487,7 +492,7 @@ struct SearchResultsBuilder {
                 otherGroups[result.resultType] = list
             }
         }
-        if let phoneMatch { add(customerHit(phoneMatch), to: &customerHits) }
+        if canCustomers, let phoneMatch { add(customerHit(phoneMatch), to: &customerHits) }
         localJobs.forEach { add(jobHit($0), to: &jobHits) }
         localCustomers.forEach { add(customerHit($0), to: &customerHits) }
         localEstimates.forEach { add(estimateHit($0), to: &estimateHits) }
@@ -519,7 +524,7 @@ struct SearchResultsBuilder {
         if let job = jobs.first(where: { terms.isReference($0.shortRef) }) { return jobHit(job) }
         if let estimate = estimates.first(where: { terms.isReference(Self.estimateRef($0.id)) }) { return estimateHit(estimate) }
         if let invoice = invoices.first(where: { terms.isReference(Self.invoiceRef($0.id)) }) { return invoiceHit(invoice) }
-        if let phoneMatch { return customerHit(phoneMatch) }
+        if canCustomers, let phoneMatch { return customerHit(phoneMatch) }
         let wholePhone = customers.filter { terms.isWholePhone(record($0.id)?.phone) }
         if wholePhone.count == 1, let customer = wholePhone.first { return customerHit(customer) }
         let named = customers.filter { $0.name.caseInsensitiveCompare(terms.text) == .orderedSame }

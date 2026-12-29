@@ -192,6 +192,42 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(store.customerName(first), "Fresh customer")
     }
 
+    func testRepeatedSearchCannotReuseDataAfterAccessChanges() async {
+        for narrowScope in [false, true] {
+            let (session, api) = controller([
+                .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+            ])
+            await session.restore()
+            let search = SearchModel()
+            let response = #"{"items":[{"sourceId":"customers","resultType":"customer","entityId":"\#(first)","title":"Previous hit"}],"nextCursor":null}"#
+            URLProtocolFixture.setRoutes(["/v1/search": .init(200, response)])
+            await search.runServer("Prior", api: api, session: session)
+            XCTAssertEqual(search.server.first?.title, "Previous hit")
+            XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.url?.path == "/v1/search" }.count, 1)
+            let prior = session.authorityRevision
+            await recheck(session, catalog: catalog)
+            XCTAssertEqual(session.authorityRevision, prior)
+            URLProtocolFixture.setRoutes(["/v1/search": .init(200, #"{"items":[],"nextCursor":null}"#)])
+            await search.runServer("Prior", api: api, session: session)
+            XCTAssertEqual(search.server.first?.title, "Previous hit")
+            XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.url?.path == "/v1/search" })
+            let changed = narrowScope
+                ? catalog.replacingOccurrences(of: "fixture-generation", with: "narrower-generation")
+                : catalog.replacingOccurrences(of: #","customer.view""#, with: "")
+            await recheck(session, catalog: changed)
+            XCTAssertNotEqual(session.authorityRevision, prior)
+            XCTAssertEqual(session.can("customer.view", feature: "core_crm"), narrowScope)
+            XCTAssertTrue(search.server.isEmpty)
+            // The fixture clears its request history when replacing the response.
+            URLProtocolFixture.setRoutes(["/v1/search": .init(200, #"{"items":[],"nextCursor":null}"#)])
+            await search.runServer("Prior", api: api, session: session)
+            XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.url?.path == "/v1/search" }.count, 1)
+            XCTAssertEqual(search.serverQuery, "Prior")
+            XCTAssertFalse(search.serverFailed)
+            XCTAssertTrue(search.server.isEmpty)
+        }
+    }
+
     func testLateSearchCannotRestoreResultsAfterRegrant() async throws {
         let (session, api) = controller([
             .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
@@ -211,6 +247,11 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertTrue(search.server.isEmpty)
         XCTAssertTrue(search.serverQuery.isEmpty)
         XCTAssertFalse(search.searching)
+        URLProtocolFixture.setRoutes(["/v1/search": .init(200, #"{"items":[],"nextCursor":null}"#)])
+        await search.runServer("Prior", api: api, session: session)
+        XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.url?.path == "/v1/search" }.count, 1)
+        XCTAssertEqual(search.serverQuery, "Prior")
+        XCTAssertTrue(search.server.isEmpty)
     }
 
     func testHeldJobsCannotPublishCustomersAfterSameSessionRevokeAndRegrant() async throws {

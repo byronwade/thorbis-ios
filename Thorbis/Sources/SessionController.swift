@@ -74,8 +74,8 @@ struct SessionRead: Equatable {
 
 /// What a revalidation compares. When any part (or the API origin) differs from what the session
 /// holds, `authorityRevision` changes before the new authority is published, retiring work captured
-/// under the old one, and reads the server refused under the old authority are asked again
-/// (`APIClient.forgetRefusedReads`). An identical answer changes neither; only
+/// under the old one. Previously returned or refused reads must be requested again.
+/// An identical answer changes neither; only
 /// `verificationRevision` ticks.
 struct SessionAuthority: Equatable {
     let capabilities: Set<String>
@@ -182,6 +182,7 @@ final class SessionController: ObservableObject {
     var onRevalidatedScopeChange: (() -> Void)?
 
     private func reviseReadAuthority() {
+        api.retireAuthorityReads()
         authorityRevision = UUID()
         onRevalidatedScopeChange?()
     }
@@ -295,7 +296,6 @@ final class SessionController: ObservableObject {
             // An identical answer keeps the revision, so a foreground or reconnect check leaves open
             // work (a customer's approval, an open document, a held create) as it was.
             if held != fresh || authorityOrigin != api.normalizedOrigin {
-                api.forgetRefusedReads()
                 // Changed before the new authority is published, so work captured under the old one retires.
                 reviseReadAuthority()
             } else {

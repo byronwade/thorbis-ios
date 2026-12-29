@@ -291,9 +291,23 @@ final class APIClient: ObservableObject {
     /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
     var onMinimumBuild: ((String) -> Void)?
 
-    /// Called when the session's authority changes within one sign-in, so a read refused under
-    /// the old capabilities or features is asked again.
     func forgetRefusedReads() { refusedReads.forgetAll() }
+
+    /// A permission or scope change retires prior answers, including refusals and offline
+    /// copies. Keep the request generation so in-flight writes still receive their outcome.
+    func retireAuthorityReads() {
+        if let savedCopyScope { SavedCopyStore.shared.clear(scope: savedCopyScope) }
+        retireReadScope()
+    }
+
+    private func retireReadScope() {
+        ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
+        forgetRefusedReads()
+        recentReads = [:]
+        recentFailures = []
+        if !savedCopyPaths.isEmpty { savedCopyPaths = [:] }
+        savedCopyScopeRevision = UUID()
+    }
 
     func invalidateRequests() {
         ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
@@ -309,11 +323,7 @@ final class APIClient: ObservableObject {
     @Published private(set) var savedCopyScopeRevision = UUID()
     var savedCopyScope: String? {
         didSet {
-            if savedCopyScope != oldValue {
-                ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
-                savedCopyScopeRevision = UUID()
-                recentFailures = []
-            }
+            if savedCopyScope != oldValue { retireReadScope() }
         }
     }
     /// Set while the session knows there is no signal: kept reads answer from the phone at once
@@ -498,6 +508,7 @@ final class APIClient: ObservableObject {
         // roster, a booking call, a customer's history, an invoice's activity) or that this
         // server does not have (the company layout's 404) is not asked for again this session.
         let scope = requestGeneration
+        let revision = savedCopyScopeRevision
         if method == "GET", refusedReads.isRefused(path, scope: scope) {
             throw Problem(title: "Not available", status: 403, detail: "This sign-in can\u{2019}t read that.")
         }
@@ -506,7 +517,9 @@ final class APIClient: ObservableObject {
                                               cursor: cursor, authed: authed, requireFresh: requireFresh)
             return try decodeResponse(response)
         } catch let problem as Problem {
-            if method == "GET" { refusedReads.note(path, status: problem.status, scope: scope) }
+            if method == "GET", revision == savedCopyScopeRevision, scope == requestGeneration {
+                refusedReads.note(path, status: problem.status, scope: scope)
+            }
             throw problem
         }
     }
@@ -720,7 +733,9 @@ final class APIClient: ObservableObject {
         origin.percentEncodedQuery = origin.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: nil) }
         let freshRead = requireFresh || (SavedCopies.liveOnly && method.uppercased() == "GET")
-        var req = URLRequest(url: url, cachePolicy: freshRead ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
+        // URLCache has no authority revision. Only reuse authenticated reads through our scoped caches.
+        let skipURLCache = freshRead || (authed && method.uppercased() == "GET")
+        var req = URLRequest(url: url, cachePolicy: skipURLCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
         if freshRead { req.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
         req.httpMethod = method
         let isGET = method.uppercased() == "GET"
@@ -752,7 +767,8 @@ final class APIClient: ObservableObject {
         }
         let keptKey = isJSONRead && copyScope != nil && SavedCopies.isKept(path, query: pageQuery) ? readKey : nil
         func savedCopy() -> DataResponse? {
-            guard !SavedCopies.liveOnly, let copyScope, let keptKey, generation == requestGeneration, savedCopyScope == copyScope,
+            guard !SavedCopies.liveOnly, let copyScope, let keptKey, generation == requestGeneration,
+                  savedCopyScope == copyScope, savedCopyScopeRevision == copyScopeRevision,
                   let copy = SavedCopyStore.shared.read(scope: copyScope, key: keptKey) else { return nil }
             if savedCopyPaths[path] != copy.savedAt { savedCopyPaths[path] = copy.savedAt }
             PerfProbe.request(method, path, note: "saved copy")
@@ -813,6 +829,7 @@ final class APIClient: ObservableObject {
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
+        if isGET, authed, savedCopyScopeRevision != copyScopeRevision { throw CancellationError() }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
             onMinimumBuild?(minimum)

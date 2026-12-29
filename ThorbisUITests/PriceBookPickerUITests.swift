@@ -50,7 +50,7 @@ final class PriceBookPickerUITests: XCTestCase {
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         search.typeText(sentinel)
         let result = app.buttons["price-book-item-\(sentinelID)"]
@@ -211,7 +211,7 @@ final class PriceBookPickerUITests: XCTestCase {
         let app = openPriceBook()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         search.typeText("unlisted zebra nozzle")
         // The invoice picker also adds custom lines, so "no match" points at that row.
@@ -223,7 +223,7 @@ final class PriceBookPickerUITests: XCTestCase {
         let app = openPriceBook()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         chooseCategory("Materials", in: app)
         if app.keyboards.firstMatch.exists { search.typeText("\n") }
@@ -315,7 +315,7 @@ final class PriceBookPickerUITests: XCTestCase {
         let app = openLargeCatalog(screen: "new-estimate")
         let search = app.textFields["price-book-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("plumbing")
         let custom = app.buttons["price-book-add-custom"]
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
