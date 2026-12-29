@@ -110,9 +110,16 @@ final class SetupRecoveryUITests: XCTestCase {
         app.launch()
         let retry = app.buttons["Try again"]
         XCTAssertTrue(retry.waitForExistence(timeout: 20))
-        // #179 set the banner in typographic quotes: "couldn’t".
-        XCTAssertTrue(app.staticTexts["Some steps couldn\u{2019}t be checked."].exists)
+        // The retry control can appear before the preview finishes loading the
+        // payment row. Observe both states before taking the screenshot or retrying.
+        let banner = app.staticTexts["Some steps couldn\u{2019}t be checked."]
         let payment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Get paid by card")).firstMatch
+        let unavailable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND value == %@", "Status unavailable"),
+            object: payment
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [unavailable], timeout: 10), .completed)
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
         XCTAssertTrue(payment.exists)
         XCTAssertTrue(payment.value as? String == "Status unavailable")
         let screenshot = XCTAttachment(screenshot: app.screenshot())

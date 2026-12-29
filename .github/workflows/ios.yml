@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   XCODE_APP: /Applications/Xcode_26.3.app
@@ -190,9 +190,9 @@ jobs:
 
   ui:
     name: UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
-    needs: [build, already-tested]
+    needs: [build, controls-lint, already-tested]
     # A run where the answer is missing tests.
-    if: ${{ !cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true' && needs.controls-lint.result == 'success' && needs.already-tested.result == 'success' }}
     runs-on: macos-15
     # Shards are balanced by measured seconds (scripts/ui_test_weights.tsv), and a class longer than
     # one shard's share is cut by test. Four iPhone jobs and one iPad job fit the five macOS jobs this
@@ -376,8 +376,8 @@ jobs:
   # runs are for reading. The warm-up is the iPhone job's, unchanged apart from the device.
   ui-ipad:
     name: iPad UI tests (${{ matrix.shard }} of ${{ strategy.job-total }})
-    needs: [build, ipad-scope, already-tested]
-    if: ${{ !cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true' && needs.ipad-scope.outputs.run == 'true' }}
+    needs: [build, controls-lint, ipad-scope, already-tested]
+    if: ${{ !cancelled() && needs.build.outputs.handed == 'success' && needs.already-tested.outputs.tested != 'true' && needs.ipad-scope.outputs.run == 'true' && needs.controls-lint.result == 'success' && needs.already-tested.result == 'success' && needs.ipad-scope.result == 'success' }}
     runs-on: macos-15
     # 120, not 90: a job that runs out of time loses its results. The iPad classes run as one job, so
     # it and the four iPhone jobs fit the five macOS jobs run at once (BYR-1897). With one job its
@@ -506,13 +506,17 @@ jobs:
   ui-tests:
     name: UI tests
     if: always()
-    needs: [ui, already-tested]
+    needs: [ui, controls-lint, already-tested]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every UI test shard passed
         env:
+          GUARD: ${{ needs.controls-lint.result }}
+          CLASSIFIER: ${{ needs.already-tested.result }}
           UI: ${{ needs.ui.result }}
           TESTED: ${{ needs.already-tested.outputs.tested }}
         run: |
+          [[ "$GUARD" == "success" && "$CLASSIFIER" == "success" ]] || { echo "Controls: $GUARD, already tested: $CLASSIFIER" >&2; exit 1; }
+          [[ "$TESTED" == "true" || "$TESTED" == "false" ]] || { echo "Missing or invalid merge verdict" >&2; exit 1; }
           [[ "$UI" == "success" || ( "$UI" == "skipped" && "$TESTED" == "true" ) ]] || { echo "UI test shards: $UI" >&2; exit 1; }

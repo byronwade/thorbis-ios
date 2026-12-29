@@ -28,7 +28,17 @@ final class LongLocationMenuUITests: XCTestCase {
         // sits clear above it.
         let newJob = app.buttons["customer-new-job-action"]
         func clear() -> Bool {
-            add.isHittable && add.frame.maxY < (newJob.exists ? newJob.frame.minY : app.frame.maxY) - 8
+            guard app.thorbisCanReach(add) else { return false }
+            // The pinned bar can leave the tree as the page settles. A direct
+            // frame read after exists then fails the test inside XCTest.
+            let bottom: CGFloat
+            if newJob.exists {
+                guard let bar = try? newJob.snapshot(), bar.frame.height > 0 else { return false }
+                bottom = bar.frame.minY
+            } else {
+                bottom = app.frame.maxY
+            }
+            return add.frame.maxY < bottom - 8
         }
         for attempt in 0..<24 where !clear() {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
