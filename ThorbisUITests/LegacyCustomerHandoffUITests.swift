@@ -64,11 +64,8 @@ final class LegacyCustomerHandoffUITests: XCTestCase {
         // The handback text can appear while the replacement window is still settling.
         // Confirm its owner control is interactive before querying the covered invoice.
         let handback = app.buttons.matching(identifier: "customer-mode-owner-exit").firstMatch
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: handback
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
-                       "The replacement cover must offer an accessible handback control")
+        XCTAssertTrue(app.thorbisWaitToReach(handback, timeout: 10),
+                      "The replacement cover must offer an accessible handback control")
         XCTAssertFalse(app.buttons["Collect payment"].isHittable)
     }
 }

@@ -651,7 +651,9 @@ final class JobDocumentsUITests: XCTestCase {
         capture(app, "Accessible customer documents")
         let invoice = app.buttons["customer-invoice-\(invoiceA)"]
         reveal(invoice, in: app)
-        invoice.tap()
+        // With the largest text the card spans most of the screen. Wait for
+        // layout to settle and tap the centre that reveal checked above the footer.
+        thorbisTapStableButton(app, "customer-invoice-\(invoiceA)")
         XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Technician: unlock to leave customer mode"].exists)
         let previous = app.buttons["Previous document"]
