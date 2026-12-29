@@ -257,6 +257,120 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNotEqual(reopened.phase, .ready)
     }
 
+    func testFilteredInvoicesDropTheWholeBatchAfterAuthorityChanges() async throws {
+        try await assertFilteredBatchRetired(invoices: true)
+    }
+
+    func testFilteredEstimatesDropTheWholeBatchAfterAuthorityChanges() async throws {
+        try await assertFilteredBatchRetired(invoices: false)
+    }
+
+    private func assertFilteredBatchRetired(invoices: Bool) async throws {
+        let capability = invoices ? "invoice.view" : "estimate.view"
+        let documents = catalog.replacingOccurrences(of: "customer.view", with: capability)
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, documents), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let read = SessionRead(session)
+        let a = "019f0000-0000-7000-8000-000000000091"
+        let b = "019f0000-0000-7000-8000-000000000092"
+        let path = invoices ? "/v1/invoices/" : "/v1/estimates/"
+        func body(_ id: String) -> String {
+            let fields = invoices
+                ? #""jobId":null,"origin":"job_completion","sourceOperationKey":"test","status":"issued","linesRevision":1,"amountPaid":0,"currency":"USD""#
+                : #""status":"sent","currentRevisionNumber":1,"title":"Repair""#
+            return """
+            {"id":"\(id)","organizationId":"\(first)","customerId":"\(second)","createdByUserId":"\(actor)",
+            \(fields),"lines":[],"createdAt":"2026-10-01T12:00:00Z","updatedAt":"2026-10-01T12:00:00Z"}
+            """
+        }
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        URLProtocolFixture.setRoutes([path + a: .init(200, body(a)), path + b: .init(200, body(b), gate: gate)])
+        var readIDs: [String] = []
+        var saved: [String] = []
+        var fallback: [String] = []
+        let pending = Task {
+            await FilteredRecords.load([a, b], isCurrent: { read.isCurrent(session) }, fetch: { id -> String in
+                let loaded: String
+                if invoices { loaded = try await api.fieldInvoice(id).id }
+                else { loaded = try await api.fieldEstimate(id).id }
+                readIDs.append(loaded)
+                return loaded
+            }, cached: { id in fallback.append(id); return id }, save: { saved.append($0) })
+        }
+        try await waitForRequests([path + b])
+        XCTAssertEqual(readIDs, [a])
+        await recheck(session, catalog: documents.replacingOccurrences(of: "fixture-generation", with: "narrower"))
+        XCTAssertTrue(session.can(capability, feature: invoices ? "invoicing" : "estimates"))
+        gate.release()
+        let result = await pending.value
+        XCTAssertNil(result)
+        XCTAssertTrue(fallback.isEmpty)
+        XCTAssertTrue(saved.isEmpty)
+    }
+
+    func testFilteredRecordsUseOfflineCopiesButNeverReplaceARefusal() async throws {
+        var requests: [String] = []
+        var saved: [String] = []
+        let result = await FilteredRecords.load(["a", "b", "c", "d"], isCurrent: { true }, fetch: { id in
+            requests.append(id)
+            if id == "b" { throw Problem(title: "Forbidden", status: 403, detail: nil) }
+            if id == "c" { throw URLError(.notConnectedToInternet) }
+            return id
+        }, cached: { "cached-\($0)" }, save: { saved.append($0) })
+        let rows = try XCTUnwrap(result)
+        XCTAssertEqual(requests, ["a", "b", "c"])
+        XCTAssertEqual(rows.records, ["a", "cached-c", "cached-d"])
+        XCTAssertEqual(rows.missing, 1)
+        XCTAssertEqual(saved, ["a"])
+    }
+
+    func testColdMembershipChangeClearsTheWidgetEvenWhenNewJobsFail() async throws {
+        let snapshots = MemorySessionSnapshotStore()
+        let oldAPI = APIClient(session: URLProtocolFixture.session([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ]), baseURL: "https://app.thorbis.com")
+        let old = SessionController(api: oldAPI, defaults: isolatedDefaults(), snapshots: snapshots)
+        await old.restore()
+        XCTAssertEqual(snapshots.snapshot?.organization.id, first)
+        let previous = try XCTUnwrap(old.savedCopyScope)
+        defer { SavedCopyStore.shared.clear(scope: previous) }
+        SavedCopyStore.shared.write(Data("{}".utf8), scope: previous, key: "old")
+        SavedCopyStore.shared.waitForQueuedWrites()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let state = TodaySnapshot.WriteState()
+        let item = TodaySnapshot.Item(id: "job", at: .now, title: "Repair", customer: "Prior customer", status: "scheduled")
+        let prior = TodaySnapshot(items: [item], writtenAt: .now)
+        TodaySnapshot.saveAsync(prior, to: file, using: state, onWrite: {})
+        state.queue.sync {}
+        XCTAssertEqual(TodaySnapshot.load(from: file), prior)
+        let responses = [activeSession, oneOrganization, catalog, readingFeatures].map {
+            URLProtocolFixture.Reply(200, $0.replacingOccurrences(of: first, with: second))
+        }
+        let api = APIClient(session: URLProtocolFixture.session(responses), baseURL: "https://app.thorbis.com")
+        let fresh = SessionController(api: api, defaults: isolatedDefaults(), snapshots: snapshots)
+        let store = Store(session: fresh) { try await Store.fetchAuthorized(api: $0, session: fresh) }
+        var clearedBeforeBinding = false
+        fresh.onReadAuthorityChanged = { TodaySnapshot.clear(at: file, using: state) }
+        fresh.onVerifiedIdentity = { _, org in
+            if org != nil { clearedBeforeBinding = !FileManager.default.fileExists(atPath: file.path) }
+        }
+        await fresh.restore()
+        XCTAssertEqual(fresh.activeOrganization?.id, second)
+        XCTAssertTrue(fresh.can("job.view", feature: "jobs"))
+        XCTAssertTrue(clearedBeforeBinding)
+        XCTAssertFalse(SavedCopyStore.shared.exists(scope: previous, key: "old"))
+        URLProtocolFixture.setRoutes(["/v1/jobs": .init(503, #"{"status":503}"#),
+                                      "/v1/customers": .init(503, #"{"status":503}"#)])
+        let result = await store.refresh(api)
+        XCTAssertEqual(result, .failed)
+        XCTAssertTrue(store.jobs.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     func testColdLaunchRespectsPriorAuthorityAndKeepsPendingEdits() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

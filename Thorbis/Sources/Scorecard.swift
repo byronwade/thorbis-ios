@@ -162,24 +162,44 @@ extension ScorecardPeriod {
     }
 }
 
+/// A scorecard filter can stay on screen when a user's access changes in place.
+struct RecordListKey: Equatable {
+    let filter: RecordFilter?
+    let revision: UUID
+}
+
 /// Loads records one by one for a filtered list. A technician's invoice list is scoped to their
 /// jobs, so reading each id is the one read that always answers; offline it uses what this phone
 /// saved. Ids that can't be read are skipped and counted. Once the connection drops it stops
 /// asking and uses the saved copies for the rest.
 @MainActor
 enum FilteredRecords {
-    static func load<T>(_ ids: [String], fetch: (String) async throws -> T, cached: (String) -> T? = { _ in nil }) async -> (records: [T], missing: Int) {
+    static func load<T>(_ ids: [String], isCurrent: () -> Bool,
+                        fetch: (String) async throws -> T, cached: (String) -> T? = { _ in nil },
+                        save: ((T) -> Void)? = nil) async -> (records: [T], missing: Int)? {
         var records: [T] = []
         var missing = 0
         var offline = false
+        var liveCount = 0
+        // Cancellation retires the whole batch. It is not a reason to open a saved copy.
         for id in ids {
-            if Task.isCancelled { break }
-            var record: T?
+            guard !Task.isCancelled, isCurrent() else { return nil }
             if !offline {
-                do { record = try await fetch(id) } catch { offline = error.isConnectivityFailure }
+                do {
+                    let row = try await fetch(id)
+                    guard !Task.isCancelled, isCurrent() else { return nil }
+                    records.append(row)
+                    liveCount += 1
+                    continue
+                } catch is CancellationError { return nil }
+                catch { offline = error.isConnectivityFailure }
             }
-            if let found = record ?? cached(id) { records.append(found) } else { missing += 1 }
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            if offline, let row = cached(id) { records.append(row) } else { missing += 1 }
         }
+        guard !Task.isCancelled, isCurrent() else { return nil }
+        // Once offline we never resume fetching, so only the prefix came from a successful read.
+        if let save { for row in records.prefix(liveCount) { save(row) } }
         return (records, missing)
     }
 }
@@ -221,22 +241,33 @@ struct FilteredJobsView: View {
     let filter: RecordFilter
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @State private var activeLoad: SessionRead?
     /// Jobs read by id because they aren't in the schedule this phone holds (older weeks).
     @State private var fetched: [String: Job] = [:]
 
     private var jobs: [Job] {
-        let byID = Dictionary(store.jobs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return filter.ids.compactMap { byID[$0] ?? fetched[$0] }
+        guard session.can("job.view", feature: "jobs") else { return [] }
+        let held = store.workspaceRevision == session.authorityRevision ? store.jobs : []
+        let byID = Dictionary(held.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = activeLoad?.isCurrent(session) == true
+        return filter.ids.compactMap { byID[$0] ?? (current ? fetched[$0] : nil) }
     }
 
     /// The schedule answers most ids; the rest are read one by one, and offline they stay counted
     /// as not on this phone.
     private func load() async {
-        let held = Set(store.jobs.map(\.id))
+        guard !Task.isCancelled else { return }
+        if activeLoad?.isCurrent(session) != true { fetched = [:] }
+        let request = SessionRead(session)
+        activeLoad = request
+        guard session.can("job.view", feature: "jobs") else { return }
+        let held = Set(store.workspaceRevision == request.revision ? store.jobs.map(\.id) : [])
         let needed = filter.ids.filter { !held.contains($0) && fetched[$0] == nil }
         guard !needed.isEmpty else { return }
-        let result = await FilteredRecords.load(needed) { try await api.job($0) }
-        guard !Task.isCancelled else { return }
+        let result = await FilteredRecords.load(needed, isCurrent: { request.mayPublish(session, latest: activeLoad) },
+                                                fetch: { try await api.job($0) })
+        guard let result, request.mayPublish(session, latest: activeLoad) else { return }
         for job in result.records { fetched[job.id] = job }
     }
 
@@ -264,7 +295,7 @@ struct FilteredJobsView: View {
             .padding(.bottom, 24)
         }
         .background(Theme.canvas)
-        .task { await load() }
+        .task(id: RecordListKey(filter: filter, revision: session.authorityRevision)) { await load() }
         .refreshable { await load() }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)

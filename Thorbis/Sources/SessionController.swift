@@ -724,6 +724,15 @@ final class SessionController: ObservableObject {
         return generation
     }
 
+    /// Retire externally visible copies while the previous verified owner is still known.
+    /// A later catalog check cannot see a snapshot discarded during membership resolution.
+    private func discardWorkspaceSnapshot(_ held: SessionSnapshot) {
+        SavedCopyStore.shared.clear(scope: held.savedCopyScope)
+        onReadAuthorityChanged?()
+        if held.capabilities.contains("job.view") { onJobAuthorityRevoked?() }
+        snapshots.clear()
+    }
+
     private func loadSession(generation requestGeneration: UUID,
                              expectedUser: String? = nil,
                              expectedOrganization: String? = nil,
@@ -765,7 +774,7 @@ final class SessionController: ObservableObject {
                     // person was removed from (removal nulls the active company).
                     if generation == requestGeneration, let held = snapshots.load(),
                        held.user.id != payload.user.id || held.organization.id != payload.session.activeOrganizationId {
-                        snapshots.clear()
+                        discardWorkspaceSnapshot(held)
                     }
                     throw error
                 }
@@ -776,11 +785,13 @@ final class SessionController: ObservableObject {
             else { throw SessionValidationError(reason: "Invalid workspace list.") }
             // A removed member's sessions come back with no active company (the server nulls it), so
             // the offline copy is forgotten here, before the no-workspace and picker paths, whenever
-            // it names another account or a company this account no longer belongs to. Otherwise a
+            // it names another account, a different active company or a lost membership. Otherwise a
             // later launch without signal would reopen the company the person was removed from.
             if let held = snapshots.load(),
-               held.user.id != payload.user.id || !memberships.contains(where: { $0.id == held.organization.id }) {
-                snapshots.clear()
+               held.user.id != payload.user.id ||
+               payload.session.activeOrganizationId.map({ $0 != held.organization.id }) == true ||
+               !memberships.contains(where: { $0.id == held.organization.id }) {
+                discardWorkspaceSnapshot(held)
             }
             user = payload.user
             organizations = memberships
