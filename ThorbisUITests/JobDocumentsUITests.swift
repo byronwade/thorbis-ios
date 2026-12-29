@@ -723,14 +723,29 @@ final class JobDocumentsUITests: XCTestCase {
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitForExistence(timeout: 10))
         let list = app.scrollViews["customer-job-documents-list"]
-        // Paper 38B: Customer view's home has no bar; the list starts under the status bar.
+        // The home list runs under the status bar. At the largest text size a
+        // momentum swipe left a hittable card with its centre at y=50, where
+        // the tap scrolled back to the top instead of opening the invoice.
+        let screen = app.frame
         let bar = app.navigationBars["Customer view"]
-        let top = bar.exists ? bar.frame.maxY : 0
-        let bottom = app.buttons["Hand back to technician"].frame.minY
-        // Large cards can report hittable while their center is still behind the fixed footer.
+        let top = max(screen.minY + screen.height * 0.2, bar.exists ? bar.frame.maxY : screen.minY)
+        let bottom = min(screen.maxY, app.buttons["Hand back to technician"].frame.minY) - 16
+        XCTAssertGreaterThan(bottom, top)
+        // Drag within the clear part of the list and hold before releasing.
+        // A short reverse drag recovers a card that went above the safe area.
+        let middle = (top + bottom) / 2
+        let distance = (bottom - top) / 4
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: screen.width / 2, dy: y - screen.minY))
+        }
+        XCTAssertTrue(list.exists)
         for _ in 0..<10 {
-            if element.isHittable && element.frame.midY > top && element.frame.midY < bottom { break }
-            list.swipeUp()
+            let y = element.frame.midY
+            if y > top && y < bottom && element.isHittable { break }
+            let delta = y <= top ? -distance : distance
+            point(middle + delta).press(forDuration: 0.05, thenDragTo: point(middle - delta),
+                                        withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(element.isHittable)
         XCTAssertGreaterThan(element.frame.midY, top)
