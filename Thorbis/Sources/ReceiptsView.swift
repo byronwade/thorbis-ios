@@ -437,7 +437,9 @@ private struct ReceiptDetailView: View {
     @State private var editor: ReceiptEditorRequest?
     @State private var confirmDelete = false
     @State private var actionError: String?
-    @State private var photo: UIImage?
+    @State private var loadedPhoto: (url: URL, image: UIImage)?
+    private var currentURL: URL? { model.receipt(id).flatMap { model.imageURL(for: $0) } }
+    private var photo: UIImage? { loadedPhoto?.url == currentURL ? loadedPhoto?.image : nil }
     @State private var showPhoto = false
 
     /// "Today 9:20 AM", "Yesterday 4:05 PM", "Mon, Nov 9 10:00 AM"
@@ -571,10 +573,12 @@ private struct ReceiptDetailView: View {
                 }
             }
         }
-        .task(id: receipt?.imageFile) {
-            photo = nil
-            guard let receipt, let url = model.imageURL(for: receipt) else { return }
-            photo = await ReceiptPhoto.load(url)
+        .task(id: currentURL) {
+            loadedPhoto = nil
+            guard let url = currentURL else { return }
+            let image = await ReceiptPhoto.load(url)
+            guard !Task.isCancelled, currentURL == url else { return }
+            loadedPhoto = image.map { (url, $0) }
         }
         .sheet(item: $editor) { request in SheetSurface {
             ReceiptEditor(existing: request.record, existingPhoto: request.record.flatMap { model.imageURL(for: $0) },
@@ -655,10 +659,9 @@ private struct ReceiptEditor: View {
     /// Fields a photo filled and nobody has typed in since; a retake may overwrite them.
     @State private var fromPhoto: Set<Field> = []
     @State private var dateTouched: Bool
-    @State private var shownPhoto: UIImage?
-    @State private var newPhoto: UIImage?
-    @State private var newPhotoJPEG: Data?
-    @State private var removedPhoto = false
+    @State private var photoEdit = EditablePhotoSelection()
+    @State private var savedPhoto: UIImage?
+    private var shownPhoto: UIImage? { photoEdit.picked ?? (photoEdit.removed ? nil : savedPhoto) }
     @State private var reading: Reading = .none
     @State private var showCamera = false
     @State private var showPicker = false
@@ -753,24 +756,36 @@ private struct ReceiptEditor: View {
         .fullScreenCover(isPresented: $showCamera) {
             CameraCapture { image in
                 showCamera = false
-                if let image { Task { await take(image) } }
+                if let image {
+                    picked = nil
+                    photoEdit.replace(image)
+                    Task { await readPhoto(image) }
+                }
             }
             .ignoresSafeArea()
         }
-        .onChange(of: picked) { _, item in
-            guard let item else { return }
-            Task {
-                defer { picked = nil }
-                guard let data = try? await item.loadTransferable(type: Data.self),
-                      let image = await ReceiptPhoto.load(data: data) else {
-                    error = "That photo couldn\u{2019}t be opened."
-                    return
-                }
-                await take(image)
+        .task(id: picked) {
+            guard !Task.isCancelled, let item = picked else { return }
+            let id = photoEdit.begin()
+            reading = .none
+            let data = try? await item.loadTransferable(type: Data.self)
+            guard !Task.isCancelled, picked == item, photoEdit.pending == id else { return }
+            let image: UIImage?
+            if let data { image = await ReceiptPhoto.load(data: data) } else { image = nil }
+            guard !Task.isCancelled, picked == item, photoEdit.finish(id, with: image.map { ($0, nil) }) else { return }
+            if let image {
+                await readPhoto(image)
+            } else {
+                error = "That photo couldn\u{2019}t be opened."
             }
+            if !Task.isCancelled, picked == item { picked = nil }
         }
-        .task {
-            if let existingPhoto, shownPhoto == nil { shownPhoto = await ReceiptPhoto.load(existingPhoto) }
+        .task(id: existingPhoto) {
+            if let existingPhoto {
+                let image = await ReceiptPhoto.load(existingPhoto)
+                guard !Task.isCancelled else { return }
+                savedPhoto = image
+            }
             // Paper 45: "Photograph receipt" goes straight to the camera once the sheet has settled.
             guard startsWithCamera, !openedCamera, cameraUsable else { return }
             openedCamera = true
@@ -857,10 +872,8 @@ private struct ReceiptEditor: View {
                         quietPill("Choose photo", symbol: "photo.on.rectangle", identifier: "receipts-choose-photo") { showPicker = true }
                         if shownPhoto != nil {
                             quietPill("Remove", symbol: "trash", identifier: "receipts-remove-photo") {
-                                shownPhoto = nil
-                                newPhoto = nil
-                                newPhotoJPEG = nil
-                                removedPhoto = true
+                                picked = nil
+                                photoEdit.replace(nil)
                                 reading = .none
                             }
                         }
@@ -970,13 +983,10 @@ private struct ReceiptEditor: View {
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
-    /// Keeps the photo and fills in what Vision could read, leaving anything typed by hand alone.
-    private func take(_ image: UIImage) async {
+    /// Fills in what Vision could read, leaving anything typed by hand alone.
+    private func readPhoto(_ image: UIImage) async {
+        guard !Task.isCancelled, photoEdit.picked === image else { return }
         error = nil
-        shownPhoto = image
-        newPhoto = image
-        newPhotoJPEG = nil
-        removedPhoto = false
         reading = .working
         async let encodedTask = Task.detached(priority: .userInitiated) {
             ReceiptPhoto.jpeg(image)
@@ -984,8 +994,8 @@ private struct ReceiptEditor: View {
         async let ocrTask = DataPlateOCR.read(image)
         let (encoded, result) = await (encodedTask, ocrTask)
         // Removed or retaken while it was being read: this reading is for a photo no longer shown.
-        guard newPhoto === image else { return }
-        newPhotoJPEG = encoded
+        guard !Task.isCancelled, photoEdit.picked === image, photoEdit.pending == nil else { return }
+        photoEdit.jpeg = encoded
         let read = ReceiptTextParser.parse(lines: result.lines)
         var names: [String] = []
         if let name = read.merchant, merchant.trimmingCharacters(in: .whitespaces).isEmpty || fromPhoto.contains(.merchant) {
@@ -1019,13 +1029,13 @@ private struct ReceiptEditor: View {
             return
         }
         var change = ReceiptImageChange.keep
-        if let newPhoto {
-            guard let data = newPhotoJPEG ?? ReceiptPhoto.jpeg(newPhoto) else {
+        if let newPhoto = photoEdit.picked {
+            guard let data = photoEdit.jpeg ?? ReceiptPhoto.jpeg(newPhoto) else {
                 error = "The photo couldn\u{2019}t be saved. Take it again, or remove it and save without it."
                 return
             }
             change = .replace(data)
-        } else if removedPhoto {
+        } else if photoEdit.removed {
             change = .remove
         }
         let jobText = job.trimmingCharacters(in: .whitespacesAndNewlines)

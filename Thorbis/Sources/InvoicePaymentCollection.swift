@@ -2138,8 +2138,7 @@ struct InvoicePaymentCollectionSheet: View {
         guard let job = nextStop else { return }
         let organizationID = session.activeOrganization?.id
         if session.can("customer.view", feature: "core_crm") {
-            await nextStopAddresses.load([job], api: api, organizationID: organizationID,
-                                         identity: "\(session.user?.id ?? "")|\(organizationID ?? "")|\(session.generation)")
+            await nextStopAddresses.load([job], api: api, session: session)
         }
         guard session.can("job.view", feature: "jobs"), !session.isOffline,
               let record = try? await api.fieldJob(job.id), record.organizationId == organizationID else { return }

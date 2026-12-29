@@ -73,6 +73,11 @@ struct ThorbisApp: App {
             JobLiveActivity.retire()
         }
         session.onJobAuthorityRevoked = { JobLiveActivity.retire(); TodaySnapshot.clear() }
+        session.onReadAuthorityChanged = {
+            TodaySnapshot.clear()
+            SpotlightIndex.shared.update(streets: [:])
+            SpotlightIndex.shared.replace(jobs: [], customers: [], includeJobs: false, includeCustomers: false)
+        }
         session.onSignedOut = { [weak store, weak outbox, weak pendingMedia, weak api] in
             DayPrefetch.shared.cancel()
             api?.savedCopyScope = nil
@@ -481,7 +486,7 @@ final class Store: ObservableObject {
     var cache = WorkspaceCache()
     private var refreshID = UUID()
     private weak var session: SessionController?
-    private var customerRevision: UUID?
+    @Published private(set) var workspaceRevision: UUID?
     private let fetch: @MainActor (APIClient) async throws -> ([Job], [Customer])
     var onUnauthorized: (() -> Void)?
 
@@ -571,7 +576,7 @@ final class Store: ObservableObject {
         error = nil
         loading = false
         cachedAt = nil
-        customerRevision = nil
+        workspaceRevision = nil
         cacheIdentity = nil
     }
 
@@ -590,7 +595,7 @@ final class Store: ObservableObject {
         if listedJobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
             listedJobs = cached.jobs
             showJobs()
-            customerRevision = session?.authorityRevision
+            workspaceRevision = session?.authorityRevision
             customers = session?.can("customer.view", feature: "core_crm") == false ? [] : cached.customers
             cachedAt = cached.savedAt
         }
@@ -618,13 +623,13 @@ final class Store: ObservableObject {
             guard !Task.isCancelled, generation == currentGeneration, refreshID == requestID,
                   session?.authorityRevision == revision else { return .superseded }
             // A same-session role or scope change also retires names retained for assigned jobs.
-            let known = customerRevision == revision ? customers : []
+            let known = workspaceRevision == revision ? customers : []
             let named = session?.can("customer.view", feature: "core_crm") == false ? [] :
                 CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: known)
-            customerRevision = revision
             listedJobs = newJobs
             showJobs()
             customers = named
+            workspaceRevision = revision
             error = nil
             cachedAt = nil
             onServerReached?()

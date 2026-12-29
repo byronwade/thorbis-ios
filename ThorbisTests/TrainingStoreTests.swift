@@ -25,7 +25,7 @@ final class TrainingStoreTests: XCTestCase {
     }
 
     func testDelayedPhotoCannotUndoRemovalOrOverwriteNewerSelection() {
-        var selection = TrainingPhotoSelection()
+        var selection = EditablePhotoSelection()
         let first = selection.begin()
         selection.replace(nil)
         XCTAssertFalse(selection.finish(first, with: (UIImage(), Data([1]))))

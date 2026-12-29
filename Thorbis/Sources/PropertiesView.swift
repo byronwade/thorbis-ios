@@ -45,6 +45,7 @@ struct PropertiesView: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
     @State private var rows: [PropertyRow] = []
+    @State private var activeLoad: SessionRead?
     @State private var loaded = false
     @State private var capped = false
     @State private var failedCustomers = 0
@@ -132,7 +133,8 @@ struct PropertiesView: View {
 
     var body: some View {
         let open = openLocations
-        let shown = rows.filter { $0.matches(query) && passes($0, open: open) }
+        let allowed = activeLoad?.isCurrent(session) == true && session.can("customer.view", feature: "core_crm")
+        let shown = allowed ? rows.filter { $0.matches(query) && passes($0, open: open) } : []
         let commercial = shown.filter { commercialIDs.contains($0.customer.id) }
         let others = shown.filter { !commercialIDs.contains($0.customer.id) }
         ScrollView {
@@ -199,7 +201,9 @@ struct PropertiesView: View {
             await load()
         }
         // Runs again when the customer list arrives or changes, so opening this before it loads is fine.
-        .task(id: store.customers.map(\.id).joined(separator: ",") + (store.loading ? "+loading" : "")) { await load() }
+        .task(id: session.authorityRevision.uuidString + store.customers.map(\.id).joined(separator: ",") + (store.loading ? "+loading" : "")) {
+            await load()
+        }
     }
 
     private var footnote: String {
@@ -210,7 +214,21 @@ struct PropertiesView: View {
     }
 
     private func load() async {
-        let generation = session.generation
+        guard !Task.isCancelled else { return }
+        let request = SessionRead(session)
+        if activeLoad?.isCurrent(session) != true {
+            rows = []
+            commercialIDs = []
+            units = [:]
+            opened = nil
+            loaded = false
+            error = nil
+        }
+        activeLoad = request
+        guard session.can("customer.view", feature: "core_crm") else {
+            loaded = true
+            return
+        }
         if store.customers.isEmpty {
             // Not loaded yet, or the customer list failed: never call that "no properties".
             if store.loading { return }
@@ -253,7 +271,7 @@ struct PropertiesView: View {
                         lastError = failure
                     }
                 }
-                if cancelled || session.generation != generation || Task.isCancelled {
+                if cancelled || !request.mayPublish(session, latest: activeLoad) {
                     cancelled = true
                     group.cancelAll()
                     break
@@ -273,7 +291,7 @@ struct PropertiesView: View {
                 }
             }
         }
-        guard !cancelled, session.generation == generation, !Task.isCancelled else { return }
+        guard !cancelled, request.mayPublish(session, latest: activeLoad) else { return }
         rows = PropertiesUnion.rows(pairs)
         #if DEBUG
         // `--paper-preview-screen property-detail`: open the first property once the list has loaded.
@@ -287,7 +305,7 @@ struct PropertiesView: View {
         async let recordsTask = try? client.fieldCustomers()
         async let equipmentTask = try? client.allEquipment()
         let (records, equipment) = await (recordsTask, equipmentTask)
-        guard session.generation == generation, !Task.isCancelled else { return }
+        guard request.mayPublish(session, latest: activeLoad) else { return }
         if let records {
             commercialIDs = Set(records.filter { $0.accountType == "commercial" }.map(\.id))
         }

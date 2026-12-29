@@ -693,10 +693,9 @@ struct OwnerHomeListView: View {
         .refreshable {
             if isJobList { _ = await store.refresh(api) } else { await SavedCopies.$liveOnly.withValue(true) { await load() } }
         }
-        .task(id: "addr|\(rows.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)") {
+        .task(id: "addr|\(rows.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.authorityRevision)") {
             guard isJobList, session.can("customer.view", feature: "core_crm") else { return }
-            await addresses.load(rows, api: api, organizationID: session.activeOrganization?.id,
-                                 identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)")
+            await addresses.load(rows, api: api, session: session)
         }
         .sheet(item: $scheduling) { value in SheetSurface { QuickScheduleSheet(jobID: value.id) } }
     }

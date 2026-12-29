@@ -2450,7 +2450,8 @@ struct CustomerDetailView: View {
     private func emptyText(_ text: String) -> some View { PaperInlineEmpty(text).padding(.vertical, 6) }
     private func unavailable(_ title: String, _ message: String) -> some View { VStack(alignment: .leading, spacing: 6) { sectionTitle(title); emptyText(message) } }
     private func load(currentAuthority: @escaping @MainActor () -> Bool = { true }) async {
-        guard currentAuthority() else { return }
+        let authority = SessionRead(session)
+        guard currentAuthority(), authority.isCurrent(session), !Task.isCancelled else { return }
         loadGeneration += 1
         let requestGeneration = loadGeneration
         let locationRequestGeneration = locationState.beginLoad()
@@ -2462,19 +2463,19 @@ struct CustomerDetailView: View {
             async let contactsTask = api.fieldContacts(customerID)
             async let locationsTask = api.fieldLocations(customerID)
             let loadedRecord = try await recordTask
-            guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
             record = loadedRecord
             let loadedContacts = try await contactsTask
-            guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
             contactState.receive(loadedContacts, generation: contactRequestGeneration)
             let loadedLocations = try await locationsTask
-            guard !Task.isCancelled, currentAuthority(), loadGeneration == requestGeneration else { return }
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
             if locationState.receive(loadedLocations, generation: locationRequestGeneration) {
                 locationError = nil
             }
             error = nil
         } catch is CancellationError {} catch {
-            guard loadGeneration == requestGeneration else { return }
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
             self.error = error.localizedDescription
         }
     }

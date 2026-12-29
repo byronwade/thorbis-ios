@@ -1,8 +1,27 @@
 import XCTest
+import UIKit
 @testable import Thorbis
 
 @MainActor
 final class ReceiptsTests: XCTestCase {
+    func testOldReceiptDecodeCannotReplaceCameraPhotoOrUndoRemove() {
+        var edit = EditablePhotoSelection()
+        let first = edit.begin()
+        let second = edit.begin()
+        XCTAssertFalse(edit.finish(first, with: (UIImage(), nil)))
+        XCTAssertEqual(edit.pending, second)
+        let camera = UIImage()
+        edit.replace(camera)
+        XCTAssertFalse(edit.finish(second, with: (UIImage(), nil)))
+        XCTAssertTrue(edit.picked === camera)
+        let third = edit.begin()
+        edit.replace(nil)
+        XCTAssertFalse(edit.finish(third, with: (UIImage(), nil)))
+        XCTAssertTrue(edit.removed)
+        XCTAssertNil(edit.picked)
+        XCTAssertNil(edit.jpeg)
+    }
+
     private let userA = "00000000-0000-4000-8000-000000000001"
     private let userB = "00000000-0000-4000-8000-000000000002"
     private let orgA = "00000000-0000-4000-8000-000000000003"

@@ -370,11 +370,10 @@ struct ScheduleView: View {
         }
         // The addresses jobs without a site fall back to are in the id, so one that arrives later
         // (a saved copy of the customer list, then the server's) is shown without a relaunch.
-        .task(id: "addr|\(JobAddressBook.taskKey(jobs, customerAddresses: store.customerAddresses))|\(session.generation)|\(session.isOffline)") {
+        .task(id: "addr|\(JobAddressBook.taskKey(jobs, customerAddresses: store.customerAddresses))|\(session.authorityRevision)|\(session.isOffline)") {
             guard tab != "Map", session.can("customer.view", feature: "core_crm") else { return }
             // Jobs without a site of their own show the customer's only address on file (BYR-1632).
-            await addresses.load(jobs, api: api, organizationID: session.activeOrganization?.id,
-                                 identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)",
+            await addresses.load(jobs, api: api, session: session,
                                  customerAddresses: store.customerAddresses)
         }
         #if DEBUG
@@ -1288,12 +1287,11 @@ struct JobsView: View {
                   let people = try? await api.fieldAssignees() else { return }
             roster = Dictionary(people.map { ($0.userId, $0.displayName) }, uniquingKeysWith: { first, _ in first })
         }
-        .task(id: "addr|\(jobs.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)|\(session.isOffline)") {
+        .task(id: "addr|\(jobs.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.authorityRevision)|\(session.isOffline)") {
             guard session.can("customer.view", feature: "core_crm") else { return }
             // Jobs rows show no street, so a job without a site costs no read of its customer's places
             // here; its page and Schedule show the customer's only address on file (BYR-1632).
-            await addresses.load(jobs, api: api, organizationID: session.activeOrganization?.id,
-                                 identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)")
+            await addresses.load(jobs, api: api, session: session)
         }
         #if DEBUG
         .onAppear {

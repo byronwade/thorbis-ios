@@ -62,6 +62,67 @@ final class SessionControllerTests: XCTestCase {
         XCTFail("Expected simultaneous requests for \(paths)")
     }
 
+    func testLatestReadWinsAndARegrantCannotReviveAQueuedWrite() async {
+        let (session, _) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let firstRead = SessionRead(session)
+        let refresh = SessionRead(session)
+        XCTAssertFalse(firstRead.mayPublish(session, latest: refresh))
+        XCTAssertTrue(refresh.mayPublish(session, latest: refresh))
+        var retirements = 0
+        session.onReadAuthorityChanged = { retirements += 1 }
+        await recheck(session, catalog: catalog)
+        XCTAssertTrue(refresh.isCurrent(session))
+        XCTAssertEqual(retirements, 0)
+        await recheck(session, catalog: catalog.replacingOccurrences(of: #""job.view","#, with: ""))
+        XCTAssertFalse(session.can("job.view", feature: "jobs"))
+        await recheck(session, catalog: catalog)
+        XCTAssertTrue(session.can("job.view", feature: "jobs"))
+        XCTAssertGreaterThan(retirements, 0)
+        XCTAssertFalse(refresh.isCurrent(session))
+        XCTAssertFalse(refresh.mayPublish(session, latest: refresh))
+    }
+
+    func testAddressBatchCannotSurviveNarrowedCustomerAccess() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let site = "019f0000-0000-7000-8000-000000000077"
+        let other = "019f0000-0000-7000-8000-000000000088"
+        let job = Job(id: "019f0000-0000-7000-8000-000000000101", customerId: first, title: "Repair",
+                      status: "in_progress", createdAt: nil, updatedAt: nil, allowedTransitions: nil, locationId: site)
+        let held = Job(id: "019f0000-0000-7000-8000-000000000102", customerId: other, title: "Install",
+                       status: "scheduled", createdAt: nil, updatedAt: nil, allowedTransitions: nil, locationId: site)
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let path = "/v1/customers/\(first)/locations"
+        let heldPath = "/v1/customers/\(other)/locations"
+        let location = #"{"items":[{"id":"\#(site)","organizationId":"\#(first)","customerId":"\#(first)","label":"Home","kind":"service","address":"412 Birchwood Ln, Springfield","createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}]}"#
+        URLProtocolFixture.setRoutes([path: .init(200, location), heldPath: .init(200, #"{"items":[]}"#, gate: gate)])
+        let shown = JobAddressBook()
+        await shown.load([job], api: api, session: session)
+        XCTAssertEqual(shown.street(job), "412 Birchwood Ln")
+        let delayed = JobAddressBook()
+        URLProtocolFixture.setRoutes([path: .init(200, location), heldPath: .init(200, #"{"items":[]}"#, gate: gate)])
+        let read = Task {
+            await SavedCopies.$liveOnly.withValue(true) {
+                await delayed.load([held, job], api: api, session: session)
+            }
+        }
+        try await waitForRequests([heldPath, path])
+        await recheck(session, catalog: catalog.replacingOccurrences(of: #","customer.view""#, with: ""))
+        XCTAssertNil(shown.street(job))
+        XCTAssertNil(shown.directions(job))
+        await recheck(session, catalog: catalog)
+        gate.release()
+        await read.value
+        XCTAssertNil(delayed.street(job))
+        XCTAssertNil(delayed.directions(job))
+    }
+
     func testHeldJobsCannotPublishCustomersAfterSameSessionRevokeAndRegrant() async throws {
         let (session, api) = controller([
             .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)

@@ -15,22 +15,29 @@ struct GlanceSnapshotWriter: ViewModifier {
         content
             .onChange(of: store.jobs, initial: true) { scheduleWrite() }
             .onChange(of: store.customers) { scheduleWrite() }
+            .onChange(of: store.workspaceRevision) { scheduleWrite() }
             .onChange(of: streets.streets) {
                 scheduleWrite()
+                guard store.workspaceRevision == session.authorityRevision,
+                      session.can("customer.view", feature: "core_crm") else { return }
                 SpotlightIndex.shared.update(streets: jobStreets(store.jobs))
             }
-            .onChange(of: session.generation) {
+            .onChange(of: session.authorityRevision) {
                 writeTask?.cancel()
                 writeTask = nil
+            }
+            .task(id: session.authorityRevision) {
+                guard let previous = store.workspaceRevision, previous != session.authorityRevision,
+                      session.phase == .ready, !session.isOffline else { return }
+                await store.refresh(api)
             }
             .onDisappear {
                 writeTask?.cancel()
                 writeTask = nil
             }
-            .task(id: "glance|\(today.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)|\(session.isOffline)") {
+            .task(id: "glance|\(today.map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.authorityRevision)|\(session.isOffline)") {
                 guard session.can("customer.view", feature: "core_crm"), !today.isEmpty else { return }
-                await streets.load(today, api: api, organizationID: session.activeOrganization?.id,
-                                   identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)")
+                await streets.load(today, api: api, session: session)
             }
     }
 
@@ -58,19 +65,22 @@ struct GlanceSnapshotWriter: ViewModifier {
 
     private func scheduleWrite() {
         writeTask?.cancel()
-        let generation = session.generation
+        let read = SessionRead(session)
         writeTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, session.generation == generation else { return }
+            guard !Task.isCancelled, read.isCurrent(session),
+                  store.workspaceRevision == read.revision else { return }
             write()
         }
     }
 
     private func write() {
         guard session.phase == .ready, !store.jobs.isEmpty, session.can("job.view", feature: "jobs") else { return }
+        let includeCustomers = session.can("customer.view", feature: "core_crm")
         let items = scoped.filter { $0.status != "canceled" }.map {
             TodaySnapshot.Item(id: $0.id, at: JobFiltering.date($0.scheduledFor), title: $0.title,
-                               customer: store.customerName($0.customerId), status: $0.status, street: streets.street($0))
+                               customer: includeCustomers ? store.customerName($0.customerId) : "",
+                               status: $0.status, street: includeCustomers ? streets.street($0) : nil)
         }
         TodaySnapshot.saveAsync(TodaySnapshot(items: items, writtenAt: Date()))
     }

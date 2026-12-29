@@ -755,35 +755,6 @@ private struct TrainingCredentialDetail: View {
 
 // MARK: - Editors
 
-/// File decoding can outlive a selection. Removing a photo or taking another one
-/// retires any older picker result, even when the same file is selected twice.
-struct TrainingPhotoSelection {
-    private(set) var picked: UIImage?
-    var jpeg: Data?
-    private(set) var removed = false
-    private(set) var pending: UUID?
-
-    mutating func begin() -> UUID {
-        let id = UUID()
-        pending = id
-        return id
-    }
-
-    mutating func replace(_ image: UIImage?, jpeg: Data? = nil) {
-        pending = nil
-        picked = image
-        self.jpeg = jpeg
-        removed = image == nil
-    }
-
-    mutating func finish(_ id: UUID, with result: (image: UIImage, jpeg: Data?)?) -> Bool {
-        guard pending == id else { return false }
-        pending = nil
-        if let result { replace(result.image, jpeg: result.jpeg) }
-        return true
-    }
-}
-
 /// Add or edit a license: its name and number, who issued it, the day it expires, a photo of
 /// the card and a note. Saved on this phone only, and it says so under the cards.
 private struct TrainingCredentialEditor: View {
@@ -799,7 +770,7 @@ private struct TrainingCredentialEditor: View {
     @State private var missingName = false
     @State private var error: String?
     /// A photo chosen in this sheet, not yet saved.
-    @State private var selection = TrainingPhotoSelection()
+    @State private var selection = EditablePhotoSelection()
     @State private var existing: UIImage?
     @State private var pick: PhotosPickerItem?
     @State private var showCamera = false

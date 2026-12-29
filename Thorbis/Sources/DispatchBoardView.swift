@@ -112,10 +112,9 @@ struct DispatchBoardView: View {
         }
         .sensoryFeedback(.success, trigger: moved)
         .task(id: session.generation) { await loadRoster() }
-        .task(id: "addr|\((unscheduled + today).map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.generation)") {
+        .task(id: "addr|\((unscheduled + today).map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.authorityRevision)") {
             guard session.can("customer.view", feature: "core_crm") else { return }
-            await addresses.load(unscheduled + today, api: api, organizationID: session.activeOrganization?.id,
-                                 identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)", limit: 30)
+            await addresses.load(unscheduled + today, api: api, session: session, limit: 30)
         }
         .sheet(item: $menuJob, onDismiss: runPending) { job in SheetSurface {
             ThorbisMenuCard(items: choices(for: job, roster: roster), title: menuTitle(job)) { item in

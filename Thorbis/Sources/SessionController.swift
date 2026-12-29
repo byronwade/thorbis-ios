@@ -51,6 +51,27 @@ private struct FeaturesPayload: Decodable, Sendable {
     let features: [String: FeatureDecision]
 }
 
+/// One screen read, scoped to a session and its exact permissions. An older request
+/// loses to a refresh even if both started under the same authority.
+struct SessionRead: Equatable {
+    private let request = UUID()
+    let generation: UUID
+    let revision: UUID
+
+    @MainActor init(_ session: SessionController) {
+        generation = session.generation
+        revision = session.authorityRevision
+    }
+
+    @MainActor func isCurrent(_ session: SessionController) -> Bool {
+        session.phase == .ready && session.generation == generation && session.authorityRevision == revision
+    }
+
+    @MainActor func mayPublish(_ session: SessionController, latest: SessionRead?) -> Bool {
+        !Task.isCancelled && self == latest && isCurrent(session)
+    }
+}
+
 /// What a revalidation compares. When any part (or the API origin) differs from what the session
 /// holds, `authorityRevision` changes before the new authority is published, retiring work captured
 /// under the old one, and reads the server refused under the old authority are asked again
@@ -135,6 +156,7 @@ final class SessionController: ObservableObject {
     @Published private(set) var authorityRevision = UUID() {
         didSet {
             recheckRevision = UUID()
+            if phase == .ready { onReadAuthorityChanged?() }
             ScopedRecordFavorites.shared.retireSession(generation: generation, authority: oldValue)
         }
     }
@@ -153,6 +175,8 @@ final class SessionController: ObservableObject {
         didSet { ScopedRecordFavorites.shared.retireSession(generation: oldValue, authority: authorityRevision) }
     }
     var onInvalidate: (() -> Void)?
+    /// Retire externally visible copies before a changed capability set becomes visible.
+    var onReadAuthorityChanged: (() -> Void)?
     /// Called as soon as an authoritative answer retires access to saved job details.
     var onJobAuthorityRevoked: (() -> Void)?
     /// Non-nil only after actor and workspace authority are verified. A nil pair

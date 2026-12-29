@@ -304,27 +304,34 @@ struct JobMediaView: View {
         }
         .onChange(of: launch.wrappedValue) { _, _ in consumeLaunch() }
         .refreshable { thumbnailAttempt += 1; await load() }
-        .onChange(of: selection) { _, item in
-            Task {
-                guard let item else { return }
-                busy = true
-                defer { busy = false }
-                do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+        .task(id: selection) {
+            guard !Task.isCancelled, let item = selection, let scope = readScope, canAdd else { return }
+            busy = true
+            defer {
+                if selection == item, scope == readScope, !Task.isCancelled {
+                    busy = false
                     selection = nil
-                    let prepared = await Task.detached(priority: .userInitiated) {
-                        Self.jpeg(from: data)
-                    }.value
-                    if prepared.isImage {
-                        // A library photo goes through the same quick tag step as a new one.
-                        guard let jpeg = prepared.data else { throw MediaSelectionError.tooLarge }
-                        capture = MediaCaptureRequest(mode: .library, stage: stage, held: jpeg)
-                    } else {
-                        let type = item.supportedContentTypes.first ?? .jpeg
-                        try select(data, mime: type.preferredMIMEType ?? "image/jpeg", filename: "photo." + (type.preferredFilenameExtension ?? "jpg"))
-                        enqueueSelection()
-                    }
-                } catch { self.error = error.localizedDescription }
+                }
+            }
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                guard !Task.isCancelled, selection == item, scope == readScope, canAdd else { return }
+                let prepared = await Task.detached(priority: .userInitiated) {
+                    Self.jpeg(from: data)
+                }.value
+                guard !Task.isCancelled, selection == item, scope == readScope, canAdd else { return }
+                if prepared.isImage {
+                    // A library photo goes through the same quick tag step as a new one.
+                    guard let jpeg = prepared.data else { throw MediaSelectionError.tooLarge }
+                    capture = MediaCaptureRequest(mode: .library, stage: stage, held: jpeg)
+                } else {
+                    let type = item.supportedContentTypes.first ?? .jpeg
+                    try select(data, mime: type.preferredMIMEType ?? "image/jpeg", filename: "photo." + (type.preferredFilenameExtension ?? "jpg"))
+                    enqueueSelection()
+                }
+            } catch {
+                guard !Task.isCancelled, selection == item, scope == readScope else { return }
+                self.error = error.localizedDescription
             }
         }
         .onChange(of: librarySelection) { _, items in
@@ -368,7 +375,11 @@ struct JobMediaView: View {
             }
         }
         .onChange(of: readScope) { _, nextScope in
-            if nextScope == nil { thumbnailEpoch = UUID() }
+            selection = nil
+            if nextScope == nil {
+                thumbnailEpoch = UUID()
+                capture = nil
+            }
             preview.clear(); previewScope = nil; previewRecord = nil; busy = false; justCaptured = nil; captureMarkup = nil
             viewer = nil; showCompare = false; endSelecting()
         }
@@ -1263,7 +1274,7 @@ struct JobMediaView: View {
     /// The library pick. One photo keeps the quick tag step; several photos and any videos are
     /// saved one by one in the order picked (untagged, to tag from the grid) and sent as they land.
     private func importLibrary(_ items: [PhotosPickerItem]) async {
-        guard canAdd, !items.isEmpty else { return }
+        guard canAdd, let scope = readScope, !items.isEmpty else { return }
         let kinds = items.map { MediaImportPlan.picked($0.supportedContentTypes) }
         if MediaImportPlan.route(kinds) == .tagOne, let item = items.first {
             selection = item
@@ -1277,7 +1288,7 @@ struct JobMediaView: View {
         var added = 0, failed = 0, trimmed = 0
         var firstProblem: String?
         for (position, item) in items.enumerated() {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled, readScope == scope, canAdd else { return }
             importLine = MediaImportPlan.progress(done: position, total: items.count)
             let when = MediaImportPlan.capturedAt(base: base, position: position)
             do {
@@ -1287,6 +1298,7 @@ struct JobMediaView: View {
                     defer { try? FileManager.default.removeItem(at: movie.url) }
                     let clip = try await VideoCapture.exportMP4(movie.url, allowLarge: largeAllowed)
                     defer { clip.removeFiles() }
+                    guard !Task.isCancelled, readScope == scope, canAdd else { return }
                     try await queueClip(clip, filename: MediaImportPlan.filename(.video, stamp: stamp, position: position), capturedAt: when)
                     if clip.trimmedTo != nil { trimmed += 1 }
                 case .photo:
@@ -1294,6 +1306,7 @@ struct JobMediaView: View {
                     let prepared = await Task.detached(priority: .userInitiated) {
                         Self.jpeg(from: data)
                     }.value
+                    guard !Task.isCancelled, readScope == scope, canAdd else { return }
                     guard prepared.isImage, let jpeg = prepared.data else { throw CocoaError(.fileReadCorruptFile) }
                     try queueFile(jpeg, mime: "image/jpeg", filename: MediaImportPlan.filename(.photo, stamp: stamp, position: position),
                                   capturedAt: when)
@@ -1691,6 +1704,35 @@ struct VideoCapture: UIViewControllerRepresentable {
             throw ExportError.failed
         }
         return Clip(url: output, trimmedTo: kept + 0.5 < original ? kept : nil)
+    }
+}
+
+/// File decoding can outlive a selection. Removing a photo or taking another one
+/// retires any older picker result, even when the same file is selected twice.
+struct EditablePhotoSelection {
+    private(set) var picked: UIImage?
+    var jpeg: Data?
+    private(set) var removed = false
+    private(set) var pending: UUID?
+
+    mutating func begin() -> UUID {
+        let id = UUID()
+        pending = id
+        return id
+    }
+
+    mutating func replace(_ image: UIImage?, jpeg: Data? = nil) {
+        pending = nil
+        picked = image
+        self.jpeg = jpeg
+        removed = image == nil
+    }
+
+    mutating func finish(_ id: UUID, with result: (image: UIImage, jpeg: Data?)?) -> Bool {
+        guard pending == id else { return false }
+        pending = nil
+        if let result { replace(result.image, jpeg: result.jpeg) }
+        return true
     }
 }
 

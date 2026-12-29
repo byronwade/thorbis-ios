@@ -1,3 +1,4 @@
+import Combine
 import CoreLocation
 import Foundation
 import MapKit
@@ -133,6 +134,29 @@ final class JobAddressBook: ObservableObject {
     private var read: [String: [ServiceLocationRecord]] = [:]
     private var loaded: Set<String> = []
     private var key = ""
+    private var authorityLink: AnyCancellable?
+
+    private func reset(_ identity: String) {
+        key = identity
+        streets = [:]
+        places = [:]
+        fallbacks = [:]
+        read = [:]
+        loaded = []
+    }
+
+    /// Clear the on-screen addresses synchronously when authority changes. The new
+    /// key also retires a partly completed batch if access is granted again.
+    func load(_ jobs: [Job], api: APIClient, session: SessionController, limit: Int = 20,
+              customerAddresses: [String: String]? = nil) async {
+        guard !Task.isCancelled, session.can("customer.view", feature: "core_crm") else { return }
+        let identity = session.authorityRevision.uuidString
+        if key != identity {
+            authorityLink = session.$authorityRevision.dropFirst().sink { [weak self] _ in self?.reset("") }
+        }
+        await load(jobs, api: api, organizationID: session.activeOrganization?.id, identity: identity,
+                   limit: limit, customerAddresses: customerAddresses)
+    }
 
     /// The part of a screen's `.task(id:)` that changes when a row's place or the address it falls
     /// back to does, so `load` runs again for either.
@@ -173,7 +197,7 @@ final class JobAddressBook: ObservableObject {
     ///   street; nil reads only the customers of jobs with a site.
     func load(_ jobs: [Job], api: APIClient, organizationID: String?, identity: String, limit: Int = 20,
               customerAddresses: [String: String]? = nil) async {
-        if identity != key { key = identity; streets = [:]; places = [:]; fallbacks = [:]; read = [:]; loaded = [] }
+        if identity != key { reset(identity) }
         guard let organizationID else { return }
         // Customers already read follow the addresses as given now.
         refreshFallbacks(customerAddresses, organizationID: organizationID)
@@ -200,7 +224,7 @@ final class JobAddressBook: ObservableObject {
                 next += 1
             }
             while let (index, customerID, locations, wasCancelled) = await group.next() {
-                if wasCancelled || Task.isCancelled {
+                if wasCancelled || Task.isCancelled || identity != key {
                     cancelled = true
                     group.cancelAll()
                     break

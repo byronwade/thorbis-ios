@@ -100,19 +100,18 @@ struct JobAssignmentView: View {
 
     @State private var job: JobRecord?
     @State private var assignees: [FieldAssignee] = []
-    @State private var loadedGeneration: UUID?
     @State private var selectedUserID: String?
     /// "No one for now" is picked: saving takes the tech off the job.
     @State private var takesOff = false
     @State private var loading = false
-    @State private var loadID = UUID()
+    @State private var activeLoad: SessionRead?
     @State private var saving = false
     @State private var error: String?
     /// The job's street, for the line under the title; nil until read (or with no address on file).
     @State private var street: String?
 
     private var isCurrent: Bool {
-        loadedGeneration == session.generation && session.can("job.assign", feature: "jobs")
+        activeLoad?.isCurrent(session) == true && job != nil && session.can("job.assign", feature: "jobs")
             && job?.organizationId == session.activeOrganization?.id
     }
 
@@ -197,7 +196,7 @@ struct JobAssignmentView: View {
                 }
             }
         }
-        .task(id: session.generation) { await load() }
+        .task(id: session.authorityRevision) { await load() }
         .refreshable { await load() }
     }
 
@@ -234,7 +233,8 @@ struct JobAssignmentView: View {
     /// it is read, the time once the job has one.
     private var jobLine: String? {
         guard let job else { return nil }
-        return [job.title, street, JobFiltering.date(job.scheduledFor).map { $0.visitLabel() }]
+        let permittedStreet = session.can("customer.view", feature: "core_crm") ? street : nil
+        return [job.title, permittedStreet, JobFiltering.date(job.scheduledFor).map { $0.visitLabel() }]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -298,14 +298,14 @@ struct JobAssignmentView: View {
     }
 
     private func load(keepError: Bool = false) async {
-        let generation = session.generation
-        let operation = UUID()
-        loadID = operation
+        guard !Task.isCancelled else { return }
+        let operation = SessionRead(session)
+        activeLoad = operation
         job = nil
         assignees = []
         selectedUserID = nil
         takesOff = false
-        loadedGeneration = nil
+        loading = false
         street = nil
         guard session.can("job.assign", feature: "jobs"),
               let organizationID = session.activeOrganization?.id else { return }
@@ -314,13 +314,13 @@ struct JobAssignmentView: View {
         let api = self.api
         let targetJobID = jobID
         loading = true
-        defer { if loadID == operation { loading = false } }
+        defer { if activeLoad == operation { loading = false } }
         do {
             async let jobTask = api.fieldJob(targetJobID)
             async let rosterTask = api.fieldAssignees()
             async let prefetchedPlaces = prefetchLocations(knownCustomerID)
             let freshJob = try await jobTask
-            guard !Task.isCancelled, operation == loadID, generation == session.generation,
+            guard operation.mayPublish(session, latest: activeLoad),
                   session.can("job.assign", feature: "jobs"),
                   session.activeOrganization?.id == organizationID else { return }
             guard freshJob.organizationId == organizationID else {
@@ -328,7 +328,7 @@ struct JobAssignmentView: View {
                 return
             }
             let roster = try await rosterTask
-            guard !Task.isCancelled, operation == loadID, generation == session.generation,
+            guard operation.mayPublish(session, latest: activeLoad),
                   session.can("job.assign", feature: "jobs"),
                   session.activeOrganization?.id == organizationID else { return }
             job = freshJob
@@ -336,7 +336,6 @@ struct JobAssignmentView: View {
             // Paper 53A: an unassigned job opens on the suggested tech; a reassignment on who has it.
             selectedUserID = freshJob.assignedToUserId
                 ?? Self.suggestion(for: freshJob, among: roster, load: dayLoad(freshJob))?.userId
-            loadedGeneration = generation
             if !keepError { error = nil }
             // The street for the line under the title; the sheet is already usable without it.
             if canViewCustomer {
@@ -346,7 +345,7 @@ struct JobAssignmentView: View {
                 } else {
                     places = try? await api.fieldLocations(freshJob.customerId)
                 }
-                guard !Task.isCancelled, operation == loadID, generation == session.generation,
+                guard operation.mayPublish(session, latest: activeLoad),
                       session.can("customer.view", feature: "core_crm"),
                       session.activeOrganization?.id == organizationID else { return }
                 if let places {
@@ -360,7 +359,7 @@ struct JobAssignmentView: View {
             }
         } catch is CancellationError {
         } catch {
-            guard operation == loadID, generation == session.generation else { return }
+            guard operation.mayPublish(session, latest: activeLoad) else { return }
             self.error = error.localizedDescription
         }
     }

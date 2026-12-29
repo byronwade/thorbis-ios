@@ -575,7 +575,8 @@ final class SearchModel: ObservableObject {
     func opened() { loadedFor = nil }
 
     func loadRecords(api: APIClient, session: SessionController, store: Store) async {
-        let identity = "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)"
+        let read = SessionRead(session)
+        let identity = "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.authorityRevision)"
         guard loadedFor != identity else { return }
         loadedFor = identity
         let canCustomers = session.can("customer.view", feature: "core_crm")
@@ -585,13 +586,12 @@ final class SearchModel: ObservableObject {
         async let estimateRead: [EstimateRecord]? = canEstimates ? try? await api.fieldEstimates() : nil
         async let invoiceRead: [InvoiceRecord]? = canInvoices ? try? await api.fieldInvoices() : nil
         let (customers, estimates, invoices) = await (customerRead, estimateRead, invoiceRead)
-        guard loadedFor == identity else { return }
+        guard !Task.isCancelled, read.isCurrent(session), loadedFor == identity else { return }
         if let customers { customerRecords = customers }
         if let estimates { self.estimates = estimates }
         if let invoices { self.invoices = invoices }
         if canCustomers {
-            await addresses.load(Array(store.jobs.prefix(60)), api: api, organizationID: session.activeOrganization?.id,
-                                 identity: identity)
+            await addresses.load(Array(store.jobs.prefix(60)), api: api, session: session)
         }
     }
 
