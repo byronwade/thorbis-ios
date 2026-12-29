@@ -61,6 +61,14 @@ final class LegacyCustomerHandoffUITests: XCTestCase {
         let replace = app.buttons["preview-replace-session"]
         XCTAssertTrue(replace.waitForExistence(timeout: 5)); replace.tap()
         XCTAssertTrue(app.staticTexts["Please hand the device back to your technician."].waitForExistence(timeout: 20), "The customer view must remain protected after a session replacement")
+        // The handback text can appear while the replacement window is still settling.
+        // Confirm its owner control is interactive before querying the covered invoice.
+        let handback = app.buttons.matching(identifier: "customer-mode-owner-exit").firstMatch
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: handback
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
+                       "The replacement cover must offer an accessible handback control")
         XCTAssertFalse(app.buttons["Collect payment"].isHittable)
     }
 }
