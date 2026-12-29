@@ -10,6 +10,8 @@ enum JobMenuAction: Hashable {
     case schedule
     case addToCalendar
     case assign
+    /// The title, the description and the address (`EditJobSheet`).
+    case editDetails
     case billWithoutEstimate
     case deposit
     case wrapUp
@@ -33,6 +35,8 @@ enum JobMenu {
         var transitions: [String] = []
         var canSchedule = false
         var canAssign = false
+        /// Not finished or canceled, and this person may edit the job.
+        var canEditDetails = false
         var canBillWithoutEstimate = false
         var canRequestDeposit = false
         /// Wrap up is in the bar once the money is settled (TF-09); then it leaves the menu.
@@ -61,6 +65,7 @@ enum JobMenu {
         if inputs.canSchedule { visit.append(.schedule) }
         if inputs.canAddToCalendar { visit.append(.addToCalendar) }
         if inputs.canAssign { visit.append(.assign) }
+        if inputs.canEditDetails { visit.append(.editDetails) }
         var money: [JobMenuAction] = []
         if inputs.canBillWithoutEstimate { money.append(.billWithoutEstimate) }
         if inputs.canRequestDeposit { money.append(.deposit) }
@@ -251,9 +256,9 @@ private struct JobContactRow: View {
         HStack(spacing: 12) {
             Text(initials(person.name))
                 .font(Theme.font(13, weight: .semibold))
-                .foregroundStyle(person.primary ? Theme.brandText : Theme.subtle)
+                .foregroundStyle(Theme.subtle)
                 .frame(width: 36, height: 36)
-                .background(person.primary ? Theme.brandSurface : Theme.fill, in: Circle())
+                .background(Theme.fill, in: Circle())
                 .dynamicTypeSize(...DynamicTypeSize.large)
                 .accessibilityHidden(true)
             HStack(spacing: 8) {
@@ -278,9 +283,6 @@ private struct JobContactRow: View {
             }
             .padding(.trailing, 12).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .overlay(alignment: .top) {
-                if divided { Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true) }
-            }
         }
         .padding(.leading, 16)
     }

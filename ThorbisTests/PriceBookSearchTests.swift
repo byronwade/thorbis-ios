@@ -34,8 +34,8 @@ final class PriceBookSearchTests: XCTestCase {
         XCTAssertFalse(PriceBookSearchIndex.editDistanceAtMostOne(word, "vlaev"))
         XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("a\r\nb", "ab"))
         XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("cafe\u{301}", "café"))
-        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("a👩🏽‍🔧b", "ab"))
-        XCTAssertFalse(PriceBookSearchIndex.editDistanceAtMostOne("a👩🏽‍🔧b", "ac"))
+        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("a👩🏽\u{200D}🔧b", "ab"))
+        XCTAssertFalse(PriceBookSearchIndex.editDistanceAtMostOne("a👩🏽\u{200D}🔧b", "ac"))
     }
 
     func testWordsMatchInAnyOrderAsPrefixes() {

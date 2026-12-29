@@ -199,9 +199,10 @@ final class EstimateCreationRecoveryUITests: XCTestCase {
 
     private func addSampleItem(in app: XCUIApplication) {
         app.openPriceBook(from: app.buttons.matching(identifier: "estimate-add-item").firstMatch)
+        // The moving field can pass over a row before the picker gives it keyboard focus.
+        app.waitForPriceBookFocus()
         let search = app.waitForPriceBookSearch()
         XCTAssertTrue(search.exists)
-        search.tap()
         search.typeText("Replace capacitor")
         let item = app.buttons["price-book-item-00000000-0000-4000-8000-000000009201"]
         XCTAssertTrue(item.waitForExistence(timeout: 15))

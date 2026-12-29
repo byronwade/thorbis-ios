@@ -207,7 +207,7 @@ struct FinancingTermsSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // Paper 38F: the lender's words on one card (radius 20), 16 from the edges.
                         .padding(PaperCardMetrics.inset)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     // Paper 38F: who offers the financing, in quiet type under the card.
                     Text("Financing is offered by \(offer.lenderName), a lending partner. Your details go straight to them.")
                         .font(Theme.customerFont(type.small)).foregroundStyle(Theme.subtle)
@@ -217,7 +217,7 @@ struct FinancingTermsSheet: View {
                 .padding(.horizontal, PaperCardMetrics.margin)
                 .padding(.vertical, 12)
             }
-            .background(Theme.background)
+            .background(Theme.canvas)
             .foregroundStyle(Theme.foreground)
             .navigationTitle("\(offer.lenderName) terms")
             .navigationBarTitleDisplayMode(.inline)

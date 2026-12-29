@@ -2,6 +2,13 @@ import XCTest
 @testable import Thorbis
 
 final class PushNotificationsTests: XCTestCase {
+    func testAutomaticAlertPrimerDoesNotCoverCompanySetupOrReturnOnRefresh() {
+        XCTAssertFalse(PushNotifications.shouldOfferAlerts(pushEnabled: true, startingSetup: true, alreadySignedIn: false))
+        XCTAssertFalse(PushNotifications.shouldOfferAlerts(pushEnabled: true, startingSetup: false, alreadySignedIn: true))
+        XCTAssertFalse(PushNotifications.shouldOfferAlerts(pushEnabled: false, startingSetup: false, alreadySignedIn: false))
+        XCTAssertTrue(PushNotifications.shouldOfferAlerts(pushEnabled: true, startingSetup: false, alreadySignedIn: false))
+    }
+
     func testRegistrationBodyMatchesTheDevicesContract() throws {
         let body = DeviceRegistration(installationId: "6f1c2a3e-0000-4000-8000-000000000001", token: "ab01ff",
                                       environment: "production", appVersion: "1.0", timeZone: "America/New_York",

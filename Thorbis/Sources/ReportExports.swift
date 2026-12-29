@@ -53,7 +53,7 @@ private struct ReportExportMenu: ViewModifier {
                             if preview.loading {
                                 ProgressView()
                                     .frame(width: 44, height: 44)
-                                    .background(Theme.card, in: Circle())
+                                    .background(Theme.panel, in: Circle())
                             } else {
                                 CreamCircleLabel(symbol: "square.and.arrow.up")
                             }
@@ -137,6 +137,7 @@ struct ReportExportSheet: View {
         }
         .background(Theme.canvas)
         .presentationDetents([.medium, .large])
+        .thorbisSheetSurface()
         .presentationDragIndicator(.visible)
     }
 

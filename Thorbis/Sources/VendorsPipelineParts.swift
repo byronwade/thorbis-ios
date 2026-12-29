@@ -26,7 +26,7 @@ struct SalesFormCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
@@ -114,7 +114,7 @@ struct SalesQuantityStepper: View {
                 if atFloor { onRemove?() } else { onChange(value - 1) }
             } label: {
                 Image(systemName: atFloor && onRemove != nil ? "trash" : "minus")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(atFloor ? (onRemove != nil ? Theme.destructive : Theme.muted.opacity(0.5)) : Theme.foreground)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -126,7 +126,7 @@ struct SalesQuantityStepper: View {
                 .frame(minWidth: 22)
                 .accessibilityLabel("\(value) \(name)")
             Button { onChange(value + 1) } label: {
-                Image(systemName: "plus").font(.system(size: 14, weight: .semibold))
+                Image(systemName: "plus").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(atCeiling ? Theme.muted.opacity(0.5) : Theme.foreground)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -138,17 +138,13 @@ struct SalesQuantityStepper: View {
     }
 }
 
-/// Paper 43: a status word on its tinted surface, 24 tall, 13 Medium.
+/// A status word with its mark; a muted `ink` leaves the word alone.
 struct SalesStatusChip: View {
     let text: String
     var ink: Color = Theme.muted
-    var surface: Color = Theme.fill
 
     var body: some View {
-        Text(text).font(Theme.font(13, weight: .semibold)).foregroundStyle(ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10).frame(minHeight: PaperControl.statusHeight)
-            .background(surface, in: Capsule())
+        StatusWord(text: text, tint: ink == Theme.muted ? nil : ink)
     }
 }
 
@@ -160,12 +156,12 @@ struct SalesBrandCommit: View {
     var body: some View {
         HStack(spacing: 8) {
             if let symbol {
-                Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).accessibilityHidden(true)
+                Image(systemName: symbol).font(.system(size: 16, weight: .medium)).accessibilityHidden(true)
             }
             Text(title).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .paperButton(.commit, tone: .brand, fills: true)
+        .paperButton(.commit, tone: .ink, fills: true)
     }
 }
 
@@ -178,7 +174,7 @@ struct SalesQuietPill: View {
     var body: some View {
         HStack(spacing: 6) {
             if let symbol {
-                Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).accessibilityHidden(true)
             }
             Text(title).font(Theme.font(16, weight: .semibold)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -186,8 +182,9 @@ struct SalesQuietPill: View {
         .foregroundStyle(ink)
         .padding(.horizontal, 12).padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: PaperControl.Size.card.height)
-        .background(Theme.quietFill, in: Capsule())
-        .contentShape(Capsule())
+        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+        .contentShape(Rectangle())
     }
 }
 
@@ -211,8 +208,7 @@ struct SalesProblemLine: View {
     let message: String
 
     var body: some View {
-        Text(message).font(Theme.font(15)).foregroundStyle(Theme.destructive)
-            .fixedSize(horizontal: false, vertical: true)
+        ProblemLine(message: message)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
     }

@@ -1,0 +1,16 @@
+{
+  "id": "2026-12-26-discount-once",
+  "date": "2026-12-26",
+  "highlights": [
+    {
+      "symbol": "tag",
+      "title": "A discount is only taken once",
+      "detail": "Lost signal while adding a discount to an invoice? Press Add again. It never comes off twice."
+    },
+    {
+      "symbol": "envelope",
+      "title": "Team invites say why they stop",
+      "detail": "A company can have 50 open invites. At the limit the app says so, and what to do next."
+    }
+  ]
+}

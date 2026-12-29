@@ -136,6 +136,9 @@ struct PendingTeamGoalEdits {
         defaults.set(try? JSONEncoder().encode(all), forKey: storageKey)
     }
 
+    /// Edits not sent yet, for every company and person.
+    var count: Int { load().values.reduce(0) { $0 + $1.count } }
+
     func edits(actorID: String, organizationID: String) -> [TeamGoalEdit] {
         load()[scope(actorID, organizationID)] ?? []
     }
@@ -388,7 +391,7 @@ struct TeamGoalsView: View {
                                 Task { await model.edit(.leaderboard(on), api: api, actorID: actor, organizationID: org) }
                             })) {
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text("Show leaderboard to the team").font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                                    Text("Show leaderboard to the team").font(Theme.font(16, weight: .medium))
                                     status(for: TeamGoalEdit.leaderboard(true).key,
                                            fallback: screen.leaderboardEnabled ? "Ranked by percent of goal. Nobody sees anyone's dollars." : "Off")
                                 }
@@ -433,7 +436,7 @@ struct TeamGoalsView: View {
 
     @ViewBuilder private func status(for key: String, fallback: String) -> some View {
         if let refusal = model.refused[key] {
-            Text(refusal).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            ProblemLine(message: refusal)
         } else if model.waiting.contains(key) {
             Text("Waiting to sync").font(Theme.font(14)).foregroundStyle(Theme.muted)
         } else {
@@ -485,7 +488,7 @@ struct TeamGoalsView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .combine)
         }
     }
@@ -509,18 +512,18 @@ struct TeamGoalsView: View {
         let detail = [jobs, goal].compactMap { $0 }.joined(separator: " \u{00B7} ")
         return HStack(alignment: .center, spacing: 12) {
             Text(rank.map(String.init) ?? "").font(Theme.font(15, weight: .semibold))
-                .foregroundStyle(me ? Theme.brandText : Theme.muted)
+                .foregroundStyle(me ? Theme.foreground : Theme.muted)
                 .frame(width: 16)
             Text(Self.initials(row.person.displayName)).font(Theme.font(13, weight: .semibold))
-                .foregroundStyle(me ? Theme.brandText : Theme.foreground)
+                .foregroundStyle(me ? Theme.foreground : Theme.subtle)
                 .frame(width: 36, height: 36)
-                .background(me ? Theme.brandSurface : Theme.quietFill, in: Circle())
+                .background(me ? Theme.card : Theme.fill, in: Circle())
                 .accessibilityHidden(true)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     (Text(row.person.displayName).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                      + Text(me ? " \u{00B7} You" : "").font(Theme.font(16)).foregroundStyle(Theme.muted))
-                        .tracking(-0.16)
+
                         .fixedSize(horizontal: false, vertical: true)
                     status(for: key, fallback: detail)
                 }
@@ -534,7 +537,7 @@ struct TeamGoalsView: View {
         }
         .padding(.leading, 16)
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-        .background(me ? Theme.brand.opacity(0.12) : Color.clear)
+        .background(me ? Theme.chosen : Color.clear)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -547,7 +550,7 @@ struct TeamGoalsView: View {
     private func goalRow(title: String, detail: String, value: String, key: String) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16).foregroundStyle(Theme.foreground)
+                Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                 status(for: key, fallback: detail)
             }
             Spacer(minLength: 8)

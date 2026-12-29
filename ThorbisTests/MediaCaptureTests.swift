@@ -45,6 +45,9 @@ final class MediaCaptureTests: XCTestCase {
         XCTAssertNotEqual(refused, connectionWords)
         XCTAssertFalse(refused.contains("connection"), refused)
         XCTAssertTrue(refused.hasPrefix("The caption wasn’t saved. "), refused)
+        XCTAssertEqual(refused, "The caption wasn’t saved. Your role can’t change this photo’s caption. Ask your office for access.")
+        XCTAssertFalse(refused.contains("open this"), refused)
+        XCTAssertEqual(MediaCaptionWords.notSaved(Problem(title: nil, status: 403, detail: nil)), refused)
         let conflict = MediaCaptionWords.notSaved(Problem(title: "Conflict", status: 409, detail: "This photo was archived."))
         XCTAssertEqual(conflict, "The caption wasn’t saved. This photo was archived.", "The server's reason is kept")
         let lost = Problem(title: "Network error", status: nil, detail: "This needs a connection. Try again when you have signal.",

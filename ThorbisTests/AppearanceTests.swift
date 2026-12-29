@@ -13,8 +13,7 @@ final class AppearanceTests: XCTestCase {
         }
     }
 
-    // Inverse type on ink (a step badge, today's date, the listening mic) stays readable in every
-    // appearance. The commit itself is the blue pill; testBrandCommitTypeIsReadable covers it.
+    // The commit is ink (MA-08): inverse type on it stays readable in every appearance.
     func testInkCommitTypeIsReadable() {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             for contrast: UIAccessibilityContrast in [.normal, .high] {
@@ -26,61 +25,62 @@ final class AppearanceTests: XCTestCase {
         }
     }
 
-    // Paper v2: the commit and every blue or red pill set white type on `brand` or
-    // `destructiveFill`; it holds 4.5:1 in every appearance, Increase Contrast included.
-    func testBrandCommitTypeIsReadable() {
+    // White type on the accent (a count) and on red (a badge, a destructive commit) holds 4.5:1 in
+    // every appearance, Increase Contrast included.
+    func testWhiteTypeOnColouredFillsIsReadable() {
         let white = luminance(UIColor(red: 1, green: 1, blue: 1, alpha: 1))
         for style: UIUserInterfaceStyle in [.light, .dark] {
             for contrast: UIAccessibilityContrast in [.normal, .high] {
-                for fill in [Theme.brand, Theme.destructiveFill] {
+                for fill in [Theme.brandFill, Theme.destructiveFill, Theme.successFill] {
                     let ground = luminance(resolve(fill, style: style, contrast: contrast))
                     XCTAssertGreaterThanOrEqual((max(white, ground) + 0.05) / (min(white, ground) + 0.05), 4.5,
-                        "White on a commit fill unreadable in style \(style.rawValue), contrast \(contrast.rawValue)")
+                        "White on a coloured fill unreadable in style \(style.rawValue), contrast \(contrast.rawValue)")
                 }
             }
         }
     }
 
-    // Paper v2 (2026-11-16): Inter 400 to 700; heavier is bold, lighter is regular; nothing under 12.
-    func testTypeRampKeepsPaperWeightsAndAFloor() {
-        for weight: Font.Weight in [.regular, .medium, .semibold, .bold] {
-            XCTAssertEqual(Theme.allowed(weight), weight)
+    // MA-09: Inter 400 and 500 only, and nothing under 12.
+    func testTypeUsesTwoWeightsAndAFloor() {
+        for weight: Font.Weight in [.medium, .semibold, .bold, .heavy, .black] {
+            XCTAssertEqual(Theme.allowed(weight), .medium)
         }
-        for heavy: Font.Weight in [.heavy, .black] {
-            XCTAssertEqual(Theme.allowed(heavy), .bold)
-        }
-        for light: Font.Weight in [.ultraLight, .thin, .light] {
+        for light: Font.Weight in [.ultraLight, .thin, .light, .regular] {
             XCTAssertEqual(Theme.allowed(light), .regular)
         }
         XCTAssertEqual(Theme.minimumSize, 12)
     }
 
-    // Paper's electric blue (#2F6BFF, drawn one step darker as #2F6AFF, green 6B to 6A, so white
-    // type holds 4.5:1).
-    // The web keeps its own accent (#3A6AE0); neither client is repainted to the other's blue.
-    func testBrandIsPaperBlue() {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        XCTAssertTrue(UIColor(Theme.brand).getRed(&r, green: &g, blue: &b, alpha: &a))
-        XCTAssertEqual(Int((r * 255).rounded()), 0x2F)
-        XCTAssertEqual(Int((g * 255).rounded()), 0x6A)
-        XCTAssertEqual(Int((b * 255).rounded()), 0xFF)
+    // One accent across the products: the site's blue at each theme's lightness.
+    func testBrandIsTheSiteAccent() {
+        for (style, hex) in [(UIUserInterfaceStyle.light, 0x3561C9), (.dark, 0x4E7DE8)] {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(resolve(Theme.brand, style: style).getRed(&r, green: &g, blue: &b, alpha: &a))
+            XCTAssertEqual(Int((r * 255).rounded()), (hex >> 16) & 0xFF)
+            XCTAssertEqual(Int((g * 255).rounded()), (hex >> 8) & 0xFF)
+            XCTAssertEqual(Int((b * 255).rounded()), hex & 0xFF)
+        }
     }
 
-    // Paper v2: Paper's own sizes (rows 16, subtitles 14, labels 13, sheet titles 17/22) and a
-    // 34pt bold title on every screen; customer-facing presentation keeps its 17pt floor.
+    // MA-10: a chosen row, chip or place is a neutral step, never a blue wash; a notice's ground
+    // carries no hue either.
+    func testChosenAndNoticeGroundsAreNeutral() {
+        for ground in [Theme.chosen, Theme.fill, Theme.successSurface, Theme.warningSurface, Theme.destructiveSurface] {
+            for style: UIUserInterfaceStyle in [.light, .dark] {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                XCTAssertTrue(resolve(ground, style: style).getRed(&r, green: &g, blue: &b, alpha: &a))
+                XCTAssertLessThan(max(r, g, b) - min(r, g, b), 0.08)
+            }
+        }
+    }
+
+    // MA-09's ramp: 12, 13, 15, 17, 20, 24, 30; customer-facing presentation keeps its 17pt floor.
     func testEverySizeLandsOnTheRamp() {
-        let ramp: Set<CGFloat> = [12, 13, 14, 15, 16, 17, 20, 22, 24, 28, 30, 34]
+        let ramp: Set<CGFloat> = [12, 13, 15, 17, 20, 24, 30]
         for size in stride(from: CGFloat(8), through: 40, by: 1) {
             XCTAssertTrue(ramp.contains(Theme.onRamp(size)), "\(size) snapped to \(Theme.onRamp(size))")
         }
-        XCTAssertEqual(Theme.onRamp(14), 14)
-        XCTAssertEqual(Theme.onRamp(15), 15)
-        XCTAssertEqual(Theme.onRamp(16), 16)
-        XCTAssertEqual(Theme.onRamp(17), 17)
-        XCTAssertEqual(Theme.onRamp(22), 22)
-        XCTAssertEqual(Theme.onRamp(30), 30, "Paper draws record titles at 30")
-        XCTAssertEqual(Theme.onRamp(28), 28)
-        XCTAssertEqual(Theme.onRamp(34), 34)
+        for size in ramp { XCTAssertEqual(Theme.onRamp(size), size) }
         XCTAssertEqual(Theme.customerRamp(17), 17)
         XCTAssertEqual(Theme.customerRamp(34), 34)
     }
@@ -101,7 +101,7 @@ final class AppearanceTests: XCTestCase {
         }
     }
 
-    // Redesign 2026-10-31: status words stay readable on the ground, the well and their own chip tint.
+    // Status words stay readable on the ground, the well and their own chip.
     func testStatusTextIsReadableOnItsGrounds() {
         let pairs: [(Color, Color)] = [
             (Theme.statusScheduledText, Theme.statusScheduledSurface), (Theme.statusDispatchedText, Theme.statusDispatchedSurface),

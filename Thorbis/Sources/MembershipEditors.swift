@@ -13,6 +13,8 @@ enum ServerFlag: String, CaseIterable {
     case jobTexts = "job_sms_notices"
     /// `POST /v1/jobs/{id}/reschedule/undo`.
     case rescheduleUndo = "job_schedule_cycle_undo"
+    /// `GET` and `POST /v1/customers/{id}/notes`.
+    case customerNotes = "customer_notes"
 }
 
 extension SessionController {
@@ -23,18 +25,18 @@ extension SessionController {
 enum MembershipAccess {
     /// The server's rule for adding, editing and archiving a plan.
     @MainActor static func canEditPlans(_ session: SessionController) -> Bool {
-        session.can("organization.settings.edit", feature: "core_crm")
+        session.can("organization.settings.edit", feature: AlphaFeature.equipmentMemberships)
     }
 
     /// The server's rule for editing and removing a customer's membership.
     @MainActor static func canEditMemberships(_ session: SessionController) -> Bool {
-        session.can("customer.edit", feature: "core_crm")
+        session.can("customer.edit", feature: AlphaFeature.equipmentMemberships)
     }
 
     /// The server's rule for giving a membership a percent off other than its plan's (0 without a
     /// plan) when it is added, or other than its stored percent when it is edited.
     @MainActor static func canOverrideMembershipDiscount(_ session: SessionController) -> Bool {
-        session.can("organization.settings.edit", feature: "core_crm")
+        session.can("organization.settings.edit", feature: AlphaFeature.equipmentMemberships)
     }
 
     static let planRefused = "You can\u{2019}t change plans. Ask an owner or admin to do it."
@@ -244,7 +246,7 @@ struct PaperFormCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
@@ -437,7 +439,7 @@ struct MembershipPlanEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(busy)
         .thorbisConfirm("Stop selling this plan?",
@@ -590,7 +592,7 @@ struct MembershipEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(busy)
         .thorbisConfirm("Remove this membership?",

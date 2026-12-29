@@ -145,28 +145,49 @@ struct CheckingForChangesNote: View {
 }
 
 extension APIClient {
-    /// Customer names read six at a time (a technician's schedule refresh used to read up to 40
-    /// one after another). Unreadable ones are left out, as before.
+    private enum NameRead: Sendable {
+        case found(Customer)
+        /// This one customer can't be read (deleted, or not this person's to see).
+        case unreadable
+        /// No signal, the sign-in ended or too many requests: the rest would get the same answer.
+        case stop
+    }
+
+    /// Customer names in the order given, six reads at a time. Unreadable ones are left out. It
+    /// stops early when nothing more would be answered; the next refresh reads what is missing.
     func customerNames(_ ids: [String]) async -> [String: Customer] {
         var found: [String: Customer] = [:]
         for start in stride(from: 0, to: ids.count, by: 6) {
             let chunk = Array(ids[start..<min(start + 6, ids.count)])
-            let read = await withTaskGroup(of: Customer?.self, returning: [Customer].self) { group in
+            let read = await withTaskGroup(of: NameRead.self, returning: [NameRead].self) { group in
                 for id in chunk {
                     group.addTask { await self.customerName(id) }
                 }
-                var results: [Customer] = []
-                for await customer in group { if let customer { results.append(customer) } }
+                var results: [NameRead] = []
+                for await result in group { results.append(result) }
                 return results
             }
-            for customer in read { found[customer.id] = customer }
+            var stopped = Task.isCancelled
+            for result in read {
+                switch result {
+                case .found(let customer): found[customer.id] = customer
+                case .unreadable: break
+                case .stop: stopped = true
+                }
+            }
+            if stopped { break }
         }
         return found
     }
 
-    private func customerName(_ id: String) async -> Customer? {
-        guard let record = try? await fieldCustomer(id) else { return nil }
-        return Customer(id: record.id, name: record.name, archived: nil, createdAt: nil, address: record.address)
+    private func customerName(_ id: String) async -> NameRead {
+        do {
+            let record = try await fieldCustomer(id)
+            return .found(Customer(id: record.id, name: record.name, archived: nil, createdAt: nil, address: record.address))
+        } catch {
+            let failure = OutboxSendFailure.of(status: (error as? Problem)?.status, lostConnection: error.isConnectivityFailure)
+            return error is CancellationError || failure == .stopsEverything ? .stop : .unreadable
+        }
     }
 }
 

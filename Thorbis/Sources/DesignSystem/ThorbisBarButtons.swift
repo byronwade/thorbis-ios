@@ -13,7 +13,7 @@ import UIKit
 
 // MARK: - Back
 
-/// The round back control for a pushed screen (Paper: a 44pt card circle): `chevron.left`,
+/// The round back control for a pushed screen (a 44pt card circle): `chevron.left`,
 /// labelled "Back" so VoiceOver, Voice Control and UI tests find it as before. The quiet rim stays
 /// so the circle still reads on a card-tone sheet.
 struct ThorbisBackButton: View {
@@ -24,7 +24,7 @@ struct ThorbisBackButton: View {
     var willGoBack: (() -> Void)? = nil
 
     var body: some View {
-        // Paper 21: a 44pt circle on the card fill with the 20pt chevron; no rim.
+        // A 44pt circle on the card fill with the 20pt chevron.
         PaperCircleButton(symbol: "chevron.left", label: "Back", size: 44, fill: Theme.card) {
             if let action { action() } else { willGoBack?(); dismiss() }
         }
@@ -259,9 +259,8 @@ struct ThorbisKeyboardDoneBar: ToolbarContent {
     }
 }
 
-/// The bar's text pill (Paper 21T's Cancel and Done): 16 Medium on the field fill, or white
-/// 16 Semibold on brand blue for the confirming action. 44pt tall, presses like every Thorbis
-/// button (MA-07).
+/// The bar's text button (Cancel, Done): 15/500 on the quiet fill, or the ink commit for the confirming
+/// action. 40 to the eye and 44 to the finger, radius 12, presses like every Thorbis button (MA-07).
 struct ThorbisBarButtonStyle: ButtonStyle {
     var prominent = false
     var customerFacing = false
@@ -269,16 +268,17 @@ struct ThorbisBarButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         configuration.label
-            .font(customerFacing ? Theme.customerFont(17, weight: .medium)
-                                 : Theme.font(16, weight: prominent ? .semibold : .medium))
+            .font(customerFacing ? Theme.customerFont(17, weight: .medium) : Theme.font(15, weight: .medium))
             .lineLimit(1)
             // iOS 26 bars propose a circle-sized width to items; keep the whole word ("Cancel", not "C").
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(prominent ? Color.white : Theme.foreground)
-            .padding(.horizontal, 16)
-            .frame(minWidth: customerFacing ? 48 : 44, minHeight: customerFacing ? 48 : 44)
-            .background(prominent ? Theme.brand : Theme.fill, in: Capsule())
+            .foregroundStyle(prominent ? Theme.onInk : Theme.foreground)
+            .padding(.horizontal, 14)
+            .frame(minWidth: customerFacing ? 48 : 44, minHeight: customerFacing ? 48 : 40)
+            .background(prominent ? Theme.ink : Theme.fill, in: shape)
+            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
             .opacity(isEnabled ? 1 : 0.4)
             .frame(minHeight: customerFacing ? 56 : 44)
             .contentShape(Rectangle())

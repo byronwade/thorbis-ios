@@ -101,7 +101,7 @@ private struct EmptyStatesGallery: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PaperSection("Jobs") { PaperEmptyState(symbol: "briefcase", title: "No open jobs", actionTitle: "Book a job", tint: Theme.markBlue, prominent: true) {} }
+                PaperSection("Jobs") { PaperEmptyState(symbol: "briefcase", title: "No open jobs", actionTitle: "Book a job", prominent: true) {} }
                 PaperSection("Photos") { PaperEmptyState(symbol: "camera", title: "No photos yet", actionTitle: "Take a photo") {} }
                 PaperSection("Follow-ups") { PaperEmptyState(symbol: "list.bullet", title: "No follow-ups on this job") }
                 PaperSection("Activity") { PaperEmptyState(symbol: "clock", title: "No activity yet",
@@ -216,7 +216,7 @@ private struct CustomerStatesGallery: View {
 private struct SheetStatesGallery: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("412 Birchwood Ln").font(Theme.font(30, weight: .medium)).tracking(-0.4)
+            Text("412 Birchwood Ln").font(Theme.font(30, weight: .medium)).tracking(-0.2)
             ThorbisMenu(items: StatesPreviewFixtures.statusPickerItems, title: StatesPreviewFixtures.statusPickerTitle,
                         opensOnAppear: true) {
                 RecordStatusBadge(word: "Dispatched", tone: .dispatched, opensMenu: true)

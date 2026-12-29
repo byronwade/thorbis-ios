@@ -101,7 +101,7 @@ struct MediaTile<Thumb: View>: View {
                 if let stage {
                     HStack(spacing: 4) {
                         if stage == "After" {
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .medium))
                                 .accessibilityHidden(true)
                         }
                         Text(stage).font(Theme.font(13, weight: .semibold))
@@ -129,7 +129,7 @@ struct MediaTile<Thumb: View>: View {
                     ZStack {
                         Circle().fill(selected ? Theme.brand : Color.black.opacity(0.25))
                         if selected {
-                            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                            Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(.white)
                         } else {
                             Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 1.5)
                         }
@@ -233,10 +233,10 @@ struct MediaQuietButton: View {
             .foregroundStyle(Theme.foreground)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: height)
-            // Paper v2: a secondary action is a pill on the field fill, 16 Semibold.
-            .background(selected ? Theme.brandSurface : Theme.fill, in: Capsule())
+            .background(selected ? Theme.chosen : Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
             .overlay {
-                Capsule().strokeBorder(selected ? Theme.brand : Color.clear, lineWidth: 2)
+                RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                    .strokeBorder(selected ? Theme.borderStrong : Theme.border, lineWidth: 1)
             }
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Capsule())

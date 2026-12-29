@@ -1,20 +1,26 @@
 import SwiftUI
 
-// Help (Paper 98): the title, search, "Take a tour" and "Common questions". Every other answer is
-// found by searching, as Paper draws no topic lists. Paper's "Talk to us" (support chat, 98B, and
-// a phone number) is not drawn: the app defines no support address or number, and there is no
-// help desk to chat with.
+// Help (Paper 98): the title, search, "Take a tour", "Common questions" and "Still need help?".
+// Every other answer is found by searching, as Paper draws no topic lists. Paper's "Talk to us" is
+// drawn as email: there is no support chat (98B) and no phone number, only the address thorbis.com
+// lists (SupportReport.address).
 
 struct HelpView: View {
+    @EnvironmentObject private var api: APIClient
+    @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
+    @EnvironmentObject private var pendingMedia: PendingMediaStore
     @State private var query = ""
     @State private var opened: HelpArticle?
     @State private var tour: GuidedTour?
+    @State private var handoff: DeviceHandoff?
+    @State private var copiedReport = false
 
     init() {}
 
     var body: some View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = HelpSearch.results(needle)
+        let results = HelpSearch.results(needle, in: HelpCatalog.shown(isFeatureOn: session.helpFeatureOn))
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Help", subtitle: "Answers and tours for this app")
@@ -26,17 +32,55 @@ struct HelpView: View {
                         tours
                         questions
                     }
+                    support
                 }
                 .paperCardMargin().padding(.top, 22).padding(.bottom, 32)
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("help-root")
         .thorbisDestination(item: $opened) { HelpArticleView(article: $0) }
         .guidedTour(tour) { tour = nil }
+        .deviceHandoffs($handoff)
+    }
+
+    private var report: SupportReport {
+        SupportReport.current(api: api, session: session, outbox: outbox, media: pendingMedia)
+    }
+
+    /// The way to a person: an email with the details support asks for already in it, one for ideas,
+    /// and the same details to paste into any other app.
+    private var support: some View {
+        PaperSection("Still need help?") {
+            Button { handoff = report.supportDraft.map(DeviceHandoff.mail) } label: {
+                AccountRow(symbol: "envelope", title: "Email support", subtitle: SupportReport.address, end: .none)
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityHint("Starts an email with details about this phone")
+            .accessibilityIdentifier("help-email-support")
+            WellDivider(leading: AccountRow<EmptyView>.dividerInset)
+            Button { handoff = report.feedbackDraft.map(DeviceHandoff.mail) } label: {
+                AccountRow(symbol: "lightbulb", title: "Send feedback", subtitle: "Tell us what would make this better", end: .none)
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityHint("Starts an email")
+            .accessibilityIdentifier("help-send-feedback")
+            WellDivider(leading: AccountRow<EmptyView>.dividerInset)
+            Button {
+                UIPasteboard.general.string = report.details
+                copiedReport = true
+                AccessibilityNotification.Announcement("Support report copied").post()
+            } label: {
+                AccountRow(symbol: copiedReport ? "checkmark" : "doc.on.doc",
+                           title: copiedReport ? "Support report copied" : "Copy support report",
+                           subtitle: "App version, unsent work and recent problems", end: .none)
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityIdentifier("help-copy-report")
+        }
     }
 
     @ViewBuilder private func searchResults(_ results: [HelpArticle], needle: String) -> some View {
@@ -55,14 +99,14 @@ struct HelpView: View {
         }
     }
 
-    /// Paper 98 "Take a tour": a play mark in the brand ink, the tour's name, a chevron; 56 tall.
+    /// Paper 98 "Take a tour": a quiet play mark, the tour's name, a chevron; 56 tall.
     private var tours: some View {
         PaperSection("Take a tour") {
             ForEach(HelpTours.all, id: \.name) { item in
                 if item.name != HelpTours.all.first?.name { WellDivider(leading: 50) }
                 Button { tour = item } label: {
                     HStack(spacing: 12) {
-                        PaperIcon(.helpPlay, size: 22, color: Theme.brandText).accessibilityHidden(true)
+                        PaperIcon(.helpPlay, size: 22, color: Theme.muted).accessibilityHidden(true)
                         Text(HelpTours.title(item)).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -83,6 +127,7 @@ struct HelpView: View {
     /// Paper 98 "Common questions": the question in 16 Medium and a chevron; 56 tall.
     private var questions: some View {
         let articles = HelpCatalog.commonQuestions.compactMap(HelpCatalog.article)
+            .filter { HelpCatalog.isShown($0, isFeatureOn: session.helpFeatureOn) }
         return PaperSection("Common questions") {
             ForEach(articles) { article in
                 if article.id != articles.first?.id { WellDivider() }
@@ -126,8 +171,9 @@ struct HelpView: View {
             }
         }
         .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 2)
-        .frame(minHeight: 50)
-        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(minHeight: 48)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
     }
 
     private func articleRow(_ article: HelpArticle, showsCategory: Bool) -> some View {
@@ -156,15 +202,17 @@ extension PaperGlyph {
 /// helpful?" is not drawn: there is nowhere for the answer to go.
 struct HelpArticleView: View {
     let article: HelpArticle
+    @EnvironmentObject private var session: SessionController
     @State private var opened: HelpArticle?
 
     var body: some View {
         let related = HelpCatalog.related(to: article)
+            .filter { HelpCatalog.isShown($0, isFeatureOn: session.helpFeatureOn) }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(article.category).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
-                    Text(article.title).font(Theme.heading()).tracking(-0.56)
+                    Text(article.title).font(Theme.heading()).tracking(-0.36)
                         .foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -213,7 +261,7 @@ struct HelpArticleView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ThorbisToolbarItem(placement: .topBarTrailing) {
@@ -231,10 +279,10 @@ struct HelpArticleView: View {
     private func stepRow(_ step: HelpStep, number: Int, last: Bool) -> some View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: step.symbol).font(.system(size: 26, weight: .regular))
-                .foregroundStyle(last ? Theme.success : Theme.brandText)
+                .foregroundStyle(last ? Theme.success : Theme.subtle)
                 .frame(width: 64, height: 64)
-                .background(last ? Theme.successSurface : Theme.brandSurface,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.fill,
+                            in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Step \(number)").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
@@ -245,5 +293,12 @@ struct HelpArticleView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension SessionController {
+    /// Help's feature check: Messages follows the Inbox's own switch, which design previews open.
+    func helpFeatureOn(_ feature: String) -> Bool {
+        feature == AlphaFeature.messaging ? InboxMessaging.on(self) : isFeatureOn(feature)
     }
 }

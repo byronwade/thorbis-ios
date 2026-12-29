@@ -210,7 +210,7 @@ struct OfficeSlotBookingAttempt: Equatable {
         case .refusedUpFront, .refused:
             let problem = error as? Problem
             if problem?.status == 409, problem?.detail == alreadyUsedDetail { return .alreadyUsed }
-            return .refused(problem?.detail ?? problem?.title ?? error.localizedDescription)
+            return .refused(error.localizedDescription)
         }
     }
 }
@@ -257,8 +257,7 @@ enum OfficeSlotCloseWords {
         case .notSent, .unconfirmed:
             return .noAnswer
         case .refusedUpFront, .refused:
-            let problem = error as? Problem
-            return .refused(problem?.detail ?? problem?.title ?? error.localizedDescription)
+            return .refused(error.localizedDescription)
         }
     }
 

@@ -140,7 +140,7 @@ struct GlanceGallery: View {
             Circle().fill(WidgetInk.tint(driving.status, island: true)).frame(width: 8, height: 8)
                 .accessibilityLabel(driving.shortLabel)
             Spacer(minLength: 126)
-            ElapsedText(since: driving.since).font(WidgetInk.number(14, weight: .semibold)).foregroundStyle(.white)
+            ElapsedText(since: driving.since).font(WidgetInk.number(14, weight: .medium)).foregroundStyle(.white)
                 .frame(maxWidth: 52)
         }
         .padding(.horizontal, 14).frame(width: 290, height: 37).background(Capsule().fill(.black))

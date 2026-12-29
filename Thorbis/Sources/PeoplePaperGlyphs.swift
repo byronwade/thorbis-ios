@@ -37,14 +37,13 @@ struct PaperRecordRow<Trailing: View>: View {
                 let top = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                                   : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
                 top {
-                    Text(title).font(Theme.font(16, weight: .medium)).tracking(-0.16)
+                    Text(title).font(Theme.font(16, weight: .medium))
                         .foregroundStyle(dimmed ? Theme.muted : Theme.foreground)
                         .lineLimit(stacked ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let status, !status.isEmpty {
-                        Text(status).font(Theme.font(14, weight: .medium)).foregroundStyle(statusColor)
-                            .lineLimit(stacked ? nil : 1).fixedSize(horizontal: !stacked, vertical: true)
+                        StatusWord(text: status, tint: statusColor == Theme.muted ? nil : statusColor)
                     }
                 }
                 if let subtitle, !subtitle.isEmpty {

@@ -148,7 +148,7 @@ struct CantStartSheet: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Self.cardTone, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Self.cardTone, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 if let problem = noteProblem ?? error { FieldProblem(message: problem) }
             }
             footer
@@ -186,23 +186,23 @@ struct CantStartSheet: View {
             reasonProblem = nil
         } label: {
             HStack(spacing: 8) {
-                PaperIcon(glyph(reason), size: 20, color: isOn ? Theme.brandText : Theme.muted)
+                PaperIcon(glyph(reason), size: 20, color: isOn ? Theme.foreground : Theme.muted)
                 Text(reason.label)
-                    .font(Theme.font(15, weight: isOn ? .semibold : .medium))
-                    .foregroundStyle(isOn ? Theme.brandText : Theme.foreground)
+                    .font(Theme.font(15, weight: .medium))
+                    .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(isOn ? Theme.brandSurface : Self.cardTone, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(isOn ? Theme.chosen : Self.cardTone, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay {
                 if isOn {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.brand, lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(busy)
@@ -229,7 +229,7 @@ struct CantStartSheet: View {
                     Image(uiImage: photos[index])
                         .resizable().scaledToFill()
                         .frame(width: 96, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                         .accessibilityLabel("Photo \(index + 1), added to the job")
                 }
                 if canPhoto {
@@ -240,9 +240,9 @@ struct CantStartSheet: View {
                         }
                         .foregroundStyle(Theme.foreground)
                         .frame(width: 96, height: 96)
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                             .strokeBorder(Theme.borderStrong, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                     .disabled(busy)

@@ -74,7 +74,7 @@ struct OfficeSlotQueueList: View {
                         row(review)
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .paperCardMargin()
                 Text(OfficeSlotRules.footer)
                     .font(Theme.font(13)).foregroundStyle(Theme.subtle)
@@ -121,7 +121,7 @@ struct OfficeSlotQueueList: View {
             .accessibilityElement(children: .combine)
             Button { scheduling = review } label: {
                 // The same row action as the dispatch board's Assign / Schedule.
-                Text("Schedule").lineLimit(1).fixedSize().paperButton(.secondary, tone: .tinted)
+                Text("Schedule").lineLimit(1).fixedSize().paperButton(.compact, tone: .quiet)
             }
             .buttonStyle(PressStyle())
             .disabled(session.isOffline)
@@ -200,7 +200,7 @@ struct OfficeSlotBookSheet: View {
                     .datePickerStyle(.compact)
                     .font(Theme.font(16)).foregroundStyle(Theme.foreground).tint(Theme.brand)
                     .padding(.horizontal, 16).frame(minHeight: 56)
-                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .accessibilityIdentifier("slotqueue-start")
             }
             ThorbisSheetField(label: "Length", help: "Ends \(end.formatted(date: .omitted, time: .shortened)). The technician\u{2019}s time is held for this long.") {

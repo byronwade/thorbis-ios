@@ -31,7 +31,7 @@ private struct TimeClockNoteCard: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -158,8 +158,8 @@ struct TimeClockEntryEditor: View {
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.aiSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.aiBorder, lineWidth: 1) }
+                        .background(Theme.aiSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.aiBorder, lineWidth: 1) }
                         .padding(.top, 12)
                         .accessibilityElement(children: .combine)
                     }
@@ -198,7 +198,7 @@ struct TimeClockEntryEditor: View {
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 12)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .placeDatePicker($picking)
         .thorbisConfirm("Delete this entry?", message: "Its hours come off the week. This can\u{2019}t be undone.",
                         isPresented: $confirmDelete,
@@ -240,9 +240,7 @@ struct TimeClockEntryEditor: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if missing {
-                Text("Missing").font(Theme.font(12, weight: .semibold)).foregroundStyle(Theme.destructive)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Theme.destructiveSurface, in: Capsule())
+                StatusWord(text: "Missing", tint: Theme.destructive)
             }
             PlaceTimeBox(text: text, label: label, identifier: identifier, action: action)
         }
@@ -377,7 +375,7 @@ struct TimeClockTimeOffEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16).padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityElement(children: .combine)
                     .padding(.top, 4)
                     TimeClockPhoneNote(text: "It can\u{2019}t be sent or approved here yet, so tell the office yourself. Your time-off balance and the jobs that need covering aren\u{2019}t shown because the phone doesn\u{2019}t have them.")
@@ -397,7 +395,7 @@ struct TimeClockTimeOffEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onChange(of: from) { _, start in if to < start { to = start } }
         #if DEBUG
         .task {

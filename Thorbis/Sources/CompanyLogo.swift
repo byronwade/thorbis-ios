@@ -72,7 +72,7 @@ struct CompanyLogoPicker: View {
     }
 
     private func card(_ name: String, _ detail: String?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 14) {
                 Group {
@@ -82,8 +82,8 @@ struct CompanyLogoPicker: View {
                         Image(uiImage: logo).resizable().scaledToFit().padding(4)
                             .frame(width: 56, height: 56).background(Theme.fill, in: shape).clipShape(shape)
                     } else {
-                        Text(String(name.prefix(1)).uppercased()).font(Theme.font(26, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 56, height: 56).background(Theme.brand, in: shape)
+                        Text(String(name.prefix(1)).uppercased()).font(Theme.font(24, weight: .medium)).foregroundStyle(Theme.foreground)
+                            .frame(width: 56, height: 56).background(Theme.fill, in: shape)
                             .dynamicTypeSize(...DynamicTypeSize.large)
                     }
                 }
@@ -110,7 +110,7 @@ struct CompanyLogoPicker: View {
             if let error { InlineProblem(message: error).font(Theme.font(13)) }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     /// Paper 09: a 50pt tile (the logo, or a dashed + on the card) beside "Upload logo" and one
@@ -123,7 +123,7 @@ struct CompanyLogoPicker: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(uploading ? "Uploading…" : logo == nil ? "Upload logo" : "Change logo")
                             .font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                        Text("Optional — shown on customer-facing docs")
+                        Text("Optional. Shown on estimates and invoices.")
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -149,22 +149,22 @@ struct CompanyLogoPicker: View {
     }
 
     @ViewBuilder private var tile: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         if uploading {
             ProgressView()
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
         } else if let logo {
             Image(uiImage: logo).resizable().scaledToFit()
                 .padding(4)
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .clipShape(shape)
                 .accessibilityHidden(true)
         } else {
             Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.muted)
                 .frame(width: 50, height: 50)
-                .background(Theme.card, in: shape)
+                .background(Theme.panel, in: shape)
                 .overlay(shape.strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                 .accessibilityHidden(true)
         }
@@ -353,7 +353,7 @@ struct LogoCropEditor: View {
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private func commit() {
@@ -375,7 +375,7 @@ struct LogoCropEditor: View {
             .gesture(drag)
             .simultaneousGesture(pinch)
             .frame(maxWidth: .infinity, minHeight: 250, maxHeight: 250)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Logo in the square")
             .accessibilityHint("Drag to move it. Use the zoom slider to make it bigger or smaller.")
@@ -441,7 +441,7 @@ struct LogoCropEditor: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview on invoices")
     }
@@ -462,7 +462,7 @@ struct LogoCropEditor: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview in texts")
     }

@@ -108,7 +108,7 @@ final class TapToPayController: ObservableObject {
         if let problem = error as? Problem {
             switch problem.status {
             case 403: return "Tap to Pay isn't turned on for this workspace yet."
-            case 409: return problem.detail ?? "Tap to Pay isn't ready for this invoice."
+            case 409: return problem.detail == nil ? "Tap to Pay isn't ready for this invoice." : problem.localizedDescription
             case 502, 503: return "Card payments are unavailable right now. Try again in a moment."
             default: break
             }

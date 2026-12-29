@@ -151,7 +151,7 @@ struct MarketingView: View {
                 PaperHeader(title: "Marketing", subtitle: "Reviews, reminders and campaigns")
                 VStack(alignment: .leading, spacing: 16) {
                     if let error = actionError ?? model.storeError {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     reviewCard
@@ -176,7 +176,7 @@ struct MarketingView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("marketing-root")
         .placeBarCreate("Add campaign note", shows: model.isBound) { editor = MarketingCampaignEditing(record: nil) }
@@ -280,7 +280,7 @@ struct MarketingView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityIdentifier("marketing-review-card")
     }
 
@@ -295,7 +295,7 @@ struct MarketingView: View {
                 .interpolation(.none).resizable().scaledToFit()
                 .frame(maxWidth: 204)
                 .padding(18)
-                .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background(.white, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .accessibilityLabel("Review link QR code")
@@ -423,7 +423,7 @@ struct MarketingLeadSourcesView: View {
                 // Paper 92D: the back circle rides the bar; under it the title in 28 Bold over the count.
                 PaperPageTitle(title: "Where leads come from", subtitle: subtitle(tally))
                 VStack(alignment: .leading, spacing: 14) {
-                    PlaceSegments(options: LeadSourcePeriod.allCases.map { (value: $0, label: $0.label) }, selection: $period, pill: true)
+                    PlaceSegments(options: LeadSourcePeriod.allCases.map { (value: $0, label: $0.label) }, selection: $period)
                         .accessibilityIdentifier("marketing-leads-period")
                     if let error = model.leadsError {
                         ErrorBanner(message: error,
@@ -462,7 +462,7 @@ struct MarketingLeadSourcesView: View {
             }
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadLeads(api: api, session: session) }
         .accessibilityIdentifier("marketing-leads-root")
@@ -517,7 +517,7 @@ struct MarketingLeadSourcesView: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -563,7 +563,7 @@ private struct MarketingCampaignEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     LearnCard {
@@ -611,7 +611,7 @@ private struct MarketingCampaignEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private func save() {

@@ -175,16 +175,33 @@ final class TabBarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["bar-account"].waitForExistence(timeout: 30))
         XCTAssertEqual(app.buttons["bar-search"].label, "Search")
         XCTAssertEqual(app.buttons["bar-account"].label, "Settings")
-        app.buttons["bar-account"].tap()
+        tapBarButton("bar-account", in: app)
         XCTAssertTrue(app.buttons["settings-menu"].waitForExistence(timeout: 10), "The account button opens Settings")
         attach(app, "settings-from-account")
         app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
         let again = launch("my-day")
-        XCTAssertTrue(again.buttons["bar-search"].waitForExistence(timeout: 30))
-        again.buttons["bar-search"].tap()
-        XCTAssertTrue(again.textFields.firstMatch.waitForExistence(timeout: 10) || again.searchFields.firstMatch.waitForExistence(timeout: 2),
-                      "Search opens with its field")
+        openSearchFromBar(again)
         attach(again, "search-from-bar")
+    }
+
+    func testSearchOpensWhileTheScheduleIsStillLoading() {
+        openSearchFromBar(launch("my-day", extra: ["--paper-preview-hold-lists"]))
+    }
+
+    private func openSearchFromBar(_ app: XCUIApplication) {
+        tapBarButton("bar-search", in: app)
+        XCTAssertTrue(app.searchField.waitForExistence(timeout: 10), "Search opens with its field")
+        XCTAssertTrue(app.thorbisWaitToReach(app.searchField, timeout: 5), "The search field accepts a tap")
+        XCTAssertTrue(app.buttons["Close search"].exists, "The phone opened the Search route")
+    }
+
+    private func tapBarButton(_ identifier: String, in app: XCUIApplication) {
+        // A round button can enter the accessibility tree before the launch layout settles.
+        // Wait for the selected root and a reachable, steady circle. Deliver exactly one tap.
+        XCTAssertTrue(tab(app, "schedule").waitForSelected(timeout: 30))
+        XCTAssertTrue(app.thorbisWaitToReach(app.buttons[identifier], timeout: 10))
+        thorbisTapStableButton(app, identifier)
     }
 
     func testLargestTextKeepsEverySlotTappable() {

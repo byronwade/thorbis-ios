@@ -58,6 +58,11 @@ struct FieldCloseout: Codable, Hashable {
     let requirements: [FieldCloseoutRequirement]
     let unmet: [FieldCloseoutRequirement]
     let completable: Bool
+
+    /// The company's rule asks for more photos than the server has for this job.
+    var needsMorePhotos: Bool {
+        facts.photoCount < policy.requiredPhotoCount || requirements.contains { $0.kind == "photos" && $0.outcome == "blocked" }
+    }
 }
 
 struct FieldCloseoutCheckRecord: Codable, Identifiable, Hashable {
@@ -93,10 +98,11 @@ enum FieldExpectedAssignee {
 }
 
 struct FieldAssignRequest: Encodable {
-    let userId: String
+    /// Who does the work. Nil is sent as null: it takes the tech off a job that has not started.
+    let userId: String?
     let expected: FieldExpectedAssignee
 
-    init(userId: String, expected: FieldExpectedAssignee = .omitted) {
+    init(userId: String?, expected: FieldExpectedAssignee = .omitted) {
         self.userId = userId
         self.expected = expected
     }
@@ -127,12 +133,13 @@ enum FieldArrivalWindow {
 }
 
 struct FieldScheduleRequest: Encodable {
-    let scheduledFor: String
+    /// Nil is sent as null: it takes the time off a job that has not started.
+    let scheduledFor: String?
     let timeZone: String?
     let arrivalWindow: FieldArrivalWindow
     let expectedPrior: FieldExpectedSchedule
 
-    init(scheduledFor: String, timeZone: String? = nil,
+    init(scheduledFor: String?, timeZone: String? = nil,
          arrivalWindow: FieldArrivalWindow = .preserve,
          expectedPrior: FieldExpectedSchedule = .omitted) {
         self.scheduledFor = scheduledFor
@@ -162,6 +169,16 @@ struct FieldScheduleRequest: Encodable {
     }
 }
 
+/// `POST /v1/jobs/{id}` (`jobs.update`). A field left nil is not sent and stays as it is.
+struct FieldJobUpdate: Encodable, Equatable {
+    var title: String? = nil
+    /// An empty string clears the notes.
+    var notes: String? = nil
+    var locationId: String? = nil
+
+    var isEmpty: Bool { title == nil && notes == nil && locationId == nil }
+}
+
 struct FieldFollowUpAppointment: Codable, Hashable {
     let id: String
     let status: String
@@ -180,6 +197,14 @@ struct FieldFollowUpOfficeReview: Codable, Hashable {
     let reasonCode: String
     let requestedWindow: FieldAppointmentWindow
     let timeZone: String
+    /// How the office closed it; nil while it is open.
+    var resolution: Resolution? = nil
+
+    struct Resolution: Codable, Hashable {
+        /// "appointment" once it was booked, "no_action" once it was closed without a visit.
+        let kind: String
+        var reasonCode: String? = nil
+    }
 }
 
 struct FieldFollowUpScheduling: Codable, Hashable {
@@ -268,10 +293,6 @@ extension APIClient {
         return "/v1/jobs/\(jobID)\(suffix)"
     }
 
-    func fieldCloseoutPolicy() async throws -> FieldCloseoutPolicy {
-        try await send("GET", "/v1/jobs/closeout-policy")
-    }
-
     func fieldCloseout(_ jobID: String) async throws -> FieldCloseout {
         try await send("GET", jobActionPath(jobID, "/closeout"))
     }
@@ -291,6 +312,11 @@ extension APIClient {
 
     func assignFieldJob(_ jobID: String, request: FieldAssignRequest) async throws -> JobRecord {
         try await send("POST", jobActionPath(jobID, "/assign"), body: request)
+    }
+
+    /// Changes what the job is called, its notes or its address; only what is set is sent.
+    func updateFieldJob(_ jobID: String, request: FieldJobUpdate) async throws -> JobRecord {
+        try await send("POST", jobActionPath(jobID, ""), body: request)
     }
 
     func scheduleFieldJob(_ jobID: String, request: FieldScheduleRequest) async throws -> JobRecord {

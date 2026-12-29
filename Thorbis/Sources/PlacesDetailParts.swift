@@ -23,10 +23,10 @@ struct PlaceMetaPill: View {
     var body: some View {
         HStack(spacing: 6) {
             if let initials {
-                Text(initials).font(.custom("Inter-Regular", fixedSize: 11).weight(.semibold))
-                    .foregroundStyle(Theme.brandText)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.brandSurface, in: Circle())
+                Text(String(initials.prefix(1))).font(.custom("Inter-Regular", fixedSize: 12).weight(.medium))
+                    .foregroundStyle(Theme.subtle)
+                    .frame(width: 20, height: 20)
+                    .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
             } else if let glyph {
                 PaperIcon(glyph, size: 14, color: Theme.muted).accessibilityHidden(true)
@@ -34,10 +34,7 @@ struct PlaceMetaPill: View {
             Text(text).font(Theme.font(14, weight: .medium)).foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.leading, initials != nil ? 6 : (glyph != nil ? 10 : 12)).padding(.trailing, 12)
-        .padding(.vertical, 4)
-        .frame(minHeight: 40)
-        .background(Theme.card, in: Capsule())
+        .factChip(leading: initials != nil ? 4 : 10)
         .accessibilityElement(children: .combine)
     }
 }
@@ -52,32 +49,30 @@ struct PlaceSummaryTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(Theme.font(13)).foregroundStyle(warn ? Theme.warning : Theme.muted)
-            Text(value).font(Theme.font(22, weight: .bold))
-                .foregroundStyle(valueInk ?? (warn ? Theme.warning : Theme.foreground))
+            Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            Text(value).font(Theme.monoFont(24, weight: .medium))
+                .foregroundStyle(valueInk ?? Theme.foreground)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warn ? Theme.warningSurface : Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(warn ? Theme.warningSurface : Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Paper 27A's kind picker: three words on the card (radius 14, 3 in), the chosen one on a
-/// radius-11 plate 38 tall in 14 Semibold, the others 14 Medium muted.
+/// The kind picker on the time clock and marketing pages: the same track and raised plate as every
+/// other set of segments (`PaperSegments`), with words that may wrap.
 struct PlaceSegments<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
-    /// Paper 92D rounds the track and the plate all the way and tints the plate with 12% ink.
-    var pill = false
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.value) { option in
                 let on = option.value == selection
                 Button { selection = option.value } label: {
-                    Text(option.label).font(Theme.font(14, weight: on ? .semibold : .medium))
+                    Text(option.label).font(Theme.font(13, weight: .medium))
                         .foregroundStyle(on ? Theme.foreground : Theme.muted)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -85,8 +80,8 @@ struct PlaceSegments<Value: Hashable>: View {
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .background {
                             if on {
-                                RoundedRectangle(cornerRadius: pill ? 19 : 11, style: .continuous)
-                                    .fill(pill ? Theme.foreground.opacity(0.12) : Theme.sidebarAccent)
+                                RoundedRectangle(cornerRadius: Theme.controlRadius - 3, style: .continuous)
+                                    .fill(Theme.selectedSegment)
                             }
                         }
                         .contentShape(Rectangle().inset(by: -3))
@@ -96,7 +91,7 @@ struct PlaceSegments<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: pill ? 22 : 14, style: .continuous))
+        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

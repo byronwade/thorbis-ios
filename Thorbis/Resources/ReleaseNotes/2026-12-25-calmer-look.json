@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-25-calmer-look",
+  "date": "2026-12-25",
+  "highlights": [
+    {
+      "symbol": "circle.lefthalf.filled",
+      "title": "A calmer look, the same as the web",
+      "detail": "Cream in light, near black in dark, lighter type and no lines between rows. Everything is where it was."
+    },
+    {
+      "symbol": "hand.tap",
+      "title": "One clear button on each screen",
+      "detail": "The main action is solid black or cream. Every other button is quiet beside it."
+    },
+    {
+      "symbol": "circle.fill",
+      "title": "Status is a dot and a word",
+      "detail": "Color marks the dot only, so late, paid and waiting read the same in light, dark and sunlight."
+    },
+    {
+      "symbol": "rectangle.stack",
+      "title": "Every pop-up and tab matches",
+      "detail": "Sheets, tabs, empty screens and customer pages share the same panels, spacing and type."
+    }
+  ]
+}

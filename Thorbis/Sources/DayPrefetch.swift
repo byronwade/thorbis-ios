@@ -99,9 +99,11 @@ final class DayPrefetch {
         guard current() else { return }
         _ = try? await api.fieldLocations(customerID)
         guard current() else { return }
-        _ = try? await api.customerEquipment(customerID)
-        guard current() else { return }
-        _ = try? await api.memberPricing(customerID)
+        if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
+            _ = try? await api.customerEquipment(customerID)
+            guard current() else { return }
+            _ = try? await api.memberPricing(customerID)
+        }
         guard current(), session.can("customer.view", feature: "core_crm") else { return }
         _ = try? await api.fieldCustomerHistory(customerID)
         guard current() else { return }

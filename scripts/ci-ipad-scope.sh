@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Decide whether this run needs the iPad layout's UI tests (BYR-1843). Prints "true" or "false".
 #
-# The iPad run takes two more macOS runners for most of an hour, so it runs only when the change
+# The iPad run takes one more macOS runner for most of an hour, so it runs only when the change
 # is one it can speak to: the iPad layout itself and the switch that picks it, a UI test with an
 # iPad path, the layout helpers those tests share, or the workflow and scripts that plan and
 # place the run. A run started by hand always includes it.

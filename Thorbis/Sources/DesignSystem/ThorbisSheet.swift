@@ -3,22 +3,22 @@ import UIKit
 
 // MARK: - Scaffold
 
-/// Where a sheet draws its way out (Paper v2).
+/// Where a sheet draws its way out.
 enum ThorbisSheetCloseStyle {
-    /// Paper's default. A `ThorbisModalSheet` whose close is "Cancel" and that has a bottom commit
-    /// draws Cancel as a pill under the commit (Pause this job, Assign a technician); every other
+    /// The default. A `ThorbisModalSheet` whose close is "Cancel" and that has a bottom commit
+    /// draws Cancel as a quiet button under the commit (Pause this job, Assign a technician); every other
     /// sheet draws the 44pt close circle beside the title (Schedule).
     case automatic
     /// The 44pt circle with a cross: on the right of a leading title, on the left of a centred one.
     case circle
-    /// The close word as a pill on the left of the title row; the title is centred.
+    /// The close word as a quiet button on the left of the title row; the title is centred.
     case headerPill
-    /// `ThorbisModalSheet` only: the close word as a full-width pill at the bottom, under the commit.
+    /// `ThorbisModalSheet` only: the close word as a full-width button at the bottom, under the commit.
     /// The header draws no close.
     case bottomPill
 }
 
-/// A commit drawn in the title row (Paper Edit photo: a 44pt brand pill, "Done"), in place of a
+/// A commit drawn in the title row (Edit photo's "Done"), in place of a
 /// bottom commit. Its identifier defaults to `sheet-commit`.
 struct ThorbisSheetHeaderAction {
     var title: String
@@ -27,15 +27,15 @@ struct ThorbisSheetHeaderAction {
     var identifier: String? = nil
     /// Read by VoiceOver while the commit is off ("Your role can't add customers.").
     var hint: String? = nil
-    /// What VoiceOver reads when it says more than the pill ("Save" reads "Save equipment").
+    /// What VoiceOver reads when it says more than the button ("Save" reads "Save equipment").
     var accessibilityLabel: String? = nil
     var action: () -> Void
 }
 
-/// The title row every Thorbis sheet shares (Paper v2), 20pt from the edges under the system
-/// grabber. By default a 22 Bold title on the left with an optional 15pt muted line under it, and a
-/// 44pt close circle on the right. With `closeStyle: .headerPill` or a `trailing` commit the close
-/// moves to the left, the title is centred at 17 Semibold and the commit pill sits on the right.
+/// The title row every Thorbis sheet shares, 20pt from the edges under the system grabber. By default a
+/// 20/500 title on the left with an optional 15pt muted line under it, and a 44pt close circle on the
+/// right. With `closeStyle: .headerPill` or a `trailing` commit the close moves to the left, the title is
+/// centred at 17/500 and the commit sits on the right.
 struct ThorbisSheetHeader: View {
     let title: String?
     /// One muted line under the title that names the thing ("AC not cooling · JOB-002214").
@@ -45,7 +45,11 @@ struct ThorbisSheetHeader: View {
     var closeStyle: ThorbisSheetCloseStyle = .automatic
     var trailing: ThorbisSheetHeaderAction? = nil
 
+    @Environment(\.thorbisSheetCanvas) private var partway
+
     private var closeOnLeft: Bool { closeStyle == .headerPill || trailing != nil }
+    /// The close circle stands off the ground it is on, as every circle button does.
+    private var closeFill: Color { partway ? Theme.fill : Theme.card }
     private var drawsClose: Bool { onClose != nil && closeStyle != .bottomPill }
 
     var body: some View {
@@ -61,7 +65,7 @@ struct ThorbisSheetHeader: View {
         HStack(alignment: .center, spacing: 12) {
             PaperSheetTitle(title: title, subtitle: subtitle)
             if drawsClose, let onClose {
-                PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: Theme.fill, action: onClose)
+                PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: closeFill, action: onClose)
             }
         }
     }
@@ -71,7 +75,7 @@ struct ThorbisSheetHeader: View {
         ZStack {
             VStack(spacing: 1) {
                 if let title {
-                    Text(title).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
+                    Text(title).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .accessibilityAddTraits(.isHeader)
                 }
@@ -85,29 +89,18 @@ struct ThorbisSheetHeader: View {
                 if drawsClose, let onClose {
                     if closeStyle == .headerPill {
                         Button(action: onClose) {
-                            Text(closeLabel).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                                .lineLimit(1).fixedSize()
-                                .padding(.horizontal, 16).frame(minHeight: 44)
-                                .background(Theme.fill, in: Capsule())
-                                .contentShape(Capsule())
+                            Text(closeLabel).lineLimit(1).paperButton(.secondary, tone: .quiet).fixedSize()
                         }
                         .buttonStyle(PressStyle())
                     } else {
-                        PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: Theme.fill, action: onClose)
+                        PaperCircleButton(symbol: "xmark", label: closeLabel, size: 44, fill: closeFill, action: onClose)
                     }
                 }
                 Spacer(minLength: 0)
                 if let trailing {
                     Button(action: trailing.action) {
-                        HStack(spacing: 6) {
-                            if trailing.busy { ProgressView().tint(.white) }
-                            Text(trailing.title)
-                        }
-                        .font(Theme.font(16, weight: .semibold)).foregroundStyle(Color.white)
-                        .lineLimit(1).fixedSize()
-                        .padding(.horizontal, 18).frame(minHeight: 44)
-                        .background(Theme.brand.opacity(trailing.enabled ? 1 : 0.45), in: Capsule())
-                        .contentShape(Capsule())
+                        PaperButtonLabel(title: trailing.title, tone: .ink, busy: trailing.busy)
+                            .lineLimit(1).fixedSize()
                     }
                     .buttonStyle(PressStyle())
                     .disabled(trailing.busy || !trailing.enabled)
@@ -119,7 +112,7 @@ struct ThorbisSheetHeader: View {
     }
 }
 
-/// A sheet's title words (Paper 20A "Filters", 21E "Pause this job", 21K): 22/28 Bold (-0.02em)
+/// A sheet's title words ("Filters", "Pause this job"): 20/500
 /// and, 2 under it, one 15/20 muted line that names the thing. Every sheet that leads with a
 /// title draws it with this, whatever sits at its trailing edge (close circle, Reset, Done).
 struct PaperSheetTitle: View {
@@ -129,7 +122,7 @@ struct PaperSheetTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let title {
-                Text(title).font(Theme.font(22, weight: .bold)).tracking(-0.44).foregroundStyle(Theme.foreground)
+                Text(title).font(Theme.font(20, weight: .medium)).tracking(-0.2).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -173,10 +166,9 @@ struct PaperPageSheetBar<Leading: View, Trailing: View>: View {
     }
 }
 
-/// A task sheet's title row (Paper 27A "Time off", 42B, 82C, 88B, 21T): the way out on a card pill
-/// (16 Medium), the title in 17/22 Semibold between, the commit on a brand pill (16 Semibold). 44
-/// tall, 16 from the edges, 14 under the sheet's top. This is the one bar for a sheet that is a
-/// form; a short sheet uses `ThorbisSheetHeader` (22 Bold title, close circle).
+/// A task sheet's title row: the way out as a quiet button, the title at 17/500 between, the ink commit
+/// at the right. 44 tall, 16 from the edges, 14 under the sheet's top. This is the one bar for a sheet
+/// that is a form; a short sheet uses `ThorbisSheetHeader` (20/500 title, close circle).
 /// When the three do not fit one line the title takes its own line under the pills.
 struct PaperTaskBar: View {
     let title: String
@@ -186,7 +178,7 @@ struct PaperTaskBar: View {
     var cancelIdentifier: String? = nil
     /// What VoiceOver reads for the way out when "Cancel" alone is unclear.
     var cancelAccessibilityLabel: String? = nil
-    /// The brand pill; nil where the commit sits at the bottom of the sheet (or there is none).
+    /// The ink commit; nil where the commit sits at the bottom of the sheet (or there is none).
     var commit: ThorbisSheetHeaderAction? = nil
     let onCancel: () -> Void
 
@@ -202,18 +194,14 @@ struct PaperTaskBar: View {
     }
 
     private var titleText: some View {
-        Text(title).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
+        Text(title).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
             .accessibilityAddTraits(.isHeader)
     }
 
     private func row(titleInRow: Bool) -> some View {
         HStack(spacing: 0) {
             Button(action: onCancel) {
-                Text(cancelTitle).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                    .lineLimit(1).fixedSize()
-                    .padding(.horizontal, 16).frame(minHeight: 44)
-                    .background(Theme.card, in: Capsule())
-                    .contentShape(Capsule())
+                Text(cancelTitle).lineLimit(1).paperButton(.secondary, tone: .quiet).fixedSize()
             }
             .buttonStyle(PressStyle())
             .disabled(cancelDisabled)
@@ -223,14 +211,8 @@ struct PaperTaskBar: View {
             if titleInRow { titleText.lineLimit(1).fixedSize(); Spacer(minLength: 8) }
             if let commit {
                 Button(action: commit.action) {
-                    HStack(spacing: 6) {
-                        if commit.busy { ProgressView().tint(.white) }
-                        Text(commit.title).font(Theme.font(16, weight: .semibold)).lineLimit(1).fixedSize()
-                    }
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 18).frame(minHeight: 44)
-                    .background(Theme.brand.opacity(commit.enabled ? 1 : 0.45), in: Capsule())
-                    .contentShape(Capsule())
+                    PaperButtonLabel(title: commit.title, tone: .ink, busy: commit.busy)
+                        .lineLimit(1).fixedSize()
                 }
                 .buttonStyle(PressStyle())
                 .disabled(commit.busy || !commit.enabled)
@@ -238,8 +220,8 @@ struct PaperTaskBar: View {
                 .accessibilityHint(commit.hint ?? "")
                 .accessibilityIdentifier(commit.identifier ?? "sheet-commit")
             } else if titleInRow {
-                // Balances the way out so the title sits in the middle (Paper 41A / 27B).
-                Text(cancelTitle).font(Theme.font(16, weight: .medium)).lineLimit(1).fixedSize()
+                // Balances the way out so the title sits in the middle.
+                Text(cancelTitle).font(Theme.font(15, weight: .medium)).lineLimit(1).fixedSize()
                     .padding(.horizontal, 16).hidden().accessibilityHidden(true)
             }
         }
@@ -250,11 +232,14 @@ extension View {
     /// A modal sheet's presentation (v2, design.thorbis.com "Our sheet does not" use glass): the
     /// panel as its background (no Liquid Glass on iOS 26), the system grabber, the given detents.
     /// The scrim behind stays the system's solid dim.
-    func thorbisSheetPresentation(_ detents: Set<PresentationDetent> = [.medium, .large]) -> some View {
+    ///
+    /// A sheet that only opens full height is a page and takes the page's ground. Say `partway: true`
+    /// where the detents change while the sheet is open, so its ground never changes under the person.
+    func thorbisSheetPresentation(_ detents: Set<PresentationDetent> = [.medium, .large], partway: Bool? = nil) -> some View {
         self
             .presentationDetents(detents)
             .presentationDragIndicator(.visible)
-            .thorbisSheetSurface()
+            .sheetGround(partway: partway ?? (detents != [.large]))
     }
 }
 
@@ -264,7 +249,7 @@ struct ThorbisSheetScaffold<Content: View>: View {
     var title: String? = nil
     var onClose: (() -> Void)? = nil
     var detents: Set<PresentationDetent> = [.medium, .large]
-    /// A commit in the title row (Paper 40D "Add"): the brand pill on the right, the close circle
+    /// A commit in the title row ("Add"): the ink commit on the right, the close circle
     /// on the left and the title centred, as `ThorbisSheetHeader` draws any `trailing` action.
     var headerAction: ThorbisSheetHeaderAction? = nil
     @ViewBuilder var content: () -> Content
@@ -284,8 +269,8 @@ struct ThorbisSheetScaffold<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
-        .thorbisSheetPresentation(detents)
+        .background(Theme.canvas)
+        .thorbisSheetPresentation(detents, partway: true)
     }
 }
 
@@ -295,10 +280,10 @@ struct ThorbisSheetScaffold<Content: View>: View {
 /// then show what is missing under the field. When it truly must be off, `commitDisabledReason`
 /// says why under the commit.
 ///
-/// Paper v2 chrome: a "Cancel" close with a bottom commit is a fill pill under the commit (side by
+/// A "Cancel" close with a bottom commit is a quiet button under the commit (side by
 /// side with it while the keyboard is up, so both stay in reach); a "Close" is the 44pt circle
 /// beside the title. `subtitle` names the thing under the title. `commitInHeader` moves the commit
-/// into the title row as a brand pill (Paper Edit photo) with the close on the left.
+/// into the title row (Edit photo) with the close on the left.
 struct ThorbisModalSheet<Content: View>: View {
     let title: String
     /// One muted line under the title that names the thing ("AC not cooling · JOB-002214").
@@ -315,7 +300,7 @@ struct ThorbisModalSheet<Content: View>: View {
     var destructive = false
     var commitIdentifier: String? = nil
     var commit: () -> Void = {}
-    /// Draws the commit as a pill in the title row instead of at the bottom.
+    /// Draws the commit in the title row instead of at the bottom.
     var commitInHeader = false
     /// Number pads and accessibility sizes have no Return; Done under the commit puts the keyboard
     /// away (MA-16). A form drag would pull an empty New customer sheet (#460).
@@ -327,7 +312,7 @@ struct ThorbisModalSheet<Content: View>: View {
     /// The bottom commit's title; nil when there is no commit or it sits in the title row.
     private var bottomCommitTitle: String? { commitInHeader ? nil : commitTitle }
 
-    /// True when the close is the pill under the commit.
+    /// True when the close is the quiet button under the commit.
     private var cancelAtBottom: Bool {
         guard onClose != nil else { return false }
         switch closeStyle {
@@ -357,7 +342,7 @@ struct ThorbisModalSheet<Content: View>: View {
     private func commitButton(_ commitTitle: String) -> some View {
         Button(action: commit) {
             HStack(spacing: 7) {
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
                 else if let commitSymbol { Image(systemName: commitSymbol).accessibilityHidden(true) }
                 Text(commitTitle)
             }
@@ -369,13 +354,10 @@ struct ThorbisModalSheet<Content: View>: View {
         .accessibilityIdentifier(commitIdentifier ?? "sheet-commit")
     }
 
-    /// Paper: the close word on a 50pt fill pill, 8 under the commit.
+    /// The close word on a quiet 50pt button, 8 under the commit.
     private var cancelPill: some View {
         Button { onClose?() } label: {
-            Text(closeLabel).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                .frame(maxWidth: .infinity).frame(minHeight: Theme.commitHeight)
-                .background(Theme.fill, in: Capsule())
-                .contentShape(Capsule())
+            Text(closeLabel).paperButton(.commit, tone: .quiet, fills: true)
         }
         .buttonStyle(PressStyle())
     }
@@ -416,7 +398,7 @@ struct ThorbisModalSheet<Content: View>: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    // Paper v2: the commit and Cancel sit 20 from the sheet's edges; above and below them, the
+                    // The commit and Cancel sit 20 from the sheet's edges; above and below them, the
                     // same room as every pinned bar (PaperActionBarMetrics).
                     .padding(.horizontal, Theme.gutter).padding(.top, PaperActionBarMetrics.top)
                     .padding(.bottom, keyboardShown && onKeyboardDone != nil ? 4 : PaperActionBarMetrics.bottom)
@@ -434,15 +416,15 @@ struct ThorbisModalSheet<Content: View>: View {
                     .padding(.horizontal, Theme.gutter).padding(.top, bottomCommitTitle == nil && !cancelAtBottom ? 8 : 0).padding(.bottom, 8)
                 }
             }
-            .background(Theme.surface)
+            .background(Theme.canvas)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.surface)
+        .background(Theme.canvas)
         // At accessibility sizes the task opens full height so the fields and the commit both show.
-        .thorbisSheetPresentation(typeSize.isAccessibilitySize ? [.large] : detents)
+        .thorbisSheetPresentation(typeSize.isAccessibilitySize ? [.large] : detents, partway: true)
     }
 }
 
@@ -464,7 +446,7 @@ struct ThorbisSheetField<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+            Text(label).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                 .padding(.horizontal, 4)
             content()
             if let error {
@@ -480,21 +462,19 @@ struct ThorbisSheetField<Content: View>: View {
 
 // MARK: - Grouped rows
 
-/// One sunk group that holds a run of sheet rows (radius 20, a 1px rim), with a hairline
-/// (`ThorbisSheetDivider`) where rows meet. Put an optional label above it with `ThorbisSheetLabel`.
+/// One group that holds a run of sheet rows (radius 14): sunk with a 1px rim in a sheet that rises
+/// partway, the panel on a page. Put an optional label above it with `ThorbisSheetLabel`.
 struct ThorbisSheetGroup<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
-        // On the sheet's panel a group is one step darker (the select's sink), radius 20.
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .panelBackground()
             .environment(\.paperRowInset, PaperCardMetrics.inset)
     }
 }
 
-/// Where rows of a sheet group meet: a hairline inset to the row text (Paper v2), as `WellDivider`.
+/// Where rows of a sheet group meet: nothing is drawn, as `WellDivider`.
 struct ThorbisSheetDivider: View {
     var body: some View { WellDivider() }
 }
@@ -554,8 +534,7 @@ struct ThorbisSheetToggleRow: View {
 
 // MARK: - Chips
 
-/// A selectable chip. Paper has one chip (20A: 40 tall, 14 Medium, brand tint when chosen), so
-/// this is `PaperChoiceChip` under its older name; kept so existing call sites read the same.
+/// A selectable chip. The app has one chip, so this is `PaperChoiceChip` under its older name; kept so existing call sites read the same.
 struct ThorbisChipToggle: View {
     let label: String
     let isOn: Bool
@@ -648,10 +627,11 @@ struct DisplayOptions: Equatable {
 }
 #endif
 
-/// A sheet's content on the panel (`thorbisSheetSurface`): wrap a `.sheet` content closure that
-/// shows an app screen or an editor, so screens in sheets share one ground with the modals.
+/// A sheet's content on the page's ground (`paperPageGround`): wrap a `.sheet` content closure that
+/// shows an app screen or an editor. A sheet inside it that rises partway says so itself
+/// (`thorbisSheetSurface`, `thorbisSheetPresentation`), and the inner ground is the one that shows.
 /// System UI (share, Safari, Quick Look, Mail, Calendar and Contacts editors) stays native.
 struct SheetSurface<Content: View>: View {
     @ViewBuilder var content: () -> Content
-    var body: some View { content().thorbisSheetSurface() }
+    var body: some View { content().paperPageGround() }
 }

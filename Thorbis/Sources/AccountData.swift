@@ -171,7 +171,7 @@ struct AccountAndDataView: View {
                     label("Danger zone")
                     if let request = status?.request {
                         Text(pendingWords(request))
-                            .font(Theme.font(14)).foregroundStyle(Theme.warning)
+                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4).padding(.bottom, 14)
                             .accessibilityIdentifier("account-deletion-pending")
@@ -196,7 +196,7 @@ struct AccountAndDataView: View {
             }
             .padding(.horizontal, 16).padding(.bottom, 32)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -244,7 +244,7 @@ struct DeleteAccountSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Delete account?")
-                    .font(Theme.font(22, weight: .bold)).tracking(-0.44)
+                    .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                     .accessibilityAddTraits(.isHeader)
                 Text("This asks Thorbis to delete \(name)\u{2019}s account and remove it from \(company). The business keeps its own records.")
                     .font(Theme.font(15)).foregroundStyle(Theme.subtle)
@@ -255,7 +255,7 @@ struct DeleteAccountSheet: View {
                     .padding(.top, 18).padding(.bottom, 6)
                 ForEach(["Your login and password", "Name, phone, email, photo", "Saved signature and preferences"], id: \.self) { item in
                     HStack(spacing: 0) {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
                             .frame(width: 26, alignment: .leading).accessibilityHidden(true)
                         Text(item).font(Theme.font(16, weight: .medium))
                     }
@@ -270,7 +270,7 @@ struct DeleteAccountSheet: View {
                 }
                 .padding(.vertical, 14).padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityElement(children: .combine)
                 .padding(.top, 14)
 
@@ -282,11 +282,12 @@ struct DeleteAccountSheet: View {
                     .focused($fieldFocused)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 50)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     .accessibilityLabel("Type DELETE to confirm")
                     .accessibilityIdentifier("account-delete-confirm-field")
                 if missingWord {
-                    Text("Type DELETE in the box to confirm.").font(Theme.font(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: "Type DELETE in the box to confirm.")
                         .padding(.top, 6)
                 }
                 Text("Your password").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
@@ -300,16 +301,17 @@ struct DeleteAccountSheet: View {
                     .onChange(of: password) { _, _ in missingPassword = false; outcome = nil }
                     .padding(.horizontal, 16)
                     .frame(minHeight: 50)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     .accessibilityLabel("Your password")
                     .accessibilityHint("Checks that it is you before the account is deleted")
                     .accessibilityIdentifier("account-delete-password")
                 if missingPassword {
-                    Text("Enter your password to confirm it's you.").font(Theme.font(13)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: "Enter your password to confirm it's you.")
                         .padding(.top, 6)
                 }
                 if let message = outcome?.message {
-                    Text(message).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                    ProblemLine(message: message)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 10)
                         .accessibilityIdentifier("account-delete-outcome")
@@ -323,7 +325,7 @@ struct DeleteAccountSheet: View {
                     .accessibilityIdentifier("account-delete-keep")
                     Button { Task { await submit() } } label: {
                         HStack(spacing: 6) {
-                            if busy { ProgressView().tint(.white) }
+                            if busy { ProgressView() }
                             Text("Delete my account")
                         }
                         .paperButton(.commit, tone: .danger, fills: true)

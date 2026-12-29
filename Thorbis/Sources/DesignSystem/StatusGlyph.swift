@@ -249,8 +249,8 @@ private struct RingSlice: Shape {
     }
 }
 
-/// A person as an initials circle on a tinted fill (redesign: avatars are allowed). The hue is
-/// picked from the name so a person keeps one colour; white initials hold 4.5:1 on every hue.
+/// A person as an initials circle on the neutral fill. One letter below 28pt, so the type never drops
+/// under 12 (MA-09).
 struct InitialsAvatar: View {
     let name: String
     var size: CGFloat = 24
@@ -265,13 +265,13 @@ struct InitialsAvatar: View {
     }
 
     var body: some View {
-        // Paper's avatar chip (20 Jobs, 53 Office schedule, the drawer's foot): brand text on the
-        // brand surface for everyone, 11 Semibold at 28pt. `hues` stays for callers that colour a mark.
-        Text(initials(name))
-            .font(.custom("Inter-Regular", fixedSize: max(10, (size * 0.4).rounded())).weight(.semibold))
-            .foregroundStyle(Theme.brandText)
+        // A quiet neutral circle for everyone: the accent points at one live thing, and a person's
+        // initials are not it. `hues` stays for callers that colour a mark.
+        Text(size < 28 ? String(initials(name).prefix(1)) : initials(name))
+            .font(.custom("Inter-Regular", fixedSize: max(Theme.minimumSize, (size * 0.36).rounded())).weight(.medium))
+            .foregroundStyle(Theme.subtle)
             .frame(width: size, height: size)
-            .background(Theme.brandSurface, in: Circle())
+            .background(Theme.fill, in: Circle())
             .accessibilityLabel(name)
     }
 }
@@ -296,8 +296,8 @@ struct PlaceMark: View {
     }
 }
 
-/// A grouped card (Paper v2): rows sit on one panel (radius 20), with a hairline (`WellDivider`)
-/// between rows inside it, inset to the row text; never a line between cards or a box around them.
+/// A grouped card: rows sit on one panel (radius 14) and space tells them apart. No line between rows,
+/// between cards or around them.
 struct Well<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -309,13 +309,10 @@ struct Well<Content: View>: View {
     }
 }
 
-/// Where rows of one grouped card meet. Paper v2 (2026-11-16): a hairline inset to the rows' text,
-/// only inside a card, never between cards or under a heading.
+/// Where rows of one grouped card meet. design.thorbis.com draws no separators: a row's own padding is
+/// the space between it and the next, so this draws nothing. Kept so a card still says where its rows
+/// meet, and so the one place that decides it is here.
 struct WellDivider: View {
     var leading: CGFloat = PaperCardMetrics.inset
-    @Environment(\.displayScale) private var displayScale
-    var body: some View {
-        Rectangle().fill(Theme.hairline).frame(height: 1 / max(displayScale, 1))
-            .padding(.leading, leading).accessibilityHidden(true)
-    }
+    var body: some View { EmptyView() }
 }

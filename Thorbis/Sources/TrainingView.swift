@@ -47,7 +47,7 @@ struct LearnCard<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: shape)
+            .background(Theme.panel, in: shape)
             .clipShape(shape)
     }
 }
@@ -373,7 +373,7 @@ struct TrainingView: View {
                     .padding(.top, 16)
                 VStack(alignment: .leading, spacing: 0) {
                     if let error = actionError ?? model.error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 14)
                     }
@@ -440,7 +440,7 @@ struct TrainingView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("training-root")
         .placeBarCreate("Add to Training", shows: model.isBound) { choosing = true }
@@ -517,11 +517,7 @@ struct TrainingView: View {
                     Circle().fill(warm ? Theme.statusInProgress : Theme.destructive).frame(width: 8, height: 8)
                         .accessibilityHidden(true)
                 } trailing: {
-                    Text(label).font(Theme.font(13, weight: .semibold))
-                        .foregroundStyle(expiryColor(expiry))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10).frame(minHeight: 26)
-                        .background(warm ? Theme.warningSurface : Theme.destructiveSurface, in: Capsule())
+                    Text(label).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground).lineLimit(1)
                 }
             } else {
                 OnPhoneRow(title: credential.name, subtitle: expiry.needsAttention || line.isEmpty ? label : "\(line) \u{00B7} \(label)",
@@ -628,7 +624,7 @@ private struct TrainingCredentialDetail: View {
         let rows = facts(credential)
         return VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(credential.name).font(Theme.font(34, weight: .bold)).tracking(-0.85)
+                Text(credential.name).font(Theme.font(34, weight: .bold)).tracking(-0.6)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(CredentialExpiry.label(expiresOn: credential.expiresOn, today: today))
@@ -639,14 +635,14 @@ private struct TrainingCredentialDetail: View {
             // The shared title's place; the second line keeps its own colour (it is the licence's state).
             .padding(.horizontal, 4).padding(.top, PaperHeaderMetrics.titleTopUnderBar)
             if let actionError {
-                Text(actionError).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                ProblemLine(message: actionError)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
             if let photo {
                 PaperSection("Card") {
                     Image(uiImage: photo).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 320)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .padding(12)
                         .accessibilityLabel("Photo of the \(credential.name) card")
                 }
@@ -713,7 +709,7 @@ private struct TrainingCredentialDetail: View {
             .paperCardMargin().padding(.bottom, 24)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background)
+        .background(Theme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if credential != nil {
@@ -796,7 +792,7 @@ private struct TrainingCredentialEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     LearnCard {
@@ -824,7 +820,7 @@ private struct TrainingCredentialEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .task {
             if let photoURL { existing = await TrainingCardPhoto.load(photoURL) }
         }
@@ -871,7 +867,7 @@ private struct TrainingCredentialEditor: View {
                 if let shown {
                     Image(uiImage: shown).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         .accessibilityLabel("Photo of the card")
                 } else {
                     Text("No photo yet. A photo lets you show the card on site without your wallet.")
@@ -973,7 +969,7 @@ private struct TrainingCourseEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let error {
-                        Text(error).font(Theme.font(15)).foregroundStyle(Theme.destructive)
+                        ProblemLine(message: error)
                             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                     }
                     LearnCard {
@@ -1001,7 +997,7 @@ private struct TrainingCourseEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
     }
 
     private func save() {

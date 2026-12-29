@@ -175,7 +175,7 @@ struct OwnerHomeView: View {
                     } else {
                         officeRevenue
                         if store.loading && store.jobs.isEmpty {
-                            SkeletonRows().padding(.horizontal, -PaperCardMetrics.margin)
+                            SkeletonPanel(count: 5, leading: true)
                         } else {
                             officeGlance(day)
                         }
@@ -245,11 +245,8 @@ struct OwnerHomeView: View {
                 let pair = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
                 pair {
                     tiles[start]
-                    if start + 1 < tiles.count {
-                        tiles[start + 1]
-                    } else if !stacked {
-                        Color.clear.frame(maxWidth: .infinity).frame(height: 1).accessibilityHidden(true)
-                    }
+                    // A tile left over takes the whole row, so no half of the page sits empty.
+                    if start + 1 < tiles.count { tiles[start + 1] }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -289,8 +286,8 @@ struct OwnerHomeView: View {
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .accessibilityElement(children: .combine)
@@ -352,8 +349,8 @@ struct OwnerHomeView: View {
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .accessibilityElement(children: .combine)
@@ -416,11 +413,11 @@ struct OwnerHomeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(done)").font(Theme.font(28, weight: .bold)).tracking(-0.56).foregroundStyle(Theme.foreground)
+                Text("\(done)").font(Theme.font(28, weight: .bold)).tracking(-0.36).foregroundStyle(Theme.foreground)
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(PressStyle())
@@ -807,7 +804,7 @@ struct OwnerHomeListView: View {
 
     @ViewBuilder private var documentContent: some View {
         if !loaded {
-            SkeletonRows(count: 4, leading: false)
+            SkeletonPanel(count: 4).paperCardMargin()
         } else {
             switch list {
             case .unpaid, .invoicedToday:

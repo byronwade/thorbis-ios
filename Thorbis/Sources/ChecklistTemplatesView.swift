@@ -384,7 +384,7 @@ struct ChecklistTemplatesView: View {
         return Button {
             withMotion { arranged = CloseoutPolicyRules.moving(check.key, by: offset, in: policy) }
         } label: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
                 .foregroundStyle(possible ? Theme.foreground : Theme.muted.opacity(0.5))
                 .frame(width: 36, height: 36)
                 .background(Theme.fill, in: Circle())
@@ -576,7 +576,7 @@ private struct CloseoutCheckEditor: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     if let problem { InlineProblem(message: problem).padding(.horizontal, 4) }
                     Text(existing == nil
                          ? "Techs confirm it on every job before finishing. It saves for the whole company."
@@ -589,7 +589,7 @@ private struct CloseoutCheckEditor: View {
                         Button { focused = false; confirmingRemove = true } label: {
                             Text("Remove check").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.destructive)
                                 .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
@@ -604,7 +604,7 @@ private struct CloseoutCheckEditor: View {
             .disabled(busy)
         }
         .foregroundStyle(Theme.foreground)
-        .background(Theme.background.ignoresSafeArea())
+        .background(Theme.canvas)
         .onAppear { if existing == nil { focused = true } }
         .thorbisConfirm("Remove this check?",
                         message: "Techs will no longer confirm “\(existing?.label ?? "")” before finishing a job.",

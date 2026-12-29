@@ -90,7 +90,7 @@ final class PriceBookPickerUITests: XCTestCase {
         let before = lineCount(app, timeout: 20)
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText(sentinel)
         let item = app.buttons["price-book-item-\(sentinelID)"]
         XCTAssertTrue(item.waitForExistence(timeout: 10))
@@ -137,7 +137,7 @@ final class PriceBookPickerUITests: XCTestCase {
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("plumbing\n")
         // On iPad a put-away keyboard can stay in the tree at zero height, so ask the helper there.
         XCTAssertTrue(app.usesTabletLayout ? app.waitForKeyboardToHide(timeout: 5) : app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
@@ -172,7 +172,7 @@ final class PriceBookPickerUITests: XCTestCase {
         openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        app.waitForPriceBookFocus()
         search.typeText("plumbing\n")
         // On iPad a put-away keyboard can stay in the tree at zero height, so ask the helper there.
         XCTAssertTrue(app.usesTabletLayout ? app.waitForKeyboardToHide(timeout: 5) : app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
@@ -386,10 +386,12 @@ final class PriceBookPickerUITests: XCTestCase {
     /// as it rises; a tap on a row read before then lands on its neighbour. Wait for the focus,
     /// then put the keyboard away with the picker's own keyboard circle, as a person would.
     private func settleSearchFocus(in app: XCUIApplication) {
-        let hide = app.buttons["Hide keyboard"].firstMatch
-        XCTAssertTrue(hide.waitForExistence(timeout: 5), "The search field takes focus when the picker opens")
-        hide.tap()
-        XCTAssertTrue(app.buttons["Search the price book"].firstMatch.waitForExistence(timeout: 5))
+        let circle = app.buttons["price-book-keyboard"].firstMatch
+        app.waitForPriceBookFocus()
+        // The label changes as focus arrives, before the pinned bar finishes moving up.
+        thorbisTapStableButton(app, "price-book-keyboard")
+        let unfocused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Search the price book"), object: circle)
+        XCTAssertEqual(XCTWaiter.wait(for: [unfocused], timeout: 15), .completed)
         XCTAssertTrue(app.waitForKeyboardToHide(timeout: 5))
     }
 

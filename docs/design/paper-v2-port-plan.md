@@ -1,6 +1,8 @@
 # Paper v2 → iOS port plan
 
-Status: in progress (branch `paper-v2-tokens`). Written 2026-11-16.
+Status: layouts only. Written 2026-11-16. Since 2026-12-25 the colours, type, corners, commits and
+separators come from design.thorbis.com (see the top of [ios-golden-rules.md](ios-golden-rules.md));
+Paper's screens still say what goes where.
 
 - Phase 0 (tokens) — done, not yet built by CI. Shared components follow Paper too: screen canvas,
   20pt cards, Paper's type sizes with 34 Bold titles, blue pill commits, header circles, section

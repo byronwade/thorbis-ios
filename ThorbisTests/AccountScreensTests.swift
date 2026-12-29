@@ -40,6 +40,20 @@ final class AccountScreensTests: XCTestCase {
         XCTAssertTrue(ProfileEdit.hasChanges(original: "Ramon", edited: "Ramon Mendez"))
     }
 
+    func testProfileNameWordsHideForTheStoredName() {
+        XCTAssertNil(ProfileEdit.shownNameProblem(name: "Ana\nSilva", original: "Ana\nSilva", showErrors: true, server: nil))
+        XCTAssertNil(ProfileEdit.shownNameProblem(name: " Ana\nSilva ", original: "Ana\nSilva", showErrors: true, server: nil))
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "Ana\nSilvia", original: "Ana\nSilva", showErrors: true, server: nil), "Type your name again on one line. Some characters in it cannot be used.")
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "   ", original: "Ana\nSilva", showErrors: true, server: nil), "Add your name.")
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "", original: "", showErrors: true, server: nil), "Add your name.")
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "   ", original: "", showErrors: true, server: nil), "Add your name.")
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "\n", original: "", showErrors: true, server: nil), "Add your name.")
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "\u{00AD}", original: "", showErrors: true, server: nil), "Add your name.")
+        XCTAssertNil(ProfileEdit.shownNameProblem(name: "Ana\nSilvia", original: "Ana\nSilva", showErrors: false, server: nil))
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "Ramon", original: "Ana\nSilva", showErrors: true, server: "Use 100 characters or fewer for your name."), "Use 100 characters or fewer for your name.")
+        XCTAssertEqual(ProfileEdit.shownNameProblem(name: "", original: "Ana\nSilva", showErrors: true, server: "Use 100 characters or fewer for your name."), "Add your name.")
+    }
+
     func testProfileInitialsFallBackToEmail() {
         XCTAssertEqual(ProfileEdit.initials(name: "ramon mendez", email: nil), "RM")
         XCTAssertEqual(ProfileEdit.initials(name: "", email: "ramon@example.com"), "RE")

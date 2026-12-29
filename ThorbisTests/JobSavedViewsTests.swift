@@ -40,7 +40,7 @@ final class JobSavedViewsTests: XCTestCase {
                               code: nil, category: "authorization")
         XCTAssertNil(JobSavedViewsBook.loadProblem(refused))
         let down = Problem(title: "Server error", status: 500, detail: "Something went wrong", code: nil, category: nil)
-        XCTAssertEqual(JobSavedViewsBook.loadProblem(down), "Could not load saved views. Something went wrong")
+        XCTAssertEqual(JobSavedViewsBook.loadProblem(down), "Could not load saved views. Thorbis couldn\u{2019}t answer just now. Try again in a minute.")
         XCTAssertNotNil(JobSavedViewsBook.loadProblem(URLError(.notConnectedToInternet)))
     }
 
@@ -282,6 +282,28 @@ final class JobSavedViewsTests: XCTestCase {
                                               description: "Tank swaps", visibility: "organization", layout: "board",
                                               filter: stored, sort: [SavedViewSort(field: "jobs.title", direction: "asc")],
                                               groupBy: "jobs.status", columns: ["jobs.title"], expectedRevision: 4))
+    }
+
+    /// POST /v1/views takes a label of 1 to 128 UTF-16 units (saveViewInputSchema). A longer name
+    /// is refused with the web's words instead of being cut; an emoji is two units.
+    func testAViewNameOver128UnitsIsRefusedWithTheWebsWords() {
+        let tooLong = "View names must be 128 characters or fewer."
+        let grin = "\u{1F600}"
+        XCTAssertNil(JobSavedViewName.problem(String(repeating: "a", count: 128)))
+        XCTAssertEqual(JobSavedViewName.problem(String(repeating: "a", count: 129)), tooLong)
+        XCTAssertNil(JobSavedViewName.problem(String(repeating: grin, count: 64)))
+        XCTAssertEqual(JobSavedViewName.problem("a" + String(repeating: grin, count: 64)), tooLong)
+        XCTAssertEqual(JobSavedViewName.problem(String(repeating: grin, count: 65)), tooLong)
+    }
+
+    /// The ends are trimmed before the count, as before, and the trimmed name is the one sent.
+    func testAViewNameIsTrimmedAndAnEmptyOneAsksForAName() {
+        XCTAssertEqual(JobSavedViewName.problem("   "), "Give the view a name.")
+        XCTAssertEqual(JobSavedViewName.problem(""), "Give the view a name.")
+        let padded = "  " + String(repeating: "a", count: 128) + " \n"
+        XCTAssertNil(JobSavedViewName.problem(padded))
+        XCTAssertEqual(JobSavedViewName.trimmed(padded), String(repeating: "a", count: 128))
+        XCTAssertEqual(JobSavedViewName.trimmed("  On hold "), "On hold")
     }
 
     func testOnlyTheOwnerOrAnOrganisationEditorMayChangeAView() throws {

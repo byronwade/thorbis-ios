@@ -129,6 +129,8 @@ enum JobStepIntentRunner {
 
     /// A background launch has no session yet: give the app's own restore a moment, then restore.
     private static func ready(_ session: SessionController) async -> Bool {
+        // A step saved while sign-out runs would be deleted with the rest of the phone's work.
+        if session.signingOut { return false }
         if session.phase == .ready { return true }
         for tick in 0..<40 {
             if session.phase == .ready { return true }

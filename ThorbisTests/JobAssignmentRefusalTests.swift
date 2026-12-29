@@ -33,11 +33,12 @@ final class JobAssignmentRefusalTests: XCTestCase {
 
     func testOtherCodeShowsTheServersReasonNotTheChangedText() {
         let problem = conflict(detail: "cannot assign job in status completed", code: "some_other_code")
-        XCTAssertEqual(JobAssignmentRefusal.message(for: problem), "cannot assign job in status completed")
+        XCTAssertEqual(JobAssignmentRefusal.message(for: problem), "This job is finished now, so that can\u{2019}t be done. Refresh to see the latest.")
+        XCTAssertNotEqual(JobAssignmentRefusal.message(for: problem), JobAssignmentRefusal.assignmentChanged)
     }
 
-    func testConflictWithNoDetailFallsBackToTheTitle() {
-        XCTAssertEqual(JobAssignmentRefusal.message(for: conflict(detail: nil)), "conflict")
+    func testConflictWithNoDetailSaysSomethingChanged() {
+        XCTAssertEqual(JobAssignmentRefusal.message(for: conflict(detail: nil)), "Someone else changed this. Refresh to see the latest, then try again.")
     }
 
     // The dispatch board moves a job through the same route.
