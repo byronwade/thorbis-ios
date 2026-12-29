@@ -65,6 +65,12 @@ struct ThorbisApp: App {
             guard let session, session.phase == .ready, session.can("customer.view", feature: "core_crm") else { return [:] }
             return await api.customerNames(ids)
         }
+        let bindReadCaches: @MainActor (String?, String?) -> Void = { [weak session] actorID, organizationID in
+            let scope = actorID != nil && organizationID != nil ? session?.readCacheID : nil
+            JobDetailCache.bind(readCacheID: scope)
+            RecentItems.shared.bind(actorID: actorID, organizationID: organizationID, readCacheID: scope)
+            SpotlightIndex.shared.bind(actorID: actorID, organizationID: organizationID, readCacheID: scope)
+        }
         session.onInvalidate = { [weak store, weak pendingMedia] in
             CommsLocalStore.invalidateCached()
             DayPrefetch.shared.cancel()
@@ -73,11 +79,18 @@ struct ThorbisApp: App {
             JobLiveActivity.retire()
         }
         session.onJobAuthorityRevoked = { JobLiveActivity.retire(); TodaySnapshot.clear() }
-        session.onRevalidatedScopeChange = { [weak store] in store?.retireWorkspaceReads() }
+        session.onRevalidatedScopeChange = { [weak session, weak store] in
+            store?.retireWorkspaceReads()
+            bindReadCaches(session?.user?.id, session?.activeOrganization?.id)
+        }
         session.onReadAuthorityChanged = {
+            DayPrefetch.shared.cancel()
+            JobDetailCache.bind(readCacheID: nil)
+            RecentItems.shared.bind(actorID: nil, organizationID: nil)
             TodaySnapshot.clear()
-            SpotlightIndex.shared.update(streets: [:])
-            SpotlightIndex.shared.replace(jobs: [], customers: [], includeJobs: false, includeCustomers: false)
+            // A cold launch may not have bound an index yet. Retire the persisted
+            // domain and pending tap even if the new workspace cannot finish loading.
+            SpotlightIndex.shared.clear()
         }
         session.onSignedOut = { [weak store, weak outbox, weak pendingMedia, weak api] in
             DayPrefetch.shared.cancel()
@@ -98,7 +111,8 @@ struct ThorbisApp: App {
             BillingMoneyIntents().clearAll()
             TeamGoalsCache.clear()
             ReviewRequestsCache.clear()
-            Task { @MainActor in RecentItems.shared.clear(); SpotlightIndex.shared.clear() }
+            RecentItems.shared.clear()
+            SpotlightIndex.shared.clear()
         }
         session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak session] actorID, organizationID in
             if let actorID, let organizationID {
@@ -122,13 +136,10 @@ struct ThorbisApp: App {
             if let actorID, let organizationID, let origin = api?.normalizedOrigin {
                 pendingMedia?.bind(PendingMediaScope(actorID: actorID, organizationID: organizationID, origin: origin))
             } else { pendingMedia?.bind(nil) }
-            Task { @MainActor in
-                RecentItems.shared.bind(actorID: actorID, organizationID: organizationID)
-                SpotlightIndex.shared.bind(actorID: actorID, organizationID: organizationID)
-            }
+            bindReadCaches(actorID, organizationID)
         }
-        store.onRefreshed = { [weak session, weak api] jobs, customers in
-            guard let session, session.phase == .ready else { return }
+        store.onRefreshed = { [weak session, weak api, weak store] jobs, customers in
+            guard let session, session.phase == .ready, store?.workspaceRevision == session.authorityRevision else { return }
             // An emptied list replaces the widgets' old rows; the writer skips an empty store so a
             // cold launch does not flash "No more jobs today".
             if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.saveAsync(TodaySnapshot(items: [], writtenAt: Date())) }

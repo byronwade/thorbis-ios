@@ -5333,7 +5333,7 @@ struct JobDetailView: View {
             async let brief: Void = loadBrief()
             do {
                 let loadedNotes = try await api.fieldNotes(jobId)
-                if session.generation == generation {
+                if session.generation == generation, session.authorityRevision == authorityRevision {
                     notes = loadedNotes
                     JobDetailCache.save(notes: loadedNotes, jobID: jobId)
                     error = nil
@@ -5344,7 +5344,7 @@ struct JobDetailView: View {
             }
             _ = await (places, people, brief)
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, session.authorityRevision == authorityRevision else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
                 if job == nil { showWhatThePhoneKnows() }

@@ -21,13 +21,16 @@ struct JobAtAddressView<Extras: View>: View {
     /// Nil until the read answers; left nil when there is no connection, so the saved copy shows.
     @State private var equipment: [EquipmentRecord]?
     @State private var cached: JobDetailCache.SavedHistory?
+    @State private var loadedRevision: UUID?
     @State private var notices: [JobNoticeStatus] = []
     /// The server has older notices than the page the screen read.
     @State private var noticesMore = false
     @State private var editing: EquipmentEditorItem?
 
     private var canViewCustomer: Bool { session.can("customer.view", feature: "core_crm") }
-    private var ready: Bool { visitsLoaded && equipment != nil && (locationsLoaded || !canViewCustomer) }
+    private var ready: Bool {
+        loadedRevision == session.authorityRevision && visitsLoaded && equipment != nil && (locationsLoaded || !canViewCustomer)
+    }
 
     private var live: JobPropertyHistory {
         JobPropertyHistory.make(job: job, locations: locations, equipment: equipment ?? [], visits: visits,
@@ -38,7 +41,7 @@ struct JobAtAddressView<Extras: View>: View {
     /// and customer (offline); else whatever has loaded so far.
     private var shown: (history: JobPropertyHistory, savedAt: Date?) {
         if ready { return (live, nil) }
-        if let cached, cached.history.organizationId == session.activeOrganization?.id,
+        if loadedRevision == session.authorityRevision, let cached, cached.history.organizationId == session.activeOrganization?.id,
            cached.history.jobId == job.id, cached.history.customerId == job.customerId {
             return (cached.history, cached.savedAt)
         }
@@ -117,7 +120,11 @@ struct JobAtAddressView<Extras: View>: View {
         .foregroundStyle(Theme.foreground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.canvas, for: .navigationBar)
-        .task(id: session.generation) {
+        .task(id: session.authorityRevision) {
+            equipment = nil
+            notices = []
+            noticesMore = false
+            loadedRevision = session.authorityRevision
             cached = JobDetailCache.history(job.id)
             await load()
         }
@@ -171,26 +178,28 @@ struct JobAtAddressView<Extras: View>: View {
     }
 
     private func load() async {
-        let generation = session.generation
-        if let page = try? await api.jobNotices(job.id), session.generation == generation {
+        let revision = session.authorityRevision
+        let page = try? await api.jobNotices(job.id)
+        guard session.authorityRevision == revision, !Task.isCancelled else { return }
+        if let page {
             notices = page.items
             noticesMore = page.more
         }
         // Equipment is out of the alpha (BYR-2004) until the company has it.
         guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else { equipment = []; return }
         if let context = try? await JobServiceContextLoader.load(job.id, api: api) {
-            guard session.generation == generation else { return }
+            guard session.authorityRevision == revision, !Task.isCancelled else { return }
             equipment = context.equipmentRecords.filter { $0.customerId == job.customerId }
             return
         }
         do {
             // An older server without the job read, or a failed request: the customer read still serves office staff.
             let loaded = try await api.customerEquipment(job.customerId)
-            guard session.generation == generation else { return }
+            guard session.authorityRevision == revision, !Task.isCancelled else { return }
             equipment = loaded.filter { $0.customerId == job.customerId }
         } catch is CancellationError {
         } catch {
-            guard session.generation == generation else { return }
+            guard session.authorityRevision == revision, !Task.isCancelled else { return }
             // 403 (role can't read equipment) or 404 (older server): nothing to show, not a failure.
             // No connection: leave it unread so the saved copy stays on screen.
             if !error.isConnectivityFailure, equipment == nil { equipment = [] }

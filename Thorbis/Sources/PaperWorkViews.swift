@@ -81,6 +81,7 @@ struct ScheduleView: View {
     @State private var hero: JobRecord?
     /// Today's lead job's own address and number, read live or from the last copy.
     @State private var stop: NextStopPlace?
+    @State private var stopRevision: UUID?
     @StateObject private var eta = NextStopETA()
     /// Street lines for the rows (street first, design 2026-10-30).
     @StateObject private var addresses = JobAddressBook()
@@ -439,7 +440,9 @@ struct ScheduleView: View {
             section("Needs a time", jobs, leading: .age)
         } else if let first = leadJob, open.contains(where: { $0.id == first.id }) {
             let isActive = ScheduleLead.activeStatuses.contains(first.status)
-            let place = stop.flatMap { $0.matches(first, organizationID: session.activeOrganization?.id) ? $0 : nil }
+            let place = stop.flatMap {
+                stopRevision == session.authorityRevision && $0.matches(first, organizationID: session.activeOrganization?.id) ? $0 : nil
+            }
             let driving = ["scheduled", "dispatched", "en_route"].contains(outbox.pendingStatus(for: first.id) ?? first.status)
             let rest = open.filter { $0.id != first.id }
             VStack(alignment: .leading, spacing: 0) {
@@ -452,7 +455,7 @@ struct ScheduleView: View {
                                 ? { NextStopLocationNotice.dismissedThisLaunch = true
                                     withMotion(.easeOut(duration: 0.2)) { locationNoticeDismissed = true } } : nil)
                     .task(id: "\(first.id)|\(first.status)|\(first.updatedAt ?? "")") { await loadHero(first) }
-                    .task(id: "stop|\(first.id)|\(first.customerId ?? "")|\(first.locationId ?? "")|\(first.locationId == nil ? store.customerAddress(first.customerId) ?? "" : "")|\(session.generation)|\(session.isOffline)") {
+                    .task(id: "stop|\(first.id)|\(first.customerId ?? "")|\(first.locationId ?? "")|\(first.locationId == nil ? store.customerAddress(first.customerId) ?? "" : "")|\(session.authorityRevision)|\(session.isOffline)") {
                         await loadStop(first)
                     }
                     .task(id: "eta|\(place?.jobID ?? "")|\(place?.coordinates.map { "\($0.latitude),\($0.longitude)" } ?? "")|\(driving)") {
@@ -626,11 +629,14 @@ struct ScheduleView: View {
             stop = nil
             return
         }
-        let generation = session.generation
+        let revision = session.authorityRevision
         let cached = JobDetailCache.stop(job.id).flatMap {
             $0.matches(job, organizationID: organizationID) ? $0 : nil
         }
-        if stop?.matches(job, organizationID: organizationID) != true { stop = cached }
+        if stopRevision != revision || stop?.matches(job, organizationID: organizationID) != true {
+            stop = cached
+            stopRevision = revision
+        }
         var next = cached ?? NextStopPlace(jobID: job.id, organizationID: organizationID, customerID: customerID, locationID: job.locationId)
         var reached = false
         // One read for the lead job, with or without a site; the customer's own address is the
@@ -649,7 +655,7 @@ struct ScheduleView: View {
             }
             next.phone = NextStopPlace.phone(contacts: verified, account: account)
         }
-        guard session.generation == generation, !Task.isCancelled else { return }
+        guard session.authorityRevision == revision, !Task.isCancelled else { return }
         stop = next
         if reached { JobDetailCache.save(stop: next) }
     }

@@ -853,11 +853,11 @@ struct EstimateDetailView: View {
     }
 
     private func readEstimate() async throws {
-        let generation = session.generation
+        let revision = session.authorityRevision
         let loaded: EstimateRecord
         if let staleDraft { loaded = try await Self.reloadedDraft(staleDraft, api: api) }
         else { loaded = try await api.fieldEstimate(id) }
-        guard !Task.isCancelled, session.generation == generation, loaded.id == id,
+        guard !Task.isCancelled, session.authorityRevision == revision, loaded.id == id,
               loaded.organizationId == session.activeOrganization?.id else { throw CancellationError() }
         record = loaded
         staleDraft = nil
@@ -1397,9 +1397,11 @@ struct InvoiceDetailView: View {
                 .presentationDragIndicator(.visible)
             }
         }
-        .task(id: session.generation) {
+        .task(id: session.authorityRevision) {
             paymentModel = nil
             record = nil
+            savedCopy = nil
+            guard session.can("invoice.view", feature: "invoicing") else { return }
             savedCopy = SavedDocumentPreview.invoice(JobDetailCache.invoice(id), id: id,
                                                      organization: session.activeOrganization?.id, scope: expectedJobScope)
             await load()
@@ -1727,7 +1729,7 @@ struct InvoiceDetailView: View {
 
     private func load(currentAuthority: @escaping @MainActor () -> Bool = { true }) async {
         guard currentAuthority() else { return }
-        let generation = session.generation
+        let revision = session.authorityRevision
         guard expectedJobScope.map({ $0.organizationID == session.activeOrganization?.id }) != false else {
             record = nil
             savedCopy = nil
@@ -1741,7 +1743,7 @@ struct InvoiceDetailView: View {
         }
         guard let paymentModel else { return }
         await paymentModel.load()
-        guard currentAuthority(), session.generation == generation else { return }
+        guard currentAuthority(), session.authorityRevision == revision else { return }
         record = paymentModel.invoice
         // The live read answered (or refused): the saved copy has done its job either way.
         savedCopy = nil

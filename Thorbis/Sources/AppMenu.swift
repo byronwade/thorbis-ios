@@ -22,17 +22,35 @@ final class RecentItems: ObservableObject {
     private let key = "thorbis.recentItems.v2"
     private let searchKey = "thorbis.recentSearches.v1"
 
-    private init() {
-        UserDefaults.standard.removeObject(forKey: "thorbis.recentItems.v1")
-        byOwner = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([String: [Item]].self, from: $0) } ?? [:]
-        searchesByOwner = UserDefaults.standard.data(forKey: searchKey).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.removeObject(forKey: "thorbis.recentItems.v1")
+        byOwner = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: [Item]].self, from: $0) } ?? [:]
+        searchesByOwner = defaults.data(forKey: searchKey).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
     }
 
     /// Follows the session's verified identity, like the workspace cache, so a workspace switch
     /// or a different sign-in never shows the previous identity's records.
-    func bind(actorID: String?, organizationID: String?) {
+    func bind(actorID: String?, organizationID: String?, readCacheID: UUID? = nil) {
         if let actorID, let organizationID {
-            owner = "\(actorID.lowercased())|\(organizationID.lowercased())"
+            let identity = "\(actorID.lowercased())|\(organizationID.lowercased())"
+            owner = readCacheID.map { "\(identity)|\($0.uuidString)" } ?? identity
+            if readCacheID != nil {
+                // Old record names and typed queries can both describe a customer.
+                func superseded(_ key: String) -> Bool {
+                    key != owner && (key == identity || key.hasPrefix(identity + "|"))
+                }
+                if byOwner.keys.contains(where: superseded) {
+                    byOwner = byOwner.filter { !superseded($0.key) }
+                    save()
+                }
+                if searchesByOwner.keys.contains(where: superseded) {
+                    searchesByOwner = searchesByOwner.filter { !superseded($0.key) }
+                    saveSearches()
+                }
+            }
         } else {
             owner = nil
         }
@@ -91,16 +109,16 @@ final class RecentItems: ObservableObject {
         byOwner = [:]
         searches = []
         searchesByOwner = [:]
-        UserDefaults.standard.removeObject(forKey: key)
-        UserDefaults.standard.removeObject(forKey: searchKey)
+        defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: searchKey)
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(byOwner) { UserDefaults.standard.set(data, forKey: key) }
+        if let data = try? JSONEncoder().encode(byOwner) { defaults.set(data, forKey: key) }
     }
 
     private func saveSearches() {
-        if let data = try? JSONEncoder().encode(searchesByOwner) { UserDefaults.standard.set(data, forKey: searchKey) }
+        if let data = try? JSONEncoder().encode(searchesByOwner) { defaults.set(data, forKey: searchKey) }
     }
 }
 

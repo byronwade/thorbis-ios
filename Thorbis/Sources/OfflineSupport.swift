@@ -75,13 +75,30 @@ struct WorkspaceCache {
 
 /// Job details, notes, the closeout checklist, invoices and payments as last read, so a job
 /// opened before still opens and can be worked without signal (OF-04).
+@MainActor
 enum JobDetailCache {
-    private static var directory: URL {
+    private static var directory: URL?
+    private static var support: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("JobDetailCache", isDirectory: true)
+    }
+
+    /// A verified snapshot can reopen its own details offline. Rotate the directory
+    /// before looking at any files, so even an interrupted cleanup cannot grant access.
+    static func bind(readCacheID: UUID?, baseDirectory: URL? = nil) {
+        guard let readCacheID else { directory = nil; return }
+        let root = (baseDirectory ?? support).appendingPathComponent("JobDetailCache", isDirectory: true)
+        let next = root.appendingPathComponent(readCacheID.uuidString, isDirectory: true)
+        guard directory != next else { return }
+        directory = next
+        // Only read copies live here. Outbox, media and payment intents have their own stores.
+        let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        for file in files ?? [] where file.lastPathComponent != readCacheID.uuidString {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     private static func write<T: Encodable>(_ value: T, _ name: String) {
+        guard let directory, !name.contains("/") else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try JSONEncoder().encode(value).write(to: directory.appendingPathComponent(name),
@@ -90,7 +107,8 @@ enum JobDetailCache {
     }
 
     private static func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
-        (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
+        guard let directory, !name.contains("/") else { return nil }
+        return (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }
 
     static func save(_ job: JobRecord) { write(job, "\(job.id).job.json") }
@@ -113,7 +131,10 @@ enum JobDetailCache {
     struct SavedHistory: Codable { let savedAt: Date; let history: JobPropertyHistory }
     static func save(history: JobPropertyHistory) { write(SavedHistory(savedAt: .now, history: history), "\(history.jobId).history.json") }
     static func history(_ jobID: String) -> SavedHistory? { read(SavedHistory.self, "\(jobID).history.json") }
-    static func clearAll() { try? FileManager.default.removeItem(at: directory) }
+    static func clearAll() {
+        directory = nil
+        try? FileManager.default.removeItem(at: support.appendingPathComponent("JobDetailCache", isDirectory: true))
+    }
 }
 
 /// The estimate or invoice as this phone last read it, shown for the moment before the live one

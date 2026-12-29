@@ -18,10 +18,12 @@ enum SpotlightCatalog {
         case customer(String)
     }
 
-    /// One domain per person and workspace, lowercased like `RecentItems`' owner key.
-    static func scope(actorID: String?, organizationID: String?) -> String? {
+    /// One domain per verified read scope, with a case-insensitive person and workspace.
+    static func scope(actorID: String?, organizationID: String?, readCacheID: UUID? = nil) -> String? {
         guard let actorID, let organizationID, !actorID.isEmpty, !organizationID.isEmpty else { return nil }
-        return "thorbis.\(actorID.lowercased())|\(organizationID.lowercased())"
+        let owner = "thorbis.\(actorID.lowercased())|\(organizationID.lowercased())"
+        // Deletion can finish after a tap. An old identifier must also fail the open check.
+        return readCacheID.map { "\(owner)|\($0.uuidString)" } ?? owner
     }
 
     static func identifier(_ target: Target, scope: String) -> String {
@@ -111,18 +113,28 @@ final class SpotlightIndex {
         #endif
     }
 
-    private init() {}
+    private let defaults: UserDefaults
+    private let deleteAll: @MainActor () async -> Void
 
-    func bind(actorID: String?, organizationID: String?) {
-        let next = SpotlightCatalog.scope(actorID: actorID, organizationID: organizationID)
+    init(defaults: UserDefaults = .standard, deleteAll: @escaping @MainActor () async -> Void = {
+        try? await CSSearchableIndex.default().deleteAllSearchableItems()
+    }) {
+        self.defaults = defaults
+        self.deleteAll = deleteAll
+    }
+
+    func bind(actorID: String?, organizationID: String?, readCacheID: UUID?) {
+        let next = readCacheID.flatMap {
+            SpotlightCatalog.scope(actorID: actorID, organizationID: organizationID, readCacheID: $0)
+        }
         // Another person or workspace: never re-index the previous one's lists or streets.
         if next != scope { last = nil; streets = [:]; replaceRevision = UUID() }
         guard enabled else { scope = next; return }
-        let indexed = UserDefaults.standard.string(forKey: scopeKey)
+        let indexed = defaults.string(forKey: scopeKey)
         scope = next
         if next == nil || next != indexed {
-            UserDefaults.standard.removeObject(forKey: scopeKey)
-            enqueue { try? await CSSearchableIndex.default().deleteAllSearchableItems() }
+            defaults.removeObject(forKey: scopeKey)
+            enqueue(deleteAll)
         }
         if let pending {
             self.pending = nil
@@ -136,9 +148,9 @@ final class SpotlightIndex {
         streets = [:]
         last = nil
         replaceRevision = UUID()
-        UserDefaults.standard.removeObject(forKey: scopeKey)
+        defaults.removeObject(forKey: scopeKey)
         guard enabled else { return }
-        enqueue { try? await CSSearchableIndex.default().deleteAllSearchableItems() }
+        enqueue(deleteAll)
     }
 
     /// Streets of today's jobs, read from their own service locations; titles lead with them.
@@ -177,8 +189,9 @@ final class SpotlightIndex {
             try? await index.deleteSearchableItems(withDomainIdentifiers: [scope])
             // A sign-out or switch while deleting wins; its delete-all is queued behind this.
             guard self.scope == scope, self.replaceRevision == revision else { return }
-            if (try? await index.indexSearchableItems(items)) != nil, self.scope == scope {
-                UserDefaults.standard.set(scope, forKey: self.scopeKey)
+            if (try? await index.indexSearchableItems(items)) != nil,
+               self.scope == scope, self.replaceRevision == revision {
+                self.defaults.set(scope, forKey: self.scopeKey)
             }
         }
     }
@@ -188,6 +201,8 @@ final class SpotlightIndex {
         guard let scope else { pending = identifier; return }
         if let target = SpotlightCatalog.target(identifier: identifier, scope: scope) { onOpen?(target) }
     }
+
+    func waitForPendingUpdates() async { await queue?.value }
 
     private func enqueue(_ work: @escaping @MainActor () async -> Void) {
         let previous = queue
