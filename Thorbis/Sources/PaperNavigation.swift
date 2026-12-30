@@ -55,7 +55,6 @@ struct RootView: View {
     @State private var createMenuOpen = false
     @State private var pendingCreate: (() -> Void)?
     @State private var reviewScope: SavedWorkScope?
-    @ObservedObject private var recents = RecentItems.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
@@ -339,7 +338,8 @@ struct RootView: View {
             sections: drawerSections,
             hasMessages: placeOpens(.inbox),
             count: drawerCount,
-            recents: drawerRecents,
+            // Only Search shows recent records and resolves them against the current lists.
+            recents: [],
             savedWork: barSync,
             create: drawerCreate,
             workspaceItems: workspaceItems,
@@ -619,20 +619,6 @@ struct RootView: View {
     /// Inbox's dot, the drawer's only place dot: unread notices this person can open.
     private var showsInboxDot: Bool {
         inboxUnread && MenuItem.inbox.permitted(session) && !layout.hidden.contains(.inbox)
-    }
-
-    /// The recently opened jobs and customers, newest first (the drawer shows five).
-    private var drawerRecents: [DrawerRecent] {
-        recents.items.prefix(8).compactMap { item in
-            switch item.kind {
-            case .customer:
-                guard session.can("customer.view", feature: "core_crm") else { return nil }
-                return DrawerRecent(item: item)
-            case .job:
-                guard session.can("job.view", feature: "jobs") else { return nil }
-                return DrawerRecent(item: item, status: store.jobs.first { $0.id == item.id }?.status)
-            }
-        }
     }
 
     /// What is owed on issued invoices, for Money's count: read once per session, only for people

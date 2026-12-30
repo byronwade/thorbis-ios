@@ -257,6 +257,90 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNotEqual(reopened.phase, .ready)
     }
 
+    func testRetainedCustomerRouteCannotWriteTheOldNameAfterAccessNarrows() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let defaults = isolatedDefaults()
+        let recents = RecentItems(defaults: defaults)
+        let store = Store(session: session) { _ in ([], []) }
+        let cache = WorkspaceCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { cache.clearAll() }
+        let route = Customer(id: second, name: "Prior customer", archived: false, createdAt: nil, address: "Prior street")
+        cache.save(.init(savedAt: Date(), jobs: [], customers: [route], readCacheID: session.readCacheID),
+                   actorID: actor, organizationID: first)
+        store.cache = cache
+        store.bindCache(actorID: actor, organizationID: first)
+        recents.bind(actorID: actor, organizationID: first, readCacheID: session.readCacheID)
+        let read = SessionRead(session)
+        let json = """
+        {"id":"\(second)","organizationId":"\(first)","name":"Prior customer","address":"Prior street","archived":false,
+        "createdAt":"2026-10-01T12:00:00Z","updatedAt":"2026-10-01T12:00:00Z"}
+        """
+        let old = try JSONDecoder().decode(CustomerRecord.self, from: Data(json.utf8))
+        XCTAssertEqual(CustomerBook.listed(route.id, store: store, session: session), route)
+        _ = try CustomerBook.verified(old, for: route.id, read: read, session: session, recents: recents)
+        XCTAssertEqual(recents.items.first?.title, "Prior customer")
+        let book = CustomerBook()
+        URLProtocolFixture.setRoutes(["/v1/customers": .init(200, "{\"items\":[\(json)],\"nextCursor\":null}")])
+        await book.load(api: api, session: session)
+        XCTAssertEqual(book.records(in: session)?.first?.address, "Prior street")
+        URLProtocolFixture.setRoutes(["/v1/customers": URLProtocolFixture.offline])
+        await SavedCopies.$liveOnly.withValue(true) { await book.load(api: api, session: session) }
+        XCTAssertEqual(book.records(in: session)?.first?.address, "Prior street", "Unchanged access keeps its offline list")
+
+        await recheck(session, catalog: catalog.replacingOccurrences(of: "fixture-generation", with: "narrower"))
+        XCTAssertTrue(session.can("customer.view", feature: "core_crm"))
+        recents.bind(actorID: actor, organizationID: first, readCacheID: session.readCacheID)
+        // Deliberately keep the stale navigation value and store to exercise both guards.
+        XCTAssertNil(CustomerBook.listed(route.id, store: store, session: session))
+        XCTAssertNil(book.records(in: session))
+        URLProtocolFixture.setRoutes(["/v1/customers": .init(403, #"{"status":403,"title":"Unavailable"}"#)])
+        await book.load(api: api, session: session)
+        XCTAssertNil(book.records(in: session))
+        XCTAssertNotNil(book.error)
+        XCTAssertThrowsError(try CustomerBook.verified(old, for: route.id, read: read, session: session, recents: recents))
+        XCTAssertTrue(recents.items.isEmpty)
+        let reopened = RecentItems(defaults: defaults)
+        reopened.bind(actorID: actor, organizationID: first, readCacheID: session.readCacheID)
+        XCTAssertTrue(reopened.items.isEmpty)
+
+        let current = SessionRead(session)
+        let fresh = try JSONDecoder().decode(CustomerRecord.self, from: Data(json.replacingOccurrences(of: "Prior customer", with: "Current name").utf8))
+        XCTAssertThrowsError(try CustomerBook.verified(fresh, for: first, read: current, session: session, recents: reopened))
+        let foreign = try JSONDecoder().decode(CustomerRecord.self, from: Data(json.replacingOccurrences(of: first, with: actor).utf8))
+        XCTAssertThrowsError(try CustomerBook.verified(foreign, for: route.id, read: current, session: session, recents: reopened))
+        XCTAssertTrue(reopened.items.isEmpty)
+        _ = try CustomerBook.verified(fresh, for: route.id, read: current, session: session, recents: reopened)
+        XCTAssertEqual(reopened.items.map(\.title), ["Current name"])
+    }
+
+    func testCustomerBookDropsLateRowsAfterRevalidationAndFailedReload() async throws {
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let book = CustomerBook()
+        let gate = URLProtocolFixture.Gate()
+        defer { gate.release() }
+        let page = """
+        {"items":[{"id":"\(second)","organizationId":"\(first)","name":"Prior customer","archived":false,
+        "createdAt":"2026-10-01T12:00:00Z","updatedAt":"2026-10-01T12:00:00Z"}],"nextCursor":null}
+        """
+        URLProtocolFixture.setRoutes(["/v1/customers": .init(200, page, gate: gate)])
+        let prior = Task { await book.load(api: api, session: session) }
+        try await waitForRequests(["/v1/customers"])
+        await recheck(session, catalog: catalog.replacingOccurrences(of: "fixture-generation", with: "narrower"))
+        URLProtocolFixture.setRoutes(["/v1/customers": URLProtocolFixture.offline])
+        await book.load(api: api, session: session)
+        gate.release()
+        await prior.value
+        XCTAssertNil(book.records(in: session))
+        XCTAssertNotNil(book.error)
+        XCTAssertFalse(book.loading)
+    }
+
     func testFilteredInvoicesDropTheWholeBatchAfterAuthorityChanges() async throws {
         try await assertFilteredBatchRetired(invoices: true)
     }
@@ -434,6 +518,7 @@ final class SessionControllerTests: XCTestCase {
             ])
             await session.restore()
             let search = SearchModel()
+            search.applyInitialQuery("Prior")
             let response = #"{"items":[{"sourceId":"customers","resultType":"customer","entityId":"\#(first)","title":"Previous hit"}],"nextCursor":null}"#
             URLProtocolFixture.setRoutes(["/v1/search": .init(200, response)])
             await search.runServer("Prior", api: api, session: session)
@@ -442,6 +527,7 @@ final class SessionControllerTests: XCTestCase {
             let prior = session.authorityRevision
             await recheck(session, catalog: catalog)
             XCTAssertEqual(session.authorityRevision, prior)
+            XCTAssertEqual(search.query, "Prior")
             URLProtocolFixture.setRoutes(["/v1/search": .init(200, #"{"items":[],"nextCursor":null}"#)])
             await search.runServer("Prior", api: api, session: session)
             XCTAssertEqual(search.server.first?.title, "Previous hit")
@@ -453,6 +539,9 @@ final class SessionControllerTests: XCTestCase {
             XCTAssertNotEqual(session.authorityRevision, prior)
             XCTAssertEqual(session.can("customer.view", feature: "core_crm"), narrowScope)
             XCTAssertTrue(search.server.isEmpty)
+            XCTAssertTrue(search.query.isEmpty)
+            search.applyInitialQuery("Prior")
+            XCTAssertTrue(search.query.isEmpty, "A retained shortcut must not restore an earlier query")
             // The fixture clears its request history when replacing the response.
             URLProtocolFixture.setRoutes(["/v1/search": .init(200, #"{"items":[],"nextCursor":null}"#)])
             await search.runServer("Prior", api: api, session: session)

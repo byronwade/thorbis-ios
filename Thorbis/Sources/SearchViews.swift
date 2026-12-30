@@ -575,12 +575,30 @@ final class SearchModel: ObservableObject {
     private var loadedFor: String?
     private weak var readSession: SessionController?
     private var authorityLink: AnyCancellable?
+    private var consumedInitialQuery = false
+
+    func applyInitialQuery(_ text: String) {
+        guard !consumedInitialQuery else { return }
+        consumedInitialQuery = true
+        if query.isEmpty { query = text }
+    }
 
     private func observeAuthority(_ session: SessionController) {
         guard readSession !== session else { return }
+        if authorityLink != nil { retireQuery() }
         readSession = session
         clearResults()
-        authorityLink = session.$authorityRevision.dropFirst().sink { [weak self] _ in self?.clearResults() }
+        authorityLink = session.$authorityRevision.dropFirst().sink { [weak self] _ in
+            self?.retireQuery()
+            self?.clearResults()
+        }
+    }
+
+    private func retireQuery() {
+        // A retained Search destination must not reapply a shortcut or send
+        // the prior person's words to the server under the new scope.
+        consumedInitialQuery = true
+        query = ""
     }
 
     private func clearResults() {
@@ -736,7 +754,7 @@ private struct SearchScreen: View {
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)
                     .task {
-                        if model.query.isEmpty, !initialQuery.isEmpty { model.query = initialQuery }
+                        model.applyInitialQuery(initialQuery)
                     }
                     .toolbar {
                         if !embedded {
@@ -856,7 +874,8 @@ private struct SearchScreen: View {
                 if hits.indices.contains(selection) { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(hits[selection].id) } }
             }
         }
-        .task(id: "\(session.authorityRevision)|\(terms.text)") {
+        .task(id: "\(session.authorityRevision)|\(terms.text)") { [revision = session.authorityRevision] in
+            guard revision == session.authorityRevision, !Task.isCancelled else { return }
             await model.runServer(terms.text, api: api, session: session)
         }
         // Read once per opening, so recent jobs lead with their street and typing answers at once.
