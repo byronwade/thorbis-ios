@@ -530,12 +530,22 @@ final class InvoicePaymentCollectionTests: XCTestCase {
     func testDeniedInvoiceRefreshStopsNewPaymentAttempts() async {
         let client = APIClient(session: URLProtocolFixture.session([
             .init(200, invoice()), .init(200, #"{"items":[]}"#),
-            .init(403, #"{"title":"Forbidden","status":403}"#)
+            .init(403, #"{"title":"Forbidden","status":403}"#), URLProtocolFixture.offline
         ]), baseURL: "https://app.thorbis.com")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let box = FieldOutbox(directory: directory, defaults: UserDefaults(suiteName: "outbox.\(UUID().uuidString)")!)
         let model = InvoicePaymentCollectionModel(api: client, invoiceID: invoiceID)
+        model.outbox = box
+        defer { withExtendedLifetime(box) {} }
         await model.load()
         XCTAssertTrue(model.canRecordPayment)
         await model.load()
+        XCTAssertNil(model.invoice)
+        XCTAssertFalse(model.canRecordPayment)
+        await model.load()
+        XCTAssertNil(model.invoice)
+        XCTAssertFalse(model.offlineCopy)
         XCTAssertFalse(model.canRecordPayment)
         let result = await model.record(amountCents: 2500, method: .cash)
         XCTAssertFalse(result)

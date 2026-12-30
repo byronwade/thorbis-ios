@@ -877,8 +877,9 @@ final class APIClient: ObservableObject {
             throw Problem(title: "HTTP \(code)", status: code, detail: nil)
         }
         if isGET, authed, refusal != documentRefusals[path] { throw CancellationError() }
-        if isGET, authed, code == 200, let copyScope, refusal != nil,
-           let id = path.split(separator: "/").last {
+        if isGET, authed, code == 200, let copyScope,
+           path.hasPrefix("/v1/invoices/") || path.hasPrefix("/v1/estimates/"),
+           path.split(separator: "/").count == 3, let id = path.split(separator: "/").last {
             JobDetailCache.setDocumentAccess(id: String(id), invoice: path.hasPrefix("/v1/invoices/"),
                                              scope: copyScope, allowed: true)
         }

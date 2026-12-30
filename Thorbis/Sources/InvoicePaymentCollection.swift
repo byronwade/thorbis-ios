@@ -233,7 +233,12 @@ final class InvoicePaymentCollectionModel: ObservableObject {
                 payments = []
                 return
             }
-            if error.isConnectivityFailure, outbox != nil,
+            if let status = (error as? Problem)?.status, [403, 404, 410].contains(status) {
+                // Retire the displayed balance without deleting pending intents or queued work.
+                invoice = nil
+                offlineCopy = false
+            }
+            if error.isConnectivityFailure, outbox != nil, JobDetailCache.permitsDocument(invoiceID, invoice: true),
                let cached = invoice ?? JobDetailCache.invoice(invoiceID), acceptInvoiceMutationResponse(cached) {
                 // No signal: the last copy, so cash and check can still be taken (OF-04, OF-08).
                 useOfflineCopy(cached)

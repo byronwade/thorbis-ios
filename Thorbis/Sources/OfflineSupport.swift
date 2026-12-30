@@ -92,6 +92,7 @@ enum JobDetailCache {
         guard directory != next else { return }
         refusedDocuments.removeAll()
         directory = next
+        refusedDocuments = read(Set<String>.self, "refused-documents.json") ?? []
         // Only read copies live here. Outbox, media and payment intents have their own stores.
         let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         for file in files ?? [] where file.lastPathComponent != readCacheID.uuidString {
@@ -105,11 +106,26 @@ enum JobDetailCache {
               UUID(uuidString: id) != nil else { return }
         let name = invoice ? "\(id).invoice.json" : "\(id).estimate.json"
         if allowed {
-            refusedDocuments.remove(name)
-            return
+            guard refusedDocuments.remove(name) != nil else { return }
+        } else {
+            refusedDocuments.insert(name)
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            if invoice { try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(id).payments.json")) }
         }
-        refusedDocuments.insert(name)
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        // Saved list pages have independent keys and can outlive the current session.
+        write(refusedDocuments, "refused-documents.json")
+    }
+
+    static func permitsDocument(_ id: String, invoice: Bool) -> Bool {
+        !refusedDocuments.contains(invoice ? "\(id).invoice.json" : "\(id).estimate.json")
+    }
+
+    static func visibleInvoices(_ rows: [InvoiceRecord]) -> [InvoiceRecord] {
+        refusedDocuments.isEmpty ? rows : rows.filter { permitsDocument($0.id, invoice: true) }
+    }
+
+    static func visibleEstimates(_ rows: [EstimateRecord]) -> [EstimateRecord] {
+        refusedDocuments.isEmpty ? rows : rows.filter { permitsDocument($0.id, invoice: false) }
     }
 
     private static func write<T: Encodable>(_ value: T, _ name: String) {
@@ -137,7 +153,10 @@ enum JobDetailCache {
     static func save(stop: NextStopPlace) { write(stop, "\(stop.jobID).stop.json") }
     static func stop(_ id: String) -> NextStopPlace? { read(NextStopPlace.self, "\(id).stop.json") }
     static func closeout(_ jobID: String) -> FieldCloseout? { read(FieldCloseout.self, "\(jobID).closeout.json") }
-    static func invoices(_ jobID: String) -> [InvoiceRecord]? { read([InvoiceRecord].self, "\(jobID).invoices.json") }
+    static func invoices(_ jobID: String) -> [InvoiceRecord]? {
+        guard let rows = read([InvoiceRecord].self, "\(jobID).invoices.json") else { return nil }
+        return visibleInvoices(rows)
+    }
     static func invoice(_ id: String) -> InvoiceRecord? { read(InvoiceRecord.self, "\(id).invoice.json") }
     static func estimate(_ id: String) -> EstimateRecord? { read(EstimateRecord.self, "\(id).estimate.json") }
     static func payments(_ invoiceID: String) -> [FieldPaymentRecord]? { read([FieldPaymentRecord].self, "\(invoiceID).payments.json") }

@@ -34,12 +34,26 @@ final class FinancialActionAPITests: XCTestCase {
             URLProtocolFixture.setRoutes([path: .init(200, body)])
             if isInvoice { JobDetailCache.save(invoice: try await api.fieldInvoice(id)) }
             else { JobDetailCache.save(estimate: try await api.fieldEstimate(id)) }
+            let list = isInvoice ? "/v1/invoices" : "/v1/estimates"
+            URLProtocolFixture.setRoutes([list: .init(200, "{\"items\":[\(body)]}")])
+            func listIDs() async throws -> [String] {
+                if isInvoice { return try await api.fieldInvoices().map(\.id) }
+                return try await api.fieldEstimates().map(\.id)
+            }
+            let before = try await listIDs()
+            XCTAssertEqual(before, [id])
+            if isInvoice { JobDetailCache.save(invoices: [try XCTUnwrap(JobDetailCache.invoice(id))], jobID: "job") }
             SavedCopyStore.shared.waitForQueuedWrites()
             XCTAssertEqual(cached(id), id)
             URLProtocolFixture.setRoutes([path: .init(403, #"{"title":"Forbidden","status":403}"#)])
             let denied = await FilteredRecords.load([id], isCurrent: { true }, fetch: fetch, cached: cached)
             XCTAssertEqual(denied?.missing, 1)
-            URLProtocolFixture.setRoutes([path: URLProtocolFixture.offline])
+            JobDetailCache.bind(readCacheID: nil)
+            JobDetailCache.bind(readCacheID: scopeID, baseDirectory: root)
+            URLProtocolFixture.setRoutes([path: URLProtocolFixture.offline, list: URLProtocolFixture.offline])
+            let after = try await listIDs()
+            XCTAssertTrue(after.isEmpty)
+            if isInvoice { XCTAssertEqual(JobDetailCache.invoices("job")?.count, 0) }
             let offline = await FilteredRecords.load(["first", id], isCurrent: { true }, fetch: { key in
                 if key == "first" { throw URLError(.notConnectedToInternet) }
                 return try await fetch(key)
