@@ -386,7 +386,10 @@ final class SessionControllerTests: XCTestCase {
         }
         try await waitForRequests([path + b])
         XCTAssertEqual(readIDs, [a])
+        let mounted = EstimateDetailView.Scope(id: second, revision: session.authorityRevision)
         await recheck(session, catalog: documents.replacingOccurrences(of: "fixture-generation", with: "narrower"))
+        XCTAssertNotEqual(mounted, EstimateDetailView.Scope(id: second, revision: session.authorityRevision),
+                          "A retained estimate must remount before a denied or offline reload")
         XCTAssertTrue(session.can(capability, feature: invoices ? "invoicing" : "estimates"))
         gate.release()
         let result = await pending.value

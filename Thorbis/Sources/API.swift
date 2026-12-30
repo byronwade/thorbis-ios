@@ -287,6 +287,8 @@ final class APIClient: ObservableObject {
     @Published private(set) var requestGeneration = UUID()
     /// Reads this sign-in was refused, so a job screen does not ask again on every open.
     private var refusedReads = RefusedReads()
+    /// Ignore successful responses started before a refusal for the same document.
+    private var documentRefusals: [String: UUID] = [:]
     var onUnauthorized: (() -> Void)?
     /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
     var onMinimumBuild: ((String) -> Void)?
@@ -309,6 +311,7 @@ final class APIClient: ObservableObject {
     private func retireReadScope() {
         ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
         forgetRefusedReads()
+        documentRefusals.removeAll()
         recentReads = [:]
         recentFailures = []
         if !savedCopyPaths.isEmpty { savedCopyPaths = [:] }
@@ -750,6 +753,7 @@ final class APIClient: ObservableObject {
             mutationEpoch += 1
             recentReads = [:]
         }
+        let refusal = documentRefusals[path]
         let pageQuery = requestQueryItems.filter { $0.name != "cursor" }
         let isJSONRead = isGET && authed && body == nil && accept == "application/json" && !requireFresh
         let readKey = isJSONRead ? SavedCopies.key(origin: requestOrigin, path: path, query: requestQueryItems) : nil
@@ -773,7 +777,8 @@ final class APIClient: ObservableObject {
         }
         let keptKey = isJSONRead && copyScope != nil && SavedCopies.isKept(path, query: pageQuery) ? readKey : nil
         func savedCopy() -> DataResponse? {
-            guard !SavedCopies.liveOnly, let copyScope, let keptKey, generation == requestGeneration,
+            guard refusal == documentRefusals[path],
+                  !SavedCopies.liveOnly, let copyScope, let keptKey, generation == requestGeneration,
                   savedCopyScope == copyScope, savedCopyScopeRevision == copyScopeRevision,
                   let copy = SavedCopyStore.shared.read(scope: copyScope, key: keptKey) else { return nil }
             if savedCopyPaths[path] != copy.savedAt { savedCopyPaths[path] = copy.savedAt }
@@ -842,6 +847,18 @@ final class APIClient: ObservableObject {
         }
         if code == 401, authed { onUnauthorized?() }
         guard (200..<300).contains(code) else {
+            if isGET, authed, let copyScope, copyScope == savedCopyScope,
+               [403, 404, 410].contains(code) {
+                let parts = path.split(separator: "/")
+                if parts.count == 3, parts[0] == "v1", parts[1] == "estimates" || parts[1] == "invoices",
+                   UUID(uuidString: String(parts[2])) != nil {
+                    documentRefusals[path] = UUID()
+                    savedCopyPaths[path] = nil
+                    let key = SavedCopies.key(origin: requestOrigin, path: path, query: [])
+                    SavedCopyStore.shared.remove(scope: copyScope, key: key)
+                    JobDetailCache.setDocumentAccess(id: String(parts[2]), invoice: parts[1] == "invoices", scope: copyScope, allowed: false)
+                }
+            }
             noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
@@ -858,6 +875,12 @@ final class APIClient: ObservableObject {
                               refusedNameProblem: nameRefusal ? decoded.problem : nil)
             }
             throw Problem(title: "HTTP \(code)", status: code, detail: nil)
+        }
+        if isGET, authed, refusal != documentRefusals[path] { throw CancellationError() }
+        if isGET, authed, code == 200, let copyScope, refusal != nil,
+           let id = path.split(separator: "/").last {
+            JobDetailCache.setDocumentAccess(id: String(id), invoice: path.hasPrefix("/v1/invoices/"),
+                                             scope: copyScope, allowed: true)
         }
         let response = DataResponse(data: data, status: code, contentType: (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
                                     provenance: provenance(.urlSession(cacheBypassed: freshRead)),

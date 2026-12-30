@@ -78,6 +78,7 @@ struct WorkspaceCache {
 @MainActor
 enum JobDetailCache {
     private static var directory: URL?
+    private static var refusedDocuments = Set<String>()
     private static var support: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
@@ -85,10 +86,11 @@ enum JobDetailCache {
     /// A verified snapshot can reopen its own details offline. Rotate the directory
     /// before looking at any files, so even an interrupted cleanup cannot grant access.
     static func bind(readCacheID: UUID?, baseDirectory: URL? = nil) {
-        guard let readCacheID else { directory = nil; return }
+        guard let readCacheID else { directory = nil; refusedDocuments.removeAll(); return }
         let root = (baseDirectory ?? support).appendingPathComponent("JobDetailCache", isDirectory: true)
         let next = root.appendingPathComponent(readCacheID.uuidString, isDirectory: true)
         guard directory != next else { return }
+        refusedDocuments.removeAll()
         directory = next
         // Only read copies live here. Outbox, media and payment intents have their own stores.
         let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
@@ -97,8 +99,21 @@ enum JobDetailCache {
         }
     }
 
+    /// Discard only the refused document in the cache that made the read.
+    static func setDocumentAccess(id: String, invoice: Bool, scope: String, allowed: Bool) {
+        guard let directory, scope.hasSuffix("_" + directory.lastPathComponent),
+              UUID(uuidString: id) != nil else { return }
+        let name = invoice ? "\(id).invoice.json" : "\(id).estimate.json"
+        if allowed {
+            refusedDocuments.remove(name)
+            return
+        }
+        refusedDocuments.insert(name)
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    }
+
     private static func write<T: Encodable>(_ value: T, _ name: String) {
-        guard let directory, !name.contains("/") else { return }
+        guard let directory, !name.contains("/"), !refusedDocuments.contains(name) else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try JSONEncoder().encode(value).write(to: directory.appendingPathComponent(name),
@@ -107,7 +122,7 @@ enum JobDetailCache {
     }
 
     private static func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
-        guard let directory, !name.contains("/") else { return nil }
+        guard let directory, !name.contains("/"), !refusedDocuments.contains(name) else { return nil }
         return (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }
 

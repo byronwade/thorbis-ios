@@ -80,6 +80,12 @@ final class SavedCopyStore: @unchecked Sendable {
         }
     }
 
+    /// Wait behind queued writes so the next offline read cannot race a refusal.
+    func remove(scope: String, key: String) {
+        let url = file(scope: scope, key: key)
+        queue.sync { _ = try? FileManager.default.removeItem(at: url) }
+    }
+
     /// Copies older than two weeks are of no use on a job site; drop them when a workspace binds.
     func prune(scope: String, olderThan age: TimeInterval = 14 * 86_400) {
         let folder = directory.appendingPathComponent(scope, isDirectory: true)

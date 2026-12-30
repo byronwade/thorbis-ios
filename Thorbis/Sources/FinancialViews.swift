@@ -204,11 +204,49 @@ struct EstimateDetailView: View {
     /// Opened from the job's next step: hand it to the customer as soon as it loads (TF-05), and
     /// go back to the job once they approve, where the invoice is the next step (TF-06).
     var presentsOnOpen = false
+    @EnvironmentObject private var session: SessionController
+    @State private var autoPresented = false
+    typealias LinesCard = EstimateDetailPage.LinesCard
+
+    struct Scope: Hashable {
+        let id: String
+        let revision: UUID
+    }
+
+    var body: some View {
+        if session.phase == .ready, session.can("estimate.view", feature: "estimates") {
+            // Retire the entire detail, including its editors and PDF, on changed access.
+            // Keep the one-time handoff flag outside so a refresh cannot send a draft again.
+            EstimateDetailPage(id: id, jobID: jobID, presentsOnOpen: presentsOnOpen,
+                               revision: session.authorityRevision, autoPresented: $autoPresented)
+                .id(Scope(id: id, revision: session.authorityRevision))
+        } else {
+            PaperInlineEmpty("You don’t have access to this estimate.")
+        }
+    }
+
+    static func reloadedDraft(_ stale: EstimateRecord, api: APIClient) async throws -> EstimateRecord {
+        let latest = try await api.liveFieldEstimate(stale.id)
+        guard latest.id == stale.id, latest.organizationId == stale.organizationId, latest.customerId == stale.customerId,
+              latest.updatedAt != stale.updatedAt || latest.currentRevisionNumber != stale.currentRevisionNumber ||
+                  latest.status != stale.status else {
+            throw Problem(title: "Estimate changed", status: 409,
+                          detail: "We couldn\u{2019}t check the new estimate. Try again before sending it.")
+        }
+        return latest
+    }
+}
+
+struct EstimateDetailPage: View {
+    let id: String
+    let jobID: String?
+    let presentsOnOpen: Bool
+    let revision: UUID
+    @Binding var autoPresented: Bool
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    @State private var autoPresented = false
     @State private var record: EstimateRecord?
     /// The copy this phone last read, on screen until the live one lands. Looked at, never acted on.
     @State private var savedCopy: EstimateRecord?
@@ -735,7 +773,7 @@ struct EstimateDetailView: View {
         #if DEBUG
         if PaperPreview.enabled, PaperPreview.screen == "estimate-revisions", record != nil { showRevisions = true }
         #endif
-        guard presentsOnOpen, !autoPresented, let record, TechJobFlow.canShow(record, can: estimateAbilities) else { return }
+        guard !Task.isCancelled, revision == session.authorityRevision, presentsOnOpen, !autoPresented, let record, TechJobFlow.canShow(record, can: estimateAbilities) else { return }
         autoPresented = true
         await handToCustomer()
     }
@@ -860,21 +898,10 @@ struct EstimateDetailView: View {
                 : error.localizedDescription
         }
     }
-    static func reloadedDraft(_ stale: EstimateRecord, api: APIClient) async throws -> EstimateRecord {
-        let latest = try await api.liveFieldEstimate(stale.id)
-        guard latest.id == stale.id, latest.organizationId == stale.organizationId, latest.customerId == stale.customerId,
-              latest.updatedAt != stale.updatedAt || latest.currentRevisionNumber != stale.currentRevisionNumber ||
-                  latest.status != stale.status else {
-            throw Problem(title: "Estimate changed", status: 409,
-                          detail: "We couldn\u{2019}t check the new estimate. Try again before sending it.")
-        }
-        return latest
-    }
-
     private func readEstimate() async throws {
-        let revision = session.authorityRevision
+        guard !Task.isCancelled, session.authorityRevision == revision else { throw CancellationError() }
         let loaded: EstimateRecord
-        if let staleDraft { loaded = try await Self.reloadedDraft(staleDraft, api: api) }
+        if let staleDraft { loaded = try await EstimateDetailView.reloadedDraft(staleDraft, api: api) }
         else { loaded = try await api.fieldEstimate(id) }
         guard !Task.isCancelled, session.authorityRevision == revision, loaded.id == id,
               loaded.organizationId == session.activeOrganization?.id else { throw CancellationError() }
@@ -889,8 +916,21 @@ struct EstimateDetailView: View {
     private func load() async {
         do { try await readEstimate() }
         catch is CancellationError {} catch {
-            // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
-            if !error.isConnectivityFailure { savedCopy = nil }
+            if !error.isConnectivityFailure {
+                record = nil
+                savedCopy = nil
+                staleDraft = nil
+                accepted = nil
+                memberPricing = nil
+                madeJobs = []
+                madeInvoices = []
+                showRevisionEditor = false
+                showRevisions = false
+                showPDF = false
+                confirm = false
+                openCustomer = nil
+                openedRoute = nil
+            }
             self.error = error.localizedDescription
         }
     }
