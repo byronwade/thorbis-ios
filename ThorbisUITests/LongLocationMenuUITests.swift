@@ -23,12 +23,12 @@ final class LongLocationMenuUITests: XCTestCase {
         XCTAssertTrue(equipmentPage.waitForExistence(timeout: 30))
         thorbisTapStableButton(app, "customer-hub-equipment")
         XCTAssertTrue(add.waitForExistence(timeout: 30), app.debugDescription)
-        // The page pins New job at the bottom (#203). XCUITest calls a control under that bar (or just
-        // past the screen edge) hittable, and the tap then lands on the bar, so scroll until the plus
-        // sits clear above it.
-        let newJob = app.buttons["customer-new-job-action"]
+        // Equipment is a destination. The customer toolbar can still be in the
+        // accessibility snapshot during the transition, then disappear mid-read.
+        XCTAssertTrue(app.buttons["customer-new-job-action"].waitForNonExistence(timeout: 10), app.debugDescription)
+        let bottom = app.windows.firstMatch.frame.maxY
         func clear() -> Bool {
-            add.isHittable && add.frame.maxY < (newJob.exists ? newJob.frame.minY : app.frame.maxY) - 8
+            add.isHittable && add.frame.maxY < bottom - 8
         }
         for attempt in 0..<24 where !clear() {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
