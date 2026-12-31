@@ -29,8 +29,8 @@ enum JobNotePostResult: Equatable {
     var succeeded: Bool { self == .saved || self == .queued || self == .checking }
 }
 
-/// The job note path the job screen uses (`PaperJobDetailView.saveNote`): offline goes straight to
-/// the outbox; online posts `POST /v1/jobs/{id}/notes`; a dropped connection falls back to the outbox.
+/// The job screen, Field Mode, closeout, equipment scanner and checklist all
+/// prepare a durable note before the first request can leave this phone.
 @MainActor
 enum JobNotePoster {
     /// `POST /v1/jobs/{id}/notes` accepts 1–10000 UTF-16 units (docs/audits/field-contracts.md).
@@ -39,45 +39,55 @@ enum JobNotePoster {
     static func canPost(_ session: SessionController) -> Bool { session.can("job.note", feature: "jobs") }
 
     static func post(_ body: String, jobID: String, api: APIClient, session: SessionController, outbox: FieldOutbox,
-                     reconcileSince: Date? = nil, onUnconfirmed: (Date) -> Void = { _ in }) async -> JobNotePostResult {
+                     onSaved: (JobNoteRecord) -> Void = { _ in }) async -> JobNotePostResult {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed("There’s nothing to add yet.") }
         guard trimmed.utf16.count <= maxLength else { return .failed("This note is too long for one job note.") }
         guard canPost(session) else { return .failed("Your role can’t add notes to this job.") }
-        let read = SessionRead(session)
-        func queue(attemptedSince: Date?) -> JobNotePostResult {
-            guard read.isCurrent(session), canPost(session),
-                  let actor = session.user?.id, let organization = session.activeOrganization?.id,
-                  outbox.captureContext(matchingActorID: actor, organizationID: organization) != nil else {
-                return .failed("The workspace changed. Check the job before saving this note.")
-            }
-            let entry = outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0,
-                                       attemptedSince: attemptedSince, requirePersistence: true, protectNoteRetry: true)
-            guard entry != nil else {
-                if let attemptedSince {
-                    onUnconfirmed(attemptedSince)
-                    return .failed("The office may have received this note. Free up space and save again to check before resending.")
-                }
-                return .failed("This phone couldn’t keep the note. Try again.")
-            }
-            return attemptedSince == nil ? .queued : .checking
-        }
-        // Retry the receipt, never a second direct POST after a lost response.
-        if session.isOffline || reconcileSince != nil { return queue(attemptedSince: reconcileSince) }
         guard !Task.isCancelled else { return .failed("The note wasn’t sent. Try again.") }
-        let started = Date()
+        let read = SessionRead(session)
+        let changed = JobNotePostResult.failed("The workspace changed. Check the job before saving this note.")
+        guard read.isCurrent(session), let actor = session.user?.id, let organization = session.activeOrganization?.id,
+              let context = outbox.captureContext(matchingActorID: actor, organizationID: organization) else { return changed }
+        func current() -> Bool {
+            read.isCurrent(session) && canPost(session) &&
+                outbox.captureContext(matchingActorID: actor, organizationID: organization) == context
+        }
+        // A repeated tap or a restored draft can arrive before reconciliation.
+        // Reuse the pending receipt only within this job and verified binding.
+        let payload = OutboxEntry.NotePayload(jobId: jobID, body: trimmed)
+        if let prior = outbox.pendingNotes(for: jobID).first(where: {
+            $0.actorId == actor && $0.organizationId == organization && $0.action == .note(payload)
+        }) {
+            guard prior.state == .pending else { return .failed("Review this note in Saved Work before trying again.") }
+            return prior.attempted == true ? .checking : .queued
+        }
+        let offline = session.isOffline || api.knownOffline
+        // The REST endpoint is append-only. Persist lookup-only state *before*
+        // dispatch. Even a process death during the POST must leave a receipt.
+        guard let receipt = outbox.enqueue(.note(payload), policyVersion: session.policyVersion ?? 0,
+                                           attemptedSince: offline ? nil : Date(), requirePersistence: true,
+                                           protectNoteRetry: true) else {
+            return .failed("This phone couldn’t keep the note. Free up space and try again.")
+        }
+        if offline { return .queued }
         do {
-            _ = try await api.addFieldNote(jobID, body: trimmed)
+            let saved = try await api.addFieldNote(jobID, body: trimmed)
+            guard current() else { return changed }
+            guard saved.jobId == jobID, saved.organizationId == organization,
+                  saved.authorUserId == actor, saved.body == trimmed else { return .checking }
+            outbox.dismiss(receipt)
+            onSaved(saved)
             return .saved
         } catch {
-            if error.neverReachedServer { return queue(attemptedSince: nil) }
-            if RetryKey<String>.isDefinite(error) {
+            guard current() else { return changed }
+            if RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429 {
+                outbox.dismiss(receipt)
                 return .failed(error.localizedDescription)
             }
-            // Dispatch already started. Cancellation, a malformed 201, a timeout
-            // or a server error can all hide a committed append. The outbox
-            // checks for this actor’s note without repeating the append.
-            return queue(attemptedSince: started)
+            // iOS can even report a disconnected network after the server
+            // accepted the note. Only reconciliation may retire this attempt.
+            return .checking
         }
     }
 }

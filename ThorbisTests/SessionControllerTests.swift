@@ -82,9 +82,16 @@ final class SessionControllerTests: XCTestCase {
                 await JobNotePoster.post(body, jobID: job, api: api, session: session, outbox: box)
             }
             if let gate {
+                defer { gate.release() }
                 try await waitForRequests([path])
+                let reopened = FieldOutbox(directory: dir, defaults: isolatedDefaults())
+                reopened.bind(actorID: actor, organizationID: first)
+                XCTAssertEqual(reopened.entries.first?.protectNoteRetry, true)
+                XCTAssertEqual(reopened.entries.first?.attempted, true)
+                let retry = await JobNotePoster.post(body, jobID: job, api: api, session: session, outbox: reopened)
+                XCTAssertEqual(retry, .checking)
+                XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
                 send.cancel()
-                gate.release()
             }
             let result = await send.value
             XCTAssertEqual(result, .checking)
@@ -109,6 +116,48 @@ final class SessionControllerTests: XCTestCase {
         let refusal = await JobNotePoster.post("New note", jobID: job, api: api, session: session, outbox: box)
         XCTAssertFalse(refusal.succeeded)
         XCTAssertTrue(box.entries.isEmpty)
+    }
+
+    func testNoteComposerRequiresStorageBeforeSendingAndRetainsAnAmbiguousDisconnect() async throws {
+        let writer = catalog.replacingOccurrences(of: "customer.view", with: "job.note")
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, writer), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let job = "019f0000-0000-7000-8000-0000000000a1"
+        let path = "/v1/jobs/\(job)/notes"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let blocked = dir.appendingPathComponent("storage-full")
+        try Data().write(to: blocked)
+        let full = FieldOutbox(directory: blocked, defaults: isolatedDefaults())
+        full.bind(actorID: actor, organizationID: first)
+        URLProtocolFixture.setRoutes([path: .init(201, "{}")])
+        let failed = await JobNotePoster.post("Read meter", jobID: job, api: api, session: session, outbox: full)
+        XCTAssertFalse(failed.succeeded)
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+        XCTAssertTrue(full.entries.isEmpty)
+
+        let box = FieldOutbox(directory: dir, defaults: isolatedDefaults())
+        box.bind(actorID: actor, organizationID: first)
+        let saved = #"{"id":"\#(UUID().uuidString.lowercased())","organizationId":"\#(first)","jobId":"\#(job)","authorUserId":"\#(actor)","body":"Read meter","createdAt":"2026-12-28T12:00:00Z"}"#
+        URLProtocolFixture.setRoutes([path: .init(201, saved)])
+        var appended: [String] = []
+        let result = await JobNotePoster.post(" Read meter ", jobID: job, api: api, session: session, outbox: box) {
+            appended.append($0.body)
+        }
+        XCTAssertEqual(result, .saved)
+        XCTAssertEqual(appended, ["Read meter"])
+        XCTAssertTrue(box.entries.isEmpty)
+        URLProtocolFixture.setRoutes([path: URLProtocolFixture.offline])
+        let lost = await JobNotePoster.post("Replaced valve", jobID: job, api: api, session: session, outbox: box)
+        XCTAssertEqual(lost, .checking)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
+        URLProtocolFixture.setRoutes([path: .init(200, #"{"items":[]}"#)])
+        await box.drain(api: api, useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertNotNil(box.entries.first?.stuckReason)
     }
 
     func testReducedScopeInvalidatesMoneyEvenWhenTheInvoiceCapabilityRemains() async {

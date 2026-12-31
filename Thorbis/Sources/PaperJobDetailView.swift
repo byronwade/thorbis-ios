@@ -272,6 +272,7 @@ struct JobDetailView: View {
     @State private var wrapUpStageOpen = false
     @State private var fieldPhotoCapture: MediaCaptureRequest?
     @State private var showFieldNoteSheet = false
+    @State private var fieldNoteError: String?
     @State private var fieldSignatureInvoice: InvoiceRecord?
     @State private var fieldEditEstimate: EstimateRecord?
     /// The visit was under way on this screen, so a job paid and completed here stays on Paper F6
@@ -2655,7 +2656,7 @@ struct JobDetailView: View {
                 })
             }
         Color.clear
-            .sheet(isPresented: $showFieldNoteSheet) { SheetSurface { fieldNoteEditorSheet } }
+            .sheet(isPresented: $showFieldNoteSheet, onDismiss: { fieldNoteError = nil }) { SheetSurface { fieldNoteEditorSheet } }
         Color.clear
             .sheet(item: $fieldSignatureInvoice) { invoice in SheetSurface { fieldSignatureSheet(invoice) } }
         Color.clear
@@ -2700,12 +2701,15 @@ struct JobDetailView: View {
                     .font(Theme.font(16))
                     .lineLimit(3...8)
                     .fieldWell()
+                    .disabled(busy)
                 QuickNotesRow { phrase in note = NoteDraftText.joined(note, phrase) }
+                    .disabled(busy)
+                if let fieldNoteError { ErrorBanner(message: fieldNoteError) }
                 Spacer(minLength: 0)
                 PaperActionBar(title: "Save note", symbol: "checkmark", busy: busy, disabled: !canSaveNote || busy) {
                     Task {
                         await saveNote()
-                        if error == nil { showFieldNoteSheet = false }
+                        if fieldNoteError == nil && note.isEmpty { showFieldNoteSheet = false }
                     }
                 }
             }
@@ -2717,6 +2721,7 @@ struct JobDetailView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(busy)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .thorbisSheetSurface()
@@ -6121,32 +6126,24 @@ struct JobDetailView: View {
         await store.refresh(api)
     }
     private func saveNote() async {
-        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if session.isOffline {
-            outbox.enqueue(.note(.init(jobId: jobId, body: trimmed)), policyVersion: session.policyVersion ?? 0)
-            note = ""
-            return
-        }
+        guard !busy else { return }
         busy = true
         defer { busy = false }
-        let started = Date()
-        do {
-            let saved = try await api.addFieldNote(jobId, body: note.trimmingCharacters(in: .whitespacesAndNewlines))
-            notes.append(saved)
-            note = ""
-            error = nil
-            await loadCloseout()
-        } catch is CancellationError {} catch {
-            if error.isConnectivityFailure {
-                // A timeout or a dropped connection may have reached the server, so the replay looks
-                // for the note from `started` on first. A send that never left the phone is just resent.
-                outbox.enqueue(.note(.init(jobId: jobId, body: trimmed)), policyVersion: session.policyVersion ?? 0,
-                               attemptedSince: error.neverReachedServer ? nil : started)
-                note = ""
-            } else {
-                self.error = error.localizedDescription
-            }
+        fieldNoteError = nil
+        let submitted = note
+        let read = SessionRead(session)
+        let result = await JobNotePoster.post(submitted, jobID: jobId, api: api, session: session, outbox: outbox) { saved in
+            if !notes.contains(where: { $0.id == saved.id }) { notes.append(saved) }
         }
+        guard read.isCurrent(session) else { return }
+        guard result.succeeded else {
+            if showFieldNoteSheet { fieldNoteError = result.message }
+            else { error = result.message }
+            return
+        }
+        if note == submitted { note = "" }
+        error = nil
+        if result == .saved { await loadCloseout() }
     }
 }
 

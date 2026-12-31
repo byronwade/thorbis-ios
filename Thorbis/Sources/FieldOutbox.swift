@@ -820,6 +820,34 @@ final class FieldOutbox: ObservableObject {
         case stop
     }
 
+    /// A command can be replayed by ID. A switch to REST after a lost reply
+    /// must keep that same note lookup-only, including after an app restart.
+    private func prepareNoteCommands(_ batch: [OutboxEntry]) -> Bool {
+        let fresh = Set(batch.filter { $0.protectNoteRetry == true && $0.attempted != true }.map(\.id))
+        guard !fresh.isEmpty else { return true }
+        let before = entries
+        let started = Date()
+        for index in entries.indices where fresh.contains(entries[index].id) {
+            entries[index].attempted = true
+            entries[index].attemptedSince = started
+        }
+        guard persist() else {
+            entries = before
+            return false
+        }
+        return true
+    }
+
+    /// An explicit command refusal permits a first REST attempt only when
+    /// there was no earlier uncertain command for this same note.
+    private func allowRESTFallback(_ entry: OutboxEntry, index: Int) {
+        entries[index].restOnly = true
+        if entry.protectNoteRetry == true {
+            entries[index].attempted = entry.attempted
+            entries[index].attemptedSince = entry.attemptedSince
+        }
+    }
+
     /// Sends one batch and settles each change the server answered for.
     private func sendCommands(_ batch: [OutboxEntry], api: APIClient, current: @MainActor () -> Bool) async -> BatchResult {
         struct Envelope: Encodable {
@@ -856,6 +884,7 @@ final class FieldOutbox: ObservableObject {
         var sent = 0
         do {
             guard current() else { return .stop }
+            guard prepareNoteCommands(batch) else { return .failed }
             let result: Result = try await api.send("POST", "/v1/commands", body: Batch(commands: envelopes))
             guard current() else { return .stop }
             let outcomes = Dictionary(result.outcomes.map { ($0.commandId, $0) }, uniquingKeysWith: { first, _ in first })
@@ -868,7 +897,7 @@ final class FieldOutbox: ObservableObject {
                     finish(entry.id, delivered: true)
                     sent += 1
                 } else if outcome.category == "policy_superseded" {
-                    if let index = entries.firstIndex(where: { $0.id == entry.id }) { entries[index].restOnly = true }
+                    if let index = entries.firstIndex(where: { $0.id == entry.id }) { allowRESTFallback(entry, index: index) }
                 } else if waitingJobs.contains(entry.jobID) || !OutboxSendFailure.isRefusal(category: outcome.category) {
                     // The server failed on this change, or on an earlier one of the same job that this
                     // one needs ("Arrived" is refused while "On my way" is missing). Neither is an
@@ -898,10 +927,10 @@ final class FieldOutbox: ObservableObject {
             guard current() else { return .stop }
             for entry in batch {
                 guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { continue }
-                entries[index].restOnly = true
+                allowRESTFallback(entry, index: index)
                 // An earlier batch holding this note may have reached the server before its answer
                 // was lost. The note route cannot spot a repeat, so it looks for the note first.
-                if case .note = entries[index].action {
+                if case .note = entries[index].action, entry.protectNoteRetry != true {
                     entries[index].attempted = true
                     if entries[index].attemptedSince == nil { entries[index].attemptedSince = entries[index].createdAt }
                 }
@@ -1082,7 +1111,7 @@ final class FieldOutbox: ObservableObject {
             guard current() else { return .stop }
             let failure = Self.failure(error)
             if entry.protectNoteRetry == true, entry.attempted != true,
-               error.neverReachedServer || RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429,
+               RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429,
                let index = entries.firstIndex(where: { $0.id == entry.id }) {
                 // A proven non-delivery may be retried normally.
                 entries[index] = entry

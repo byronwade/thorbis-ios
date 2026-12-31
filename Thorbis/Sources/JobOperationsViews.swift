@@ -228,7 +228,6 @@ struct JobCloseoutView: View {
     @State private var draftNote = ""
     @State private var noteBusy = false
     @State private var noteError: String?
-    @State private var noteReconcileSince: Date?
     @State private var photoCapture: MediaCaptureRequest?
     @State private var openPhotos = false
     @State private var showSignSheet = false
@@ -1000,7 +999,6 @@ struct JobCloseoutView: View {
         case .addNote:
             draftNote = ""
             noteError = nil
-            noteReconcileSince = nil
             showNoteSheet = true
         case .addPhoto:
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -1051,7 +1049,7 @@ struct JobCloseoutView: View {
             VStack(alignment: .leading, spacing: 16) {
                 PaperSheetTitle(title: "Add job note")
                 wellField("What did you find or complete?", text: $draftNote)
-                    .disabled(noteBusy || noteReconcileSince != nil)
+                    .disabled(noteBusy)
                 if let noteError { ErrorBanner(message: noteError) }
                 Spacer(minLength: 0)
                 PaperActionBar(title: "Save note", symbol: "checkmark", busy: noteBusy,
@@ -1078,14 +1076,12 @@ struct JobCloseoutView: View {
         noteBusy = true
         noteError = nil
         defer { noteBusy = false }
-        let result = await JobNotePoster.post(draftNote, jobID: jobID, api: api, session: session, outbox: outbox,
-                                              reconcileSince: noteReconcileSince) { noteReconcileSince = $0 }
+        let result = await JobNotePoster.post(draftNote, jobID: jobID, api: api, session: session, outbox: outbox)
         guard result.succeeded else {
             noteError = result.message
             return
         }
         draftNote = ""
-        noteReconcileSince = nil
         showNoteSheet = false
         await load()
     }

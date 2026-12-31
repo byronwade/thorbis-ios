@@ -333,6 +333,54 @@ final class FieldOutboxTests: XCTestCase {
         XCTAssertEqual((try replayBody(manual, age: 0)["arrival"] as? [String: Any])?["method"] as? String, "manual")
     }
 
+    func testGuardedCommandPreservesItsIdentityAcrossDisconnectAndTransportChange() async throws {
+        let box = outbox()
+        let entry = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Gate")),
+            policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
+        await box.drain(api: api([URLProtocolFixture.offline]), useCommandEndpoint: true)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands"])
+        let restored = outbox()
+        XCTAssertEqual(restored.entries.first?.id, entry.id)
+        XCTAssertEqual(restored.entries.first?.attempted, true)
+        XCTAssertEqual(restored.entries.first?.viaCommand, true)
+        await restored.drain(api: api([.init(200, #"{"items":[]}"#)]), useCommandEndpoint: false, retryNow: true)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertNotNil(restored.entries.first?.stuckReason)
+        await restored.drain(api: api([.init(200, #"{"outcomes":[{"commandId":"\#(entry.id)","status":"duplicate"}]}"#)]),
+                             useCommandEndpoint: true, retryNow: true)
+        XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands"])
+        XCTAssertTrue(restored.entries.isEmpty)
+    }
+
+    func testGuardedCommandCanFallbackWhenRefusedButCannotRepeatALostAttempt() async throws {
+        for lost in [false, true] {
+            let box = outbox()
+            let entry = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Valve")),
+                policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
+            if lost { await box.drain(api: api([URLProtocolFixture.timedOut]), useCommandEndpoint: true) }
+            let reply = lost ? URLProtocolFixture.Reply(200, #"{"items":[]}"#)
+                : .init(201, noteJSON("Valve", at: Date()))
+            await box.drain(api: api([.init(400, #"{"title":"Refused","status":400}"#), reply]),
+                            useCommandEndpoint: true, retryNow: true)
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), lost ? ["POST", "GET"] : ["POST", "POST"])
+            XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands", "/v1/jobs/\(jobA)/notes"])
+            XCTAssertEqual(box.entries.isEmpty, !lost)
+            if lost { box.dismiss(entry) }
+        }
+    }
+
+    func testRESTDisconnectKeepsGuardedAttemptLookupOnly() async throws {
+        let box = outbox()
+        box.enqueue(.note(.init(jobId: jobA, body: "Fan checked")),
+                    policyVersion: 1, requirePersistence: true, protectNoteRetry: true)
+        await box.drain(api: api([URLProtocolFixture.offline]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
+        let reopened = outbox()
+        await reopened.drain(api: api([.init(200, #"{"items":[]}"#)]), useCommandEndpoint: true, retryNow: true)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertNotNil(reopened.entries.first?.stuckReason)
+    }
+
     func testOfflineCloseoutWithoutCommandSyncCannotAppendTwiceAcrossRelaunch() async throws {
         let box = outbox()
         let draft = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Tank fitted")),
