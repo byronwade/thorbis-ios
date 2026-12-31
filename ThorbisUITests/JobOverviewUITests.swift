@@ -139,10 +139,10 @@ final class JobOverviewUITests: XCTestCase {
     private func activityFilterMenu(in app: XCUIApplication, selected: String,
                                     file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let menu = app.buttons["record-filter-menu"]
-        let content = app.usesTabletLayout ? app.scrollViews.containing(.button, identifier: "record-filter-menu").firstMatch
-                                           : app.scrollViews.firstMatch
-        for _ in 0..<6 where !app.thorbisCanReach(menu) {
-            if content.exists { content.swipeUp(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+        if !app.thorbisWaitToReach(menu, timeout: 3) {
+            for _ in 0..<6 where !app.thorbisCanReach(menu) {
+                drag(app, up: true)
+            }
         }
         XCTAssertTrue(app.thorbisWaitToReach(menu, timeout: 5), file: file, line: line)
         XCTAssertTrue(menu.wait(for: \.label, toEqual: "Show, " + selected, timeout: 5), menu.label, file: file, line: line)
