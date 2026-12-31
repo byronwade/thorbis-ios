@@ -628,7 +628,7 @@ private struct MarketingCampaignEditor: View {
         let saved = MarketingCampaignNote(id: record?.id ?? UUID().uuidString, name: title, channel: channel,
                                           startsOn: first, endsOn: last, costCents: cents,
                                           note: words.isEmpty ? nil : words,
-                                          createdAt: record?.createdAt ?? ISO8601DateFormatter().string(from: Date()))
+                                          createdAt: record?.createdAt ?? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
         do { try onSave(saved); dismiss() }
         catch { self.error = error.localizedDescription }
     }

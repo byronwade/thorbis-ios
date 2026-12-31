@@ -153,7 +153,7 @@ final class ReceiptsStore {
         self.fileURL = urls.file
         self.imagesURL = urls.images
         if FileManager.default.fileExists(atPath: urls.file.path) {
-            self.book = try JSONDecoder().decode(ReceiptsBook.self, from: Data(contentsOf: urls.file))
+            self.book = try ThorbisAPICoding.makeDecoder().decode(ReceiptsBook.self, from: Data(contentsOf: urls.file))
         } else {
             self.book = ReceiptsBook()
         }

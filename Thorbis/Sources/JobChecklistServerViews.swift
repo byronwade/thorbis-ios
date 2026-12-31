@@ -483,7 +483,7 @@ enum ChecklistPreviewData {
         .init(id: "coil", label: "Outdoor coil clean and clear"),
     ], revision: 4, archivedAt: "2026-10-02T15:00:00Z", updatedAt: nil)
 
-    static func stamp(_ minutesAgo: Double) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutesAgo * 60)) }
+    static func stamp(_ minutesAgo: Double) -> String { ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-minutesAgo * 60)) }
 
     static var runs: [ServerChecklistRun] {
         let me = PaperPreview.actorID

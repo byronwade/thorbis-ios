@@ -39,7 +39,7 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
     private var mintFailed = false
     private var flags: [String] { ProcessInfo.processInfo.arguments }
     private var org: String { workspaceChanged ? "00000000-0000-4000-8000-000000000003" : PaperPreview.organizationID }
-    private var now: String { ISO8601DateFormatter().string(from: Date()) }
+    private var now: String { ThorbisAPICoding.makeISO8601Formatter().string(from: Date()) }
     private var ids: [String] {
         if flags.contains("--paper-preview-handoff-many-estimates") {
             return [Self.a, Self.b] + (1...38).map { String(format: "00000000-0000-4000-8000-%012d", 82000 + $0) }
@@ -211,7 +211,7 @@ final class JobEstimateHandoffPreview: @unchecked Sendable {
         requests.append(["method": method, "path": path, "query": url.query ?? ""])
         let input = data(request)
         let body = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any] ?? [:]
-        let expiry = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
+        let expiry = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(3600))
         if path == "/api/auth/get-session" {
             if sessionEnded { return .init(status: 200, payload: NSNull()) }
             var session: [String: Any] = ["userId": PaperPreview.actorID, "expiresAt": expiry]

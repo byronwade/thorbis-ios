@@ -60,7 +60,7 @@ final class InboxLocalDrafts: ObservableObject {
             id: id, channel: channel, recipient: recipient, subject: channel == .email ? subject.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             body: body, status: mode == .queue ? .queued : .draft,
             scheduledAt: mode == .queue && channel == .sms ? scheduledAt : nil,
-            createdAt: existing?.createdAt ?? ISO8601DateFormatter().string(from: Date()))
+            createdAt: existing?.createdAt ?? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
         messages.removeAll { $0.id == id }
         messages.insert(message, at: 0)
         return message
@@ -203,7 +203,7 @@ struct InboxLocalDraftView: View {
                         throw Problem(title: "Session changed", status: nil, detail: nil)
                     }
                     let scheduled = saved.channel == .sms && mode == .queue && saved.scheduleText
-                        ? ISO8601DateFormatter().string(from: saved.scheduledDate) : nil
+                        ? ThorbisAPICoding.makeISO8601Formatter().string(from: saved.scheduledDate) : nil
                     try inbox.save(id: saved.id, channel: saved.channel, recipient: saved.recipient,
                                    subject: saved.subject, body: saved.body, mode: mode, scheduledAt: scheduled)
                     actionError = nil

@@ -21,7 +21,7 @@ struct TrainingCredential: Codable, Identifiable, Equatable, Hashable {
 
     init(id: String = UUID().uuidString, name: String, number: String? = nil, issuer: String? = nil,
          expiresOn: String? = nil, photoFile: String? = nil, notes: String? = nil,
-         createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.name = name; self.number = number; self.issuer = issuer
         self.expiresOn = expiresOn; self.photoFile = photoFile; self.notes = notes; self.createdAt = createdAt
     }
@@ -37,7 +37,7 @@ struct TrainingCourse: Codable, Identifiable, Equatable, Hashable {
     let createdAt: String
 
     init(id: String = UUID().uuidString, title: String, link: String? = nil, progress: String? = nil,
-         done: Bool = false, createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         done: Bool = false, createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.title = title; self.link = link; self.progress = progress
         self.done = done; self.createdAt = createdAt
     }
@@ -215,7 +215,7 @@ final class TrainingRecords {
         fileURL = root.appendingPathComponent("\(name).json")
         photosURL = root.appendingPathComponent("\(name)-cards", isDirectory: true)
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            book = try JSONDecoder().decode(TrainingBook.self, from: Data(contentsOf: fileURL))
+            book = try ThorbisAPICoding.makeDecoder().decode(TrainingBook.self, from: Data(contentsOf: fileURL))
         } else {
             book = TrainingBook()
         }

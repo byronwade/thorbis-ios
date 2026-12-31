@@ -311,7 +311,7 @@ final class MenuLayout: ObservableObject {
         self.navigationStyle = PhoneNavigationStyle.resolve(
             saved: preview ? nil : defaults.string(forKey: PhoneNavigationStyle.key), isPad: isPad,
             preview: preview, previewFlag: previewFlag ?? (preview ? PhoneNavigationStyle.previewFlag : nil))
-        let stored = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+        let stored = defaults.data(forKey: key).flatMap { try? ThorbisAPICoding.makeDecoder().decode(Stored.self, from: $0) }
         // Unknown ids (from a newer or older app) are ignored rather than breaking the layout.
         let tabs = stored?.tabs.compactMap(MenuItem.init(rawValue:)) ?? Self.defaultTabs
         self.tabs = Array(NSOrderedSet(array: tabs).array.compactMap { $0 as? MenuItem }.prefix(Self.maxTabs))
@@ -437,7 +437,7 @@ final class MenuLayout: ObservableObject {
     }
 
     private func restorePhoneLayout() {
-        let stored = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+        let stored = defaults.data(forKey: key).flatMap { try? ThorbisAPICoding.makeDecoder().decode(Stored.self, from: $0) }
         applying = true
         defer { applying = false }
         tabs = Array((stored?.tabs.compactMap(MenuItem.init(rawValue:)) ?? roleDefaultTabs).prefix(Self.maxTabs))

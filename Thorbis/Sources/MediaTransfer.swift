@@ -103,7 +103,7 @@ final class MediaTransfer {
         let request = FieldMediaRegistrationRequest(clientAssetId: clientAssetID, kind: kind,
                                                     mime: mime, sizeBytes: data.count,
                                                     originalFilename: originalFilename, contentHash: hash,
-                                                    capturedAt: ISO8601DateFormatter().string(from: capturedAt ?? Date()),
+                                                    capturedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: capturedAt ?? Date()),
                                                     tags: tags.isEmpty ? nil : tags, caption: caption)
         try verify(generation)
         guard currentAuthority() else { throw CancellationError() }

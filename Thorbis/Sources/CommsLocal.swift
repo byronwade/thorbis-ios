@@ -198,7 +198,7 @@ final class CommsLocalStore: ObservableObject {
         if let file {
             do {
                 let data = try Data(contentsOf: file)
-                let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+                let snapshot = try ThorbisAPICoding.makeDecoder().decode(Snapshot.self, from: data)
                 threads = snapshot.threads
                 callFlags = snapshot.callFlags
                 cannedReplies = snapshot.cannedReplies ?? CommsCannedReply.builtIns
@@ -280,7 +280,7 @@ final class CommsLocalStore: ObservableObject {
 
     var storageBlocked: Bool { persistenceUncertain || (requiresPersistence && file == nil) }
     private var canMutate: Bool { isActive && !storageBlocked }
-    private var stamp: String { ISO8601DateFormatter().string(from: now()) }
+    private var stamp: String { ThorbisAPICoding.makeISO8601Formatter().string(from: now()) }
 
     private func cancelPendingComposingSave() {
         composingSaveTask?.cancel()
@@ -435,7 +435,7 @@ final class CommsLocalStore: ObservableObject {
         guard canMutate, !text.isEmpty, thread(id) != nil else { return false }
         let message = CommsLocalMessage(id: UUID().uuidString.lowercased(), channel: .sms, direction: .outbound, at: stamp, body: text,
                                         status: scheduledAt == nil ? .draft : .queued,
-                                        scheduledAt: scheduledAt.map { ISO8601DateFormatter().string(from: $0) })
+                                        scheduledAt: scheduledAt.map { ThorbisAPICoding.makeISO8601Formatter().string(from: $0) })
         var candidate = threads
         guard let index = candidate.firstIndex(where: { $0.id == id }) else { return false }
         candidate[index].messages.append(message)
@@ -611,7 +611,7 @@ final class CommsLocalStore: ObservableObject {
     /// Sample conversations for `--paper-preview` only; the real app starts empty.
     func seedPreview() {
         let base = now()
-        func at(_ minutesAgo: Double) -> String { ISO8601DateFormatter().string(from: base.addingTimeInterval(-minutesAgo * 60)) }
+        func at(_ minutesAgo: Double) -> String { ThorbisAPICoding.makeISO8601Formatter().string(from: base.addingTimeInterval(-minutesAgo * 60)) }
         threads = [
             CommsLocalThread(id: "t-preview-text", contactName: "Danielle Marlowe", phone: "(555) 010-0144", email: nil, channel: .sms,
                              subject: nil, unread: !ProcessInfo.processInfo.arguments.contains("--paper-preview-inbox-read-text"), flags: CommsThreadFlags(), messages: [
@@ -779,7 +779,7 @@ final class KeychainCommsEmailRecoveryStore: CommsEmailRecoveryStoring {
         let status = SecItemCopyMatching(item as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw RecoveryError.keychain(status) }
-        return try JSONDecoder().decode(CommsEmailRecovery.self, from: data)
+        return try ThorbisAPICoding.makeDecoder().decode(CommsEmailRecovery.self, from: data)
     }
     func save(_ value: CommsEmailRecovery, scope: CommsEmailRecoveryScope) throws {
         #if DEBUG

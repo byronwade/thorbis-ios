@@ -66,7 +66,7 @@ enum MediaParts {
                              digest: MediaFileDigest, capturedAt: Date, tags: [String], caption: String?) -> FieldMediaRegistrationRequest {
         FieldMediaRegistrationRequest(clientAssetId: clientAssetID, kind: kind, mime: mime, sizeBytes: digest.sizeBytes,
                                       originalFilename: originalFilename, contentHash: digest.contentHash,
-                                      capturedAt: ISO8601DateFormatter().string(from: capturedAt),
+                                      capturedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: capturedAt),
                                       tags: tags.isEmpty ? nil : tags, caption: caption,
                                       partHashes: isLarge(digest.sizeBytes) ? digest.partHashes : nil)
     }

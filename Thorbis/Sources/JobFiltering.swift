@@ -54,12 +54,12 @@ enum JobFiltering {
     nonisolated(unsafe) private static var parsed: [String: Parsed] = [:]
     private static let parsedLock = NSLock()
     nonisolated(unsafe) static let isoFractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
+        let formatter = ThorbisAPICoding.makeISO8601Formatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
     nonisolated(unsafe) static let isoPlain: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
+        let formatter = ThorbisAPICoding.makeISO8601Formatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
     }()

@@ -70,7 +70,7 @@ enum JobScheduleSelection {
     static func request(for job: JobRecord, selectedDate: Date, timeZone: TimeZone,
                         calendar: Calendar = .current) -> FieldScheduleRequest? {
         let start = minutePrecision(selectedDate)
-        let formatter = ISO8601DateFormatter()
+        let formatter = ThorbisAPICoding.makeISO8601Formatter()
         let window: FieldArrivalWindow
         if job.scheduledFor != nil {
             // A moved visit keeps the length the customer was promised; only the server knows it.

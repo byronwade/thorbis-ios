@@ -43,7 +43,7 @@ final class KeychainSessionSnapshotStore: SessionSnapshotStoring, @unchecked Sen
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(SessionSnapshot.self, from: data)
+        return try? ThorbisAPICoding.makeDecoder().decode(SessionSnapshot.self, from: data)
     }
 
     func save(_ snapshot: SessionSnapshot) {

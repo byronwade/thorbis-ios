@@ -927,7 +927,7 @@ private struct TrainingCredentialEditor: View {
         let saved = TrainingCredential(id: record?.id ?? UUID().uuidString, name: title, number: clean(number),
                                        issuer: clean(issuer), expiresOn: expires.map { LearnDay.string(from: $0) },
                                        photoFile: record?.photoFile, notes: clean(notes),
-                                       createdAt: record?.createdAt ?? ISO8601DateFormatter().string(from: Date()))
+                                       createdAt: record?.createdAt ?? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
         do { try onSave(saved, change); dismiss() }
         catch { self.error = error.localizedDescription }
     }
@@ -1016,7 +1016,7 @@ private struct TrainingCourseEditor: View {
         let note = progress.trimmingCharacters(in: .whitespacesAndNewlines)
         let saved = TrainingCourse(id: record?.id ?? UUID().uuidString, title: name,
                                    link: address.isEmpty ? nil : address, progress: note.isEmpty ? nil : note, done: done,
-                                   createdAt: record?.createdAt ?? ISO8601DateFormatter().string(from: Date()))
+                                   createdAt: record?.createdAt ?? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
         do { try onSave(saved); dismiss() }
         catch { self.error = error.localizedDescription }
     }

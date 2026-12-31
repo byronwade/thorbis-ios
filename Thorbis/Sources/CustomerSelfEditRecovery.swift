@@ -51,7 +51,7 @@ final class KeychainCustomerSelfEditRecoveryStore: CustomerSelfEditRecoveryStori
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw RecoveryError.keychain(status) }
-        return try JSONDecoder().decode(CustomerSelfEditRecovery.self, from: data)
+        return try ThorbisAPICoding.makeDecoder().decode(CustomerSelfEditRecovery.self, from: data)
     }
 
     func save(_ recovery: CustomerSelfEditRecovery, scope: CustomerSelfEditRecoveryScope) throws {

@@ -42,7 +42,7 @@ struct PendingOrganizationFacts {
     }
 
     private func load() -> [String: [Change]] {
-        defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([String: [Change]].self, from: $0) } ?? [:]
+        defaults.data(forKey: storageKey).flatMap { try? ThorbisAPICoding.makeDecoder().decode([String: [Change]].self, from: $0) } ?? [:]
     }
 
     private func store(_ all: [String: [Change]]) {
@@ -129,7 +129,7 @@ final class ReviewRequestsModel: ObservableObject {
 
     private func cached(organizationID: String) -> Cached? {
         UserDefaults.standard.data(forKey: cacheKey)
-            .flatMap { try? JSONDecoder().decode(Cached.self, from: $0) }
+            .flatMap { try? ThorbisAPICoding.makeDecoder().decode(Cached.self, from: $0) }
             .flatMap { $0.organizationID == organizationID.lowercased() ? $0 : nil }
     }
 

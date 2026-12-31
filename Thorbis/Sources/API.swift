@@ -564,20 +564,20 @@ final class APIClient: ObservableObject {
     }
 
     private func decodeResponse<T: Decodable>(_ response: DataResponse) throws -> T {
-        if response.data.isEmpty, let empty = try? JSONDecoder().decode(T.self, from: Data("{}".utf8)) { return empty }
-        do { return try JSONDecoder().decode(T.self, from: response.data) }
+        if response.data.isEmpty, let empty = try? ThorbisAPICoding.makeDecoder().decode(T.self, from: Data("{}".utf8)) { return empty }
+        do { return try ThorbisAPICoding.makeDecoder().decode(T.self, from: response.data) }
         catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     func sendPublic<T: Decodable>(_ method: String, _ path: String) async throws -> T {
         let response = try await sendData(method, path, body: Optional<String>.none, authed: false, handleCookies: false)
-        do { return try JSONDecoder().decode(T.self, from: response.data) }
+        do { return try ThorbisAPICoding.makeDecoder().decode(T.self, from: response.data) }
         catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
     func sendPublic<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B) async throws -> T {
         let response = try await sendData(method, path, body: body, authed: false, handleCookies: false)
-        do { return try JSONDecoder().decode(T.self, from: response.data) }
+        do { return try ThorbisAPICoding.makeDecoder().decode(T.self, from: response.data) }
         catch { throw Problem(title: "Invalid API response", status: response.status, detail: nil) }
     }
 
@@ -859,13 +859,13 @@ final class APIClient: ObservableObject {
                     JobDetailCache.setDocumentAccess(id: String(parts[2]), invoice: parts[1] == "invoices", scope: copyScope, allowed: false)
                 }
             }
-            noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
-            if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
+            noteFailure(method, path, status: code, title: (try? ThorbisAPICoding.makeDecoder().decode(Problem.self, from: data))?.title)
+            if let decoded = try? ThorbisAPICoding.makeDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
                 throw Problem(title: decoded.title, status: code, detail: decoded.detail, code: decoded.code,
                               category: decoded.category, errors: decoded.errors, calculatedTotalAmount: decoded.calculatedTotalAmount)
             }
-            if let decoded = try? JSONDecoder().decode(AuthError.self, from: data),
+            if let decoded = try? ThorbisAPICoding.makeDecoder().decode(AuthError.self, from: data),
                decoded.code != nil || decoded.message != nil {
                 // A name refusal keeps its code and the name rule's problem, so the form can show
                 // the problem under the name field. Every other answer is thrown as before.

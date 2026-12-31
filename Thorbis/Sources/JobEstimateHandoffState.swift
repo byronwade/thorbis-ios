@@ -140,7 +140,7 @@ final class CustomerEstimateHandoffContext: ObservableObject, Identifiable {
         guard current(), canApprove() else { return .notSubmitted }
         if signature == nil {
             guard let data = png() else { return .notSubmitted }
-            _ = try freezeSignature(signerName: signer, png: data, signedAt: signedAt ?? ISO8601DateFormatter().string(from: Date()))
+            _ = try freezeSignature(signerName: signer, png: data, signedAt: signedAt ?? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
         }
         try await validate()
         if drawn {
@@ -793,7 +793,7 @@ final class JobEstimateBatchApproval: ObservableObject {
     struct Capture: Equatable {
         let signerName: String; let png: Data
         /// When the customer signed, the same for every estimate however late its own approval runs.
-        var signedAt = ISO8601DateFormatter().string(from: Date())
+        var signedAt = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())
     }
 
     let order: [String]

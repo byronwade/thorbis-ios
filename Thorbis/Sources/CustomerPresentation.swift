@@ -821,7 +821,7 @@ struct CustomerEstimatePresentation: View {
                 let mediaID = try await uploadSignature(jobID: jobID)
                 try Task.checkCancellation()
                 guard currentAuthority(), generation == api.requestGeneration else { return }
-                let input = FieldSignatureInput(signerName: signer, signedAt: ISO8601DateFormatter().string(from: Date()), imageMediaId: mediaID)
+                let input = FieldSignatureInput(signerName: signer, signedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date()), imageMediaId: mediaID)
                 let approved = try await api.approveFieldEstimate(flow.estimate.id, revisionNumber: revision.revisionNumber, signature: input)
                 guard currentAuthority(), generation == api.requestGeneration else { return }
                 onApproved(approved)
@@ -1366,7 +1366,7 @@ struct CustomerInvoicePresentation: View {
                 originalFilename: "signature.png", data: data, tags: ["signature"],
                 expectedOrganizationID: invoice.organizationId, currentAuthority: { currentAuthority() })
             guard currentAuthority() else { return }
-            let input = FieldSignatureInput(signerName: signer, signedAt: ISO8601DateFormatter().string(from: Date()), imageMediaId: asset.id)
+            let input = FieldSignatureInput(signerName: signer, signedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date()), imageMediaId: asset.id)
             let updated = try await api.authorizeFieldInvoice(invoice.id, expectedLinesRevision: invoice.linesRevision, signature: input)
             guard currentAuthority() else { return }
             onSigned(updated)

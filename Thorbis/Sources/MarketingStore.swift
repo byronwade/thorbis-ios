@@ -144,7 +144,7 @@ struct MarketingCampaignNote: Codable, Identifiable, Equatable, Hashable {
 
     init(id: String = UUID().uuidString, name: String, channel: String = "Text", startsOn: String? = nil,
          endsOn: String? = nil, costCents: Int? = nil, note: String? = nil,
-         createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.name = name; self.channel = channel; self.startsOn = startsOn
         self.endsOn = endsOn; self.costCents = costCents; self.note = note; self.createdAt = createdAt
     }
@@ -220,7 +220,7 @@ final class MarketingRecords {
         let name = try LearnPartition.name(kind: "marketing", actorID: nil, organizationID: organizationID)
         fileURL = LearnPartition.root(directory).appendingPathComponent("\(name).json")
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            book = try JSONDecoder().decode(MarketingBook.self, from: Data(contentsOf: fileURL))
+            book = try ThorbisAPICoding.makeDecoder().decode(MarketingBook.self, from: Data(contentsOf: fileURL))
         } else {
             book = MarketingBook()
         }

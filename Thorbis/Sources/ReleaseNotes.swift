@@ -23,7 +23,7 @@ enum ReleaseNotes {
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
             .compactMap { (file: URL) -> ReleaseNote? in
                 guard let data = try? Data(contentsOf: file) else { return nil }
-                return try? JSONDecoder().decode(ReleaseNote.self, from: data)
+                return try? ThorbisAPICoding.makeDecoder().decode(ReleaseNote.self, from: data)
             }
     }
 

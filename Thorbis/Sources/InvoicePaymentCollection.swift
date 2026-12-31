@@ -17,7 +17,7 @@ final class InvoicePaymentIntentStore {
         guard let data = defaults.data(forKey: key(organizationID: organizationID, invoiceID: invoiceID)) else {
             return nil
         }
-        return try? JSONDecoder().decode(FieldRecordPaymentRequest.self, from: data)
+        return try? ThorbisAPICoding.makeDecoder().decode(FieldRecordPaymentRequest.self, from: data)
     }
 
     @discardableResult

@@ -144,7 +144,7 @@ struct LocalWorkspaceDraft: Identifiable {
     var values: [String: String] = [:]
 
     init(id: String = UUID().uuidString,
-         createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id
         self.createdAt = createdAt
     }

@@ -45,12 +45,12 @@ enum PerfProbe {
     static func runDateBenchmark() {
         guard ProcessInfo.processInfo.arguments.contains("--perf-probe") else { return }
         let base = Date(timeIntervalSince1970: 1_790_000_000)
-        let iso = ISO8601DateFormatter()
+        let iso = ThorbisAPICoding.makeISO8601Formatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let stamps = (0..<2000).map { iso.string(from: base.addingTimeInterval(Double($0 * 977))) }
         func legacy(_ raw: String?) -> Date? {
             guard let raw else { return nil }
-            let formatter = ISO8601DateFormatter()
+            let formatter = ThorbisAPICoding.makeISO8601Formatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             if let date = formatter.date(from: raw) { return date }
             formatter.formatOptions = [.withInternetDateTime]

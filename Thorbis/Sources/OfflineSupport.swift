@@ -50,7 +50,7 @@ struct WorkspaceCache {
 
     func load(actorID: String, organizationID: String) -> Contents? {
         guard let data = try? Data(contentsOf: file(actorID: actorID, organizationID: organizationID)) else { return nil }
-        return try? JSONDecoder().decode(Contents.self, from: data)
+        return try? ThorbisAPICoding.makeDecoder().decode(Contents.self, from: data)
     }
 
     func save(_ contents: Contents, actorID: String, organizationID: String) {
@@ -139,7 +139,7 @@ enum JobDetailCache {
 
     private static func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
         guard let directory, !name.contains("/"), !refusedDocuments.contains(name) else { return nil }
-        return (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
+        return (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? ThorbisAPICoding.makeDecoder().decode(type, from: $0) }
     }
 
     static func save(_ job: JobRecord) { write(job, "\(job.id).job.json") }

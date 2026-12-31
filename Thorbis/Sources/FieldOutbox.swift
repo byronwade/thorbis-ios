@@ -356,7 +356,7 @@ final class FieldOutbox: ObservableObject {
         return files
             .filter { $0.pathExtension == "json" && $0.lastPathComponent != current }
             .compactMap { try? Data(contentsOf: $0) }
-            .compactMap { try? JSONDecoder().decode([OutboxEntry].self, from: $0) }
+            .compactMap { try? ThorbisAPICoding.makeDecoder().decode([OutboxEntry].self, from: $0) }
             .reduce(0) { $0 + $1.count }
     }
 
@@ -373,7 +373,7 @@ final class FieldOutbox: ObservableObject {
         binding = UUID(); activeDrain = nil; syncing = false; lastSyncSent = 0
         identity = (actorID, organizationID)
         if let file, let data = try? Data(contentsOf: file) {
-            if let saved = try? JSONDecoder().decode([OutboxEntry].self, from: data) {
+            if let saved = try? ThorbisAPICoding.makeDecoder().decode([OutboxEntry].self, from: data) {
                 entries = saved
             } else {
                 // A queue this build can't read is set aside before the next save writes over it,
@@ -388,7 +388,7 @@ final class FieldOutbox: ObservableObject {
             entries = []
         }
         recordedPayments = recordedFile.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode([OutboxEntry.PaymentPayload].self, from: $0) } ?? []
+            .flatMap { try? ThorbisAPICoding.makeDecoder().decode([OutboxEntry.PaymentPayload].self, from: $0) } ?? []
     }
 
     /// Set up once, when the app starts, so it also holds when no screen is open (a Lock Screen
@@ -829,7 +829,7 @@ final class FieldOutbox: ObservableObject {
         }
         struct Batch: Encodable { let commands: [Envelope] }
         struct Result: Decodable { let outcomes: [OutboxOutcome] }
-        let stamp = ISO8601DateFormatter()
+        let stamp = ThorbisAPICoding.makeISO8601Formatter()
         stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let envelopes = batch.compactMap { entry in
             entry.command.map {

@@ -2187,7 +2187,7 @@ struct FollowUpBookingSheet: View {
         guard let (begins, ends) = window else { return }
         busy = true
         defer { busy = false }
-        let format = ISO8601DateFormatter()
+        let format = ThorbisAPICoding.makeISO8601Formatter()
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let request = FieldFollowUpBookingRequest(intentId: intentID,
                                                   requestedWindow: FieldAppointmentWindow(startsAt: format.string(from: begins), endsAt: format.string(from: ends)),

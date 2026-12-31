@@ -244,7 +244,7 @@ final class PendingMediaStore: ObservableObject {
     private func useFallback(_ item: PendingMedia, owner: PendingMediaScope) -> Bool {
         guard let path = try? unit(item, scope: owner),
               let data = try? Data(contentsOf: path.appendingPathComponent("fallback.json")),
-              let kept = try? JSONDecoder().decode(FallbackEnvelope.self, from: data) else { return false }
+              let kept = try? ThorbisAPICoding.makeDecoder().decode(FallbackEnvelope.self, from: data) else { return false }
         let copy = path.appendingPathComponent("fallback-payload")
         do {
             try commit(kept.media, scope: owner, size: kept.size, hash: kept.hash) { staging in
@@ -263,7 +263,7 @@ final class PendingMediaStore: ObservableObject {
         guard scope == owner, items.contains(media) else { throw StorageError.unbound }
         let path = try unit(media, scope: owner), payload = path.appendingPathComponent("payload")
         do {
-            let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
+            let envelope = try ThorbisAPICoding.makeDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
             guard envelope.scope == owner, envelope.media == media, Self.accepts(media, size: envelope.size) else { throw StorageError.unreadable }
             let digest = try await Task.detached(priority: .utility) { try MediaParts.digest(of: payload) }.value
             guard digest.sizeBytes == envelope.size, digest.contentHash == envelope.hash else { throw StorageError.unreadable }
@@ -283,7 +283,7 @@ final class PendingMediaStore: ObservableObject {
     private func savedSize(_ media: PendingMedia, owner: PendingMediaScope) -> Int? {
         guard let path = try? unit(media, scope: owner),
               let data = try? Data(contentsOf: path.appendingPathComponent("metadata.json")) else { return nil }
-        return (try? JSONDecoder().decode(Envelope.self, from: data))?.size
+        return (try? ThorbisAPICoding.makeDecoder().decode(Envelope.self, from: data))?.size
     }
 
     private func keep(_ next: MediaUploadProgress, for item: PendingMedia, owner: PendingMediaScope) {
@@ -305,7 +305,7 @@ final class PendingMediaStore: ObservableObject {
         guard let scope, items.contains(media) else { throw StorageError.unbound }
         do {
             let path = try unit(media, scope: scope)
-            let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
+            let envelope = try ThorbisAPICoding.makeDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
             guard envelope.scope == scope, envelope.media == media, (1...8 * 1024 * 1024).contains(envelope.size) else { throw StorageError.unreadable }
             let payload = path.appendingPathComponent("payload")
             let size = try payload.resourceValues(forKeys: [.fileSizeKey]).fileSize
@@ -343,12 +343,12 @@ final class PendingMediaStore: ObservableObject {
                             continue
                         }
                         do {
-                            let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
+                            let envelope = try ThorbisAPICoding.makeDecoder().decode(Envelope.self, from: Data(contentsOf: path.appendingPathComponent("metadata.json")))
                             guard envelope.scope == scope, envelope.media.id == path.lastPathComponent,
                                   UUID(uuidString: envelope.media.id) != nil else { throw StorageError.unreadable }
                             found.append(envelope.media)
                             if let saved = try? Data(contentsOf: path.appendingPathComponent("upload.json")),
-                               let far = try? JSONDecoder().decode(MediaUploadProgress.self, from: saved) { kept[envelope.media.id] = far }
+                               let far = try? ThorbisAPICoding.makeDecoder().decode(MediaUploadProgress.self, from: saved) { kept[envelope.media.id] = far }
                             if !validated.contains(envelope.media) { unverifiedIDs.insert(envelope.media.id) }
                             if FileManager.default.fileExists(atPath: path.appendingPathComponent("integrity-failed").path) {
                                 errors[envelope.media.id] = StorageError.unreadable.localizedDescription
@@ -540,7 +540,7 @@ final class PendingMediaStore: ObservableObject {
     private func finishRecoveredSources(_ item: PendingMedia, data: Data, owner: PendingMediaScope, current: () -> Bool) throws {
         let receiptURL = try unit(item, scope: owner).appendingPathComponent("recovery.json")
         guard try recoveryFileExists(receiptURL) else { return }
-        let receipt = try JSONDecoder().decode(RecoveryReceipt.self, from: Data(contentsOf: receiptURL))
+        let receipt = try ThorbisAPICoding.makeDecoder().decode(RecoveryReceipt.self, from: Data(contentsOf: receiptURL))
         guard receipt.media == item, receipt.hash == Self.hash(data) else { throw StorageError.recoveryConflict }
         let metadata = try legacyURL(item.id, extension: "json")
         let payload = try legacyURL(item.id, extension: "jpg")
@@ -582,7 +582,7 @@ final class PendingMediaStore: ObservableObject {
         let url = try legacyURL(id, extension: "json")
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard (1...64 * 1024).contains(size) else { throw StorageError.unreadable }
-        let record = try JSONDecoder().decode(LegacyRecord.self, from: Data(contentsOf: url))
+        let record = try ThorbisAPICoding.makeDecoder().decode(LegacyRecord.self, from: Data(contentsOf: url))
         guard record.id == id, UUID(uuidString: record.jobID) != nil, record.takenAt.timeIntervalSince1970.isFinite else { throw StorageError.unreadable }
         return record
     }
@@ -615,7 +615,7 @@ final class PendingMediaStore: ObservableObject {
             for item in items where item.jobID == job.id {
                 let receiptURL = try unit(item, scope: context.scope).appendingPathComponent("recovery.json")
                 guard let receiptData = try? Data(contentsOf: receiptURL),
-                      let receipt = try? JSONDecoder().decode(RecoveryReceipt.self, from: receiptData), receipt.media == item,
+                      let receipt = try? ThorbisAPICoding.makeDecoder().decode(RecoveryReceipt.self, from: receiptData), receipt.media == item,
                       FileManager.default.fileExists(atPath: try legacyURL(item.id, extension: "jpg").path) else { continue }
                 candidates[item.id] = LegacyCandidate(media: item)
             }
@@ -638,7 +638,7 @@ final class PendingMediaStore: ObservableObject {
         let payload = try legacyURL(candidate.id, extension: "jpg")
         let path = try unit(candidate.media, scope: context.scope)
         let receiptURL = path.appendingPathComponent("recovery.json")
-        let receipt = (try? Data(contentsOf: receiptURL)).flatMap { try? JSONDecoder().decode(RecoveryReceipt.self, from: $0) }
+        let receipt = (try? Data(contentsOf: receiptURL)).flatMap { try? ThorbisAPICoding.makeDecoder().decode(RecoveryReceipt.self, from: $0) }
         let hasMetadata = FileManager.default.fileExists(atPath: metadata.path)
         let hasPayload = FileManager.default.fileExists(atPath: payload.path)
         if hasMetadata { guard try legacyRecord(candidate.id).media == candidate.media else { throw StorageError.unreadable } }
@@ -665,7 +665,7 @@ final class PendingMediaStore: ObservableObject {
         try JSONEncoder().encode(proof).write(to: receiptURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         try protect(receiptURL)
         // Verify durable intent and bytes before touching either older source.
-        let storedProof = try JSONDecoder().decode(RecoveryReceipt.self, from: Data(contentsOf: receiptURL))
+        let storedProof = try ThorbisAPICoding.makeDecoder().decode(RecoveryReceipt.self, from: Data(contentsOf: receiptURL))
         guard storedProof.media == candidate.media, storedProof.hash == Self.hash(try read(candidate.media)) else { throw StorageError.unreadable }
         for file in [payload, metadata] where FileManager.default.fileExists(atPath: file.path) {
             try checkRecovery(context, generation: generation, api: api, canUpload: canUpload)

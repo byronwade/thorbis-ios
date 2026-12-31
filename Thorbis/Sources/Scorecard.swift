@@ -105,7 +105,7 @@ enum ScorecardPeriod: String, CaseIterable, Codable {
 extension APIClient {
     func scorecard(_ period: ScorecardPeriod, now: Date = Date()) async throws -> Scorecard {
         let (from, to) = period.range(now: now)
-        let iso = ISO8601DateFormatter()
+        let iso = ThorbisAPICoding.makeISO8601Formatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var items = [
             URLQueryItem(name: "from", value: iso.string(from: from)),
@@ -139,7 +139,7 @@ struct ScorecardCache {
 
     func load(user: String, org: String, period: ScorecardPeriod) -> (card: Scorecard, savedAt: Date)? {
         guard let data = defaults.data(forKey: key(user, org, period)),
-              let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
+              let entry = try? ThorbisAPICoding.makeDecoder().decode(Entry.self, from: data) else { return nil }
         return (entry.card, entry.savedAt)
     }
 }
