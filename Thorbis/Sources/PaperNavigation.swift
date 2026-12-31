@@ -625,7 +625,7 @@ struct RootView: View {
 
     /// Inbox's dot, the drawer's only place dot: unread notices this person can open.
     private var showsInboxDot: Bool {
-        inboxUnread && MenuItem.inbox.permitted(session) && !layout.hidden.contains(.inbox)
+        inboxUnread && (CommsInboxAccess(session).notices || (MenuItem.inbox.permitted(session) && !menuHidden.contains(.inbox)))
     }
 
     /// What is owed on issued invoices, for Money's count: read once per session, only for people
@@ -1452,8 +1452,13 @@ struct PaperRouteView: View {
     var body: some View {
         switch route {
         case .inbox:
-            CommsInboxView(access: CommsInboxAccess(session), actorID: session.user?.id,
-                           organizationID: session.activeOrganization?.id).id(session.generation)
+            // A saved route cannot expose communications after release access changes.
+            if MenuItem.inbox.permitted(session) {
+                CommsInboxView(access: CommsInboxAccess(session), actorID: session.user?.id,
+                               organizationID: session.activeOrganization?.id).id(session.generation)
+            } else {
+                NotificationsFeedView().id(session.generation)
+            }
         case .estimates: EstimatesView()
         case .invoices: InvoicesView()
         case .priceBook:
@@ -1461,8 +1466,10 @@ struct PaperRouteView: View {
         // Paper 59 / 54: Money is its own page; the reports are one row away (Paper 60).
         case .revenue: MoneyHomeView().id(session.generation)
         case .drafts:
-            if let actor = session.user?.id, let org = session.activeOrganization?.id {
+            if MenuItem.drafts.permitted(session), let actor = session.user?.id, let org = session.activeOrganization?.id {
                 InboxLocalDraftView(actorID: actor, organizationID: org)
+            } else {
+                NotificationsFeedView().id(session.generation)
             }
         case .closeout(let jobID): JobCloseoutView(jobID: jobID)
         case .team: TeamView()

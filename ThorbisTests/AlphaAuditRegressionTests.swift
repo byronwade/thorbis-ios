@@ -61,11 +61,13 @@ final class AlphaAuditRegressionTests: XCTestCase {
         XCTAssertEqual(LocalWorkspaceSection.team.requiredFeature, AlphaFeature.deviceBooks)
 
         let noticesOnly = CommsInboxAccess(workspace: false, notices: true, calls: false)
-        XCTAssertTrue(noticesOnly.visible)
-        XCTAssertFalse(noticesOnly.showsMessagesMenu)
+        XCTAssertTrue(noticesOnly.notices)
+        XCTAssertFalse(noticesOnly.visible, "Notifications cannot expose the held communications workspace")
 
         let withCalls = CommsInboxAccess(workspace: false, notices: true, calls: true)
-        XCTAssertTrue(withCalls.showsMessagesMenu)
+        XCTAssertTrue(withCalls.calls)
+        XCTAssertFalse(withCalls.visible, "Call history does not enable Messages or Drafts")
+        XCTAssertTrue(CommsInboxAccess(workspace: true, notices: false, calls: false).visible)
 
         let workflows = WorkflowAutomations.items(.init(canEditSettings: true, reviewTextsEnabled: false))
         XCTAssertFalse(workflows.contains { $0.id == "review-request" })

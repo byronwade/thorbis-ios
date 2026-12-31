@@ -61,11 +61,11 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertEqual(layout.menuOrder, [.attention, .inbox, .scorecard, .schedule, .billing])
         XCTAssertFalse(layout.isDefault, "Reset is offered")
         let menu = DrawerSections.make(order: layout.menuOrder, local: LocalWorkspaceSection.allCases, role: .technician, opens: { _ in true })
-        XCTAssertEqual(menu.sections[0].places, [.inbox, .schedule, .jobs, .customers, .timeClock],
+        XCTAssertEqual(menu.sections[0].places, [.schedule, .jobs, .customers, .money],
                        "Only the main rows move; the hidden Price book and the old pins change nothing")
         XCTAssertTrue(menu.sections[1].places.contains(.priceBook))
         XCTAssertEqual(MenuArrangement.rows(role: .technician, order: layout.menuOrder, opens: { _ in true }),
-                       [.inbox, .schedule, .jobs, .customers, .timeClock])
+                       [.schedule, .jobs, .customers, .money])
         // A layout from before the menu could be reordered has no "menu" key at all.
         let older = defaults()
         older.set(try JSONEncoder().encode(["tabs": ["schedule", "jobs"], "hidden": []]), forKey: "thorbis.menuLayout.v1")

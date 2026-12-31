@@ -125,6 +125,8 @@ struct OwnerHomeView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var whatsNew: WhatsNew
+    @State private var firstWorkspaceVisit = false
     @EnvironmentObject private var outbox: FieldOutbox
     @EnvironmentObject private var media: PendingMediaStore
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -160,7 +162,12 @@ struct OwnerHomeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 // Paper 52/58: the menu and Search circles, "Dashboard" and its line, the period
                 // segments, the figures, then what needs someone (and, for the office, Money).
-                DashboardHeader(title: "Dashboard", subtitle: isOwner ? ownerHeadline : headline(day))
+                if isOwner && firstWorkspaceVisit {
+                    PaperHeader(title: "What are we doing today?", subtitle: "Start work now. Set things up as you go.",
+                                showsCreate: true, showsSearch: true)
+                } else {
+                    DashboardHeader(title: "Dashboard", subtitle: isOwner ? ownerHeadline : headline(day))
+                }
                 OfflineBanner()
                 SavedCopyNote(savedAt: savedAt).padding(.bottom, 6)
                 if let error = store.error { ErrorBanner(message: error) { _ = await store.refresh(api) } }
@@ -203,6 +210,14 @@ struct OwnerHomeView: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            // Consume the verified account, company and service intent only when Today is visited.
+            // Saved places and links still open directly. Business settings owns guided setup.
+            if session.consumeBusinessSetup() {
+                whatsNew.deferForCompanySetup()
+                firstWorkspaceVisit = true
+            }
+        }
         .task(id: session.generation) { await load() }
         .thorbisDestination(isPresented: $showPayments) { CompanyPaymentsView() }
         .refreshable {

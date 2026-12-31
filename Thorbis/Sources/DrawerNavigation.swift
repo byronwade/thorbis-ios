@@ -65,9 +65,8 @@ struct DrawerRecent: Identifiable {
 
 /// The drawer's words for a place.
 enum DrawerPlaces {
-    /// Paper v2's words: Dashboard, Messages, Team.
     static func title(_ item: MenuItem, role: WorkRole) -> String {
-        item.title
+        item.navigationTitle
     }
 }
 

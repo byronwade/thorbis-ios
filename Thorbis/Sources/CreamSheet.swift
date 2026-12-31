@@ -12,17 +12,16 @@ import SwiftUI
 enum PlaceSection: String, CaseIterable, Identifiable {
     case pinned = "Pinned", customized = "Your places", personal = "Personal", work = "Work", customers = "Customers"
     case money = "Money", reports = "Reports", operations = "Operations", other = "Other", phone = "On this phone"
-    /// Paper v2 (Navigation 29N/57N/58N): the role's main places, listed with no heading, then the
-    /// role's second group (Tools, Manage or Business), then places Paper reaches from inside a hub.
+    /// The main places have no heading. Paper's role-specific sections follow the core groups.
     case primary = "", tools = "Tools", manage = "Manage", business = "Business", more = "More"
     var id: String { rawValue.isEmpty ? "primary" : rawValue }
     /// Whether the section is drawn under a heading of its own.
     var hasHeading: Bool { self != .primary }
 
-    /// The order places take inside their section (C-Nav.dc.html).
-    static let canonical: [MenuItem] = [.home, .inbox, .schedule, .jobs, .estimates, .invoices, .team,
-                                        .customers, .properties, .money, .billing, .reports, .scorecard,
-                                        .priceBook, .attention, .notices, .drafts, .businessSettings,
+    /// Stable route IDs in the same groups as the web navigation.
+    static let canonical: [MenuItem] = [.home, .schedule, .jobs, .estimates, .priceBook, .customers, .properties,
+                                        .money, .invoices, .billing, .reports, .inbox, .team, .scorecard,
+                                        .attention, .notices, .drafts, .businessSettings,
                                         .timeClock, .receipts, .truckStock, .training, .pipeline, .vendors, .marketing]
 }
 
@@ -34,13 +33,11 @@ extension MenuItem {
     /// Where the place is listed in the sidebar.
     var placeSection: PlaceSection {
         switch self {
-        case .home, .inbox, .schedule: .personal
-        case .jobs, .estimates, .invoices, .team: .work
+        case .home, .schedule: .personal
+        case .jobs, .estimates, .priceBook: .work
         case .customers, .properties: .customers
-        case .money: .money
-        case .reports: .reports
-        case .priceBook: .operations
-        case .billing, .scorecard, .attention, .notices, .drafts, .businessSettings, .timeClock, .receipts,
+        case .money, .invoices, .billing, .reports: .money
+        case .inbox, .team, .scorecard, .attention, .notices, .drafts, .businessSettings, .timeClock, .receipts,
              .truckStock, .training, .pipeline, .vendors, .marketing: .other
         }
     }
@@ -85,27 +82,20 @@ struct DrawerSections: Equatable {
         var rows: [Entry] { entries ?? (places.map(Entry.place) + local.map(Entry.local)) }
     }
 
-    /// Paper v2's drawer for each role (Navigation 29N, 57N, 58N), in Paper's order. Time clock,
-    /// Receipts, Truck stock, Training, Pipeline, Marketing and Vendors and POs keep their records on
-    /// this phone until the server has them.
-    static func paperLayout(_ role: WorkRole) -> (primary: [Entry], heading: PlaceSection, secondary: [Entry]) {
+    /// Keep the same place IDs, icons and screens. A technician's day opens in Schedule.
+    static func primaryPlaces(_ role: WorkRole) -> [MenuItem] {
+        role == .technician ? [.schedule, .jobs, .customers, .money] : [.home, .schedule, .jobs, .customers, .money]
+    }
+
+    private static func roleTools(_ role: WorkRole) -> (heading: PlaceSection, rows: [Entry]) {
         switch role {
         case .technician:
-            return (primary: [.place(.schedule), .place(.jobs), .place(.customers), .place(.inbox), .place(.timeClock)],
-                    heading: PlaceSection.tools,
-                    secondary: [.place(.priceBook), .place(.receipts), .place(.truckStock), .local(.equipment), .place(.training)])
+            (.tools, [.place(.timeClock), .place(.receipts), .place(.truckStock), .place(.training), .place(.inbox)])
         case .office:
-            return (primary: [.place(.home), .place(.schedule), .place(.jobs), .place(.money), .place(.customers),
-                              .place(.pipeline), .place(.inbox)],
-                    heading: PlaceSection.manage,
-                    secondary: [.place(.team), .place(.vendors), .place(.properties), .local(.equipment), .local(.agreements),
-                                .place(.reports)])
+            (.manage, [.place(.pipeline), .place(.team), .place(.vendors), .place(.inbox)])
         case .owner:
-            // Paper 58N draws no Jobs row; it stays with the first group until the owner decides.
-            return (primary: [.place(.home), .place(.money), .place(.reports), .place(.schedule), .place(.jobs), .place(.inbox)],
-                    heading: PlaceSection.business,
-                    secondary: [.place(.customers), .place(.pipeline), .place(.marketing), .local(.agreements), .place(.properties),
-                                .local(.equipment), .local(.fleet), .place(.vendors), .place(.businessSettings)])
+            (.business, [.place(.pipeline), .place(.marketing), .local(.fleet), .place(.vendors),
+                         .place(.businessSettings), .place(.inbox)])
         }
     }
 
@@ -114,11 +104,8 @@ struct DrawerSections: Equatable {
     /// The places in the order they are listed, pinned ones first.
     var places: [MenuItem] { sections.flatMap(\.places) }
 
-    /// Paper's rows for the role, and nothing else: the main places with no heading, then the
-    /// role's second group. A place Paper reaches from inside another screen (Estimates from Money,
-    /// My scorecard from Reports…) is not listed here; `PlaceDoors` says where each one opens, and
-    /// Search lists every place.
-    ///
+    /// Keep the main five first. Group their related links below them, then the role's other tools.
+    /// PlaceDoors and Search continue to reach the remaining screens.
     /// - Parameters:
     ///   - pins: the places starred in Settings › Menu and start screen. They lead the main group.
     ///   - explicitPins: true when the person or company chose pins; a role's defaults never move rows.
@@ -132,7 +119,7 @@ struct DrawerSections: Equatable {
                      role: WorkRole? = nil, opens: (MenuItem) -> Bool) -> DrawerSections {
         func reachable(_ item: MenuItem) -> Bool { opens(item) && !hidden.contains(item) }
         if let role {
-            let layout = paperLayout(role)
+            let tools = roleTools(role)
             func keep(_ entries: [Entry]) -> [Entry] {
                 entries.filter { entry -> Bool in
                     switch entry {
@@ -153,11 +140,15 @@ struct DrawerSections: Equatable {
                 }
                 return Section(kind: kind, places: places, local: records, entries: rows)
             }
-            let primary = arranged(keep(layout.primary), pins: explicitPins ? pins : [], order: order)
-            var sections: [Section] = []
-            if let first = section(.primary, primary) { sections.append(first) }
-            if let second = section(layout.heading, keep(layout.secondary)) { sections.append(second) }
-            return DrawerSections(sections: sections)
+            let primary = arranged(keep(primaryPlaces(role).map(Entry.place)), pins: explicitPins ? pins : [], order: order)
+            let groups: [Section?] = [
+                section(.primary, primary),
+                section(.work, keep([.place(.estimates), .place(.priceBook)])),
+                section(.customers, keep([.place(.properties), .local(.equipment), .local(.agreements)])),
+                section(.money, keep([.place(.invoices), .place(.billing), .place(.reports)])),
+                section(tools.heading, keep(tools.rows))
+            ]
+            return DrawerSections(sections: groups.compactMap { $0 })
         }
         let pinned = explicitPins ? unique(pins.filter { reachable($0) && !roleDefaults.contains($0) }) : []
         var sections: [Section] = []
@@ -167,7 +158,7 @@ struct DrawerSections: Equatable {
             let items = unique(order.filter(available.contains) + available)
             if !items.isEmpty { sections.append(Section(kind: .customized, places: items)) }
         } else {
-            for kind in [PlaceSection.personal, .work, .customers, .money, .reports, .operations, .other] {
+            for kind in [PlaceSection.personal, .work, .customers, .money, .other] {
                 let items = available.filter { $0.placeSection == kind }
                 if !items.isEmpty { sections.append(Section(kind: kind, places: items)) }
             }
@@ -239,7 +230,7 @@ struct WebSidebarProjection {
         let available = Set(places)
         let canonical = PlaceSection.canonical.filter(available.contains)
         let personal = canonical.filter { $0.placeSection == .personal }
-        let groups = [PlaceSection.work, .customers, .money, .reports, .operations, .other].compactMap { section -> Group? in
+        let groups = [PlaceSection.work, .customers, .money, .other].compactMap { section -> Group? in
             let items = canonical.filter { $0.placeSection == section }
             guard !items.isEmpty else { return nil }
             return Group(section: section, items: items, expanded: items.count > 1 && current.map(items.contains) == true)

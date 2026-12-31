@@ -77,24 +77,44 @@ final class TabBarUITests: XCTestCase {
 
     func testTechnicianTabs() {
         let app = launch("my-day")
-        assertTabs(app, ["schedule", "jobs", "customers", "inbox"])
+        assertTabs(app, ["schedule", "jobs", "customers"])
         XCTAssertTrue(tab(app, "schedule").isSelected)
-        assertLabelledSlots(app, ["schedule": "Schedule", "jobs": "Jobs", "customers": "Customers", "inbox": "Messages", "more": "Menu"])
+        assertLabelledSlots(app, ["schedule": "Schedule", "jobs": "Work", "customers": "Customers", "more": "Menu"])
         attach(app, "default-text")
         tab(app, "jobs").tap()
         XCTAssertTrue(tab(app, "jobs").waitForSelected())
     }
 
     func testOfficeTabs() {
-        let app = launch("my-day", role: "office")
-        assertTabs(app, ["schedule", "jobs", "customers", "inbox"])
+        let app = launch("my-day", role: "office", extra: ["--paper-preview-no-messaging"])
+        assertTabs(app, ["home", "schedule", "jobs", "customers"])
+        assertLabelledSlots(app, ["home": "Today", "schedule": "Schedule", "jobs": "Work", "customers": "Customers", "more": "Menu"])
+        tab(app, "more").tap()
+        XCTAssertTrue(app.buttons["drawer-money"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["drawer-notifications"].exists)
+        XCTAssertFalse(app.buttons["drawer-inbox"].exists)
+        XCTAssertFalse(app.buttons["drawer-drafts"].exists)
     }
 
     func testOwnerTabs() {
         let app = launch("schedule", role: "owner")
         assertTabs(app, ["home", "schedule", "jobs", "money"])
         XCTAssertTrue(tab(app, "home").isSelected, "Owners open on their Dashboard")
-        assertLabelledSlots(app, ["home": "Dashboard", "schedule": "Schedule", "jobs": "Jobs", "money": "Money", "more": "Menu"])
+        assertLabelledSlots(app, ["home": "Today", "schedule": "Schedule", "jobs": "Work", "money": "Money", "more": "Menu"])
+    }
+
+    func testFirstWorkspaceOpensTodayWithCreateInsteadOfGuidedSetup() {
+        continueAfterFailure = false
+        let app = launch("schedule", role: "owner", extra: ["--paper-preview-first-visit", "--paper-preview-no-messaging"])
+        XCTAssertTrue(app.staticTexts["What are we doing today?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(tab(app, "home").isSelected)
+        let create = app.buttons["header-create"]
+        XCTAssertTrue(create.isHittable)
+        attach(app, "first-workspace")
+        create.tap()
+        for action in ["New job", "New estimate", "New customer"] {
+            XCTAssertTrue(app.buttons[action].firstMatch.waitForExistence(timeout: 6), action)
+        }
     }
 
     func testMoreOpensTheDrawer() {
@@ -105,6 +125,7 @@ final class TabBarUITests: XCTestCase {
         attach(app, "drawer-from-more")
         XCTAssertTrue(app.buttons["drawer-timeClock"].exists)
         // A place from the drawer that is not a tab lights More.
+        reveal(app.drawerRow("timeClock"), in: app)
         app.drawerRow("timeClock").tap()
         XCTAssertTrue(app.staticTexts["timeclock-root"].waitForExistence(timeout: 10))
         XCTAssertTrue(tab(app, "more").waitForSelected())
@@ -124,13 +145,19 @@ final class TabBarUITests: XCTestCase {
         XCTAssertFalse(tab(app, "more").exists, "No bar under the create menu")
         // A sheet a place opens itself (Jobs' display and filters) covers the bar too.
         app.terminate()
-        let filters = launch("jobs-filters")
-        XCTAssertTrue(tab(filters, "more").waitForExistence(timeout: 30))
-        let deadline = Date().addingTimeInterval(8)
-        while Date() < deadline, tab(filters, "more").exists, tab(filters, "more").isHittable {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        }
-        XCTAssertFalse(tab(filters, "more").exists && tab(filters, "more").isHittable, "The bar is not reachable under the sheet")
+        // Exercise a real tap instead of racing the timed preview against app launch.
+        let filters = launch("jobs")
+        // The launch tab can appear before Jobs has finished laying out its controls.
+        let filter = filters.buttons["Filter jobs"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 30))
+        let menu = tab(filters, "more")
+        XCTAssertTrue(menu.waitForHittable(timeout: 10))
+        filter.tap()
+        let showJobs = filters.buttons["jobs-filter-show"]
+        XCTAssertTrue(showJobs.waitForHittable(timeout: 10), "The Jobs filter sheet opened")
+        XCTAssertFalse(menu.exists && menu.isHittable, "The bar is not reachable under the sheet")
+        showJobs.tap()
+        XCTAssertTrue(menu.waitForHittable(timeout: 10), "Dismissing the sheet restores the bar")
     }
 
     func testRetappingTheActiveTabReturnsToTheTop() {
@@ -214,8 +241,8 @@ final class TabBarUITests: XCTestCase {
 
     func testLargestTextKeepsEverySlotTappable() {
         let app = launch("my-day", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        assertTabs(app, ["schedule", "jobs", "customers", "inbox"])
-        for id in ["schedule", "jobs", "customers", "inbox", "more"] {
+        assertTabs(app, ["schedule", "jobs", "customers"])
+        for id in ["schedule", "jobs", "customers", "more"] {
             let item = tab(app, id)
             XCTAssertTrue(item.isHittable, "\(id) can be tapped")
             XCTAssertGreaterThanOrEqual(item.frame.height, 56)
@@ -242,7 +269,8 @@ private extension XCUIElement {
     func waitForHittable(timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if exists && isHittable { return true }
+            // XCTest cannot compute an activation point for a newly inserted zero-size view.
+            if exists, !frame.isEmpty, isHittable { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         return false

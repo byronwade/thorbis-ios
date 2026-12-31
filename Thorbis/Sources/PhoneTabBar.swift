@@ -54,27 +54,18 @@ enum PhoneTabs {
     /// Places in the bar; More is always the last item after them.
     static let maxPlaces = 4
 
-    /// The places each role reaches for most, in bar order.
+    /// Keep the four-place dock. The other primary place remains at the top of Menu.
     static func wanted(_ role: WorkRole) -> [MenuItem] {
-        switch role {
-        case .technician, .office: [.schedule, .jobs, .customers, .inbox]
-        case .owner: [.home, .schedule, .jobs, .money]
-        }
+        if role == .owner { return [.home, .schedule, .jobs, .money] }
+        return Array(DrawerSections.primaryPlaces(role).prefix(maxPlaces))
     }
 
-    /// The role's wanted places this person can open; a gap is filled from the role's next main
-    /// drawer place (Paper 29N / 57N / 58N order). The office Dashboard stays first in More.
     static func tabs(role: WorkRole, opens: (MenuItem) -> Bool) -> [MenuItem] {
         var result = wanted(role).filter(opens)
-        let fill = DrawerSections.paperLayout(role).primary.compactMap { entry -> MenuItem? in
-            if case .place(let item) = entry { return item }
-            return nil
-        }
-        for item in fill where result.count < maxPlaces {
-            if role == .office && item == .home { continue }
+        for item in DrawerSections.primaryPlaces(role) where result.count < maxPlaces {
             if !result.contains(item), opens(item) { result.append(item) }
         }
-        return Array(result.prefix(maxPlaces))
+        return result
     }
 }
 
@@ -158,7 +149,7 @@ struct PhoneTabBar: View {
             HStack(spacing: 0) {
                 ForEach(tabs) { item in
                     let unread = item == .inbox && messagesUnread
-                    itemButton(title: item.title, glyph: .tab(item), active: current == item.rawValue, dot: unread,
+                    itemButton(title: item.tabTitle, glyph: .tab(item), active: current == item.rawValue, dot: unread,
                                value: unread ? (messagesUnreadCount.map { "\($0) unread" } ?? "Unread") : nil,
                                id: "tabbar-\(item.rawValue)") { select(item) }
                 }

@@ -141,7 +141,7 @@ struct SearchAction: Identifiable {
                                         run: settings))
         }
         actions += places.map { place in
-            SearchAction(id: "place-\(place.rawValue)", title: place.title, subtitle: place.subtitle ?? "Go to \(place.title)",
+            SearchAction(id: "place-\(place.rawValue)", title: place.navigationTitle, subtitle: place.subtitle ?? "Go to \(place.title)",
                          symbol: place.symbol, keywords: place.searchKeywords, run: { openPlace(place) })
         }
         actions += records.map { record in

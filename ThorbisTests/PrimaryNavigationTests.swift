@@ -3,6 +3,26 @@ import XCTest
 
 @MainActor
 final class PrimaryNavigationTests: XCTestCase {
+    func testFivePlacesReuseTheCurrentScreensAndKeepTheRemainingPlaceInMenu() {
+        let all: (MenuItem) -> Bool = { _ in true }
+        for role in [WorkRole.owner, .office] {
+            let drawer = DrawerSections.make(role: role, opens: all)
+            let primary = drawer.sections.first { $0.kind == .primary }?.places ?? []
+            XCTAssertEqual(primary, [.home, .schedule, .jobs, .customers, .money])
+            XCTAssertEqual(primary.map { DrawerPlaces.title($0, role: role) },
+                           ["Today", "Schedule", "Work", "Customers", "Money"])
+            let tabs = PhoneTabs.tabs(role: role, opens: all)
+            let menu = drawer.phoneMenu(also: [], inBar: tabs)
+            XCTAssertEqual(Set(tabs + menu.sections.filter { $0.kind == .primary }.flatMap(\.places)), Set(primary))
+            XCTAssertFalse(tabs.contains(.inbox))
+            XCTAssertEqual(menu.sections.first { $0.kind == .work }?.places, [.estimates, .priceBook])
+            XCTAssertEqual(menu.sections.first { $0.kind == .money }?.places, [.invoices, .billing, .reports])
+        }
+        XCTAssertEqual(MenuItem.jobs.title, "Jobs", "The job list keeps its own name")
+        XCTAssertEqual(MenuItem.jobs.rawValue, "jobs")
+        XCTAssertEqual(MenuItem.schedule.rawValue, "schedule")
+    }
+
     func testPrimaryRootsAreScheduleJobsAndCustomersInOrder() {
         XCTAssertEqual(PrimaryTab.allCases, [.schedule, .jobs, .customers])
         XCTAssertEqual(PrimaryTab.allCases.map(\.title), ["Schedule", "Jobs", "Customers"])
@@ -11,7 +31,7 @@ final class PrimaryNavigationTests: XCTestCase {
     func testScheduleIsTheInitialPrimaryDestination() {
         XCTAssertEqual(PrimaryTab.initial, .schedule)
         XCTAssertEqual(DrawerPlaces.title(.schedule, role: .technician), "Schedule")
-        XCTAssertEqual(DrawerPlaces.title(.home, role: .owner), "Dashboard")
+        XCTAssertEqual(DrawerPlaces.title(.home, role: .owner), "Today")
         XCTAssertEqual(DrawerPlaces.title(.schedule, role: .office), "Schedule", "The same screen reads as the schedule the office runs")
         XCTAssertEqual(DrawerPlaces.title(.inbox, role: .technician), "Messages")
         XCTAssertEqual(DrawerPlaces.title(.team, role: .owner), "Team")
@@ -25,51 +45,38 @@ final class PrimaryNavigationTests: XCTestCase {
             DrawerSections.make(local: records, role: role, opens: permitted(role))
         }
         let tech = make(.technician)
-        XCTAssertEqual(tech.sections.first?.kind, .primary)
-        XCTAssertEqual(tech.sections[0].places, [.schedule, .jobs, .customers, .inbox])
-        XCTAssertEqual(tech.sections[1].kind, .tools)
-        XCTAssertEqual(tech.sections[1].rows, [.place(.priceBook), .local(.equipment)])
-
+        XCTAssertEqual(tech.sections.map(\.kind), [.primary, .work, .customers, .money, .tools])
+        XCTAssertEqual(tech.sections.first?.places, [.schedule, .jobs, .customers])
+        XCTAssertEqual(tech.sections.first { $0.kind == .work }?.places, [.estimates, .priceBook])
+        XCTAssertEqual(tech.sections.first { $0.kind == .money }?.places, [.invoices])
+        XCTAssertEqual(tech.sections.last?.rows, [.place(.inbox)], "Internal test access only")
         let office = make(.office)
-        XCTAssertEqual(office.sections[0].places, [.schedule, .jobs, .money, .customers, .pipeline, .inbox],
-                       "This office test role cannot open the Dashboard")
-        XCTAssertEqual(office.sections[1].kind, .manage)
-        XCTAssertEqual(office.sections[1].rows, [.place(.vendors), .place(.properties), .local(.equipment), .local(.agreements),
-                                                 .place(.reports)])
-
+        XCTAssertEqual(office.sections.first?.places, [.schedule, .jobs, .customers, .money],
+                       "This office test role cannot open Today")
+        XCTAssertEqual(office.sections.first { $0.kind == .customers }?.rows,
+                       [.place(.properties), .local(.equipment), .local(.agreements)])
+        XCTAssertEqual(office.sections.last?.kind, .manage)
+        XCTAssertEqual(office.sections.last?.places, [.pipeline, .vendors, .inbox])
         let owner = make(.owner)
-        XCTAssertEqual(owner.sections[0].places, [.home, .money, .reports, .schedule, .jobs, .inbox],
-                       "Paper 58N draws no Jobs row; it stays with the first group until the owner decides")
-        XCTAssertEqual(owner.sections[1].kind, .business)
-        XCTAssertEqual(owner.sections[1].rows, [.place(.customers), .place(.pipeline), .place(.marketing), .local(.agreements),
-                                                .place(.properties), .local(.equipment), .local(.fleet), .place(.vendors),
-                                                .place(.businessSettings)])
+        XCTAssertEqual(owner.sections.last?.kind, .business)
+        XCTAssertEqual(owner.sections.last?.rows, [.place(.pipeline), .place(.marketing), .local(.fleet),
+                                                   .place(.vendors), .place(.businessSettings), .place(.inbox)])
         XCTAssertFalse(PlaceSection.primary.hasHeading, "The main places carry no heading")
         XCTAssertEqual(PlaceSection.business.rawValue, "Business")
     }
 
-    /// The new rule: the menu lists exactly Paper's rows for the role (29N: 10, 57N: 13, 58N: 14 and
-    /// Jobs), each once, with no More, Records, On this phone or Favorites group after them.
-    func testPaperDrawerListsExactlyPapersRowsForEachRole() {
+    func testPaperDrawerKeepsRelatedLinksAndRoleToolsExactlyOnce() {
         let everything: (MenuItem) -> Bool = { _ in true }
-        func rows(_ role: WorkRole) -> [DrawerSections.Entry] {
-            DrawerSections.make(local: LocalWorkspaceSection.allCases, role: role, opens: everything).sections.flatMap(\.rows)
-        }
-        XCTAssertEqual(rows(.technician), [.place(.schedule), .place(.jobs), .place(.customers), .place(.inbox), .place(.timeClock),
-                                           .place(.priceBook), .place(.receipts), .place(.truckStock), .local(.equipment), .place(.training)])
-        XCTAssertEqual(rows(.office), [.place(.home), .place(.schedule), .place(.jobs), .place(.money), .place(.customers),
-                                       .place(.pipeline), .place(.inbox),
-                                       .place(.team), .place(.vendors), .place(.properties), .local(.equipment), .local(.agreements),
-                                       .place(.reports)])
-        XCTAssertEqual(rows(.owner), [.place(.home), .place(.money), .place(.reports), .place(.schedule), .place(.jobs), .place(.inbox),
-                                      .place(.customers), .place(.pipeline), .place(.marketing), .local(.agreements), .place(.properties),
-                                      .local(.equipment), .local(.fleet), .place(.vendors), .place(.businessSettings)])
-        XCTAssertEqual(rows(.technician).count, 10)
-        XCTAssertEqual(rows(.office).count, 13)
-        XCTAssertEqual(rows(.owner).count, 15, "Paper's 14 and Jobs")
         for role in [WorkRole.technician, .office, .owner] {
             let result = DrawerSections.make(local: LocalWorkspaceSection.allCases, role: role, opens: everything)
-            XCTAssertEqual(result.sections.count, 2, "\(role): the main places, then one headed group")
+            let last: PlaceSection = role == .owner ? .business : (role == .office ? .manage : .tools)
+            XCTAssertEqual(result.sections.map(\.kind), [.primary, .work, .customers, .money, last])
+            XCTAssertEqual(result.sections[1].places, [.estimates, .priceBook])
+            XCTAssertEqual(result.sections[2].rows, [.place(.properties), .local(.equipment), .local(.agreements)])
+            XCTAssertEqual(result.sections[3].places, [.invoices, .billing, .reports])
+            if role == .technician {
+                XCTAssertEqual(result.sections.last?.places, [.timeClock, .receipts, .truckStock, .training, .inbox])
+            }
             XCTAssertFalse(result.sections.contains { [.more, .phone, .pinned, .customized].contains($0.kind) })
             XCTAssertEqual(Set(result.sections.flatMap(\.rows)).count, result.sections.flatMap(\.rows).count, "\(role): no row twice")
             // Pins and hidden places saved by an older build change nothing but what a company hides.
@@ -79,17 +86,20 @@ final class PrimaryNavigationTests: XCTestCase {
         }
         // A role sees only the rows it may open; nothing else takes their place.
         let limited = DrawerSections.make(local: [], role: .technician, opens: permitted(.technician))
-        XCTAssertEqual(limited.sections.flatMap(\.rows), [.place(.schedule), .place(.jobs), .place(.customers), .place(.inbox), .place(.priceBook)])
+        XCTAssertEqual(limited.places, [.schedule, .jobs, .customers, .estimates, .priceBook, .invoices, .inbox])
+        let held = DrawerSections.make(hidden: [.jobs, .reports], role: .owner, opens: { ![.inbox, .drafts].contains($0) })
+        XCTAssertTrue(Set(held.places).isDisjoint(with: [.inbox, .drafts, .jobs, .reports]))
+        XCTAssertEqual(held.sections.first?.places, [.home, .schedule, .customers, .money])
     }
 
     /// The order dragged in Menu and start screen moves the main rows only; ids that are not main
     /// rows (an older build saved every place) are ignored.
     func testSavedOrderArrangesTheMainRowsOnly() {
-        let ordered = DrawerSections.make(order: [.estimates, .inbox, .invoices, .schedule, .priceBook], local: LocalWorkspaceSection.allCases,
+        let ordered = DrawerSections.make(order: [.estimates, .inbox, .invoices, .customers, .priceBook], local: LocalWorkspaceSection.allCases,
                                           role: .technician, opens: { _ in true })
-        XCTAssertEqual(ordered.sections[0].places, [.inbox, .schedule, .jobs, .customers, .timeClock])
-        XCTAssertEqual(ordered.sections[1].rows, [.place(.priceBook), .place(.receipts), .place(.truckStock), .local(.equipment), .place(.training)])
-        XCTAssertEqual(MenuArrangement.rows(role: .technician, order: [.inbox], opens: { $0 != .timeClock }), [.inbox, .schedule, .jobs, .customers])
+        XCTAssertEqual(ordered.sections[0].places, [.customers, .schedule, .jobs, .money])
+        XCTAssertEqual(ordered.sections[1].places, [.estimates, .priceBook])
+        XCTAssertEqual(MenuArrangement.rows(role: .technician, order: [.inbox], opens: { $0 != .money }), [.schedule, .jobs, .customers])
         XCTAssertEqual(MenuArrangement.startChoices(rows: [.schedule, .jobs], chosen: .automatic), [.automatic, .schedule, .jobs])
         XCTAssertEqual(MenuArrangement.startChoices(rows: [.schedule, .jobs], chosen: .invoices), [.automatic, .schedule, .jobs, .invoices],
                        "A start screen chosen in an older build stays listed")
@@ -107,25 +117,28 @@ final class PrimaryNavigationTests: XCTestCase {
                            MenuItem.allCases.count + LocalWorkspaceSection.allCases.count, "\(role): each place has exactly one door")
         }
         let owner = PlaceDoors(role: .owner, businessPriceBook: true, businessTeam: true, opens: { _ in true })
-        XCTAssertEqual(owner.door(.place(.estimates)), .money)
-        XCTAssertEqual(owner.door(.place(.invoices)), .money)
-        XCTAssertEqual(owner.door(.place(.billing)), .money)
+        XCTAssertEqual(owner.door(.place(.estimates)), .menu)
+        XCTAssertEqual(owner.door(.place(.invoices)), .menu)
+        XCTAssertEqual(owner.door(.place(.billing)), .menu)
+        XCTAssertEqual(owner.links(behind: .money), [.place(.estimates), .place(.invoices), .place(.billing), .place(.attention)])
+        let restricted = PlaceDoors(role: .office, opens: { [.money, .invoices].contains($0) })
+        XCTAssertEqual(restricted.links(behind: .money), [.place(.invoices)])
         XCTAssertEqual(owner.door(.place(.attention)), .money)
         XCTAssertEqual(owner.door(.place(.scorecard)), .reports)
         XCTAssertEqual(owner.door(.place(.drafts)), .messages, "Message drafts is the Messages folder, not a menu place")
         XCTAssertEqual(owner.door(.place(.team)), .businessSettings)
         XCTAssertEqual(owner.door(.place(.notices)), .businessSettings)
-        XCTAssertEqual(owner.door(.place(.priceBook)), .businessSettings)
+        XCTAssertEqual(owner.door(.place(.priceBook)), .menu)
         XCTAssertEqual(owner.door(.local(.team)), .team, "Team additions folds into Team")
         XCTAssertEqual(owner.door(.place(.jobs)), .menu)
         XCTAssertEqual(owner.places(behind: .settings).map(\.id), ["timeClock", "receipts", "truckStock", "training"])
         let office = PlaceDoors(role: .office, opens: { _ in true })
         XCTAssertEqual(office.door(.place(.team)), .menu)
         XCTAssertEqual(office.door(.local(.team)), .team)
-        XCTAssertEqual(office.door(.place(.priceBook)), .settings)
+        XCTAssertEqual(office.door(.place(.priceBook)), .menu)
         let tech = PlaceDoors(role: .technician, opens: permitted(.technician))
         XCTAssertNil(tech.door(.place(.money)), "A place a role may not open gets no door")
-        XCTAssertEqual(tech.door(.place(.estimates)), .settings, "Without Money in the menu, Estimates is listed under the menu's Everything else")
+        XCTAssertEqual(tech.door(.place(.estimates)), .menu, "Work can be reached independently of Money")
         XCTAssertEqual(tech.door(.place(.drafts)), .messages)
         // Search: every permitted place and every record, the ones no menu lists included.
         let actions = SearchAction.standard(creates: [], settings: nil, places: SearchAction.everyPlace(permitted: { _ in true }),
@@ -188,13 +201,13 @@ final class PrimaryNavigationTests: XCTestCase {
 
     func testWebSidebarUsesActiveWorkspacesAndSingleDestinationRows() {
         let projection = WebSidebarProjection.make(places: [.home, .inbox, .schedule, .jobs, .estimates, .invoices, .customers, .priceBook], current: .estimates)
-        XCTAssertEqual(projection.personal, [.home, .inbox, .schedule])
-        XCTAssertEqual(projection.groups.first { $0.section == .work }?.items, [.jobs, .estimates, .invoices])
+        XCTAssertEqual(projection.personal, [.home, .schedule])
+        XCTAssertEqual(projection.groups.first { $0.section == .work }?.items, [.jobs, .estimates, .priceBook])
         XCTAssertEqual(projection.groups.first { $0.section == .work }?.expanded, true)
         XCTAssertEqual(projection.groups.first { $0.section == .customers }?.items, [.customers])
         XCTAssertEqual(projection.groups.first { $0.section == .customers }?.expanded, false)
-        XCTAssertEqual(projection.groups.first { $0.section == .operations }?.items, [.priceBook])
-        XCTAssertFalse(projection.groups.contains { $0.section == .money }, "Unauthorized workspaces do not appear")
+        XCTAssertEqual(projection.groups.first { $0.section == .money }?.items, [.invoices])
+        XCTAssertFalse(projection.groups.contains { $0.items.contains(.money) }, "An unauthorized overview does not appear")
         XCTAssertFalse(projection.groups.contains { $0.items.contains(.team) }, "Unauthorized children do not appear")
         let inactive = WebSidebarProjection.make(places: [.jobs, .estimates, .customers, .properties], current: .schedule)
         XCTAssertTrue(inactive.groups.allSatisfy { !$0.expanded })
@@ -236,14 +249,12 @@ final class PrimaryNavigationTests: XCTestCase {
 
     func testSidebarGroupsAndOrderFollowTheDesign() {
         let owner = sections(.owner)
-        XCTAssertEqual(owner.sections.map { $0.kind.rawValue }, ["Personal", "Work", "Customers", "Money", "Reports", "Operations", "Other"])
-        XCTAssertEqual(owner.sections[0].places, [.home, .inbox, .schedule])
-        XCTAssertEqual(owner.sections[1].places, [.jobs, .estimates, .invoices, .team])
+        XCTAssertEqual(owner.sections.map { $0.kind.rawValue }, ["Personal", "Work", "Customers", "Money", "Other"])
+        XCTAssertEqual(owner.sections[0].places, [.home, .schedule])
+        XCTAssertEqual(owner.sections[1].places, [.jobs, .estimates, .priceBook])
         XCTAssertEqual(owner.sections[2].places, [.customers, .properties])
-        XCTAssertEqual(owner.sections[3].places, [.money])
-        XCTAssertEqual(owner.sections[4].places, [.reports])
-        XCTAssertEqual(owner.sections[5].places, [.priceBook])
-        XCTAssertEqual(owner.sections[6].places, [.billing, .scorecard, .attention, .notices, .drafts, .businessSettings,
+        XCTAssertEqual(owner.sections[3].places, [.money, .invoices, .billing, .reports])
+        XCTAssertEqual(owner.sections[4].places, [.inbox, .team, .scorecard, .attention, .notices, .drafts, .businessSettings,
                                                   .timeClock, .receipts, .truckStock, .training, .pipeline, .vendors, .marketing])
         let technician = sections(.technician)
         XCTAssertEqual(technician.sections.flatMap(\.places).filter { $0 == .schedule }.count, 1)
@@ -266,7 +277,7 @@ final class PrimaryNavigationTests: XCTestCase {
         XCTAssertEqual(office.sections.first?.kind, .pinned)
         XCTAssertEqual(office.sections.first?.places, [.estimates, .invoices])
         XCTAssertEqual(office.places.filter { $0 == .estimates }.count, 1, "A pinned place leaves its group")
-        let company = DrawerSections.make(pins: [.schedule, .money, .customers], explicitPins: true,
+        let company = DrawerSections.make(pins: [.schedule, .money, .jobs], explicitPins: true,
                                           roleDefaults: MenuLayout.defaultTabs(for: .owner, permitted: { _ in true }),
                                           opens: { _ in true })
         XCTAssertNotEqual(company.sections.first?.kind, .pinned, "A company layout made from the owner's defaults adds no Pinned section")
@@ -351,8 +362,10 @@ final class PrimaryNavigationTests: XCTestCase {
             XCTAssertEqual(Array(sidebar.sections.flatMap(\.rows).prefix(paperRows.count)), paperRows)
         }
         let tech = DrawerSections.make(local: [], role: .technician, opens: { _ in true })
-            .phoneMenu(also: [.place(.estimates), .place(.schedule), .place(.estimates)], inBar: [.schedule, .jobs])
-        XCTAssertEqual(tech.sections.last?.rows, [.place(.estimates)], "A tab or a repeat is never added")
+            .phoneMenu(also: [.place(.marketing), .place(.estimates), .place(.schedule), .place(.marketing)], inBar: [.schedule, .jobs])
+        XCTAssertEqual(tech.sections.last?.rows, [.place(.marketing)], "A tab or a repeat is never added")
+        XCTAssertEqual(tech.sections.first { $0.kind == .work }?.places, [.estimates, .priceBook])
+        XCTAssertEqual(tech.places.filter { $0 == .estimates }.count, 1)
         XCTAssertFalse(tech.places.contains(.jobs))
     }
 }

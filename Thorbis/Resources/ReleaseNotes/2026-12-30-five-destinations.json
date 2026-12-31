@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30-five-destinations",
+  "date": "2026-12-30",
+  "highlights": [
+    {
+      "symbol": "briefcase",
+      "title": "Find jobs under Work",
+      "detail": "Open the same job list from Work and find estimates and the price book in Menu."
+    },
+    {
+      "symbol": "calendar",
+      "title": "Today and Schedule",
+      "detail": "Open Today for the office dashboard or Schedule for the calendar and visits."
+    },
+    {
+      "symbol": "plus.circle",
+      "title": "Start work right away",
+      "detail": "New owners can start work on Today and choose guided setup later in Business settings."
+    },
+    {
+      "symbol": "doc.text",
+      "title": "Find invoices under Money",
+      "detail": "Open invoices and reports from the Money section of Menu."
+    }
+  ]
+}

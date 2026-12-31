@@ -42,8 +42,8 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
     /// The tab bar has little room; long names get a short label there.
     var tabTitle: String {
         switch self {
-        // The bar says what the place is for: the day's work (redesign 2026-10-31).
-        case .schedule: "Today"
+        case .home: "Today"
+        case .jobs: "Work"
         case .billing: "Billing"
         case .attention: "Attention"
         case .team: "Team"
@@ -57,7 +57,13 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
     /// drawer's menu circle. The others (a visible bar: Inbox, Estimates, Reports, …) carry it in the bar.
     var drawerCircleInHeader: Bool { [.home, .schedule, .jobs, .customers, .priceBook].contains(self) }
 
-    // The drawer's words for a place are `DrawerPlaces.title(_:role:)` (Today for technicians).
+    /// Navigation labels never change record headers, saved routes or server IDs.
+    var navigationTitle: String {
+        switch self {
+        case .home, .jobs: tabTitle
+        default: title
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -189,7 +195,7 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         case .home: session.can("job.view", feature: "jobs") && WorkRole(session) != .technician
         case .customers, .properties: session.can("customer.view", feature: "core_crm")
         case .attention: session.can("invoice.view", feature: "invoicing") || session.can("estimate.view", feature: "estimates")
-        case .inbox: CommsInboxAccess(session).showsMessagesMenu
+        case .inbox, .drafts: CommsInboxAccess(session).visible
         case .estimates: session.can("estimate.view", feature: "estimates")
         case .invoices: session.can("invoice.view", feature: "invoicing")
         case .billing: session.can("invoice.view", feature: "progress_billing")
@@ -200,7 +206,6 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         case .team: session.can("organization.members.manage") || session.can("organization.permissions.manage")
         case .notices: session.can("organization.settings.edit", feature: "job_booking_notices")
             || PushNotifications.receivesMorningDigest(session)
-        case .drafts: session.user?.id != nil && session.activeOrganization?.id != nil && InboxMessaging.on(session)
         // Paper 58N: the owner's menu ends on Business settings (61N).
         case .businessSettings: session.can("organization.settings.edit")
         // Kept on this phone: anyone who works jobs has a clock, receipts, a truck and training.
@@ -241,19 +246,8 @@ final class MenuLayout: ObservableObject {
     static let defaultTabs: [MenuItem] = [.schedule, .jobs, .customers]
 
     /// The bar a role starts with when neither the company nor this phone has saved one.
-    /// Places the role cannot open drop out and the technician bar fills the gap, so the bar
-    /// never shrinks to one place. Schedule stays, because the app opens on it (owners open on
-    /// Home when it leads their bar; Needs attention moved into Home and the menu).
     static func defaultTabs(for role: WorkRole, permitted: (MenuItem) -> Bool) -> [MenuItem] {
-        let wanted: [MenuItem] = switch role {
-        case .technician: [.schedule, .jobs, .customers]
-        case .office: [.schedule, .inbox, .customers, .jobs]
-        case .owner: [.home, .schedule, .money, .customers]
-        }
-        let allowed = (wanted + defaultTabs).reduce(into: [MenuItem]()) { result, item in
-            if !result.contains(item), permitted(item) || defaultTabs.contains(item) { result.append(item) }
-        }
-        return Array(allowed.prefix(maxTabs))
+        PhoneTabs.tabs(role: role, opens: permitted)
     }
 
     /// The default this phone falls back to; set from the person's role once they sign in.
@@ -642,7 +636,7 @@ struct CustomizeMenuView: View {
     private var menuSection: some View {
         Section {
             ForEach(menuRows) { item in
-                Text(item.title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                Text(item.navigationTitle).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .accessibilityIdentifier("menu-row-\(item.rawValue)")

@@ -393,7 +393,11 @@ final class CommsInboxTests: XCTestCase {
         let signedOut = CommsInboxAccess(workspace: false, notices: false, calls: false)
         XCTAssertFalse(signedOut.visible)
         XCTAssertEqual(signedOut.sections, [.all])
-        XCTAssertTrue(CommsInboxAccess(workspace: false, notices: true, calls: false).visible)
+        XCTAssertEqual(InboxMessaging.feature, "communications_inbox")
+        let notices = CommsInboxAccess(workspace: false, notices: true, calls: false)
+        XCTAssertTrue(notices.notices)
+        XCTAssertFalse(notices.visible, "The Notifications feed does not unlock the held inbox")
+        XCTAssertFalse(CommsInboxAccess(workspace: false, notices: false, calls: true).visible)
     }
 
     /// Messages' chips: at most six, in Paper's order, each a lens over the section, folder and

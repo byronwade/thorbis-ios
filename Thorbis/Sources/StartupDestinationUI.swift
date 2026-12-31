@@ -6,7 +6,7 @@ extension StartupDestination {
         guard rawValue.hasPrefix("local-") else { return nil }
         return LocalWorkspaceSection(rawValue: String(rawValue.dropFirst(6)))
     }
-    var displayTitle: String { menuItem?.title ?? localSection?.title ?? "Automatic" }
+    var displayTitle: String { menuItem?.navigationTitle ?? localSection?.title ?? "Automatic" }
 
     @MainActor func permitted(_ session: SessionController) -> Bool {
         if self == .automatic { return true }

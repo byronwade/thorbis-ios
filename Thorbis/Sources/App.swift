@@ -41,7 +41,13 @@ struct ThorbisApp: App {
         ThorbisKeyboard.watch()
         #if DEBUG
         let api = PaperPreview.enabled ? PaperPreview.api() : APIClient()
-        let session = SessionController(api: api, defaults: PaperPreview.enabled ? PaperPreview.defaults() : .standard)
+        let sessionDefaults = PaperPreview.enabled ? PaperPreview.defaults() : .standard
+        if PaperPreview.enabled, ProcessInfo.processInfo.arguments.contains("--paper-preview-first-visit"),
+           let origin = api.normalizedOrigin {
+            sessionDefaults.set([origin, PaperPreview.actorID, PaperPreview.organizationID],
+                                forKey: "thorbis.onboarding.pendingSetup")
+        }
+        let session = SessionController(api: api, defaults: sessionDefaults)
         #else
         let api = APIClient()
         let session = SessionController(api: api)
@@ -225,7 +231,7 @@ struct ThorbisApp: App {
                 // during that wait would be deleted unseen, so the app is closed already.
                 SessionLoadingView(message: String(localized: "Signing out…"))
             case .ready:
-                RootView().id(session.generation).businessSetupPrompt().inboxTextPresenter().inboxEmailPresenter()
+                RootView().id(session.generation).inboxTextPresenter().inboxEmailPresenter()
             }
         }
     }

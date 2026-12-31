@@ -26,24 +26,24 @@ final class NavigationByRoleTests: XCTestCase {
 
     func testEachRoleStartsWithItsOwnBar() {
         let all: (MenuItem) -> Bool = { _ in true }
-        XCTAssertEqual(MenuLayout.defaultTabs(for: .technician, permitted: all), [.schedule, .jobs, .customers])
-        XCTAssertEqual(MenuLayout.defaultTabs(for: .office, permitted: all), [.schedule, .inbox, .customers, .jobs])
-        XCTAssertEqual(MenuLayout.defaultTabs(for: .owner, permitted: all), [.home, .schedule, .money, .customers])
+        XCTAssertEqual(MenuLayout.defaultTabs(for: .technician, permitted: all), [.schedule, .jobs, .customers, .money])
+        XCTAssertEqual(MenuLayout.defaultTabs(for: .office, permitted: all), [.home, .schedule, .jobs, .customers])
+        XCTAssertEqual(MenuLayout.defaultTabs(for: .owner, permitted: all), [.home, .schedule, .jobs, .money])
     }
 
     func testPlacesARoleCannotOpenAreReplacedFromTheStandardBar() {
         // An office account without booking notices, an owner without payments.
         let office = MenuLayout.defaultTabs(for: .office, permitted: { $0 != .inbox })
-        XCTAssertEqual(office, [.schedule, .customers, .jobs])
+        XCTAssertEqual(office, [.home, .schedule, .jobs, .customers])
         let owner = MenuLayout.defaultTabs(for: .owner, permitted: { $0 != .money })
-        XCTAssertEqual(owner, [.home, .schedule, .customers, .jobs])
+        XCTAssertEqual(owner, [.home, .schedule, .jobs, .customers])
         XCTAssertLessThanOrEqual(owner.count, MenuLayout.maxTabs)
     }
 
     func testRoleDefaultsApplyOnlyWithoutASavedPhoneLayout() {
         let fresh = MenuLayout(defaults: store())
         fresh.applyRoleDefaults(.owner, permitted: { _ in true })
-        XCTAssertEqual(fresh.tabs, [.home, .schedule, .money, .customers])
+        XCTAssertEqual(fresh.tabs, [.home, .schedule, .jobs, .money])
         XCTAssertTrue(fresh.isDefault)
         XCTAssertFalse(fresh.hasSavedPhoneLayout, "The role default is derived, not saved")
 
@@ -59,10 +59,10 @@ final class NavigationByRoleTests: XCTestCase {
     func testResetReturnsToTheRoleBar() {
         let layout = MenuLayout(defaults: store())
         layout.applyRoleDefaults(.office, permitted: { _ in true })
-        layout.removeTab(.inbox)
+        layout.removeTab(.home)
         XCTAssertFalse(layout.isDefault)
         layout.reset()
-        XCTAssertEqual(layout.tabs, [.schedule, .inbox, .customers, .jobs])
+        XCTAssertEqual(layout.tabs, [.home, .schedule, .jobs, .customers])
     }
 
     func testNotificationRulesLiveInSettingsAndReportsIsItsOwnPlace() {
