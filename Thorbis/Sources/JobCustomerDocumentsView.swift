@@ -58,6 +58,7 @@ struct JobCustomerDocumentsView: View {
     private var estimates: JobDocumentRead<EstimateRecord>? { documents.estimates }
     private var invoices: JobDocumentRead<InvoiceRecord>? { documents.invoices }
     @StateObject private var paperNavigation = CustomerJobPaperNavigation()
+    @State private var thumbnailEpoch = UUID()
     private var paper: CustomerJobPaper? {
         get { paperNavigation.paper }
         nonmutating set { paperNavigation.paper = newValue }
@@ -253,6 +254,7 @@ struct JobCustomerDocumentsView: View {
         .sheet(isPresented: Binding(get: { selectedPhotoIndex != nil }, set: { if !$0 { selectedPhotoIndex = nil } })) {
             SheetSurface { CustomerJobPhotoGallerySheet(photos: visitPhotos, initialIndex: selectedPhotoIndex ?? 0) }
         }
+        .onChange(of: scope.jobID) { _, _ in thumbnailEpoch = UUID() }
         .task(id: session.generation) {
             paperGeneration = UUID(); paper = nil
             book = nil
@@ -360,7 +362,7 @@ struct JobCustomerDocumentsView: View {
                 HStack(spacing: 10) {
                     ForEach(Array(visitPhotos.enumerated()), id: \.element.id) { offset, photo in
                         Button { selectedPhotoIndex = offset } label: {
-                            MediaThumbnail(record: photo)
+                            MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch)
                                 .frame(width: 96, height: 96)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                         }

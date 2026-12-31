@@ -867,7 +867,7 @@ private struct ScheduleHero: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowPressStyle())
-            .jobContextMenu(job, customer: customer, phone: place?.phone, address: place?.address ?? where_)
+            .jobContextMenu(job, customer: customer, phone: place?.phone, address: caveat == nil ? (place?.address ?? visit.street) : nil)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(accessibilitySummary)
             .accessibilityHint("Opens the job")
@@ -1026,7 +1026,7 @@ struct TodayRow: View {
         HStack(alignment: .center, spacing: 0) {
             NavigationLink(value: job) { content }
                 .buttonStyle(RowPressStyle())
-                .jobContextMenu(job, customer: customer, phone: phone, address: street)
+                .jobContextMenu(job, customer: customer, phone: phone, address: caveat == nil ? visit.street : nil)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spoken)
                 .accessibilityHint("Opens the job")
