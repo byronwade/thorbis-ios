@@ -32,11 +32,11 @@ final class EstimateRecoveryPreview: @unchecked Sendable {
         var hold = false
     }
 
-    func reply(for request: URLRequest) -> Reply? {
+    func reply(for request: URLRequest, isFresh: Bool) -> Reply? {
         guard Self.enabled, let path = request.url?.path else { return nil }
         if request.httpMethod == "GET", path == "/v1/estimates/\(Self.estimateID)" {
             return lock.withLock {
-                if request.cachePolicy == .reloadIgnoringLocalCacheData { estimateReads += 1 }
+                if isFresh { estimateReads += 1 }
                 guard var estimate = savedEstimate else { return Reply(status: 404, payload: ["title": "Sample missing", "status": 404]) }
                 if ProcessInfo.processInfo.arguments.contains("--paper-preview-estimate-recovery-changed") ||
                     (ProcessInfo.processInfo.arguments.contains("--paper-preview-estimate-recovery-changed-after-link") && links > 0) {
@@ -50,7 +50,7 @@ final class EstimateRecoveryPreview: @unchecked Sendable {
             }
         }
         if request.httpMethod == "GET", path == "/v1/jobs/\(PaperPreview.jobID)" {
-            if request.cachePolicy == .reloadIgnoringLocalCacheData { lock.withLock { jobReads += 1 } }
+            if isFresh { lock.withLock { jobReads += 1 } }
             var job: [String: Any] = ["id": PaperPreview.jobID, "organizationId": PaperPreview.organizationID,
                 "customerId": PaperPreview.customerID, "title": "Sample job", "status": "in_progress",
                 "createdAt": "2026-10-29T00:00:00Z", "updatedAt": "2026-10-29T00:00:00Z"]

@@ -1003,8 +1003,16 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var simulateNoSignal = false
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    // All signed-in GETs bypass URLCache. Only a fresh read also bypasses our scoped copies.
+    static func requestsFreshRead(_ request: URLRequest) -> Bool {
+        request.cachePolicy == .reloadIgnoringLocalCacheData &&
+            request.value(forHTTPHeaderField: "Cache-Control") == "no-cache"
+    }
+
     override func startLoading() {
-        if let preview = EstimateRecoveryPreview.shared.reply(for: request), let url = request.url,
+        let isFresh = Self.requestsFreshRead(request)
+        if let preview = EstimateRecoveryPreview.shared.reply(for: request, isFresh: isFresh), let url = request.url,
            let response = HTTPURLResponse(url: url, statusCode: preview.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]) {
             let deliver: @Sendable () -> Void = { [weak self] in
                 guard let self else { return }
@@ -1178,7 +1186,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         } else if url.scheme == "https", url.host == "app.thorbis.com", url.path == "/v1/financing/offer" {
             status = 200
             payload = Self.financingOffer(url: url)
-        } else if url.scheme == "https", url.host == "app.thorbis.com", let fixture = Self.fixture(path: url.path, queryItems: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [], isFresh: request.cachePolicy == .reloadIgnoringLocalCacheData && request.value(forHTTPHeaderField: "Cache-Control") == "no-cache") {
+        } else if url.scheme == "https", url.host == "app.thorbis.com", let fixture = Self.fixture(path: url.path, queryItems: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [], isFresh: isFresh) {
             status = 200
             payload = fixture
         } else {
