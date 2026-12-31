@@ -6,6 +6,15 @@ final class NotificationsFeedTests: XCTestCase {
         StaffNotice(id: id, jobId: job, title: "Dispatch assigned you a job", meta: "JOB-002231", at: at, read: read)
     }
 
+    func testCompanyHoldTakesPrecedenceOverAForbiddenStatus() {
+        let hold = Problem(title: nil, status: 403, detail: nil, category: "feature_unavailable")
+        let role = Problem(title: nil, status: 403, detail: nil, category: "authorization")
+        XCTAssertEqual(NotificationsFeed.AccessIssue(hold), .company)
+        XCTAssertEqual(NotificationsFeed.AccessIssue(role), .role)
+        XCTAssertNil(NotificationsFeed.AccessIssue(Problem(title: nil, status: 503, detail: nil)))
+        XCTAssertNil(NotificationsFeed.AccessIssue(URLError(.notConnectedToInternet)))
+    }
+
     func testAPageReadTwiceShowsEachNoticeOnceWithTheNewerReadState() {
         let first = [notice("a", read: false), notice("b", read: false)]
         let second = [notice("b", read: true), notice("c", read: true)]
@@ -53,6 +62,29 @@ final class NotificationsFeedTests: XCTestCase {
         XCTAssertEqual(NotificationsFeed.groups(mixed, filter: .unread).map { $0.notices.map(\.id) }, [["a", "c"]])
         XCTAssertTrue(NotificationsFeed.groups([notice("a", read: true)], filter: .unread).isEmpty)
         XCTAssertTrue(NotificationsFeed.groups([], filter: .all).isEmpty)
+    }
+
+    func testAnEmptyPageIsNotNecessarilyAnEmptyFeed() {
+        func mayShowEmpty(loaded: Bool = true, loading: Bool = false, failed: Bool = false,
+                          hasMore: Bool = false, state: StaffUnreadState = .none) -> Bool {
+            NotificationsFeed.canShowEmpty(loaded: loaded, loading: loading, failed: failed,
+                                           hasMore: hasMore, unreadState: state)
+        }
+        XCTAssertTrue(mayShowEmpty())
+        XCTAssertFalse(mayShowEmpty(loaded: false))
+        XCTAssertFalse(mayShowEmpty(loading: true))
+        XCTAssertFalse(mayShowEmpty(failed: true))
+        XCTAssertFalse(mayShowEmpty(hasMore: true))
+        XCTAssertFalse(mayShowEmpty(state: .present))
+        XCTAssertFalse(mayShowEmpty(state: .unknown), "A partial unread scan cannot rule out more notices.")
+    }
+
+    func testAllCaughtUpNeedsACompleteRead() {
+        let firstPage = [notice("a", read: true)]
+        XCTAssertEqual(NotificationsFeed.subtitle(notices: firstPage, complete: false, unreadState: .none, loading: false), "Job updates")
+        XCTAssertEqual(NotificationsFeed.subtitle(notices: firstPage, complete: false, unreadState: .none, loading: true), "Checking for new notices\u{2026}")
+        XCTAssertEqual(NotificationsFeed.subtitle(notices: [], complete: false, unreadState: .none, loading: false), "Job updates")
+        XCTAssertEqual(NotificationsFeed.subtitle(notices: firstPage, complete: true, unreadState: .none, loading: false), "All caught up")
     }
 
     func testSubtitleCountsOnlyWhenEveryPageIsHere() {

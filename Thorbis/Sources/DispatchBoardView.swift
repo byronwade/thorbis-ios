@@ -50,6 +50,7 @@ struct DispatchBoardView: View {
     private enum Pending { case open(Job), schedule(Job), assign(Job) }
 
     private var canAssign: Bool { session.can("job.assign", feature: "jobs") }
+    private var canReadCustomers: Bool { session.can("customer.view", feature: "core_crm") }
 
     /// The day's two lists, worked out once per change to the jobs or the day. They are read many
     /// times while the board draws (once per waiting row, once per tech); filtering and sorting
@@ -61,6 +62,12 @@ struct DispatchBoardView: View {
 
     /// Today's visits, finished ones included (dimmed) so each tech's day reads whole.
     var today: [Job] { lists.resolve(store.jobs, day: day).today }
+
+    /// Spend the limited address reads on the visible day before the short waiting preview.
+    /// The full queue is a separate screen and reads its own rows.
+    static func addressRows(today: [Job], waiting: [Job], waitingOnly: Bool) -> [Job] {
+        waitingOnly ? waiting : today + waiting.prefix(waitingPreview)
+    }
 
     /// design.thorbis.com Rooms, "Board: Open, en route, on site. Compact cards." Today's work in
     /// columns by where it stands, plus Done; the Unscheduled queue sits at the foot of Open.
@@ -114,6 +121,8 @@ struct DispatchBoardView: View {
         let rosterIDs = Set(people.map(\.userId))
         let unassigned = today.filter { $0.assignedToUserId == nil && $0.status != "completed" }
         let elsewhere = today.filter { job in job.assignedToUserId.map { !rosterIDs.contains($0) } ?? false }
+        let addressRows = Self.addressRows(today: today, waiting: unscheduled, waitingOnly: waitingOnly)
+        let addressKey = canReadCustomers ? JobAddressBook.taskKey(addressRows, customerAddresses: store.customerAddresses) : nil
         Group {
             if waitingOnly {
                 waitingPage
@@ -129,9 +138,10 @@ struct DispatchBoardView: View {
         }
         .sensoryFeedback(.success, trigger: moved)
         .task(id: session.generation) { await loadRoster() }
-        .task(id: "addr|\((unscheduled + today).map { "\($0.id):\($0.locationId ?? "")" }.joined(separator: ","))|\(session.authorityRevision)") {
-            guard session.can("customer.view", feature: "core_crm") else { return }
-            await addresses.load(unscheduled + today, api: api, session: session, limit: 30)
+        .task(id: "addr|\(addressKey ?? "denied")|\(session.authorityRevision)|\(session.isOffline)") {
+            guard canReadCustomers else { return }
+            await addresses.load(addressRows, api: api, session: session, limit: 30,
+                                 customerAddresses: store.customerAddresses)
         }
         .sheet(item: $menuJob, onDismiss: runPending) { job in
             ThorbisMenuCard(items: choices(for: job, roster: roster), title: menuTitle(job)) { item in
@@ -450,19 +460,17 @@ struct DispatchBoardView: View {
         }
     }
 
-    /// Paper 53's row: the status mark, job title over street/customer and "9:00 AM · Done",
-    /// then the tech's initials when needed (or Assign). Tapping it offers Open, Assign, Reschedule, or move.
+    /// Paper 53's row: the status mark, the site and work over "9:00 AM · Done", then the
+    /// tech's initials (or Assign). Tapping it offers Assign, Reschedule, Open or a move.
     private func boardRow(_ job: Job, names: [String: String], assignChip: Bool, showTechAvatar: Bool = true) -> some View {
         let customer = store.customerName(job.customerId)
-        let street = addresses.street(job)
+        let visit = ScheduleVisitLabel(street: canReadCustomers ? addresses.street(job) : nil, work: job.title, customer: customer)
+        let caveat = visit.street == nil ? nil : addresses.caveat(job)
         let tech = job.assignedToUserId.flatMap { names[$0] ?? (job.assignedToUserId == session.user?.id ? session.user?.name : nil) }
         let time = JobFiltering.date(job.scheduledFor)
         let behind = Self.behindWord(job) != nil
         let statusWord = job.assignedToUserId == nil && job.status != "completed" ? "No tech assigned" : Self.rowWord(job)
         let detail = [time?.clockTime, statusWord].compactMap { $0 }.joined(separator: " · ")
-        let last = customer.split(separator: " ").last.map(String.init) ?? ""
-        let includeCustomer = !customer.isEmpty && (last.isEmpty || !job.title.localizedCaseInsensitiveContains(last))
-        let whereLine = [street, includeCustomer ? customer : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: 0) {
             Button { menuJob = job } label: {
                 HStack(spacing: 0) {
@@ -477,19 +485,22 @@ struct DispatchBoardView: View {
                             .frame(minWidth: 34, alignment: .leading)
                             .padding(.trailing, typeSize.isAccessibilitySize ? 12 : 0)
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(job.title.dashKeptWithWordBefore).font(Theme.font(16, weight: .medium))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(visit.headline).font(Theme.font(16, weight: .medium))
                             .foregroundStyle(Theme.foreground)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        if !whereLine.isEmpty {
-                            Text(whereLine).font(Theme.font(13)).foregroundStyle(Theme.muted)
-                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        if let caveat {
+                            Text(caveat).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !visit.context.isEmpty {
+                            Text(visit.context).font(Theme.font(14)).foregroundStyle(Theme.subtle)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         MarkedDetail(text: detail, mark: behind && !assignChip ? Theme.statusAttention : nil)
                     }
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, assignChip ? 0 : 8)
                     if !assignChip && showTechAvatar {
@@ -512,9 +523,9 @@ struct DispatchBoardView: View {
             .buttonStyle(RowPressStyle())
             .disabled(movingJobID != nil)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([street ?? job.title, street != nil ? job.title : nil, customer, time?.tradeTime ?? "No time",
-                                 Self.rowWord(job), tech.map { "Assigned to \($0)" } ?? (job.assignedToUserId == nil ? "No tech" : "Assigned outside your roster")]
-                .compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel((visit.spoken(caveat: caveat) + [time?.tradeTime ?? "No time", Self.rowWord(job),
+                tech.map { "Assigned to \($0)" } ?? (job.assignedToUserId == nil ? "No tech" : "Assigned outside your roster")])
+                .joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Assign, reschedule or open this job")
             .accessibilityIdentifier("board-row-\(job.id)")
@@ -568,7 +579,11 @@ struct DispatchBoardView: View {
 
     private func menuTitle(_ job: Job) -> String {
         let who = store.customerName(job.customerId)
-        return addresses.street(job).map { "\($0) · \(job.title)" } ?? "\(job.title) · \(who)"
+        // The short menu has no place for the single-address caveat.
+        if canReadCustomers, job.locationId != nil, let street = addresses.street(job) {
+            return "\(street) · \(job.title)"
+        }
+        return "\(job.title) · \(who)"
     }
 
     private func choices(for job: Job, roster: [FieldAssignee]) -> [ThorbisMenuItem] {

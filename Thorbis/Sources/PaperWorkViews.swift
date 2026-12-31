@@ -75,6 +75,23 @@ enum ScheduleLead {
     /// Statuses that mean the tech is already on this job.
     static let activeStatuses: Set<String> = ["en_route", "arrived", "in_progress", "paused"]
 
+    /// Keep confirmed work first. A booked stop can also be under way on
+    /// this phone. Return its original record so the pending step stays
+    /// distinct from the server status and never grants a transition.
+    static func activeVisit(in jobs: [Job], pendingStatus: (String) -> String?) -> Job? {
+        if let active = jobs.first(where: { activeStatuses.contains($0.status) }) { return active }
+        return jobs.first { job in
+            guard job.status == "scheduled" || job.status == "dispatched",
+                  let status = pendingStatus(job.id) else { return false }
+            return activeStatuses.contains(status)
+        }
+    }
+
+    /// The active job may have jumped ahead of a still-open earlier booking.
+    static func remainingTitle(open: [Job], lead: Job) -> String {
+        open.first?.id == lead.id ? "Later today" : "Other visits"
+    }
+
     /// The Now / Next up card's first pill. Driving directions only while the drive is still ahead
     /// or under way; once the tech is at the job it names the job's real next step, nil meaning
     /// Navigate. (An arrived job used to offer "Navigate" to where the tech already stood.)
@@ -85,6 +102,28 @@ enum ScheduleLead {
         case "paused": "Resume job"
         default: nil
         }
+    }
+}
+
+/// The schedule and dispatch board show the same already-resolved site. A missing
+/// address leaves the work in first place, with no address claim for VoiceOver.
+struct ScheduleVisitLabel {
+    let street: String?
+    let work: String
+    let customer: String
+
+    init(street: String?, work: String, customer: String) {
+        let trimmed = street?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.street = trimmed.isEmpty ? nil : trimmed
+        self.work = work
+        self.customer = customer
+    }
+
+    var headline: String { street ?? work }
+    var context: String { [street == nil ? nil : work, customer].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
+
+    func spoken(caveat: String?) -> [String] {
+        [street, street == nil ? nil : caveat, work, customer].compactMap { $0 }.filter { !$0.isEmpty }
     }
 }
 
@@ -169,6 +208,16 @@ struct ScheduleView: View {
     }
     private var canSchedule: Bool { session.can("job.assign", feature: "jobs") }
 
+    // Map loads its own stops. A permission refresh can hide the list's saved
+    // streets without changing the signed-in person or the workspace.
+    static func listAddresses(_ book: JobAddressBook, tab: String, canReadCustomers: Bool) -> JobAddressBook? {
+        tab != "Map" && canReadCustomers ? book : nil
+    }
+
+    private var visibleAddresses: JobAddressBook? {
+        Self.listAddresses(addresses, tab: tab, canReadCustomers: session.can("customer.view", feature: "core_crm"))
+    }
+
     /// Paper 53: roles that assign get Today | Tomorrow | Week, each day drawn by technician; the map
     /// moves behind the filter circle. Paper 18: a technician gets Today | Week | Map.
     private var tabOptions: [String] { canSchedule ? ["Today", "Tomorrow", "Week"] : ["Today", "Week", "Map"] }
@@ -240,6 +289,10 @@ struct ScheduleView: View {
 
     /// Paper 18 / 79 / 80: "Tuesday, July 21 · 5 jobs", "Jul 21 – 27 · 22 jobs", "Today · 4 stops".
     private var headerSubtitle: String {
+        if store.jobs.isEmpty {
+            if store.loading { return "Loading schedule…" }
+            if store.error != nil { return "Schedule unavailable" }
+        }
         if range == .unscheduled { return subtitle }
         if showsBoard { return boardSubtitle }
         if tab == "Map" {
@@ -258,9 +311,7 @@ struct ScheduleView: View {
             let first = session.user?.name?.split(separator: " ").first.map(String.init) ?? ""
             return first.isEmpty ? short : "\(short) \u{00B7} Welcome, \(first)"
         }
-        let day = Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
-        let count = todayVisits.count
-        return count == 0 ? day : "\(day) · \(count) job\(count == 1 ? "" : "s")"
+        return subtitle
     }
 
     /// "Jul 21 – 27" (or "Jul 28 – Aug 3" across a month): this week, as the Week range reads it.
@@ -303,6 +354,7 @@ struct ScheduleView: View {
     }
 
     var body: some View {
+        let addressKey = visibleAddresses.map { _ in JobAddressBook.taskKey(jobs, customerAddresses: store.customerAddresses) }
         ScrollView {
           ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 0) {
@@ -337,6 +389,9 @@ struct ScheduleView: View {
                 }
                 if store.loading && store.jobs.isEmpty {
                     SkeletonList(count: 4, leading: true).paperCardMargin()
+                } else if store.error != nil && store.jobs.isEmpty {
+                    // The retry banner above owns this state. No read has confirmed an empty day.
+                    EmptyView()
                 } else if showsBoard {
                     DispatchBoardView(toast: $boardToast, day: shownDay)
                         .padding(.top, 16)
@@ -397,10 +452,10 @@ struct ScheduleView: View {
         }
         // The addresses jobs without a site fall back to are in the id, so one that arrives later
         // (a saved copy of the customer list, then the server's) is shown without a relaunch.
-        .task(id: "addr|\(JobAddressBook.taskKey(jobs, customerAddresses: store.customerAddresses))|\(session.authorityRevision)|\(session.isOffline)") {
-            guard tab != "Map", session.can("customer.view", feature: "core_crm") else { return }
+        .task(id: "addr|\(addressKey ?? "hidden")|\(session.authorityRevision)|\(session.isOffline)") {
+            guard let visibleAddresses else { return }
             // Jobs without a site of their own show the customer's only address on file (BYR-1632).
-            await addresses.load(jobs, api: api, session: session,
+            await visibleAddresses.load(jobs, api: api, session: session,
                                  customerAddresses: store.customerAddresses)
         }
         #if DEBUG
@@ -419,7 +474,7 @@ struct ScheduleView: View {
         return switch range {
         case .today: NextStopDay.subtitle(jobs: todayVisits, lead: leadJob)
         case .week: "\(who) · \(count) job\(count == 1 ? "" : "s")"
-        case .unscheduled: "\(count) job\(count == 1 ? "" : "s") need a time · everyone's"
+        case .unscheduled: count == 1 ? "Everyone · 1 job needs a time" : "Everyone · \(count) jobs need a time"
         }
     }
 
@@ -440,10 +495,16 @@ struct ScheduleView: View {
     /// The job the tech is on right now leads, even when an earlier slot is still open;
     /// otherwise the next one by time.
     private var leadJob: Job? {
-        if let active = jobs.first(where: { ScheduleLead.activeStatuses.contains($0.status) }) { return active }
+        let visits = jobs
+        // Keep the outbox lookup off the path for rows with no local changes.
+        let waiting = range == .today ? Set(outbox.pending.map(\.jobID)) : []
+        let active = ScheduleLead.activeVisit(in: visits) { id in
+            waiting.contains(id) ? outbox.pendingStatus(for: id) : nil
+        }
+        if let active { return active }
         // Today the next stop is the earliest booked visit, not a finished one from this morning.
-        if range == .today, let booked = PaperWorkGroups.next(jobs) { return booked }
-        return jobs.first
+        if range == .today, let booked = PaperWorkGroups.next(visits) { return booked }
+        return visits.first
     }
 
     /// Today's visits in scope, finished ones included (the list itself hides them), so the
@@ -463,25 +524,27 @@ struct ScheduleView: View {
         // Today hides finished visits from the open list; they sit under Done today.
         let open = isToday ? jobs.filter { $0.status != "completed" } : jobs
         if range == .unscheduled {
-            section("Needs a time", jobs, leading: .age)
+            section("Unscheduled jobs", jobs, leading: .age)
         } else if let first = leadJob, open.contains(where: { $0.id == first.id }) {
+            let pending = outbox.pendingStatus(for: first.id)
             let isActive = ScheduleLead.activeStatuses.contains(first.status)
-            let place = stop.flatMap {
-                stopRevision == session.authorityRevision && $0.matches(first, organizationID: session.activeOrganization?.id) ? $0 : nil
-            }
-            let driving = ["scheduled", "dispatched", "en_route"].contains(outbox.pendingStatus(for: first.id) ?? first.status)
+                || ScheduleLead.activeStatuses.contains(pending ?? first.status)
+            let book = visibleAddresses
+            let place = book == nil ? nil : stop.flatMap { stopRevision == session.authorityRevision && $0.matches(first, organizationID: session.activeOrganization?.id) ? $0 : nil }
+            let fallback = book != nil && first.locationId == nil ? store.customerAddress(first.customerId) : nil
+            let driving = ["scheduled", "dispatched", "en_route"].contains(pending ?? first.status)
             let rest = open.filter { $0.id != first.id }
             VStack(alignment: .leading, spacing: 0) {
                 ScheduleHero(label: isActive ? "Now" : "Next up",
-                             job: first, customer: store.customerName(first.customerId), pendingStatus: outbox.pendingStatus(for: first.id),
-                             place: place, street: addresses.street(first), streetCaveat: addresses.caveat(first),
+                             job: first, customer: store.customerName(first.customerId), pendingStatus: pending,
+                             place: place, street: book?.street(first), streetCaveat: book?.caveat(first),
                              etaMinutes: place != nil && driving ? eta.minutes : nil,
                              onSiteSince: onSiteSince(first),
                              locationNotice: place?.coordinates != nil && driving && !session.isOffline && eta.locationOff && !locationNoticeDismissed
                                 ? { NextStopLocationNotice.dismissedThisLaunch = true
                                     withMotion(.easeOut(duration: 0.2)) { locationNoticeDismissed = true } } : nil)
                     .task(id: "\(first.id)|\(first.status)|\(first.updatedAt ?? "")") { await loadHero(first) }
-                    .task(id: "stop|\(first.id)|\(first.customerId ?? "")|\(first.locationId ?? "")|\(first.locationId == nil ? store.customerAddress(first.customerId) ?? "" : "")|\(session.authorityRevision)|\(session.isOffline)") {
+                    .task(id: "stop|\(book != nil)|\(first.id)|\(first.customerId ?? "")|\(first.locationId ?? "")|\(fallback ?? "")|\(session.authorityRevision)|\(session.isOffline)") {
                         await loadStop(first)
                     }
                     .task(id: "eta|\(place?.jobID ?? "")|\(place?.coordinates.map { "\($0.latitude),\($0.longitude)" } ?? "")|\(driving)") {
@@ -491,7 +554,7 @@ struct ScheduleView: View {
                     }
                     .paperCardMargin()
                     .padding(.top, 16)
-                if !rest.isEmpty { section("Later today", rest, leading: .time) }
+                if !rest.isEmpty { section(ScheduleLead.remainingTitle(open: open, lead: first), rest, leading: .time) }
                 doneToday
             }
         } else {
@@ -560,10 +623,11 @@ struct ScheduleView: View {
         }
     }
 
-    /// The rows of one card (Paper 18): the time column, the job, customer · street, the status
+    /// The rows of one card (Paper 18): the time column, the street, job and customer, the status
     /// circle trailing; an inset hairline between rows. The tech's initials show only where they
     /// tell something (on one tech's day they would repeat on every row).
     @ViewBuilder private func jobRows(_ list: [Job], leading: ScheduleCompactRow.TimeStyle, week: Bool, framed: Bool) -> some View {
+        let book = visibleAddresses
         // Who, only where it varies: on everyone's jobs with more than one tech in the group.
         let everyone = !(showsScope && scope == .mine) && Set(list.compactMap(\.assignedToUserId)).count > 1
         ForEach(Array(list.enumerated()), id: \.element.id) { index, job in
@@ -571,7 +635,7 @@ struct ScheduleView: View {
             if index > 0 { WellDivider(leading: week ? TodayRow.weekDividerInset : TodayRow.dividerInset) }
             // Swipe right: Call, Directions. Swipe left: the next move the server allows.
             JobSwipeRow(job: job, customer: customer, book: swipes, places: addresses) { actions in
-                TodayRow(job: job, customer: customer, street: addresses.street(job), streetCaveat: addresses.caveat(job),
+                TodayRow(job: job, customer: customer, street: book?.street(job), streetCaveat: book?.caveat(job),
                          timeStyle: leading, pendingStatus: outbox.pendingStatus(for: job.id),
                          assignee: everyone ? job.assignedToUserId.flatMap { roster[$0] } : nil,
                          week: week,
@@ -634,7 +698,7 @@ struct ScheduleView: View {
         } else {
             ScheduleEmptyState(
                 // design.thorbis.com States: empty names the one action ("No jobs today. Create a job.").
-                title: range == .unscheduled ? "Every job has a time" : "No jobs \(mine ? "for you " : "")\(range == .today ? (todayVisits.isEmpty ? "today" : "left today") : "this week")",
+                title: range == .unscheduled ? "No unscheduled jobs" : "No jobs \(mine ? "for you " : "")\(range == .today ? (todayVisits.isEmpty ? "today" : "left today") : "this week")",
                 message: range == .unscheduled ? nil
                     : mine ? "Switch to Everyone to see the whole team\u{2019}s jobs." : nil,
                 actionTitle: range != .unscheduled ? (mine ? "Show everyone" : (canCreate ? "Create a job" : nil)) : nil
@@ -688,17 +752,19 @@ struct ScheduleView: View {
             reached = true
             next.setPlace(from: places, customerAddress: store.customerAddress(customerID))
         }
+        guard !Task.isCancelled, session.authorityRevision == revision, visibleAddresses != nil else { return }
         if let contacts = try? await api.fieldContacts(customerID) {
             reached = true
             let verified = contacts.filter { $0.organizationId == organizationID && $0.customerId == customerID }
             var account: CustomerRecord?
-            if NextStopPlace.phone(contacts: verified, account: nil) == nil,
+            if !Task.isCancelled, session.authorityRevision == revision, visibleAddresses != nil,
+               NextStopPlace.phone(contacts: verified, account: nil) == nil,
                let record = try? await api.fieldCustomer(customerID), record.organizationId == organizationID, record.id == customerID {
                 account = record
             }
             next.phone = NextStopPlace.phone(contacts: verified, account: account)
         }
-        guard session.authorityRevision == revision, !Task.isCancelled else { return }
+        guard session.authorityRevision == revision, !Task.isCancelled, visibleAddresses != nil else { return }
         stop = next
         if reached { JobDetailCache.save(stop: next) }
     }
@@ -706,8 +772,8 @@ struct ScheduleView: View {
 }
 
 /// The Next up card (Paper 18): "Next up · 10:30 AM" in brand text with the drive at the trailing
-/// edge ("24 min away"), the job in 22 Bold, "customer · street" in 15, then one row of actions:
-/// the blue Navigate pill and the round call and message buttons. The whole card opens the job,
+/// edge ("24 min away"), the site over the work and customer, then one row of actions:
+/// the Navigate pill and the round call and message buttons. The whole card opens the job,
 /// where its next step lives (Paper's map: tapping today's job opens Field mode). Under way the
 /// label says so ("Now · In progress") and the trailing edge counts the time on site.
 private struct ScheduleHero: View {
@@ -732,11 +798,13 @@ private struct ScheduleHero: View {
 
     private var status: String { pendingStatus ?? job.status }
     private var underWay: Bool { ScheduleLead.activeStatuses.contains(status) }
-    private var where_: String? { place?.firstLine ?? street }
-    /// "From the customer's only address on file" when `where_` is not the job's own site.
-    private var caveat: String? { place?.firstLine != nil ? place?.caveat : (street != nil ? streetCaveat : nil) }
-    /// "Danielle Marlowe · 412 Birchwood Ln".
-    private var supporting: String { [customer, where_ ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ") }
+    private var visit: ScheduleVisitLabel {
+        ScheduleVisitLabel(street: place?.firstLine ?? street, work: job.title, customer: customer)
+    }
+    private var caveat: String? {
+        guard visit.street != nil else { return nil }
+        return place?.firstLine != nil ? place?.caveat : streetCaveat
+    }
 
     /// "Next up · 10:30 AM"; under way "Now · In progress"; a step still on this phone says so.
     private var labelLine: String {
@@ -777,23 +845,22 @@ private struct ScheduleHero: View {
                             }
                         }
                     }
-                    // Two lines at most: a long real title would otherwise make the card fill the screen.
-                    Text(job.title.dashKeptWithWordBefore).font(Theme.font(22, weight: .bold)).tracking(-0.2)
+                    Text(visit.headline.dashKeptWithWordBefore).font(Theme.font(24, weight: .medium)).tracking(-0.2)
                         .foregroundStyle(Theme.foreground)
                         .multilineTextAlignment(.leading)
-                        .lineLimit(stacked ? nil : 2)
+                        .lineLimit(stacked || visit.street != nil ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !supporting.isEmpty {
-                        Text(supporting).font(Theme.font(15)).foregroundStyle(Theme.subtle)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(stacked ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                     if let caveat {
                         Text(caveat).font(Theme.font(13)).foregroundStyle(Theme.muted)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("next-stop-address-caveat")
+                    }
+                    if !visit.context.isEmpty {
+                        Text(visit.context).font(Theme.font(15)).foregroundStyle(Theme.subtle)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(stacked ? nil : 2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -850,9 +917,7 @@ private struct ScheduleHero: View {
     }
 
     private var accessibilitySummary: String {
-        var parts = [labelLine, job.title, customer]
-        if let where_ { parts.append(where_) }
-        if let caveat { parts.append(caveat) }
+        var parts = [labelLine] + visit.spoken(caveat: caveat)
         if let trailing = trailing(now: .now) { parts.append(trailing) }
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
@@ -925,12 +990,10 @@ struct TodayRow: View {
     private var status: String { pendingStatus ?? job.status }
     private var dimmed: Bool { job.status == "completed" }
     private var underWay: Bool { ScheduleLead.activeStatuses.contains(status) }
-    private var titleLine: String {
-        guard week else { return job.title }
-        let last = customer.split(separator: " ").last.map(String.init) ?? ""
-        if !last.isEmpty && job.title.localizedCaseInsensitiveContains(last) { return job.title }
-        return "\(job.title) \u{00B7} \(customer)"
-    }
+    /// A Week row says more than its one line only when there is something to say.
+    private var quiet: Bool { week && !underWay && pendingStatus == nil && !dimmed }
+    private var visit: ScheduleVisitLabel { ScheduleVisitLabel(street: street, work: job.title, customer: customer) }
+    private var titleLine: String { quiet ? "\(job.title) \u{00B7} \(customer)" : visit.headline }
     /// How long a job without a time has waited reads under it ("waiting 8w"), so the words keep the
     /// row's width: the time column is only for times.
     private var showsTime: Bool { timeStyle == .time }
@@ -944,24 +1007,17 @@ struct TodayRow: View {
         return ("—", "No time")
     }
 
-    /// Always includes customer (MA-11), omits redundant "Scheduled" beside a time (RP-02).
+    /// Keep sync and in-progress states ahead of the supporting work description.
     private var detail: String {
         var parts: [String] = []
         let last = customer.split(separator: " ").last.map(String.init) ?? ""
         let titleHasCustomer = week || (!last.isEmpty && job.title.localizedCaseInsensitiveContains(last))
         if pendingStatus != nil {
             parts.append("\(status.statusLabel) · waiting to sync")
-        } else if underWay || dimmed {
-            parts.append(status.statusLabel)
-        } else if status != "scheduled" && status != "dispatched" {
-            parts.append(status.statusLabel)
-        } else if !showsTime {
+        } else if underWay {
             parts.append(status.statusLabel)
         }
-        if !customer.isEmpty && !titleHasCustomer {
-            parts.append(customer)
-        }
-        if let street { parts.append(street) }
+        parts.append(visit.context)
         if !showsTime { parts.append(time.text == "Today" ? "new today" : "waiting \(time.text)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -998,19 +1054,18 @@ struct TodayRow: View {
                     // Beside the Schedule button the row is narrow, so the title may take a third line.
                     Text(titleLine.dashKeptWithWordBefore).font(Theme.font(16, weight: .medium))
                         .foregroundStyle(dimmed ? Theme.subtle : Theme.foreground)
-                        .lineLimit(stacked ? nil : (schedule == nil ? 2 : 3))
+                        .lineLimit(stacked || (!quiet && visit.street != nil) ? nil : (schedule == nil ? 2 : 3))
                         .fixedSize(horizontal: false, vertical: true)
-                    if !detail.isEmpty {
+                    if !quiet, let caveat {
+                        Text(caveat).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("today-row-address-caveat")
+                    }
+                    if !detail.isEmpty && !quiet {
                         Text(detail).font(Theme.font(14))
                             .foregroundStyle(underWay && pendingStatus == nil ? Theme.foreground : Theme.muted)
-                            .lineLimit(stacked ? nil : 2)
+                            .lineLimit(stacked || !showsTime ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let caveat {
-                            Text(caveat).font(Theme.font(13)).foregroundStyle(Theme.muted)
-                                .lineLimit(stacked ? nil : 2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("today-row-address-caveat")
-                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1027,13 +1082,10 @@ struct TodayRow: View {
     }
 
     /// Only beside a street the row shows.
-    private var caveat: String? { street == nil ? nil : streetCaveat }
+    private var caveat: String? { visit.street == nil ? nil : streetCaveat }
 
     private var spoken: String {
-        var parts = [street ?? job.title]
-        if let caveat { parts.append(caveat) }
-        if street != nil { parts.append(job.title) }
-        parts.append(customer)
+        var parts = visit.spoken(caveat: caveat)
         parts.append(time.spoken)
         parts.append(status.statusLabel + (pendingStatus != nil ? ", waiting to sync" : ""))
         if let assignee { parts.append("Assigned to \(assignee)") }
@@ -1082,8 +1134,9 @@ struct ScheduleCompactRow: View {
         // The Schedule button sits beside the row's link, not inside it, so each is its own target.
         HStack(alignment: .center, spacing: 0) {
             NavigationLink(value: job) {
-                PaperListRow(leading: leading, title: (street ?? job.title).dashKeptWithWordBefore,
-                             subtitle: street != nil ? "\(job.title) · \(customer)".dashKeptWithWordBefore : customer,
+                let visit = ScheduleVisitLabel(street: street, work: job.title, customer: customer)
+                PaperListRow(leading: leading, title: visit.headline.dashKeptWithWordBefore,
+                             subtitle: visit.context.dashKeptWithWordBefore,
                              subtitleLines: 1, titleLines: 2, dimmed: job.status == "completed") {
                     if schedule == nil {
                         StatusWord(jobStatus: pendingStatus ?? job.status, pending: pendingStatus != nil)

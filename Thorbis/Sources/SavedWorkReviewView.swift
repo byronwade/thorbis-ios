@@ -118,6 +118,8 @@ struct SavedWorkReviewView: View {
         let state = snapshot
         let attention = state.attentionCount
         let total = state.totalCount
+        // An empty list can also mean a sync is finishing or storage could not be read.
+        let empty = !state.hasPendingWork && !busy
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 // Paper 73A / 73B: a 34 Bold heading and one 15 muted line that counts. Items
@@ -125,11 +127,11 @@ struct SavedWorkReviewView: View {
                 PaperPageTitle(title: attention > 0 ? "Needs your attention" : "Saved on this phone",
                                subtitle: attention > 0 ? "\(attention) \(attention == 1 ? "item needs" : "items need") attention"
                                    : (total > 0 ? "\(total) \(total == 1 ? "thing" : "things") waiting to send"
-                                                : "Review saved changes, photos and scans by job."),
+                                                : (empty ? nil : "Review saved changes, photos and scans by job.")),
                                columnInset: PaperCardMetrics.margin)
                     .padding(.bottom, 4)
-                if !pinsActions {
-                    actionButtons.padding(.top, 12)
+                if !pinsActions && !empty {
+                    actionButtons(showSync: true).padding(.top, 12)
                 }
                 Group {
                     if session.isOffline {
@@ -159,8 +161,14 @@ struct SavedWorkReviewView: View {
                     #endif
                 }
                 .padding(.horizontal, 4)
-                if state.groups.isEmpty {
-                    Text(state.isSending ? "Waiting for the current sync to finish." : "Nothing waiting to send.")
+                if empty {
+                    PaperEmptyState(symbol: "tray", title: "Nothing waiting to send",
+                                    message: "Changes, photos and scans saved for this workspace will appear here.",
+                                    prominent: true)
+                        .accessibilityIdentifier("saved-work-empty")
+                    if !pinsActions { actionButtons(showSync: false) }
+                } else if state.groups.isEmpty && busy {
+                    Text("Waiting for the current sync to finish.")
                         .font(Theme.font(15)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 4).padding(.top, 12)
                         .accessibilityIdentifier("saved-work-empty")
@@ -202,7 +210,7 @@ struct SavedWorkReviewView: View {
         .accessibilityValue("\(total) items listed")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if pinsActions {
-                actionButtons
+                actionButtons(showSync: !empty)
                     .paperActionBarGround(Theme.canvas, maxWidth: 720)
             }
         }
@@ -210,12 +218,11 @@ struct SavedWorkReviewView: View {
     }
 
     /// Paper 73B's two answers: "Send now" on the ink commit (when items exist), "Keep working" on the quiet pill under it.
-    private var actionButtons: some View {
-        let total = snapshot.totalCount
+    private func actionButtons(showSync: Bool) -> some View {
         let sendReason: String? = !editable ? "Your role can\u{2019}t retry saved changes."
             : (session.isOffline ? "Sending needs signal." : nil)
         return VStack(spacing: 8) {
-            if total > 0 {
+            if showSync {
                 Button { startSync() } label: {
                     ZStack {
                         Text("Send now")
@@ -233,7 +240,7 @@ struct SavedWorkReviewView: View {
                 }
             }
             Button { close() } label: {
-                Text("Keep working").paperButton(.commit, tone: .quiet, fills: true)
+                Text("Keep working").paperButton(.commit, tone: showSync ? .quiet : .ink, fills: true)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("saved-work-keep-working")

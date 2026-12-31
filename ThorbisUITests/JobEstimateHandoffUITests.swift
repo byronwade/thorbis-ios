@@ -1094,6 +1094,13 @@ final class JobEstimateHandoffUITests: XCTestCase {
         app.buttons["handoff-batch-done"].tap()
         XCTAssertTrue(app.staticTexts["handoff-results-summary"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["handoff-results-summary"].label.contains("2 approved"))
+        for suffix in ["008101", "008102"] {
+            let result = app.descendants(matching: .any)["handoff-result-00000000-0000-4000-8000-000000\(suffix):1"]
+            XCTAssertTrue(result.waitForExistence(timeout: 5))
+            XCTAssertTrue(result.label.contains("EST-\(suffix)"))
+            XCTAssertTrue(result.label.contains("Approved"))
+        }
+        XCTAssertFalse(app.buttons["Check approval"].exists)
         ownerExit(app).tap()
         waitForStaffDoor(app)
     }
@@ -1138,6 +1145,15 @@ final class JobEstimateHandoffUITests: XCTestCase {
         XCTAssertTrue(waitForBatchStop(app).label.contains("1 of 2 approved"))
         let before = try receipt(app)
         app.buttons["Back to estimates"].tap()
+        let unresolved = app.descendants(matching: .any)["handoff-result-00000000-0000-4000-8000-000000008102:1"]
+        let confirmed = app.descendants(matching: .any)["handoff-result-00000000-0000-4000-8000-000000008101:1"]
+        XCTAssertTrue(unresolved.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirmed.exists)
+        XCTAssertTrue(unresolved.label.contains("EST-008102"))
+        XCTAssertTrue(unresolved.label.contains("Needs confirmation"))
+        XCTAssertTrue(confirmed.label.contains("Approved"))
+        XCTAssertLessThan(unresolved.frame.minY, confirmed.frame.minY)
+        XCTAssertEqual(app.buttons.matching(identifier: "Check approval").count, 1)
         let third = app.buttons["handoff-select-00000000-0000-4000-8000-000000008103"]
         for _ in 0..<8 {
             if third.isHittable && third.frame.midY < app.buttons["Review selected (2)"].frame.minY { break }

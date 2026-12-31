@@ -229,6 +229,7 @@ struct JobEstimateHandoffView: View {
     @EnvironmentObject private var session: SessionController
     @State private var reviewing = false
     @State private var checkpointID: String?
+    @State private var checkingApprovalID: String?
     @State private var detailsID: String?
     @State private var footerHeight: CGFloat = 0
     /// Approving several with one signature (Paper 38C): the name and ink, kept only on this screen.
@@ -340,9 +341,18 @@ struct JobEstimateHandoffView: View {
                 Text("Approve estimates").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(model.complete ? "Choose what you want done today" : model.loading ? "Loading estimates…" : model.canLoadMoreEstimates ? "More estimates are available for this job." : "Some estimates still need a refresh")
-                    .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if model.hasResults {
+                    let unknown = model.unknownCount
+                    Text("\(model.approvedCount) approved\(unknown > 0 ? " · \(unknown) \(unknown == 1 ? "needs" : "need") confirmation" : "")")
+                        .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("handoff-results-summary")
+                }
+                if !model.complete || !model.hasResults {
+                    Text(model.complete ? "Choose what you want done today" : model.loading ? "Loading estimates…" : model.canLoadMoreEstimates ? "More estimates are available for this job." : "Some estimates still need a refresh")
+                        .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, 4)
             // The title sits 14 under the bar in Paper; the page's own top margin is 20.
@@ -361,6 +371,10 @@ struct JobEstimateHandoffView: View {
             }
             // Paper 38C: the estimates are rows on one card, a hairline between them.
             if !model.records.isEmpty {
+                if model.hasResults {
+                    Text("All estimates").font(Theme.customerFont(type.heading, weight: .medium))
+                        .accessibilityAddTraits(.isHeader).padding(.horizontal, 4)
+                }
                 VStack(spacing: 0) {
                     ForEach(Array(model.records.enumerated()), id: \.element.id) { index, record in
                         if index > 0 { WellDivider() }
@@ -688,36 +702,82 @@ struct JobEstimateHandoffView: View {
         }
         return values.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
+    // A result belongs to the reviewed revision, even if the selection has since changed.
     private var results: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Approval progress").font(Theme.customerFont(type.heading, weight: .medium))
-            Text("\(model.approvedCount) approved\(model.unknownCount > 0 ? " · \(model.unknownCount) needs confirmation" : "")")
-                .font(Theme.customerFont(type.body)).accessibilityIdentifier("handoff-results-summary")
-            ForEach(model.resultContexts.filter { $0.outcome?.isApproved != true }) { context in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("EST-\(RecordReference.tail(context.reviewed.id)) · \(context.reviewed.revision.title)").font(Theme.customerFont(type.body, weight: .medium))
-                    if context.running { ProgressView("Confirming this estimate…") }
-                    else if case .approved? = context.outcome { Label("Approved", systemImage: "checkmark.circle") }
-                    else if case .unknown? = context.outcome {
-                        Text("Outcome unknown · check before trying again.").font(Theme.customerFont(type.body))
-                        Button("Check approval") { Task { await model.reconcile(context.id) } }.frame(minHeight: type.target)
-                        if context.retryVerified {
-                            Button("Retry exact approval") { checkpointID = context.id }.frame(minHeight: type.target)
-                        }
-                    } else if case .retryable(let reason)? = context.outcome {
-                        Text(reason).font(Theme.customerFont(type.body))
-                        Button("Try again") { checkpointID = context.id }.frame(minHeight: type.target).disabled(!context.canApprove())
-                    } else if case .needsReview(let reason)? = context.outcome {
-                        Text(reason).font(Theme.customerFont(type.body)).fixedSize(horizontal: false, vertical: true)
-                    }
-                }.font(Theme.customerFont(type.body))
+            ForEach(model.resultContexts) { context in
+                approvalResult(context)
             }
             if let next = nextPending(after: nil) {
                 CustomerSecondaryButton(title: "Continue selected approvals", type: type) { checkpointID = next }
             }
         }
-        // Words on the canvas line up with the cards' text, 20 from the edge.
-        .padding(.horizontal, 4)
+    }
+
+    private func approvalResult(_ context: CustomerEstimateHandoffContext) -> some View {
+        let item = context.reviewed
+        let checking = checkingApprovalID == context.id
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                if context.running {
+                    ProgressView("Confirming this estimate…")
+                } else if context.outcome?.isApproved == true {
+                    Label("Approved", systemImage: "checkmark.circle")
+                } else if context.outcome == .unknown {
+                    Label("Needs confirmation", systemImage: "clock")
+                } else {
+                    Label("Needs review", systemImage: "exclamationmark.circle")
+                }
+                Text("EST-\(RecordReference.tail(item.id)) · Revision \(item.revision.revisionNumber)")
+                    .font(Theme.customerMonoFont(type.small)).foregroundStyle(Theme.muted)
+                Text(item.revision.title).font(Theme.customerFont(type.body, weight: .medium))
+                // Keep the existing overview's proof for prices. A newer revision or an
+                // unavailable receipt cannot supply a total for this result.
+                if model.context(for: item.id) === context,
+                   let record = model.records.first(where: { $0.id == item.id }),
+                   model.detailsCurrent(record, authority: session.authorityRevision),
+                   (record.status == "approved" && context.outcome?.isApproved == true)
+                    || (record.status == "sent" && context.outcome == .unknown && model.revision(for: item.id) == item.revision),
+                   let amount = summaryFacts(record).amount {
+                    Text(amount).font(Theme.customerFont(type.body, weight: .medium))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("handoff-result-\(context.id)")
+            if !context.running {
+                switch context.outcome {
+                case .unknown:
+                    Text("Outcome unknown · check before trying again.")
+                        .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    CustomerPresentationCommit(title: "Check approval", enabled: checkingApprovalID == nil,
+                                               busy: checking, type: type) {
+                        guard checkingApprovalID == nil else { return }
+                        checkingApprovalID = context.id
+                        Task {
+                            defer { checkingApprovalID = nil }
+                            await model.reconcile(context.id)
+                        }
+                    }
+                    if context.retryVerified {
+                        CustomerSecondaryButton(title: "Retry exact approval", type: type) { checkpointID = context.id }
+                            .disabled(checking || !context.canApprove())
+                    }
+                case .retryable(let reason):
+                    Text(reason).fixedSize(horizontal: false, vertical: true)
+                    CustomerSecondaryButton(title: "Try again", type: type) { checkpointID = context.id }
+                        .disabled(!context.canApprove())
+                case .needsReview(let reason):
+                    Text(reason).fixedSize(horizontal: false, vertical: true)
+                case .approved, nil:
+                    EmptyView()
+                }
+            }
+        }
+        .font(Theme.customerFont(type.body))
+        .padding(PaperCardMetrics.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelBackground()
     }
     @ViewBuilder private var footer: some View {
         if reviewing || !model.complete || !model.eligibleIDs.isEmpty {

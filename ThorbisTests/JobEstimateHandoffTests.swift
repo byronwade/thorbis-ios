@@ -858,6 +858,8 @@ final class JobEstimateHandoffModelTests: XCTestCase {
         XCTAssertEqual(second.signature, intent)
         XCTAssertTrue(second.canApprove(), "Refreshing another document's success must not orphan this exact reviewed attempt")
         XCTAssertEqual(model.approvedCount, 1); XCTAssertEqual(model.unknownCount, 1)
+        XCTAssertEqual(model.resultContexts.map(\.reviewed.id), [b, a],
+                       "Lead with the approval to check and keep the confirmed result in the list")
         model.setSelected(a, selected: false)
         XCTAssertTrue(second.canApprove(), "Changing another card cannot replace or orphan this already submitted exact intent")
         XCTAssertEqual(second.signature, intent)

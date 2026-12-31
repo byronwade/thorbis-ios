@@ -22,6 +22,18 @@ struct NotificationsGroup: Identifiable, Equatable {
 }
 
 enum NotificationsFeed {
+    /// Presentation only. A company hold can arrive as a 403, just like a role refusal.
+    enum AccessIssue {
+        case company, role
+
+        init?(_ error: Error) {
+            guard let problem = error as? Problem else { return nil }
+            if problem.category == "feature_unavailable" { self = .company }
+            else if problem.status == 403 { self = .role }
+            else { return nil }
+        }
+    }
+
     /// The feed with another page added. A notice the server sends twice (a page read again after
     /// new notices arrived) shows once, in its first place, with the newer copy's read state.
     static func merged(_ existing: [StaffNotice], adding page: [StaffNotice]) -> [StaffNotice] {
@@ -60,6 +72,11 @@ enum NotificationsFeed {
         return list.isEmpty ? [] : [NotificationsGroup(id: "all", title: "", notices: list)]
     }
 
+    /// A filtered page with no matches is not proof that there is nothing left to read.
+    static func canShowEmpty(loaded: Bool, loading: Bool, failed: Bool, hasMore: Bool, unreadState: StaffUnreadState) -> Bool {
+        loaded && !loading && !failed && !hasMore && unreadState == .none
+    }
+
     /// Paper 77's line under the title: "3 unread", counted only once every page is here so it is
     /// never short; otherwise what the server says about the rest.
     static func subtitle(notices: [StaffNotice], complete: Bool, unreadState: StaffUnreadState, loading: Bool) -> String {
@@ -67,8 +84,8 @@ enum NotificationsFeed {
         if complete && unread > 0 { return "\(unread) unread" }
         switch unreadState {
         case .present: return unread > 0 ? "\(unread) unread so far" : "Unread notices waiting"
-        case .unknown: return loading ? "Checking for new notices\u{2026}" : "Job updates"
-        case .none: return notices.isEmpty && loading ? "Checking for new notices\u{2026}" : "All caught up"
+        case .none where complete && !loading: return "All caught up"
+        case .unknown, .none: return loading ? "Checking for new notices\u{2026}" : "Job updates"
         }
     }
 }

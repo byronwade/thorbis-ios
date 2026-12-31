@@ -143,12 +143,37 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(refresh.isHittable)
         XCTAssertTrue(row.isHittable)
         refresh.tap()
+        let resume = app.buttons["job-overview-resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
         expectation(for: NSPredicate(format: "enabled == false"), evaluatedWith: row)
         waitForExpectations(timeout: 10)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertFalse(app.staticTexts["invoice-detail-title"].waitForExistence(timeout: 2))
+        XCTAssertFalse(row.isEnabled, "The tap must land while the old read is still stale")
+        XCTAssertTrue(resume.isHittable)
+        resume.tap()
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: row)
         waitForExpectations(timeout: 20)
+        XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists, "A stale tap must not open after the reload")
+    }
+
+    func testMoneyWithoutAnInvoiceOffersReviewAndNoCollection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "job-invoice-empty"]
+        app.launch()
+        let create = app.buttons["job-create-invoice"]
+        XCTAssertTrue(create.waitForExistence(timeout: 20))
+        app.scrollClearOfFoot(create)
+        XCTAssertTrue(create.isHittable)
+        XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+        XCTAssertTrue(create.label.contains("Create invoice"), create.label)
+        XCTAssertTrue(create.label.contains("Review the invoice lines before sending"), create.label)
+        XCTAssertFalse(create.label.lowercased().contains("approved estimate"), create.label)
+        let collection = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "job-invoice-collect-"))
+        XCTAssertEqual(collection.count, 0, "No invoice has a balance to collect")
+        XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists)
+        capture(app, "Money before the first invoice")
     }
 
     func testCreatingFirstInvoiceOpensTheReturnedDraftOnlyOnce() {
@@ -157,6 +182,9 @@ final class JobDocumentsUITests: XCTestCase {
         thorbisTapStableButton(app, "job-section-money")
         let create = app.buttons["job-create-invoice"]
         XCTAssertTrue(create.waitForExistence(timeout: 15))
+        // This control is available even when no approved estimate is on screen.
+        XCTAssertTrue(create.label.contains("Review the invoice lines before sending"), create.label)
+        XCTAssertFalse(create.label.lowercased().contains("approved estimate"), create.label)
         app.scrollClearOfFoot(create)
         create.doubleTap()
         let title = app.staticTexts["invoice-detail-title"]

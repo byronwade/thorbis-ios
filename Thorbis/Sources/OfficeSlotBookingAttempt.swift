@@ -65,7 +65,7 @@ struct OfficeSlotBookingAttempt: Equatable {
 
     /// The server's words for a review booked with another id or another time.
     static let alreadyUsedDetail = "office appointment intent was already used with different facts"
-    static let noAnswerMessage = "No answer from Thorbis, so this phone can\u{2019}t tell if the visit was booked. Tap Book visit again to check."
+    static let noAnswerMessage = "No answer from Thorbis. The visit may be booked. Use the original time and tap Book visit to check."
     static let alreadyBookedMessage = "This follow-up was already booked. The list has been read again."
     static let checkedClosedMessage = "This follow-up was closed without a visit. The list has been read again."
     /// Said after `checkedClosedMessage`, as the web says it. Closing without a visit changes only
@@ -99,14 +99,16 @@ struct OfficeSlotBookingAttempt: Equatable {
         return phase == .closed ? "\(words) \(Self.jobFollowUpStillOpen)" : words
     }
 
-    /// Where the Schedule sheet opens. After a try with no answer: that try's own start and length,
-    /// so "Book visit again to check" sends the same id with the same window, as the web dialog
-    /// does (officeReviewDialogPlan). Otherwise where the follow-up asks (`defaultPlan`).
+    /// The time actually submitted, which can differ from the field's requested window.
+    var firstAttemptPlan: (window: OfficeSlotWindow, start: Date, minutes: Int)? {
+        guard case let .unconfirmed(first) = phase,
+              let start = JobFiltering.date(first.startsAt), let end = JobFiltering.date(first.endsAt),
+              end > start else { return nil }
+        return (first, start, Int((end.timeIntervalSince(start) / 60).rounded()))
+    }
+
     func openingPlan(for review: OfficeSlotReview, now: Date = Date(), calendar: Calendar = .current) -> (start: Date, minutes: Int) {
-        if case let .unconfirmed(first) = phase,
-           let start = JobFiltering.date(first.startsAt), let end = JobFiltering.date(first.endsAt), end > start {
-            return (start, Int((end.timeIntervalSince(start) / 60).rounded()))
-        }
+        if let first = firstAttemptPlan { return (first.start, first.minutes) }
         return OfficeSlotRules.defaultPlan(for: review, now: now, calendar: calendar)
     }
 
@@ -142,7 +144,7 @@ struct OfficeSlotBookingAttempt: Equatable {
             // The server may refuse before it looks for the booking the first try made (the
             // rights, the version, a close without a visit, and on the server deployed now any
             // change to the job), so this refusal says nothing certain about the first try.
-            next = (phase, "Thorbis turned down this try: \(reason). Your first try, for \(label(first)), may still have gone through. Tap Book visit again to check.")
+            next = (phase, "Thorbis turned down this try: \(reason). Your first try, for \(label(first)), may still have gone through. Use the original time and tap Book visit to check.")
         case let (.unconfirmed(first), .alreadyUsed) where first != sent:
             next = (.alreadyBooked, "This follow-up was already booked. Your first try was for \(label(first)). This try, for \(label(sent)), didn\u{2019}t book another visit. The list has been read again.")
         case (_, .alreadyUsed):

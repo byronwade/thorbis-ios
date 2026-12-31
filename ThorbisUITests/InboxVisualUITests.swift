@@ -2,6 +2,29 @@ import XCTest
 
 @MainActor
 final class InboxVisualUITests: XCTestCase {
+    func testCompanyWithoutNoticesDoesNotBlameTheRole() {
+        let app = XCUIApplication()
+        // The default preview has job.view, but the company does not have job_booking_notices.
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "notifications", "-thorbis.appearance", "light"]
+        app.launch()
+        let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Notices aren’t available for this company")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["notifications-mark-read"].exists)
+        XCTAssertFalse(app.staticTexts["All caught up"].exists)
+        XCTAssertFalse(app.staticTexts["Ask your office for access to job notices."].exists)
+    }
+
+    func testEmptyPageWithUnreadNoticesOffersRecovery() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "notifications", "--paper-preview-role", "tech",
+                               "--paper-preview-empty", "-thorbis.appearance", "dark"]
+        app.launch()
+        let hint = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Pull down to check again.")).firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts["No notices yet"].exists)
+        XCTAssertFalse(app.staticTexts["All caught up"].exists)
+    }
+
     func testRecentNoticesRetainUnreadFilterAndOpenTheirJob() {
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "inbox", "--paper-preview-inbox-day-groups", "-thorbis.appearance", "dark"]

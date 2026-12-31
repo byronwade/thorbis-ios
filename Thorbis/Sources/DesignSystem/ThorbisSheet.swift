@@ -53,11 +53,18 @@ struct ThorbisSheetHeader: View {
     private var drawsClose: Bool { onClose != nil && closeStyle != .bottomPill }
 
     var body: some View {
-        Group {
-            if closeOnLeft { barRow } else { titleRow }
+        if closeStyle == .headerPill, let title, subtitle == nil {
+            // Use the measured task bar even while a save disables Cancel.
+            // Switching headers mid-save would move the fields underneath it.
+            PaperTaskBar(title: title, cancelTitle: closeLabel, cancelDisabled: onClose == nil,
+                         commit: trailing, onCancel: { onClose?() })
+        } else {
+            Group {
+                if closeOnLeft { barRow } else { titleRow }
+            }
+            .padding(.horizontal, Theme.gutter)
+            .padding(.top, PaperSheetMetrics.headerTop).padding(.bottom, 6)
         }
-        .padding(.horizontal, Theme.gutter)
-        .padding(.top, PaperSheetMetrics.headerTop).padding(.bottom, 6)
     }
 
     /// Leading title and subtitle, the close circle on the right.
@@ -104,6 +111,8 @@ struct ThorbisSheetHeader: View {
                     }
                     .buttonStyle(PressStyle())
                     .disabled(trailing.busy || !trailing.enabled)
+                    .accessibilityLabel(trailing.accessibilityLabel ?? trailing.title)
+                    .accessibilityHint(trailing.hint ?? "")
                     .accessibilityIdentifier(trailing.identifier ?? "sheet-commit")
                 }
             }

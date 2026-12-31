@@ -197,29 +197,27 @@ struct RunningLateSheet: View {
 
     // MARK: How late
 
-    /// Balanced 2×2 grid on phones (or 4-up if wide enough), single column at accessibility sizes.
+    /// Use one row only when all four labels fit. A flexible, higher-priority
+    /// time picker used to squeeze the three presets down to their padding.
+    @ViewBuilder
     private var delayChips: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(spacing: 8) {
-                    ForEach(RunningLateChoice.quickSteps, id: \.self) { minutes in
-                        chip(.minutes(minutes), label: "+\(minutes) min", symbol: nil)
-                    }
-                    chip(.pickedTime, label: "Pick a time", symbol: "clock")
-                }
-            } else {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        chip(.minutes(RunningLateChoice.quickSteps[0]), label: "+\(RunningLateChoice.quickSteps[0]) min", symbol: nil)
-                        chip(.minutes(RunningLateChoice.quickSteps[1]), label: "+\(RunningLateChoice.quickSteps[1]) min", symbol: nil)
-                    }
-                    HStack(spacing: 8) {
-                        chip(.minutes(RunningLateChoice.quickSteps[2]), label: "+\(RunningLateChoice.quickSteps[2]) min", symbol: nil)
-                        chip(.pickedTime, label: "Pick a time", symbol: "clock")
-                    }
-                }
+        if typeSize.isAccessibilitySize {
+            VStack(spacing: 8) { delayOptions(inRow: false) }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { delayOptions(inRow: true) }
+                VStack(spacing: 8) { delayOptions(inRow: false) }
             }
         }
+    }
+
+    @ViewBuilder
+    private func delayOptions(inRow: Bool) -> some View {
+        ForEach(RunningLateChoice.quickSteps, id: \.self) { minutes in
+            chip(.minutes(minutes), label: "+\(minutes) min", symbol: nil)
+        }
+        chip(.pickedTime, label: "Pick a time", symbol: "clock")
+            .fixedSize(horizontal: inRow, vertical: false)
     }
 
     private func chip(_ value: RunningLateChoice, label: String, symbol: String?) -> some View {
@@ -235,11 +233,11 @@ struct RunningLateSheet: View {
                 }
                 Text(label)
                     .font(Theme.font(symbol == nil ? 15 : 13, weight: .medium))
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .fixedSize()
             }
             .foregroundStyle(isOn ? Theme.foreground : Theme.subtle)
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
             .background(isOn ? Theme.chosen : Theme.field, in: shape)
             .overlay { shape.strokeBorder(isOn ? Theme.borderStrong : Theme.border, lineWidth: 1) }
             .contentShape(shape)

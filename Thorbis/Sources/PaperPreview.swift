@@ -1874,6 +1874,9 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                 capabilities.append("invoice.payment.create")
             }
             if PaperPreview.isPaymentRefundPreview { capabilities.append("invoice.refund") }
+            if PaperPreview.screen == "schedule-unscheduled", PaperPreview.role == "office" {
+                capabilities.append("job.book.followup")
+            }
             if PaperPreview.screen == "team" { capabilities.append("organization.members.manage") }
             if PaperPreview.screen == "job-onsite" { capabilities += ["job.complete", "invoice.create"] }
             if ["job-invoice-empty", "billing-detail"].contains(PaperPreview.screen) { capabilities.append("invoice.create") }

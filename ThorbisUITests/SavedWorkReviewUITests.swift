@@ -50,6 +50,19 @@ final class SavedWorkReviewUITests: XCTestCase {
         }
         XCTAssertTrue(clear(), app.debugDescription)
     }
+    func testEmptyReviewOffersOnlyTheWayBack() {
+        let app = XCUIApplication()
+        let base = ["--paper-preview", "--paper-preview-screen", "acct-saved-work",
+                    "--paper-preview-saved-work-session", UUID().uuidString]
+        cleanupArguments = base
+        app.launchArguments = base + ["--paper-preview-reset-saved-work"]
+        app.launch()
+        XCTAssertTrue(app.savedWorkReview.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Nothing waiting to send"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["saved-work-sync"].exists)
+        XCTAssertTrue(app.buttons["saved-work-keep-working"].isHittable)
+    }
+
     func testDrawerOpensScopedSavedWorkWithCommandsAndMedia() {
         continueAfterFailure = false
         let app = XCUIApplication(), id = UUID().uuidString

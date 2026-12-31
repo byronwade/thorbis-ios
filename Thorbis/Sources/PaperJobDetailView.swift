@@ -89,6 +89,7 @@ struct JobDetailView: View {
     @State private var previewPaymentRevalidated = false
     @State private var previewOverviewRechecked = false
     @State private var previewOverviewPaymentHold = false
+    @State private var previewOverviewReload: AsyncStream<Void>.Continuation?
     #endif
     @State private var showSchedule = false
     private var estimateRead: JobDocumentRead<EstimateRecord>? {
@@ -715,8 +716,14 @@ struct JobDetailView: View {
             if PaperPreview.isJobDocumentsPreview,
                ProcessInfo.processInfo.arguments.contains("--paper-preview-overview-hold-reload"),
                let authority = overviewInvoicesAuthority, !authority.isCurrent(api: api, session: session) {
-                try? await Task.sleep(for: .seconds(5))
+                // Hold only this preview's reload until the test has tried the stale row.
+                // A fixed delay can end while the simulator is still delivering the tap.
+                let gate = AsyncStream<Void>.makeStream()
+                previewOverviewReload = gate.continuation
+                var release = gate.stream.makeAsyncIterator()
+                _ = await release.next()
                 guard !Task.isCancelled else { return }
+                previewOverviewReload = nil
             }
             #endif
             let authorityChanged = customerAuthorityID != customerAuthorityToken
@@ -4642,8 +4649,13 @@ struct JobDetailView: View {
             if PaperPreview.isJobDocumentsPreview,
                ProcessInfo.processInfo.arguments.contains("--paper-preview-overview-hold-reload") {
                 // A revised authority: the cards go stale until the reload re-reads them.
-                Button("Preview revalidate") { Task { PaperPreviewProtocol.reviseSampleAuthority(); await session.revalidate() } }
-                    .accessibilityIdentifier("job-overview-revalidate")
+                if let gate = previewOverviewReload {
+                    Button("Finish preview reload") { gate.finish() }
+                        .accessibilityIdentifier("job-overview-resume")
+                } else {
+                    Button("Preview revalidate") { Task { PaperPreviewProtocol.reviseSampleAuthority(); await session.revalidate() } }
+                        .accessibilityIdentifier("job-overview-revalidate")
+                }
             }
             #endif
             if !session.can("invoice.view", feature: "invoicing") {
@@ -4658,7 +4670,7 @@ struct JobDetailView: View {
                             if session.can("invoice.create", feature: "invoicing") {
                                 Button { run(.createInvoice) } label: {
                                     PaperMenuRow(creatingInvoice ? "Creating…" : "Create invoice", symbol: "doc.plaintext",
-                                                 subtitle: "Lines come from the approved estimate; edit them before sending", filled: true)
+                                                 subtitle: "Review the invoice lines before sending", filled: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                                 .accessibilityIdentifier("job-create-invoice")

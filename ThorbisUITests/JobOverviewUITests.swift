@@ -38,6 +38,69 @@ final class JobOverviewUITests: XCTestCase {
                        timeout: timeout) == .completed
     }
 
+    /// Paper 21R: the custom time choice must leave each quick delay visible and tappable.
+    func testRunningLateOffersThreeUsableDelaysAndACustomTime() {
+        continueAfterFailure = false
+        let app = preview("job-running-late")
+        let choices = ["10", "20", "30", "pick"].map { app.buttons["running-late-\($0)"] }
+        XCTAssertTrue(choices[1].waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForChosen(choices[1]))
+        for (button, label) in zip(choices, ["+10 min", "+20 min", "+30 min", "Pick a time"]) {
+            XCTAssertTrue(button.label.contains(label), button.label)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44, label)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, label)
+            XCTAssertTrue(button.isHittable, label)
+        }
+        if app.frame.width <= 430 && abs(choices[0].frame.midY - choices[3].frame.midY) < 1 {
+            // In a phone row the clock and its longer label need more than an equal quarter.
+            XCTAssertGreaterThan(choices[3].frame.width, choices[0].frame.width)
+        }
+        for button in [choices[0], choices[2], choices[3]] {
+            button.tap()
+            XCTAssertTrue(waitForChosen(button))
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["running-late-time"].waitForExistence(timeout: 5))
+        XCTAssertFalse(choices[2].isSelected)
+    }
+
+    func testRunningLateStacksChoicesAtAccessibilitySizes() {
+        continueAfterFailure = false
+        let app = preview("job-running-late", accessibleText: true)
+        let cancel = app.buttons["Cancel"]
+        let heading = app.staticTexts["Running late?"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertFalse(cancel.frame.intersects(heading.frame), "Cancel must not cover the sheet title")
+        var previousBottom: CGFloat = 0
+        for choice in ["10", "20", "30", "pick"] {
+            let button = app.buttons["running-late-\(choice)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            XCTAssertGreaterThanOrEqual(button.frame.minY, previousBottom)
+            XCTAssertGreaterThan(button.frame.width, app.frame.width / 2)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            previousBottom = button.frame.maxY
+        }
+        let custom = app.buttons["running-late-pick"]
+        // The disabled Send explanation wraps at this size. A fixed footer
+        // estimate can leave the choice behind it even when XCTest says hittable.
+        let send = app.buttons["running-late-send"]
+        XCTAssertTrue(send.exists)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<3 where custom.frame.maxY > send.frame.minY - 12 {
+            let start = origin.withOffset(CGVector(dx: app.frame.midX, dy: send.frame.minY - 64))
+            let distance = min(180, custom.frame.maxY - send.frame.minY + 92)
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertLessThanOrEqual(custom.frame.maxY, send.frame.minY)
+        XCTAssertGreaterThanOrEqual(custom.frame.minY, heading.frame.maxY)
+        XCTAssertTrue(custom.isHittable)
+        custom.tap()
+        XCTAssertTrue(waitForChosen(custom))
+        XCTAssertTrue(app.descendants(matching: .any)["running-late-time"].waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled, "A preview without a phone number must not offer to send")
+    }
+
     /// Paper 21 and 21A: three sections (Overview, Money, Activity); photos are Activity's Photos
     /// chip, one tap from Activity, and the other sections stay one tap away from the photos.
     func testPhotosAreOneChipFromActivityAndTheSectionsStayReachable() {
@@ -514,7 +577,11 @@ final class JobOverviewUITests: XCTestCase {
         revealMenuRow(wrap, in: app)
         XCTAssertTrue(wrap.isHittable, "Wrap up must be in reach in the menu sheet")
         wrap.tap()
-        // Paper F5: a job under way wraps up under the visit's steps, its checklist titled "Finish checklist".
+        // The menu dismisses, then the visit pushes its next step. Check the destination
+        // before timing the checklist read so a slow push cannot masquerade as missing work.
+        let steps = app.otherElements["job-field-steps"]
+        XCTAssertTrue(steps.waitForExistence(timeout: 20), "Wrap up must open the visit steps")
+        XCTAssertEqual(steps.value as? String, "Wrap up, step 4 of 5")
         XCTAssertTrue(app.staticTexts["Finish checklist"].waitForExistence(timeout: 5))
     }
 
