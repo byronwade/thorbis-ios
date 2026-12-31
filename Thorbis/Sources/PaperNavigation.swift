@@ -612,7 +612,7 @@ struct RootView: View {
             }
             return .unread
         case .money:
-            return PlaceCount.due(dayMoney.visibleTotal(in: session))
+            return dayMoney.visibleTotal(in: session).flatMap { PlaceCount.due($0.amount, currency: $0.currency) }
         default: return nil
         }
     }

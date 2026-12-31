@@ -192,7 +192,7 @@ final class SessionControllerTests: XCTestCase {
         let revision = session.authorityRevision
         URLProtocolFixture.setRoutes(["/v1/invoices": .init(200, #"{"items":[],"nextCursor":null}"#)])
         await money.loadIfNeeded(api: api, session: session)
-        XCTAssertEqual(money.visibleTotal(in: session), 0)
+        XCTAssertEqual(money.visibleTotal(in: session), FieldMoney(amount: 0, currency: "USD"))
         URLProtocolFixture.setRoutes([
             "/api/auth/get-session": .init(200, activeSession),
             "/v1/query/catalog": .init(200, original.replacingOccurrences(of: "fixture-generation", with: "narrower")),
@@ -206,7 +206,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNil(money.visibleTotal(in: session))
         URLProtocolFixture.setRoutes(["/v1/invoices": .init(200, #"{"items":[],"nextCursor":null}"#)])
         await money.loadIfNeeded(api: api, session: session)
-        XCTAssertEqual(money.visibleTotal(in: session), 0)
+        XCTAssertEqual(money.visibleTotal(in: session), FieldMoney(amount: 0, currency: "USD"))
     }
 
     func testLatestReadWinsAndARegrantCannotReviveAQueuedWrite() async {

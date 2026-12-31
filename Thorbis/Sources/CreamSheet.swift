@@ -259,10 +259,10 @@ struct PlaceCount: Equatable {
         value > 0 ? PlaceCount(text: PaperCount.badge(value), accent: true, spoken: spoken, tone: .badge) : nil
     }
     static let unread = PlaceCount(text: nil, accent: true, spoken: "Unread")
-    /// What is owed beside Money: whole dollars cut toward zero, the exact amount spoken.
-    static func due(_ cents: Int?) -> PlaceCount? {
+    /// Display and speak the same currency as the issued invoices.
+    static func due(_ cents: Int?, currency: String = "USD") -> PlaceCount? {
         guard let cents, cents > 0 else { return nil }
-        return PlaceCount(text: compactMoney(cents), spoken: "\(money(cents, currency: "USD")) due")
+        return PlaceCount(text: compactMoney(cents, currency: currency), spoken: "\(money(cents, currency: currency)) due")
     }
 }
 
@@ -327,28 +327,23 @@ enum TodayNumbers {
     }
 }
 
-/// What issued invoices still have owing, in cents. Nil when any amount can't be read safely (a
-/// foreign currency, an overflow, a negative line), so nothing shows rather than a wrong sum.
+/// Total the unpaid part of each issued invoice. A credit or overpayment
+/// on one invoice cannot pay down another. Never combine currencies.
 enum InvoiceBalance {
-    static func due(_ invoices: [InvoiceRecord], currency: String = "USD") -> Int? {
-        let issued = invoices.filter { $0.status == "issued" && $0.currency == currency }
+    static func due(_ invoices: [InvoiceRecord]) -> FieldMoney? {
+        var currency: String?
         var total = 0
-        for invoice in issued {
-            var invoiceTotal = 0
-            for line in invoice.lines {
-                guard line.quantity >= 0, line.unitPrice.amount >= 0, line.unitPrice.currency == invoice.currency else { return nil }
-                let (lineTotal, lineOverflow) = line.quantity.multipliedReportingOverflow(by: line.unitPrice.amount)
-                let (next, sumOverflow) = invoiceTotal.addingReportingOverflow(lineTotal)
-                guard !lineOverflow, !sumOverflow else { return nil }
-                invoiceTotal = next
-            }
-            let (owing, owingOverflow) = invoiceTotal.subtractingReportingOverflow(invoice.amountPaid)
-            guard !owingOverflow, owing >= 0 else { return nil }
-            let (next, overflow) = total.addingReportingOverflow(owing)
+        for invoice in invoices where invoice.status == "issued" {
+            guard currency == nil || currency == invoice.currency,
+                  let amounts = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency,
+                                                        amountPaid: invoice.amountPaid) else { return nil }
+            currency = invoice.currency
+            let (next, overflow) = total.addingReportingOverflow(amounts.due)
             guard !overflow else { return nil }
             total = next
         }
-        return total
+        // No issued invoices means zero, which the sidebar never displays.
+        return FieldMoney(amount: total, currency: currency ?? "USD")
     }
 }
 
@@ -358,11 +353,11 @@ enum InvoiceBalance {
 @MainActor
 final class DayMoney: ObservableObject {
     static let shared = DayMoney()
-    @Published private(set) var dueByJob: [String: Int] = [:]
-    @Published private(set) var totalDue: Int?
+    @Published private(set) var dueByJob: [String: FieldMoney] = [:]
+    @Published private(set) var totalDue: FieldMoney?
     private var latest: SessionRead?
 
-    func visibleTotal(in session: SessionController) -> Int? {
+    func visibleTotal(in session: SessionController) -> FieldMoney? {
         guard latest?.isCurrent(session) == true, MenuItem.money.permitted(session) else { return nil }
         return totalDue
     }
@@ -380,7 +375,7 @@ final class DayMoney: ObservableObject {
               MenuItem.money.permitted(session) else { return }
         let mine = invoices.filter { $0.organizationId == organizationID }
         let byJob = Dictionary(grouping: mine.filter { $0.jobId != nil }) { $0.jobId ?? "" }
-        dueByJob = byJob.compactMapValues { InvoiceBalance.due($0) }.filter { $0.value > 0 }
+        dueByJob = byJob.compactMapValues(InvoiceBalance.due).filter { $0.value.amount > 0 }
         totalDue = InvoiceBalance.due(mine)
     }
 

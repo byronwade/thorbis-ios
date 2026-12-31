@@ -27,6 +27,31 @@ final class CustomerDocumentAmountsTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspaceDueKeepsCurrencyAndDoesNotNetSeparateInvoices() throws {
+        func invoice(_ id: String, _ currency: String, _ amount: Int, paid: Int = 0, status: String = "issued",
+                     credit: Int = 0) -> InvoiceRecord {
+            let lines = [line("Work", amount: amount, currency: currency)] +
+                (credit == 0 ? [] : [line("Credit", amount: credit, currency: currency)])
+            return InvoiceRecord(id: id, organizationId: "o", customerId: "c", jobId: "j", createdByUserId: "u",
+                                 locationId: nil, scheduleId: nil, origin: "job_completion", sourceOperationKey: id,
+                                 sourceEstimateId: nil, sourceEstimateRevisionNumber: nil, manualPhysicalServiceEvidence: nil,
+                                 status: status, lines: lines, linesRevision: 1, amountPaid: paid, currency: currency,
+                                 issuedAt: nil, paidAt: nil, voidedAt: nil, createdAt: "2026-12-31", updatedAt: "2026-12-31")
+        }
+        let partial = invoice("1", "EUR", 15000, paid: 2400, credit: -1000)
+        let overpaid = invoice("2", "EUR", 5000, paid: 5100)
+        let draft = invoice("3", "USD", 9999, status: "draft")
+        let due = try XCTUnwrap(InvoiceBalance.due([partial, overpaid, draft]))
+        XCTAssertEqual(due, FieldMoney(amount: 11600, currency: "EUR"))
+        XCTAssertEqual(PlaceCount.due(due.amount, currency: due.currency),
+                       PlaceCount(text: compactMoney(11600, currency: "EUR"), spoken: "\(money(11600, currency: "EUR")) due"))
+        XCTAssertEqual(InvoiceBalance.due([overpaid]), FieldMoney(amount: 0, currency: "EUR"))
+        XCTAssertNil(InvoiceBalance.due([partial, invoice("4", "USD", 500)]))
+        XCTAssertNil(InvoiceBalance.due([partial, invoice("5", "EUR", 500, paid: -1)]))
+        XCTAssertNil(InvoiceBalance.due([partial, invoice("6", "EUR", Int.max)]))
+    }
+
+    @MainActor
     func testCustomerInvoiceOverviewUsesOnlyFreshVerifiedAmounts() {
         func row(_ total: Int, paid: Int, currency: String = "USD", fresh: Bool = true) -> JobDocumentRow {
             let invoice = InvoiceRecord(id: "inv", organizationId: "o", customerId: "c", jobId: "j", createdByUserId: "u",

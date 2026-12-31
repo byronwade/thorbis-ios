@@ -668,7 +668,7 @@ struct TabletRoot: View {
             let open = TodayNumbers.open(store.jobs)
             return PlaceCount.number(open, spoken: "\(open) open")
         case .money:
-            return PlaceCount.due(dayMoney.visibleTotal(in: session))
+            return dayMoney.visibleTotal(in: session).flatMap { PlaceCount.due($0.amount, currency: $0.currency) }
         default: return nil
         }
     }
