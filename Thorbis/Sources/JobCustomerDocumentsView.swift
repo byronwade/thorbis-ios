@@ -343,16 +343,11 @@ struct JobCustomerDocumentsView: View {
     /// Customer home invoice row: avoids repeating the amount next to the trailing total.
     private func invoiceRow(_ invoice: InvoiceRecord, fresh: Bool) -> CustomerHomeDocumentRow {
         let facts = JobDocumentRow(invoice: invoice, fresh: fresh, customerFacing: true)
-        let word: String = {
-            guard invoice.status == "issued" else { return invoice.status.statusLabel }
-            if TechJobFlow.due(invoice) == 0 { return "Paid" }
-            return invoice.amountPaid > 0 ? "Partly paid" : "Balance due"
-        }()
         return CustomerHomeDocumentRow(title: invoice.isDeposit || jobTitle.isEmpty ? facts.title : jobTitle,
                                        reference: facts.reference,
-                                       word: fresh ? word : "Needs refresh",
+                                       word: facts.invoiceWord ?? invoice.status.statusLabel,
                                        tint: fresh ? StatusWord.documentTint(invoice.status) : nil,
-                                       amount: facts.amount)
+                                       detail: facts.invoiceOverviewDetail, amount: facts.amount)
     }
 
     private var visitPhotosSection: some View {

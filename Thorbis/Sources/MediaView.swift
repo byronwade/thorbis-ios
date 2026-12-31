@@ -748,7 +748,7 @@ struct JobMediaView: View {
     }
 
     private func photoGroupLabel(_ group: JobPhotoDateGroups.Group, first: Bool) -> some View {
-        let day = group.day.map { calendar.isDateInToday($0) ? "Today" : photoDayLabel($0) } ?? "Photos"
+        let day = group.day.map { calendar.isDateInToday($0) ? "Today" : photoDayLabel($0) } ?? "Date unavailable"
         return HStack(spacing: 8) {
             // Paper 21A: "Today  4", the day in the section label's 13 Semibold and its count in
             // 13 Regular; Select and Done are brand words.

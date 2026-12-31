@@ -359,23 +359,27 @@ final class PriceBookPickerUITests: XCTestCase {
         return app
     }
 
-    /// What to swipe to move through the picker: the screen on a phone; on iPad the picker's own
-    /// list, as the picker is a centred sheet over the editor sheet and the screen's middle is not
-    /// reliably its list.
+    /// Start inside the picker's scrolling list on both layouts. A window-centred
+    /// swipe can begin over the keyboard or Done bar when the sheet is compact.
     private func catalog(in app: XCUIApplication) -> XCUIElement {
-        guard app.usesTabletLayout else { return app }
         return app.scrollViews.containing(NSPredicate(format: "identifier BEGINSWITH %@", "price-book-item-")).firstMatch
     }
 
     private func showMore(in app: XCUIApplication) {
         let more = app.buttons["price-book-show-more"]
         XCTAssertTrue(more.waitForExistence(timeout: 10))
+        // The scroll view extends behind the keyboard. At 402 pt wide its
+        // center is below Done while typing, so a centered swipe misses it.
+        // Use the picker's keyboard control without clearing the query.
+        if app.buttons["price-book-keyboard"].firstMatch.label == "Hide keyboard" {
+            settleSearchFocus(in: app)
+        }
         let done = app.buttons["price-book-done"]
         for _ in 0..<20 {
             if more.isHittable, more.frame.maxY < done.frame.minY { break }
             catalog(in: app).swipeUp()
         }
-        XCTAssertTrue(more.isHittable)
+        XCTAssertTrue(more.isHittable, "Next items \(more.frame), list \(catalog(in: app).frame), Done \(done.frame)")
         XCTAssertLessThan(more.frame.maxY, done.frame.minY, "Next items must be visibly above the footer")
         more.tap()
     }

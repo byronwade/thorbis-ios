@@ -18,6 +18,10 @@ struct JobDocumentRow: View {
     var statusNote: String? = nil
     /// An invoice's word from the record ("Partly paid" when part is paid); nil for an estimate.
     var invoiceWord: String? = nil
+    /// On the home row the total already appears at the trailing edge. Only a
+    /// partial payment changes the amount due. Always keep verification notices.
+    var invoiceOverviewDetail: String? { amount == nil || hasPartialPayment ? detail : nil }
+    var hasPartialPayment = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -243,20 +247,29 @@ extension JobDocumentRow {
         reference = invoiceReference ?? "INV-\(RecordReference.tail(invoice.id))"
         title = invoice.isDeposit ? "Deposit" : "Invoice"
         status = invoice.status
-        invoiceWord = DocumentStatus(invoice: invoice).word
         if customerFacing {
-            if let verified = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid) {
+            // A zero balance does not prove that money changed hands. In particular,
+            // never use the staff's line total to infer a payment on an invalid copy.
+            invoiceWord = invoice.status == "issued" ? "Issued" : invoice.status.statusLabel
+            if !fresh {
+                invoiceWord = "Needs refresh"
+                amount = nil
+            } else if let verified = CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid) {
                 amount = money(verified.total, currency: invoice.currency)
-                if invoice.status == "issued", verified.total >= invoice.amountPaid {
-                    detail = "\(money(verified.due, currency: invoice.currency))\u{00A0}due"
-                } else {
-                    detail = nil
+                if invoice.status == "issued" {
+                    if verified.total >= verified.paid {
+                        detail = "\(money(verified.due, currency: invoice.currency))\u{00A0}due"
+                    }
+                    hasPartialPayment = verified.paid > 0 && verified.due > 0
+                    invoiceWord = verified.due == 0 ? "No balance due"
+                        : (hasPartialPayment ? "Partly paid" : "Balance due")
                 }
             } else {
                 amount = nil
                 detail = "Amount needs verification"
             }
         } else {
+            invoiceWord = DocumentStatus(invoice: invoice).word
             amount = paperLinesTotal(invoice.lines).map { money($0, currency: invoice.currency) }
             if invoice.status == "issued", let total = paperLinesTotal(invoice.lines), invoice.amountPaid >= 0, total >= invoice.amountPaid {
                 detail = "\(money(total - invoice.amountPaid, currency: invoice.currency))\u{00A0}due"

@@ -748,17 +748,12 @@ final class JobDocumentsUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        XCTAssertTrue(element.waitForExistence(timeout: 10))
-        let list = app.scrollViews["customer-job-documents-list"]
-        // Paper 38B: Customer view's home has no bar; the list starts under the status bar.
+        // A full-speed flick can skip the first invoice at the largest text size.
+        // Use the same slow, footer-aware reveal as the other handoff checks.
+        thorbisRevealInCustomerView(element, in: app)
         let bar = app.navigationBars["Customer view"]
         let top = bar.exists ? bar.frame.maxY : 0
         let bottom = app.buttons["Hand back to technician"].frame.minY
-        // Large cards can report hittable while their center is still behind the fixed footer.
-        for _ in 0..<10 {
-            if element.isHittable && element.frame.midY > top && element.frame.midY < bottom { break }
-            list.swipeUp()
-        }
         XCTAssertTrue(element.isHittable)
         XCTAssertGreaterThan(element.frame.midY, top)
         XCTAssertLessThan(element.frame.midY, bottom)

@@ -26,6 +26,38 @@ final class CustomerDocumentAmountsTests: XCTestCase {
         FieldLine(id: id, description: id, quantity: quantity, unitPrice: .init(amount: amount, currency: currency), source: nil)
     }
 
+    @MainActor
+    func testCustomerInvoiceOverviewUsesOnlyFreshVerifiedAmounts() {
+        func row(_ total: Int, paid: Int, currency: String = "USD", fresh: Bool = true) -> JobDocumentRow {
+            let invoice = InvoiceRecord(id: "inv", organizationId: "o", customerId: "c", jobId: "j", createdByUserId: "u",
+                                        locationId: nil, scheduleId: nil, origin: "job_completion", sourceOperationKey: "k",
+                                        sourceEstimateId: nil, sourceEstimateRevisionNumber: nil, manualPhysicalServiceEvidence: nil,
+                                        status: "issued", lines: [line("Work", amount: total, currency: currency)], linesRevision: 1,
+                                        amountPaid: paid, currency: "USD", issuedAt: nil, paidAt: nil, voidedAt: nil,
+                                        createdAt: "2026-12-31T00:00:00Z", updatedAt: "2026-12-31T00:00:00Z")
+            return JobDocumentRow(invoice: invoice, fresh: fresh, customerFacing: true)
+        }
+        let partial = row(25_000, paid: 10_000)
+        XCTAssertEqual(partial.invoiceWord, "Partly paid")
+        XCTAssertEqual(partial.detail, "\(money(15_000, currency: "USD"))\u{00A0}due")
+        XCTAssertEqual(partial.amount, money(25_000, currency: "USD"))
+        let invalid = row(25_000, paid: 10_000, currency: "EUR")
+        XCTAssertEqual(invalid.invoiceWord, "Issued")
+        XCTAssertNil(invalid.amount)
+        XCTAssertEqual(invalid.detail, "Amount needs verification")
+        let stale = row(25_000, paid: 10_000, fresh: false)
+        XCTAssertEqual(stale.invoiceWord, "Needs refresh")
+        XCTAssertNil(stale.detail)
+        XCTAssertNil(stale.amount)
+        XCTAssertEqual(row(0, paid: 0).invoiceWord, "No balance due")
+        XCTAssertEqual(row(25_000, paid: 25_000).invoiceWord, "No balance due")
+        XCTAssertEqual(row(25_000, paid: 0).invoiceWord, "Balance due")
+        XCTAssertNil(row(25_000, paid: 0).invoiceOverviewDetail)
+        XCTAssertNil(row(0, paid: 0).invoiceOverviewDetail)
+        XCTAssertEqual(partial.invoiceOverviewDetail, partial.detail)
+        XCTAssertEqual(invalid.invoiceOverviewDetail, invalid.detail)
+    }
+
     func testDiscountsRemainSeparateFromChargesAndReduceTheActualBalance() throws {
         let amounts = try XCTUnwrap(CustomerDocumentAmounts(lines: [line("Repair", quantity: 2, amount: 12500), line("Member discount", amount: -2500)], currency: "USD", amountPaid: 10000))
         XCTAssertEqual(amounts.subtotal, 25000)
