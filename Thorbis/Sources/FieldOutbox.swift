@@ -133,6 +133,10 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     /// then on (less `clockAllowance` for the phone's clock), so the same words saved minutes
     /// earlier are not taken for this one. Entries saved before this was kept have none.
     var attemptedSince: Date? = nil
+    /// REST appends have no idempotency key. New guarded composers can check a
+    /// dispatched note, but an empty read cannot authorize a second append.
+    /// Optional so entries saved by older clients keep their recovery policy.
+    var protectNoteRetry: Bool? = nil
     /// Set while the server keeps failing on this change (`OutboxRetry`). It still waits to send.
     var retry: OutboxRetry? = nil
     /// Set while a completion waits for its job's photos (`OutboxPhotoHold`).
@@ -143,6 +147,9 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     var stuckReason: String? {
         guard state == .pending else { return nil }
         if photoHold?.needsPhotos == true { return OutboxPhotoHold.reason }
+        if protectNoteRetry == true, attempted == true, retry != nil {
+            return "Checking whether the office received this note. Retry checks again without sending another copy. Verify the job before discarding it."
+        }
         return retry.flatMap { $0.isLong ? $0.reason : nil }
     }
 
@@ -462,7 +469,7 @@ final class FieldOutbox: ObservableObject {
     ///   server before sending again.
     @discardableResult
     func enqueue(_ action: OutboxEntry.Action, policyVersion: Int, label: String? = nil, attemptedSince: Date? = nil,
-                 requirePersistence: Bool = false) -> OutboxEntry? {
+                 requirePersistence: Bool = false, protectNoteRetry: Bool = false) -> OutboxEntry? {
         guard let identity else { return nil }
         // A second tap on the same collected payment is the same payment, not another one.
         if case .payment(let payment) = action,
@@ -479,6 +486,7 @@ final class FieldOutbox: ObservableObject {
                                 organizationId: identity.organizationID, policyVersion: policyVersion,
                                 createdAt: Date(), action: action)
         entry.label = label
+        if case .note = action, protectNoteRetry { entry.protectNoteRetry = true }
         // A change saved after a refusal must wait just like one already in the queue when the
         // refusal arrived. Otherwise Review can replay older words over a newer save.
         if case .edit(let edit) = action, entries.contains(where: { $0.jobID == edit.jobId && $0.state != .pending }) {
@@ -1007,14 +1015,16 @@ final class FieldOutbox: ObservableObject {
                 let request = Self.replayRequest(for: payload, capturedAt: entry.createdAt)
                 _ = try await api.progressFieldJob(payload.jobId, request: request)
             case .note(let payload):
-                // A send that timed out may still have reached the server. Before sending the same
-                // note again, look for it there, so it is never posted twice.
                 if entry.attempted == true {
-                    let earlier = await noteExists(payload, since: entry.lookupStart, actorID: entry.actorId, api: api)
+                    let earlier = await noteExists(payload, entry: entry, api: api, current: current)
                     guard current() else { return .stop }
                     if let result = settle(entry, after: earlier) { return result }
+                    // The first POST may still be committing, even when the live
+                    // list was empty. Preserve the draft and back off. A manual
+                    // retry is also lookup-only, including after an app restart.
+                    if entry.protectNoteRetry == true { return .failed }
                 }
-                markAttempted(entry.id)
+                guard markAttempted(entry.id) else { return .failed }
                 _ = try await api.addFieldNote(payload.jobId, body: payload.body)
             case .acknowledgeCheck(let payload):
                 _ = try await api.acknowledgeFieldCheck(payload.jobId, checkKey: payload.checkKey)
@@ -1071,6 +1081,13 @@ final class FieldOutbox: ObservableObject {
         } catch {
             guard current() else { return .stop }
             let failure = Self.failure(error)
+            if entry.protectNoteRetry == true, entry.attempted != true,
+               error.neverReachedServer || RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429,
+               let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                // A proven non-delivery may be retried normally.
+                entries[index] = entry
+                persist()
+            }
             if let problem = error as? Problem, failure == .refused {
                 let applied = problem.status == 409 ? await alreadyApplied(entry, api: api, current: current) : false
                 guard current() else { return .stop }
@@ -1087,11 +1104,19 @@ final class FieldOutbox: ObservableObject {
     }
 
     /// Marks a note or follow-up as about to be sent, keeping the start of its first such send.
-    private func markAttempted(_ id: String) {
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+    @discardableResult
+    private func markAttempted(_ id: String) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        let before = entries[index]
         entries[index].attempted = true
+        if entries[index].protectNoteRetry == true { entries[index].restOnly = true }
         if entries[index].attemptedSince == nil { entries[index].attemptedSince = Date() }
-        persist()
+        if !persist(), before.protectNoteRetry == true {
+            // The queue on disk must not show an unsent note after it was sent.
+            entries[index] = before
+            return false
+        }
+        return true
     }
 
     /// The server has this change. Money keeps counting on its invoice until that screen has read it
@@ -1130,17 +1155,20 @@ final class FieldOutbox: ObservableObject {
         return found ? .found : .notFound
     }
 
-    /// Whether the job already has this note from this person, written at or after `earliest`
-    /// (`OutboxEntry.lookupStart`). Unknown when there is no live answer. Refused when the server
-    /// refuses the read for good.
-    private func noteExists(_ payload: OutboxEntry.NotePayload, since earliest: Date, actorID: String, api: APIClient) async -> EarlierSend {
+    /// Only a live, matching note on this job and in this workspace counts.
+    private func noteExists(_ payload: OutboxEntry.NotePayload, entry: OutboxEntry, api: APIClient,
+                            current: @MainActor () -> Bool) async -> EarlierSend {
         let records: [JobNoteRecord]
-        do { records = try await SavedCopies.$liveOnly.withValue(true, operation: { try await api.fieldNotes(payload.jobId) }) }
-        catch { return EarlierSend(lookupError: error) }
-        guard api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil else { return .unknown }
+        do {
+            records = try await SavedCopies.$liveOnly.withValue(true) {
+                try await api.fieldNotesForReconciliation(payload.jobId, isCurrent: current)
+            }
+        } catch { return EarlierSend(lookupError: error) }
+        guard current(), api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil else { return .unknown }
         let found = records.contains { record in
-            record.body == payload.body && record.authorUserId == actorID &&
-                (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
+            record.organizationId == entry.organizationId && record.jobId == payload.jobId &&
+                record.body == payload.body && record.authorUserId == entry.actorId &&
+                (JobFiltering.date(record.createdAt).map { $0 >= entry.lookupStart } ?? false)
         }
         return found ? .found : .notFound
     }

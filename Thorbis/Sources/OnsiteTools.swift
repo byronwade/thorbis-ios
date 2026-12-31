@@ -13,17 +13,20 @@ enum JobNotePostResult: Equatable {
     case saved
     /// No signal: kept in the outbox on this phone and sent in order later.
     case queued
+    /// An append may already be committed. Only a read can resolve it automatically.
+    case checking
     case failed(String)
 
     var message: String {
         switch self {
         case .saved: "Added to the job’s notes."
         case .queued: "Saved on this phone · sends when you’re back online."
+        case .checking: "Saved on this phone. Checking whether the office received it."
         case .failed(let reason): reason
         }
     }
 
-    var succeeded: Bool { self == .saved || self == .queued }
+    var succeeded: Bool { self == .saved || self == .queued || self == .checking }
 }
 
 /// The job note path the job screen uses (`PaperJobDetailView.saveNote`): offline goes straight to
@@ -49,7 +52,7 @@ enum JobNotePoster {
                 return .failed("The workspace changed. Check the job before saving this note.")
             }
             let entry = outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0,
-                                       attemptedSince: attemptedSince, requirePersistence: true)
+                                       attemptedSince: attemptedSince, requirePersistence: true, protectNoteRetry: true)
             guard entry != nil else {
                 if let attemptedSince {
                     onUnconfirmed(attemptedSince)
@@ -57,7 +60,7 @@ enum JobNotePoster {
                 }
                 return .failed("This phone couldn’t keep the note. Try again.")
             }
-            return .queued
+            return attemptedSince == nil ? .queued : .checking
         }
         // Retry the receipt, never a second direct POST after a lost response.
         if session.isOffline || reconcileSince != nil { return queue(attemptedSince: reconcileSince) }
@@ -73,7 +76,7 @@ enum JobNotePoster {
             }
             // Dispatch already started. Cancellation, a malformed 201, a timeout
             // or a server error can all hide a committed append. The outbox
-            // looks up this actor's matching note before attempting a replay.
+            // checks for this actor’s note without repeating the append.
             return queue(attemptedSince: started)
         }
     }

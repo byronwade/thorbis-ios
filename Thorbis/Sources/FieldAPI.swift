@@ -1198,6 +1198,12 @@ extension APIClient {
         return page.items
     }
 
+    /// Reconciliation cannot infer absence from the first page of a busy job.
+    /// Ordinary detail reads stay bounded to their original page.
+    func fieldNotesForReconciliation(_ jobID: String, isCurrent: @MainActor () -> Bool) async throws -> [JobNoteRecord] {
+        try await allFieldPages(fieldPath("/v1/jobs", id: jobID, suffix: "/notes"), isCurrent: isCurrent)
+    }
+
     func fieldPhotos(_ jobID: String) async throws -> [JobPhotoRecord] {
         let page: FieldPage<JobPhotoRecord> = try await send("GET", fieldPath("/v1/jobs", id: jobID, suffix: "/photos"))
         return page.items

@@ -87,11 +87,17 @@ final class SessionControllerTests: XCTestCase {
                 gate.release()
             }
             let result = await send.value
-            XCTAssertEqual(result, .queued)
+            XCTAssertEqual(result, .checking)
             XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
             let receipt = try XCTUnwrap(box.entries.first)
             XCTAssertNotNil(receipt.attemptedSince)
+            XCTAssertEqual(receipt.protectNoteRetry, true)
             XCTAssertFalse(receipt.viaCommand)
+            URLProtocolFixture.setRoutes([path: .init(200, #"{"items":[]}"#)])
+            await box.drain(api: api, useCommandEndpoint: true)
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+            XCTAssertNotNil(box.entries.first?.stuckReason)
+            box.retry(receipt)
             let now = ISO8601DateFormatter().string(from: Date())
             let saved = #"{"id":"\#(UUID().uuidString.lowercased())","organizationId":"\#(first)","jobId":"\#(job)","authorUserId":"\#(actor)","body":"\#(body)","createdAt":"\#(now)"}"#
             URLProtocolFixture.setRoutes([path: .init(200, #"{"items":[\#(saved)]}"#)])
