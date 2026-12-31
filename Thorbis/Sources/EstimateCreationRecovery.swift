@@ -97,13 +97,26 @@ struct EstimateCreationRecovery {
     enum GroupResult { case preserved, missing, conflicting }
 
     static func groupResult(_ request: FieldEstimateCreate, created: EstimateRecord) -> GroupResult {
-        let savedLines = created.lines.charges
-        guard request.lines.count == savedLines.count else { return .conflicting }
         var missing = false
-        for (requested, saved) in zip(request.lines, savedLines) {
-            guard let group = requested.group else { continue }
-            guard let actual = saved.group else { missing = true; continue }
-            if actual != group { return .conflicting }
+        func compatible(_ inputs: [FieldEstimateLineInput], _ savedLines: [FieldLine]) -> Bool {
+            let charges = savedLines.charges
+            guard inputs.count == charges.count else { return false }
+            for (requested, saved) in zip(inputs, charges) {
+                guard let group = requested.group else { continue }
+                guard let actual = saved.group else { missing = true; continue }
+                if actual != group { return false }
+            }
+            return true
+        }
+
+        // Top-level charges mirror the first option. The remaining options can have
+        // different groupings and must be checked before the customer sees them.
+        let requested = request.options ?? []
+        let saved = created.options ?? []
+        guard compatible(request.lines, created.lines), requested.count == saved.count else { return .conflicting }
+        for (input, option) in zip(requested, saved) {
+            guard input.id.lowercased() == option.id.lowercased(),
+                  compatible(input.lines, option.lines) else { return .conflicting }
         }
         return missing ? .missing : .preserved
     }

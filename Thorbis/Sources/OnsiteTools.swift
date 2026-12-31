@@ -35,18 +35,32 @@ enum JobNotePoster {
 
     static func canPost(_ session: SessionController) -> Bool { session.can("job.note", feature: "jobs") }
 
-    static func post(_ body: String, jobID: String, api: APIClient, session: SessionController, outbox: FieldOutbox) async -> JobNotePostResult {
+    static func post(_ body: String, jobID: String, api: APIClient, session: SessionController, outbox: FieldOutbox,
+                     reconcileSince: Date? = nil, onUnconfirmed: (Date) -> Void = { _ in }) async -> JobNotePostResult {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed("There’s nothing to add yet.") }
         guard trimmed.utf16.count <= maxLength else { return .failed("This note is too long for one job note.") }
         guard canPost(session) else { return .failed("Your role can’t add notes to this job.") }
+        let read = SessionRead(session)
         func queue(attemptedSince: Date?) -> JobNotePostResult {
-            outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0,
-                           attemptedSince: attemptedSince) == nil
-                ? .failed("This phone couldn’t keep the note. Try again.")
-                : .queued
+            guard read.isCurrent(session), canPost(session),
+                  let actor = session.user?.id, let organization = session.activeOrganization?.id,
+                  outbox.captureContext(matchingActorID: actor, organizationID: organization) != nil else {
+                return .failed("The workspace changed. Check the job before saving this note.")
+            }
+            let entry = outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0,
+                                       attemptedSince: attemptedSince, requirePersistence: true)
+            guard entry != nil else {
+                if let attemptedSince {
+                    onUnconfirmed(attemptedSince)
+                    return .failed("The office may have received this note. Free up space and save again to check before resending.")
+                }
+                return .failed("This phone couldn’t keep the note. Try again.")
+            }
+            return .queued
         }
-        if session.isOffline { return queue(attemptedSince: nil) }
+        // Retry the receipt, never a second direct POST after a lost response.
+        if session.isOffline || reconcileSince != nil { return queue(attemptedSince: reconcileSince) }
         let started = Date()
         do {
             _ = try await api.addFieldNote(jobID, body: trimmed)

@@ -612,7 +612,7 @@ struct RootView: View {
             }
             return .unread
         case .money:
-            return PlaceCount.due(dayMoney.totalDue)
+            return PlaceCount.due(dayMoney.visibleTotal(in: session))
         default: return nil
         }
     }
@@ -628,12 +628,8 @@ struct RootView: View {
         inboxUnread && (CommsInboxAccess(session).notices || (MenuItem.inbox.permitted(session) && !menuHidden.contains(.inbox)))
     }
 
-    /// What is owed on issued invoices, for Money's count: read once per session, only for people
-    /// who may see invoices.
     private func refreshDayMoney() async {
-        guard MenuItem.money.permitted(session) else { return }
-        await DayMoney.shared.loadIfNeeded(api: api, organizationID: session.activeOrganization?.id,
-                                           identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)")
+        await dayMoney.loadIfNeeded(api: api, session: session)
     }
 
     /// Asks the server whether Inbox holds unread notices, and how many when one page shows them all.

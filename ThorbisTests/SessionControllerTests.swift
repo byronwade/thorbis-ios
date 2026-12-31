@@ -62,6 +62,35 @@ final class SessionControllerTests: XCTestCase {
         XCTFail("Expected simultaneous requests for \(paths)")
     }
 
+    func testReducedScopeInvalidatesMoneyEvenWhenTheInvoiceCapabilityRemains() async {
+        let original = catalog.replacingOccurrences(of: "customer.view", with: "invoice.view")
+        let both = readingFeatures.replacingOccurrences(of: "estimates", with: "payments")
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, original), .init(200, both)
+        ])
+        await session.restore()
+        let money = DayMoney()
+        let generation = session.generation
+        let revision = session.authorityRevision
+        URLProtocolFixture.setRoutes(["/v1/invoices": .init(200, #"{"items":[],"nextCursor":null}"#)])
+        await money.loadIfNeeded(api: api, session: session)
+        XCTAssertEqual(money.visibleTotal(in: session), 0)
+        URLProtocolFixture.setRoutes([
+            "/api/auth/get-session": .init(200, activeSession),
+            "/v1/query/catalog": .init(200, original.replacingOccurrences(of: "fixture-generation", with: "narrower")),
+            "/v1/features": .init(200, both)
+        ])
+        await session.revalidate()
+        XCTAssertEqual(session.generation, generation)
+        XCTAssertNotEqual(session.authorityRevision, revision)
+        XCTAssertTrue(MenuItem.money.permitted(session))
+        // Even before the reset callback, the previous amount cannot be read.
+        XCTAssertNil(money.visibleTotal(in: session))
+        URLProtocolFixture.setRoutes(["/v1/invoices": .init(200, #"{"items":[],"nextCursor":null}"#)])
+        await money.loadIfNeeded(api: api, session: session)
+        XCTAssertEqual(money.visibleTotal(in: session), 0)
+    }
+
     func testLatestReadWinsAndARegrantCannotReviveAQueuedWrite() async {
         let (session, _) = controller([
             .init(200, activeSession), .init(200, oneOrganization), .init(200, catalog), .init(200, readingFeatures)

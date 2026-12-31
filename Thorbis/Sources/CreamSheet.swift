@@ -360,24 +360,31 @@ final class DayMoney: ObservableObject {
     static let shared = DayMoney()
     @Published private(set) var dueByJob: [String: Int] = [:]
     @Published private(set) var totalDue: Int?
-    private var identity = ""
+    private var latest: SessionRead?
 
-    func load(api: APIClient, organizationID: String?, identity: String) async {
-        if identity != self.identity { self.identity = identity; dueByJob = [:]; totalDue = nil }
-        guard let organizationID, let invoices = try? await api.fieldInvoices(), identity == self.identity else { return }
+    func visibleTotal(in session: SessionController) -> Int? {
+        guard latest?.isCurrent(session) == true, MenuItem.money.permitted(session) else { return nil }
+        return totalDue
+    }
+
+    /// Session generation can stay the same when a role's scope shrinks.
+    /// SessionRead also captures the read authority and the particular refresh.
+    func loadIfNeeded(api: APIClient, session: SessionController) async {
+        guard session.phase == .ready, let organizationID = session.activeOrganization?.id,
+              MenuItem.money.permitted(session) else { reset(); return }
+        if latest?.isCurrent(session) == true, totalDue != nil { return }
+        reset()
+        let read = SessionRead(session)
+        latest = read
+        guard let invoices = try? await api.fieldInvoices(), read.mayPublish(session, latest: latest),
+              MenuItem.money.permitted(session) else { return }
         let mine = invoices.filter { $0.organizationId == organizationID }
         let byJob = Dictionary(grouping: mine.filter { $0.jobId != nil }) { $0.jobId ?? "" }
         dueByJob = byJob.compactMapValues { InvoiceBalance.due($0) }.filter { $0.value > 0 }
         totalDue = InvoiceBalance.due(mine)
     }
 
-    /// Reads once per identity; `load` reads again (a pull to refresh).
-    func loadIfNeeded(api: APIClient, organizationID: String?, identity: String) async {
-        guard identity != self.identity || totalDue == nil else { return }
-        await load(api: api, organizationID: organizationID, identity: identity)
-    }
-
-    func reset() { identity = ""; dueByJob = [:]; totalDue = nil }
+    func reset() { latest = nil; dueByJob = [:]; totalDue = nil }
 }
 
 /// Whole dollars for a count beside a place ("$1,240" for $1,240.99), cut toward zero so it never

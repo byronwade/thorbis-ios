@@ -677,6 +677,9 @@ final class JobDocumentsUITests: XCTestCase {
         let app = preview(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
                                   "-thorbis.appearance", "dark"])
         handToCustomer(app)
+        XCTAssertFalse(app.descendants(matching: .any)["customer-visit-photos"].exists,
+                       "Staff job media does not carry customer publication consent")
+        XCTAssertFalse(app.buttons["customer-see-job-photos"].exists)
         capture(app, "Accessible customer documents")
         let invoice = app.buttons["customer-invoice-\(invoiceA)"]
         reveal(invoice, in: app)

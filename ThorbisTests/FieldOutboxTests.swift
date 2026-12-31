@@ -29,6 +29,26 @@ final class FieldOutboxTests: XCTestCase {
         APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com")
     }
 
+    func testCloseoutRequiresADurableNoteAndRetriesTheOriginalAttempt() throws {
+        let box = outbox()
+        let action = OutboxEntry.Action.note(.init(jobId: jobA, body: "Fan replaced"))
+        let started = Date(timeIntervalSince1970: 1_800_000_000)
+        // A file where the queue directory belongs prevents the atomic write.
+        let unavailable = directory.appendingPathComponent("not-a-directory")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data().write(to: unavailable)
+        let blocked = FieldOutbox(directory: unavailable, defaults: UserDefaults(suiteName: "outbox.failed.\(UUID())")!)
+        blocked.bind(actorID: actor, organizationID: org)
+        XCTAssertNil(blocked.enqueue(action, policyVersion: 1, requirePersistence: true))
+        XCTAssertNil(blocked.enqueue(action, policyVersion: 1, attemptedSince: started, requirePersistence: true))
+        XCTAssertTrue(blocked.entries.isEmpty)
+        let receipt = try XCTUnwrap(box.enqueue(action, policyVersion: 1, attemptedSince: started, requirePersistence: true))
+        XCTAssertEqual(receipt.attemptedSince, started)
+        XCTAssertEqual(receipt.attempted, true)
+        XCTAssertFalse(receipt.viaCommand)
+        XCTAssertEqual(outbox().entries.map(\.id), [receipt.id])
+    }
+
     func testQueuedChangesSurviveRelaunchAndStayBoundToTheirIdentity() throws {
         let first = outbox()
         first.enqueue(.progress(.init(jobId: jobA, to: "en_route", etaMinutes: 15)), policyVersion: 4)

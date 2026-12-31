@@ -1381,7 +1381,7 @@ struct InvoicePaymentCollectionSheet: View {
                             }
                         }
                         paymentOptions
-                        if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection { amountField.id("payment-amount") }
+                        if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection && !tapToPayController.blocksOtherMethods { amountField.id("payment-amount") }
                         receiptRow
                         if let payLinkError { ErrorBanner(message: payLinkError) }
                         if let paymentError = model.paymentError, !hasLockedIntent, !model.waitingForProjection {
@@ -1442,7 +1442,9 @@ struct InvoicePaymentCollectionSheet: View {
                             actions: [ThorbisConfirmAction(primaryTitle) { Task { await recordPayment() } }])
             .task {
                 // Open on the iPhone reader when this workspace and phone can take cards in person.
-                if tapToPayAvailable && model.pendingRequest == nil && !offline && !paymentWaiting
+                if tapToPayController.isRecordingPending {
+                    option = .tapToPay
+                } else if tapToPayAvailable && model.pendingRequest == nil && !offline && !paymentWaiting
                     && InvoiceCollectionOption.lastUsed == nil { option = .tapToPay }
                 await loadReceiptDestination()
 #if DEBUG
@@ -1600,19 +1602,16 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func charge() async {
-        let tapToPay = tapToPayController
-        // What the Charge button said, read before the invoice reloads with the payment in it.
-        let charging = min(model.collectableCents ?? 0, 1_000_000_000_000)
-        await tapToPay.charge(api: api) { [model] intent in
+        let read = SessionRead(session)
+        // The controller routes a pending charge to a read-only status check.
+        await tapToPayController.charge(api: api) { [model] intent in
             await model.load()
-            return model.hasRecordedCardPresentPayment(intent)
+            return read.isCurrent(session) && model.hasRecordedCardPresentPayment(intent)
         }
-        if tapToPay.phase == .paid {
-            InvoiceCollectionOption.lastUsed = nil
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            // Paper F6: Paid and the next stop, instead of closing.
-            paid = PaidSummary(amountCents: charging, method: "Card \u{00B7} Tap to Pay")
-        }
+        guard read.isCurrent(session), let amount = tapToPayController.verifiedAmount,
+              amount.currency == invoice.currency else { return }
+        InvoiceCollectionOption.lastUsed = nil
+        paid = PaidSummary(amountCents: amount.amount, method: "Card \u{00B7} Tap to Pay")
     }
 
     /// Paper 39: the Tap to Pay card leads when this iPhone can take cards in person. It is the
@@ -1674,7 +1673,7 @@ struct InvoicePaymentCollectionSheet: View {
     /// chosen method does.
     private var paymentOptions: some View {
         let locked = hasLockedIntent || model.waitingForProjection
-        let off = locked || !session.can("invoice.payment.create", feature: "payments") || !model.canRecordPayment
+        let off = locked || tapToPayController.blocksOtherMethods || !session.can("invoice.payment.create", feature: "payments") || !model.canRecordPayment
         // OF-09: card, link and Tap to Pay need signal; they also wait while cash or check is
         // still recording, since they charge the whole balance (OF-08).
         let needsSignalOff = off || offline
@@ -1815,7 +1814,7 @@ struct InvoicePaymentCollectionSheet: View {
 
     private var footer: some View {
         VStack(spacing: 6) {
-        if option == .tapToPay, case .recordingPending(let message) = tapToPay?.phase {
+        if case .recordingPending(let message) = tapToPayController.phase {
             Text(message)
                 .font(Theme.font(13))
                 .foregroundStyle(Theme.foreground)
@@ -1827,7 +1826,7 @@ struct InvoicePaymentCollectionSheet: View {
                     .multilineTextAlignment(.center)
             }
             // Paper 39H: a record method says it charges nothing, over the commit.
-            if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection {
+            if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection && !tapToPayController.blocksOtherMethods {
                 Text("This does not charge the customer.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
@@ -1882,6 +1881,9 @@ struct InvoicePaymentCollectionSheet: View {
     /// The amount is not a reason: it's checked when they press (design.thorbis.com "Don't lock the commit").
     private var blockedReason: String? {
         guard !canSubmit, !model.isRecording, !model.isLoading, !isCreatingPayLink, tapToPay?.busy != true else { return nil }
+        if tapToPayController.isRecordingPending {
+            return offline ? "Reconnect to check the card payment." : "Ask the office to check this payment."
+        }
         if !session.can("invoice.payment.create", feature: "payments") { return "Your role can't take payments. Ask your office." }
         if !model.canRecordPayment { return "This invoice can't take a payment right now." }
         if offline && option != .cash && option != .check { return "Without signal, record cash or check. They record when you're back online." }
@@ -1898,11 +1900,16 @@ struct InvoicePaymentCollectionSheet: View {
 
     private var canSubmit: Bool {
         guard !model.isRecording, !model.isLoading, !isCreatingPayLink else { return false }
+        if tapToPayController.blocksOtherMethods {
+            // The verified payment may have left a zero balance. Reconciliation
+            // is a read and must not depend on having another chargeable amount.
+            return tapToPayController.isRecordingPending && !offline &&
+                session.can("invoice.view", feature: "payments") && session.activeOrganization?.id == invoice.organizationId
+        }
         if model.waitingForProjection { return true }
         guard session.can("invoice.payment.create", feature: "payments"), model.canRecordPayment else { return false }
         if offline && option != .cash && option != .check { return false }
         if (option == .tapToPay || option == .paymentLink) && paymentWaiting { return false }
-        if tapToPay?.isRecordingPending == true { return tapToPay?.busy != true }
         if option == .tapToPay { return tapToPayAvailable && (model.collectableCents ?? 0) > 0 && tapToPay?.busy != true }
         if option == .paymentLink { return model.collectableCents == amountCents }
         return true
@@ -1937,6 +1944,12 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func submit() async {
+        guard canSubmit else { return }
+        // A persisted receipt wins over a remembered selection or a late tap.
+        if tapToPayController.isRecordingPending {
+            await charge()
+            return
+        }
         if model.waitingForProjection {
             await model.load()
             if !model.waitingForProjection { dismiss() }
@@ -1947,18 +1960,7 @@ struct InvoicePaymentCollectionSheet: View {
             return
         }
         if option == .tapToPay {
-            if tapToPay?.isRecordingPending == true {
-                await tapToPayController.checkStatus { [model] intent in
-                    await model.load()
-                    return model.hasRecordedCardPresentPayment(intent)
-                }
-                if tapToPayController.phase == .paid {
-                    InvoiceCollectionOption.lastUsed = nil
-                    paid = PaidSummary(amountCents: min(model.collectableCents ?? 0, 1_000_000_000_000), method: "Card \u{00B7} Tap to Pay")
-                }
-            } else {
-                await charge()
-            }
+            await charge()
             return
         }
         if let problem = amountProblem {
@@ -1975,7 +1977,7 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func recordPayment() async {
-        guard let amountCents, let method = option.recordedMethod else { return }
+        guard !tapToPayController.blocksOtherMethods, let amountCents, let method = option.recordedMethod else { return }
         let waitingBefore = model.waitingCents
         let accepted = await model.record(amountCents: amountCents, method: method)
         if accepted {
@@ -2265,7 +2267,7 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func createPayLink() async {
-        guard session.can("invoice.payment.create", feature: "payments"),
+        guard !tapToPayController.blocksOtherMethods, session.can("invoice.payment.create", feature: "payments"),
               model.canRecordPayment, !paymentWaiting, model.outstandingCents == amountCents else { return }
         isCreatingPayLink = true
         defer { isCreatingPayLink = false }

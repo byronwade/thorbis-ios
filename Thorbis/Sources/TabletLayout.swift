@@ -367,13 +367,12 @@ struct TabletRoot: View {
         .onChange(of: layout.visibleTabs(session).first) { openHomeAtLaunch() }
         .task {
             await store.refresh(api)
-            if MenuItem.money.permitted(session) {
-                await DayMoney.shared.loadIfNeeded(api: api, organizationID: session.activeOrganization?.id,
-                                                   identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)")
-            }
             #if DEBUG
             if PaperPreview.enabled { applyPreview() }
             #endif
+        }
+        .task(id: session.authorityRevision) {
+            await dayMoney.loadIfNeeded(api: api, session: session)
         }
     }
 
@@ -669,7 +668,7 @@ struct TabletRoot: View {
             let open = TodayNumbers.open(store.jobs)
             return PlaceCount.number(open, spoken: "\(open) open")
         case .money:
-            return PlaceCount.due(dayMoney.totalDue)
+            return PlaceCount.due(dayMoney.visibleTotal(in: session))
         default: return nil
         }
     }

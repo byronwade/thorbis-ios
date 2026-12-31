@@ -103,9 +103,15 @@ final class TapToPayController: ObservableObject {
     var busy: Bool { [.preparing, .waitingForCard, .processing, .recording].contains(phase) }
     var isRecordingPending: Bool { if case .recordingPending = phase { true } else { false } }
 
+    /// Keep every alternate method disabled during collection and settlement,
+    /// including the transition from a verified payment to its receipt.
+    var blocksOtherMethods: Bool { busy || isRecordingPending || phase == .paid }
+    var verifiedAmount: FieldMoney? { phase == .paid ? intent?.amount : nil }
+
     private func persistPending(_ intent: CardPresentIntent) {
         let pending = PendingCharge(attemptId: intent.attemptId, paymentIntentId: intent.paymentIntentId,
                                     locationId: intent.locationId, amount: intent.amount, expiresAt: intent.expiresAt)
+        self.intent = pending.asIntent
         if let data = try? JSONEncoder().encode(pending) {
             defaults.set(data, forKey: pendingKey)
         }
@@ -117,7 +123,7 @@ final class TapToPayController: ObservableObject {
 
     /// Re-checks webhook settlement for a charge that already succeeded. Never starts a new charge.
     func checkStatus(refresh: @escaping @MainActor (CardPresentIntent) async -> Bool) async {
-        guard !busy, let intent else { return }
+        guard isRecordingPending, let intent else { return }
         phase = .recording
         if await refresh(intent) {
             clearPending()
@@ -130,7 +136,7 @@ final class TapToPayController: ObservableObject {
     /// Runs one charge for the invoice balance. `refresh` reloads the invoice's payments and
     /// returns true only once this intent's webhook-settled payment shows up.
     func charge(api: APIClient, refresh: @escaping @MainActor (CardPresentIntent) async -> Bool) async {
-        guard !busy else { return }
+        guard !busy, phase != .paid else { return }
         if isRecordingPending {
             await checkStatus(refresh: refresh)
             return
@@ -151,27 +157,36 @@ final class TapToPayController: ObservableObject {
             let collected = try await Terminal.shared.collectPaymentMethod(paymentIntent)
             phase = .processing
             _ = try await Terminal.shared.confirmPaymentIntent(collected)
-            persistPending(intent)
-            phase = .recording
-            for attempt in 0..<20 {
-                if await refresh(intent) {
-                    clearPending()
-                    phase = .paid
-                    return
-                }
-                try await Task.sleep(nanoseconds: UInt64(min(1 + attempt, 4)) * 1_000_000_000)
-            }
-            // Money moved; persist intent and surface status check instead of retry.
-            phase = .recordingPending("The card was charged. Thorbis is still recording the payment; check status before trying another method.")
+            await recordConfirmed(intent, refresh: refresh)
         } catch is CancellationError {
-            phase = isRecordingPending ? phase : .idle
+            phase = .idle
         } catch {
             phase = .failed(Self.message(for: error))
         }
     }
 
+    /// Once confirmed, a cancelled polling task must never make this invoice
+    /// chargeable again. A later status check reads the same receipt.
+    func recordConfirmed(_ confirmed: CardPresentIntent,
+                         refresh: @MainActor (CardPresentIntent) async -> Bool) async {
+        persistPending(confirmed)
+        phase = .recording
+        for attempt in 0..<20 {
+            guard !Task.isCancelled else { break }
+            if await refresh(confirmed) {
+                clearPending()
+                phase = .paid
+                return
+            }
+            do {
+                try await Task.sleep(nanoseconds: UInt64(min(1 + attempt, 4)) * 1_000_000_000)
+            } catch { break }
+        }
+        phase = .recordingPending("The card was charged. Check payment status before taking another payment.")
+    }
+
     func reset() {
-        if !busy && !isRecordingPending { phase = .idle }
+        if !blocksOtherMethods { phase = .idle }
     }
 
     private static func message(for error: Error) -> String {

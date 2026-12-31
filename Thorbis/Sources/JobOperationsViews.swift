@@ -227,6 +227,8 @@ struct JobCloseoutView: View {
     @State private var showNoteSheet = false
     @State private var draftNote = ""
     @State private var noteBusy = false
+    @State private var noteError: String?
+    @State private var noteReconcileSince: Date?
     @State private var photoCapture: MediaCaptureRequest?
     @State private var openPhotos = false
     @State private var showSignSheet = false
@@ -997,6 +999,8 @@ struct JobCloseoutView: View {
         case .openBilling: openBilling = true
         case .addNote:
             draftNote = ""
+            noteError = nil
+            noteReconcileSince = nil
             showNoteSheet = true
         case .addPhoto:
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -1047,6 +1051,8 @@ struct JobCloseoutView: View {
             VStack(alignment: .leading, spacing: 16) {
                 PaperSheetTitle(title: "Add job note")
                 wellField("What did you find or complete?", text: $draftNote)
+                    .disabled(noteBusy || noteReconcileSince != nil)
+                if let noteError { ErrorBanner(message: noteError) }
                 Spacer(minLength: 0)
                 PaperActionBar(title: "Save note", symbol: "checkmark", busy: noteBusy,
                                disabled: draftNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || noteBusy) {
@@ -1061,35 +1067,27 @@ struct JobCloseoutView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(noteBusy)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .thorbisSheetSurface()
     }
 
     private func saveCloseoutNote() async {
-        let trimmed = draftNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if session.isOffline {
-            outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0)
-            showNoteSheet = false
-            await load()
+        guard !noteBusy else { return }
+        noteBusy = true
+        noteError = nil
+        defer { noteBusy = false }
+        let result = await JobNotePoster.post(draftNote, jobID: jobID, api: api, session: session, outbox: outbox,
+                                              reconcileSince: noteReconcileSince) { noteReconcileSince = $0 }
+        guard result.succeeded else {
+            noteError = result.message
             return
         }
-        noteBusy = true
-        defer { noteBusy = false }
-        do {
-            _ = try await api.addFieldNote(jobID, body: trimmed)
-            showNoteSheet = false
-            await load()
-        } catch is CancellationError {} catch {
-            if error.isConnectivityFailure {
-                outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0)
-                showNoteSheet = false
-                await load()
-            } else {
-                self.error = error.localizedDescription
-            }
-        }
+        draftNote = ""
+        noteReconcileSince = nil
+        showNoteSheet = false
+        await load()
     }
 
     @ViewBuilder private var closeoutSignSheet: some View {

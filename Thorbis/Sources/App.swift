@@ -92,6 +92,7 @@ struct ThorbisApp: App {
         }
         session.onReadAuthorityChanged = {
             DayPrefetch.shared.cancel()
+            DayMoney.shared.reset()
             JobDetailCache.bind(readCacheID: nil)
             RecentItems.shared.bind(actorID: nil, organizationID: nil)
             TodaySnapshot.clear()

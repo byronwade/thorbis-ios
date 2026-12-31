@@ -58,7 +58,6 @@ struct JobCustomerDocumentsView: View {
     private var estimates: JobDocumentRead<EstimateRecord>? { documents.estimates }
     private var invoices: JobDocumentRead<InvoiceRecord>? { documents.invoices }
     @StateObject private var paperNavigation = CustomerJobPaperNavigation()
-    @State private var thumbnailEpoch = UUID()
     private var paper: CustomerJobPaper? {
         get { paperNavigation.paper }
         nonmutating set { paperNavigation.paper = newValue }
@@ -91,8 +90,6 @@ struct JobCustomerDocumentsView: View {
     @State private var approving = false
     @State private var editingDetails = false
     @State private var started = false
-    @State private var visitPhotos: [MediaAssetRecord] = []
-    @State private var selectedPhotoIndex: Int?
 
     private var currentWorkspace: Bool { sourceGeneration == session.generation && session.user != nil && session.activeOrganization?.id == scope.organizationID }
     private var canViewEstimates: Bool { session.can("estimate.view", feature: "estimates") }
@@ -126,7 +123,6 @@ struct JobCustomerDocumentsView: View {
                         }
                         if canViewEstimates { estimateRows }
                         if canViewInvoices { invoiceRows }
-                        if !visitPhotos.isEmpty { visitPhotosSection }
                         if canEditDetails { detailsRow }
                         if canViewEstimates { approveEstimates }
                     }
@@ -251,10 +247,6 @@ struct JobCustomerDocumentsView: View {
                 customerHandBackState(withAction: true)
             }
         }
-        .sheet(isPresented: Binding(get: { selectedPhotoIndex != nil }, set: { if !$0 { selectedPhotoIndex = nil } })) {
-            SheetSurface { CustomerJobPhotoGallerySheet(photos: visitPhotos, initialIndex: selectedPhotoIndex ?? 0) }
-        }
-        .onChange(of: scope.jobID) { _, _ in thumbnailEpoch = UUID() }
         .task(id: session.generation) {
             paperGeneration = UUID(); paper = nil
             book = nil
@@ -348,29 +340,6 @@ struct JobCustomerDocumentsView: View {
                                        word: facts.invoiceWord ?? invoice.status.statusLabel,
                                        tint: fresh ? StatusWord.documentTint(invoice.status) : nil,
                                        detail: facts.invoiceOverviewDetail, amount: facts.amount)
-    }
-
-    private var visitPhotosSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            customerSectionLabel("Photos from today's visit")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(Array(visitPhotos.enumerated()), id: \.element.id) { offset, photo in
-                        Button { selectedPhotoIndex = offset } label: {
-                            MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch)
-                                .frame(width: 96, height: 96)
-                                .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-                        }
-                        .buttonStyle(PressStyle())
-                        .accessibilityLabel(photo.caption?.isEmpty == false ? photo.caption! : "Visit photo \(offset + 1)")
-                    }
-                }
-                .padding(12)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .panelBackground()
-        }
-        .accessibilityIdentifier("customer-visit-photos")
     }
 
     /// Approving goes through the job's one multi-estimate review: select one or several, review,
@@ -500,14 +469,7 @@ struct JobCustomerDocumentsView: View {
     private func refresh() async {
         error = nil
         let generation = session.generation
-        if currentWorkspace && session.can("job.view", feature: "jobs") {
-            if let page = try? await api.fieldMediaPage(scope.jobID),
-               !Task.isCancelled, session.generation == generation, currentWorkspace {
-                visitPhotos = CustomerSafeJobPhotos.filter(page.items, jobID: scope.jobID, organizationID: scope.organizationID)
-            }
-        } else {
-            visitPhotos = []
-        }
+        // Job media is staff-only. A job match does not grant customer publication.
         if currentWorkspace && canViewEstimates {
             await documents.loadEstimates(scope: scope, api: api) {
                 session.generation == generation && currentWorkspace && canViewEstimates

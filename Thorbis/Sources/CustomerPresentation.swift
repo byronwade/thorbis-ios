@@ -21,124 +21,6 @@ struct CustomerType {
     var target: CGFloat { 56 }
 }
 
-/// Filters authenticated job media down to customer-safe stored photos for this exact job & tenant.
-enum CustomerSafeJobPhotos {
-    static func filter(_ assets: [MediaAssetRecord], jobID: String, organizationID: String) -> [MediaAssetRecord] {
-        assets.filter {
-            $0.jobId == jobID &&
-            $0.organizationId == organizationID &&
-            $0.kind == "photo" &&
-            !$0.archived &&
-            !$0.isSignature &&
-            $0.uploadState == "stored"
-        }
-    }
-}
-
-/// Customer-safe full-screen photo gallery: shows photos and optional captions only —
-/// no filenames, internal IDs, tags, delete, or markup controls.
-struct CustomerJobPhotoGallerySheet: View {
-    let photos: [MediaAssetRecord]
-    var initialIndex: Int = 0
-    @EnvironmentObject private var api: APIClient
-    @Environment(\.dismiss) private var dismiss
-    @State private var index: Int
-
-    init(photos: [MediaAssetRecord], initialIndex: Int = 0) {
-        self.photos = photos
-        self.initialIndex = initialIndex
-        _index = State(initialValue: min(max(initialIndex, 0), max(photos.count - 1, 0)))
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if photos.isEmpty {
-                    CustomerStateMessage(symbol: "photo", title: "No photos yet", message: "Photos from today's visit will appear here.")
-                } else {
-                    TabView(selection: $index) {
-                        ForEach(Array(photos.enumerated()), id: \.element.id) { offset, photo in
-                            VStack(spacing: 12) {
-                                CustomerGalleryPhotoImage(record: photo)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-                                    .padding(.horizontal, PaperCardMetrics.margin)
-                                if let caption = photo.caption?.trimmingCharacters(in: .whitespacesAndNewlines), !caption.isEmpty {
-                                    Text(caption)
-                                        .font(Theme.customerFont(17))
-                                        .foregroundStyle(Theme.foreground)
-                                        .multilineTextAlignment(.center)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .padding(.horizontal, PaperCardMetrics.margin)
-                                }
-                            }
-                            .padding(.vertical, 12)
-                            .tag(offset)
-                        }
-                    }
-                    .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
-                }
-            }
-            .background(Theme.canvas)
-            .navigationTitle(photos.count > 1 ? "Photo \(index + 1) of \(photos.count)" : "Visit photos")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ThorbisToolbarItem(placement: .confirmationAction, customerFacing: true) {
-                    Button("Done") { dismiss() }
-                        .font(Theme.customerFont(17, weight: .medium))
-                }
-            }
-        }
-        .accessibilityIdentifier("customer-photo-gallery")
-    }
-}
-
-private struct CustomerGalleryPhotoImage: View {
-    let record: MediaAssetRecord
-    @EnvironmentObject private var api: APIClient
-    @State private var image: UIImage?
-    @State private var failed = false
-
-    var body: some View {
-        ZStack {
-            Rectangle().fill(Theme.panel)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-            } else if failed {
-                Image(systemName: "photo")
-                    .font(.system(size: 32, weight: .light))
-                    .foregroundStyle(Theme.muted)
-            } else {
-                ProgressView()
-            }
-        }
-        .task(id: record.id) {
-            image = nil
-            failed = false
-            do {
-                #if DEBUG
-                if PaperPreview.enabled, let sample = MediaSample.file(caption: record.caption ?? record.originalFilename, tags: record.tags) {
-                    image = UIImage(contentsOfFile: sample.path)
-                    failed = (image == nil)
-                    return
-                }
-                #endif
-                let file = try await MediaTransfer(api: api).download(mediaID: record.id, filename: record.originalFilename)
-                defer { try? FileManager.default.removeItem(at: file) }
-                let loaded = UIImage(contentsOfFile: file.path)
-                if !Task.isCancelled {
-                    image = loaded
-                    failed = (loaded == nil)
-                }
-            } catch {
-                if !Task.isCancelled { failed = true }
-            }
-        }
-    }
-}
-
 // MARK: - Flow
 
 /// What the customer sees, in order. Pure so the steps and amounts can be tested.
@@ -254,8 +136,6 @@ struct CustomerEstimatePresentation: View {
     @State private var offer = FinancingOffer.off
     @State private var showTerms = false
     @State private var inspectedOption: FieldEstimateOption?
-    @State private var visitPhotos: [MediaAssetRecord] = []
-    @State private var showVisitPhotos = false
     @State private var openingReview = false
     @State private var openingError: String?
     @State private var reviewGeneration: UUID?
@@ -421,10 +301,6 @@ struct CustomerEstimatePresentation: View {
                 }
             }
         }
-        .sheet(isPresented: $showVisitPhotos) {
-            SheetSurface { CustomerJobPhotoGallerySheet(photos: visitPhotos) }
-        }
-        .task(id: jobID) { await loadVisitPhotos() }
         .task { await loadOffer() }
         .toolbar {
             // PresentDetail.dc.html: a round back circle opposite the lock. Only where this screen is
@@ -476,33 +352,7 @@ struct CustomerEstimatePresentation: View {
                 if canCompareAcross { measureOptionPrices(options) }
             }
             if options.contains(where: { offer.example(for: $0.totalAmount) != nil }) { seeTerms }
-            if !visitPhotos.isEmpty {
-                Button { showVisitPhotos = true } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "photo.on.rectangle").accessibilityHidden(true)
-                        Text("See job photos (\(visitPhotos.count))")
-                            .font(Theme.customerFont(type.small, weight: .medium))
-                    }
-                    .foregroundStyle(Theme.foreground)
-                    .frame(maxWidth: .infinity, minHeight: type.target)
-                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityIdentifier("customer-see-job-photos")
-            }
         }
-    }
-
-    private func loadVisitPhotos() async {
-        guard let jobID, let orgID = session.activeOrganization?.id,
-              session.can("job.view", feature: "jobs"),
-              flow.estimate.organizationId == orgID else {
-            visitPhotos = []
-            return
-        }
-        guard let page = try? await api.fieldMediaPage(jobID), !Task.isCancelled else { return }
-        visitPhotos = CustomerSafeJobPhotos.filter(page.items, jobID: jobID, organizationID: orgID)
     }
 
     /// The lender's disclosure is one tap from any monthly number (CP-14).
@@ -648,21 +498,6 @@ struct CustomerEstimatePresentation: View {
             } else {
                 // Paper 37: the business, who the estimate is for, its total as the hero, its number.
                 presentHero
-            }
-            if !visitPhotos.isEmpty {
-                Button { showVisitPhotos = true } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "photo.on.rectangle").accessibilityHidden(true)
-                        Text("See job photos (\(visitPhotos.count))")
-                            .font(Theme.customerFont(type.small, weight: .medium))
-                    }
-                    .foregroundStyle(Theme.foreground)
-                    .frame(maxWidth: .infinity, minHeight: type.target)
-                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityIdentifier("customer-see-job-photos")
             }
             if let projected = verifiedCustomerLines {
                 CustomerSummaryLabel(count: projected.charges.count, type: type)

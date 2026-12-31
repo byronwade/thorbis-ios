@@ -461,7 +461,8 @@ final class FieldOutbox: ObservableObject {
     ///   through REST. A REST send is marked attempted first, so a retry after it looks on the
     ///   server before sending again.
     @discardableResult
-    func enqueue(_ action: OutboxEntry.Action, policyVersion: Int, label: String? = nil, attemptedSince: Date? = nil) -> OutboxEntry? {
+    func enqueue(_ action: OutboxEntry.Action, policyVersion: Int, label: String? = nil, attemptedSince: Date? = nil,
+                 requirePersistence: Bool = false) -> OutboxEntry? {
         guard let identity else { return nil }
         // A second tap on the same collected payment is the same payment, not another one.
         if case .payment(let payment) = action,
@@ -496,8 +497,9 @@ final class FieldOutbox: ObservableObject {
             entry.attemptedSince = attemptedSince
         }
         entries.append(entry)
-        // Money and ink only count as saved once they are on disk; the caller keeps its own copy otherwise.
-        if !persist(), entry.isDurableOnly {
+        // A composer that dismisses after enqueue needs a durable receipt. Remove
+        // the in-memory attempt on failure so a retry cannot leave two entries.
+        if !persist(), entry.isDurableOnly || requirePersistence {
             entries.removeAll { $0.id == entry.id }
             return nil
         }
