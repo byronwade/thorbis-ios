@@ -140,9 +140,10 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(add.frame.height, 44)
         XCTAssertEqual(lineCount(app), 12)
         add.tap()
+        app.waitForPriceBookFocus()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Camera sewer inspection")
+        search.typeText("Camera sewer inspection")
         let item = app.buttons[itemID]
         XCTAssertTrue(item.waitForExistence(timeout: 10)); item.tap()
         app.buttons["price-book-done"].tap()
@@ -175,9 +176,10 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
         }
         XCTAssertTrue(reachable(), "Add item must be reachable above the lines"); add.tap()
+        app.waitForPriceBookFocus()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Camera sewer inspection")
+        search.typeText("Camera sewer inspection")
         let done = app.buttons["price-book-done"]
         // The commit rides up with the keyboard; on a slow run it is still moving when typing ends.
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))

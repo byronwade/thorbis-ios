@@ -20,7 +20,8 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(collect.isHittable)
         XCTAssertGreaterThanOrEqual(collect.frame.height, 44)
         collect.tap()
-        XCTAssertTrue(app.navigationBars["Collect payment"].waitForExistence(timeout: 15))
+        // At accessibility sizes the wrapping title moves into the scroll view.
+        XCTAssertTrue(app.staticTexts["Collect payment"].firstMatch.waitForExistence(timeout: 15))
         let identity = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
         XCTAssertTrue(identity.label.contains("2209"), identity.label)

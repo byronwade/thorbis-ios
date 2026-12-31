@@ -312,7 +312,7 @@ struct CommsInboxView: View {
             }
         )
         return RecordFilterChips(
-            chips: options.map { .init(id: $0.rawValue, title: $0.title) },
+            chips: options.map { .init(id: $0.rawValue, title: $0.title, identifier: "inbox-filter-\($0.rawValue)") },
             selection: selection,
             hint: "Filters Messages",
             inset: PaperCardMetrics.margin

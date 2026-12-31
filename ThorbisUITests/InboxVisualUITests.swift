@@ -48,7 +48,7 @@ final class InboxVisualUITests: XCTestCase {
         unreadOnly.tap()
         XCTAssertTrue(unreadOnly.isSelected)
         XCTAssertTrue(notice.exists)
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "A visit was updated")).firstMatch.exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "A visit was updated")).firstMatch.waitForNonExistence(timeout: 5))
         notice.tap()
         XCTAssertTrue(app.buttons["job-customer-link"].waitForExistence(timeout: 15))
     }

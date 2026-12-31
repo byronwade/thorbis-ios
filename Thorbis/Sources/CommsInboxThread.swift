@@ -1434,7 +1434,8 @@ struct CommsMailSheet: View {
     private let recoveryCurrent: @MainActor () -> Bool
     private let recoveryStore: CommsEmailRecoveryStoring
     private let original: CommsLocalStore.Mail
-    @FocusState private var toFocused: Bool
+    private enum MailField: Hashable { case to, cc, bcc, subject, message }
+    @FocusState private var focus: MailField?
 
     init(draft: CommsMailDraft, store: CommsLocalStore, recoveryScope: CommsEmailRecoveryScope? = nil,
          recoveryCurrent: @escaping @MainActor () -> Bool = { true },
@@ -1544,7 +1545,7 @@ struct CommsMailSheet: View {
                 TextField("To", text: recoveryField(\.to), prompt: .placeholder("name@example.com"))
                     .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().font(Theme.font(16)).fieldWell()
-                    .focused($toFocused)
+                    .focused($focus, equals: .to)
                     .accessibilityIdentifier("inbox-mail-to")
                     .disabled(recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
             }
@@ -1553,12 +1554,14 @@ struct CommsMailSheet: View {
                     TextField("Cc", text: recoveryField(\.cc), prompt: .placeholder("Optional"))
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .font(Theme.font(16)).fieldWell()
+                        .focused($focus, equals: .cc)
                         .accessibilityLabel("Cc").accessibilityIdentifier("inbox-mail-cc").disabled(recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
                 }
                 PaperFormField("Bcc") {
                     TextField("Bcc", text: recoveryField(\.bcc), prompt: .placeholder("Optional"))
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .font(Theme.font(16)).fieldWell()
+                        .focused($focus, equals: .bcc)
                         .accessibilityLabel("Bcc").accessibilityIdentifier("inbox-mail-bcc").disabled(recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
                 }
             } else {
@@ -1570,11 +1573,13 @@ struct CommsMailSheet: View {
             }
             PaperFormField("Subject") {
                 TextField("Subject", text: recoveryField(\.subject), prompt: .placeholder("What it\u{2019}s about")).font(Theme.font(16)).fieldWell()
+                    .focused($focus, equals: .subject)
                     .accessibilityLabel("Subject").accessibilityIdentifier("inbox-mail-subject").disabled(recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
             }
             PaperFormField("Message") {
                 TextField("Message", text: recoveryField(\.body), prompt: .placeholder("Write your email"), axis: .vertical)
                     .lineLimit(6...14).font(Theme.font(16)).fieldWell()
+                    .focused($focus, equals: .message)
                     .accessibilityIdentifier("inbox-mail-body").disabled(recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
             }
             Text("Save to queue keeps it on this device \u{2014} no email provider is connected. Drafts also stay on this device.")
@@ -1638,7 +1643,11 @@ struct CommsMailSheet: View {
         .task {
             guard draft.to.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(400))
-            toFocused = true
+            // Respect a field chosen while the sheet is appearing. A cancelled
+            // presentation must not claim focus from its replacement.
+            guard !Task.isCancelled, focus == nil, draft.to.isEmpty, store.isActive,
+                  recoveryCandidate == nil, !recoveryBlocked, savedThreadAwaitingCleanup == nil else { return }
+            focus = .to
         }
     }
 
