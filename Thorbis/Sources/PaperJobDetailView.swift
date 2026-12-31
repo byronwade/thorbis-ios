@@ -314,7 +314,7 @@ struct JobDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            OfflineBanner().padding(.top, 4)
+            if showsBack { OfflineBanner().padding(.top, 4) }
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
             // Offline, a load with no saved copy clears `error` (the banner above says so); what is
             // left is an action that needs a connection, which must say so rather than fail silently.

@@ -126,7 +126,7 @@ struct JobCustomerDocumentsView: View {
                         if canEditDetails { detailsRow }
                         if canViewEstimates { approveEstimates }
                     }
-                    .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
+                    .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16).padding(.bottom, 16)
                     // Paper 38B: the commit sits 10 above the hand-back pill, which is pinned below.
                     .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }

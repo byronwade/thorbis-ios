@@ -336,7 +336,7 @@ final class PriceBookPickerUITests: XCTestCase {
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
         showMore(in: app)
         // The custom line leads the list: after expanding matches it is still there, at the top.
-        for _ in 0..<12 where !custom.isHittable { app.swipeDown() }
+        for _ in 0..<12 where !custom.isHittable { catalog(in: app).swipeDown() }
         XCTAssertTrue(custom.isHittable, "Custom lines stay at the top after expanding matches")
         custom.tap()
         XCTAssertTrue(search.waitForNonExistence(timeout: 5), "A custom line closes the picker")

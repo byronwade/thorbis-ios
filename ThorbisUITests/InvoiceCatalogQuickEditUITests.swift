@@ -249,15 +249,52 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitForExistence(timeout: 10))
         let bar = app.buttons["Save draft"]
+        let keyboard = app.keyboards.firstMatch
+        func activeKeyboardDone() -> XCUIElement? {
+            guard keyboard.exists else { return nil }
+            let byID = app.buttons["keyboard-done"].firstMatch
+            if byID.exists { return byID }
+            let byLabel = app.buttons["Done"].firstMatch
+            return byLabel.exists ? byLabel : nil
+        }
+        func obstructionEdge() -> CGFloat? {
+            var edges: [CGFloat] = []
+            if bar.exists { edges.append(bar.frame.minY) }
+            if keyboard.exists {
+                edges.append(keyboard.frame.minY)
+                if let done = activeKeyboardDone() { edges.append(done.frame.minY) }
+            }
+            return edges.min()
+        }
         func clear() -> Bool {
             guard element.isHittable else { return false }
-            return !bar.exists || element.frame.maxY <= bar.frame.minY - 4
+            if keyboard.exists {
+                if element.frame.intersects(keyboard.frame) { return false }
+                if let done = activeKeyboardDone(), element.frame.intersects(done.frame) { return false }
+            }
+            guard let limit = obstructionEdge() else { return true }
+            return element.frame.maxY <= limit - 4
         }
         for _ in 0..<14 where !clear() {
             // A held drag has no momentum, so the control cannot be flung past the viewport.
-            let below = !bar.exists || element.frame.maxY > bar.frame.minY - 4
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.55 : 0.35))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.35 : 0.55)))
+            // Keep drags strictly inside the visible viewport above the keyboard/footer so they
+            // never land on or dismiss the keyboard.
+            let limit = obstructionEdge()
+            let below = limit.map { element.frame.maxY > $0 - 4 } ?? true
+            if let limit, keyboard.exists {
+                let bounds = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : app.frame
+                let top = bounds.minY + 120
+                let span = max(80, min(180, (limit - top) * 0.55))
+                let lowerY = max(top + span, limit - 24)
+                let upperY = max(top, lowerY - span)
+                let midX = bounds.midX
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                origin.withOffset(CGVector(dx: midX, dy: below ? lowerY : upperY))
+                    .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: midX, dy: below ? upperY : lowerY)))
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.55 : 0.35))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.35 : 0.55)))
+            }
         }
         XCTAssertTrue(clear(), app.debugDescription)
     }

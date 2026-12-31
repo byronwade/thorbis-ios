@@ -258,7 +258,7 @@ struct CustomerEstimatePresentation: View {
             if !typeSize.isAccessibilitySize { bottomBar }
         }
         .foregroundStyle(Theme.foreground)
-        .task(id: api.requestGeneration) {
+        .task(id: "\(api.requestGeneration.uuidString)|\(session.generation.uuidString)|\(session.phase == .ready)") {
             await openReview()
             if handoff != nil, handoff?.signature == nil, handoff?.outcome == nil, reviewReady { await startSigning() }
         }
@@ -816,7 +816,7 @@ struct CustomerEstimatePresentation: View {
     }
 
     private func openReview() async {
-        guard currentAuthority(), flow.estimate.status != "approved" else { return }
+        guard session.phase == .ready, currentAuthority(), flow.estimate.status != "approved" else { return }
         if let handoff {
             guard handoff.current() else { return }
             if handoff.signature != nil || handoff.outcome != nil || handoff.running {
