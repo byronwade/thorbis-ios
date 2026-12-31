@@ -53,6 +53,7 @@ struct CustomerDisplaySettingsView: View {
     @State private var logo: UIImage?
     @State private var readiness: MerchantReadiness?
     @State private var loaded = false
+    @State private var activeLoad: SessionRead?
     @State private var error: String?
 
     private var canEdit: Bool { session.can("organization.settings.edit") }
@@ -92,7 +93,7 @@ struct CustomerDisplaySettingsView: View {
         .accessibilityIdentifier("customer-display-root")
         .refreshable { await load() }
         // Runs again on the way back from a row's screen, so the page shows what was just saved.
-        .onAppear { Task { await load() } }
+        .task(id: session.authorityRevision) { await load() }
     }
 
     @ViewBuilder private var rows: some View {
@@ -188,22 +189,37 @@ struct CustomerDisplaySettingsView: View {
     }
 
     private func load() async {
-        let generation = session.generation
+        guard !Task.isCancelled else { return }
+        let request = SessionRead(session)
+        if activeLoad?.isCurrent(session) != true {
+            profile = nil
+            logo = nil
+            readiness = nil
+            loaded = false
+        }
+        activeLoad = request
         guard canEdit else { loaded = true; return }
+        let api = self.api
+        async let profileTask = api.organizationProfile()
+        async let logoBytes: Data? = try? await api.logoData()
+        async let readinessState: MerchantReadiness? = try? await api.merchantReadiness()
         do {
-            let fresh = try await api.organizationProfile()
-            guard session.generation == generation else { return }
+            let fresh = try await profileTask
+            guard request.mayPublish(session, latest: activeLoad) else { return }
             profile = fresh
             error = nil
         } catch is CancellationError {
             return
         } catch {
-            guard session.generation == generation else { return }
+            guard request.mayPublish(session, latest: activeLoad) else { return }
             if profile == nil { self.error = error.plainMessage(subject: "company details") }
         }
+        let data = await logoBytes
+        let state = await readinessState
+        guard request.mayPublish(session, latest: activeLoad) else { return }
         loaded = true
         // The logo and payment state are extras: a failed read leaves the row's plain words.
-        if let data = try? await api.logoData(), session.generation == generation { logo = UIImage(data: data) }
-        if let state = try? await api.merchantReadiness(), session.generation == generation { readiness = state }
+        if let data { logo = UIImage(data: data) }
+        if let state { readiness = state }
     }
 }

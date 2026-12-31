@@ -32,8 +32,9 @@ enum SavedCopies {
         return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func scope(actorID: String, organizationID: String) -> String {
-        "\(actorID)_\(organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+    static func scope(actorID: String, organizationID: String, readCacheID: UUID? = nil) -> String {
+        let identity = "\(actorID)_\(organizationID)".filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return readCacheID.map { "\(identity)_\($0.uuidString)" } ?? identity
     }
 }
 
@@ -79,6 +80,12 @@ final class SavedCopyStore: @unchecked Sendable {
         }
     }
 
+    /// Wait behind queued writes so the next offline read cannot race a refusal.
+    func remove(scope: String, key: String) {
+        let url = file(scope: scope, key: key)
+        queue.sync { _ = try? FileManager.default.removeItem(at: url) }
+    }
+
     /// Copies older than two weeks are of no use on a job site; drop them when a workspace binds.
     func prune(scope: String, olderThan age: TimeInterval = 14 * 86_400) {
         let folder = directory.appendingPathComponent(scope, isDirectory: true)
@@ -95,6 +102,13 @@ final class SavedCopyStore: @unchecked Sendable {
     /// Returns once every write queued so far is on disk (tests wait on this instead of polling).
     func waitForQueuedWrites() {
         queue.sync {}
+    }
+
+    /// Remove only the affected actor and workspace, after any in-flight saves for it.
+    func clear(scope: String) {
+        guard !scope.isEmpty, scope.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return }
+        let folder = directory.appendingPathComponent(scope, isDirectory: true)
+        queue.sync { try? FileManager.default.removeItem(at: folder) }
     }
 
     /// Sign-out. Runs after every queued write, and synchronously, so nothing survives it.

@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Thorbis
 
 @MainActor
@@ -21,6 +22,32 @@ final class TrainingStoreTests: XCTestCase {
 
     private func temporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    func testDelayedPhotoCannotUndoRemovalOrOverwriteNewerSelection() {
+        var selection = EditablePhotoSelection()
+        let first = selection.begin()
+        selection.replace(nil)
+        XCTAssertFalse(selection.finish(first, with: (UIImage(), Data([1]))))
+        XCTAssertTrue(selection.removed)
+        XCTAssertNil(selection.picked)
+        XCTAssertNil(selection.jpeg)
+
+        let older = selection.begin()
+        let newer = selection.begin()
+        let current = UIImage()
+        XCTAssertTrue(selection.finish(newer, with: (current, Data([2]))))
+        XCTAssertFalse(selection.finish(older, with: (UIImage(), Data([3]))))
+        XCTAssertTrue(selection.picked === current)
+        XCTAssertEqual(selection.jpeg, Data([2]))
+        XCTAssertFalse(selection.removed)
+
+        let loading = selection.begin()
+        let camera = UIImage()
+        selection.replace(camera)
+        XCTAssertFalse(selection.finish(loading, with: nil))
+        XCTAssertTrue(selection.picked === camera)
+        XCTAssertNil(selection.jpeg)
     }
 
     // MARK: Expiry maths

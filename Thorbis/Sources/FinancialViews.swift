@@ -7,6 +7,14 @@ import SwiftUI
 // (`RecordFilterChips`) in place of the segmented control, and draw `RecordListRow`.
 import UIKit
 
+extension SessionRead {
+    /// The new authority renders before its replacement task starts. An empty
+    /// result is meaningful only once a read for that authority has settled.
+    @MainActor static func financialListLoading(_ read: SessionRead?, in session: SessionController, fetching: Bool) -> Bool {
+        fetching || read?.isCurrent(session) != true
+    }
+}
+
 struct EstimatesView: View {
     /// Opened from the scorecard: only the estimates behind Close rate (TG-19), until cleared.
     var filter: RecordFilter? = nil
@@ -15,8 +23,13 @@ struct EstimatesView: View {
     @EnvironmentObject var store: Store
     @State private var showAll = false
     @State private var missing = 0
-    @State private var records: [EstimateRecord] = []
-    @State private var loading = true
+    @State private var activeLoad: SessionRead?
+    @State private var loadedRecords: [EstimateRecord] = []
+    private var records: [EstimateRecord] {
+        activeLoad?.isCurrent(session) == true ? loadedRecords : []
+    }
+    @State private var fetching = true
+    private var loading: Bool { SessionRead.financialListLoading(activeLoad, in: session, fetching: fetching) }
     @State private var error: String?
     @State private var search = ""
     /// Open, Approved or Declined (Paper 20E).
@@ -71,8 +84,8 @@ struct EstimatesView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Estimates", subtitle: records.isEmpty && loading ? "Loading…" : estimatesSummary(records))
                     .environment(\.paperMenuButton, false)
-                if let error { ErrorBanner(message: error) { await load() } }
-                if let active = activeFilter { RecordFilterBar(filter: active, missing: missing) { showAll = true } }
+                if let error, activeLoad?.isCurrent(session) == true { ErrorBanner(message: error) { await load() } }
+                if let active = activeFilter { RecordFilterBar(filter: active, missing: activeLoad?.isCurrent(session) == true ? missing : 0) { showAll = true } }
                 DocumentSearchField(text: $search, label: "Search estimates")
                 if activeFilter == nil && !records.isEmpty {
                     RecordFilterChips(chips: ["Open", "Approved", "Declined"].map { .init(id: tabLabel($0), title: tabLabel($0)) },
@@ -120,7 +133,7 @@ struct EstimatesView: View {
         .background(Theme.canvas)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: showAll) { await load() }
+        .task(id: RecordListKey(filter: activeFilter, revision: session.authorityRevision)) { await load() }
         .refreshable { await load() }
         .toolbar {
             // The same quiet + circle as the Jobs and Customers headers, not the stock glass button.
@@ -158,23 +171,38 @@ struct EstimatesView: View {
     }
 
     private func load() async {
-        loading = true
-        defer { loading = false }
-        if let active = activeFilter {
-            let result = await FilteredRecords.load(active.ids, fetch: { id in
-                let estimate = try await api.fieldEstimate(id)
-                JobDetailCache.save(estimate: estimate)
-                return estimate
-            }, cached: { JobDetailCache.estimate($0) })
-            // "Show all" while this was loading: the unfiltered list owns the screen now.
-            guard !Task.isCancelled, activeFilter == active else { return }
-            records = result.records
+        guard !Task.isCancelled else { return }
+        let request = SessionRead(session)
+        let selected = activeFilter
+        if activeLoad?.isCurrent(session) != true {
+            loadedRecords = []
+            missing = 0
+            error = nil
+        }
+        activeLoad = request
+        fetching = true
+        defer { if activeLoad == request { fetching = false } }
+        guard session.can("estimate.view", feature: "estimates") else { return }
+        func current() -> Bool { request.mayPublish(session, latest: activeLoad) && activeFilter == selected }
+        if let selected {
+            let result = await FilteredRecords.load(selected.ids, isCurrent: current,
+                                                     fetch: { try await api.fieldEstimate($0) },
+                                                     cached: { JobDetailCache.estimate($0) },
+                                                     save: { JobDetailCache.save(estimate: $0) })
+            guard let result, current() else { return }
+            loadedRecords = result.records
             missing = result.missing
             error = nil
             return
         }
-        do { records = try await api.fieldEstimates(); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        do {
+            let rows = try await api.fieldEstimates()
+            guard current() else { return }
+            loadedRecords = rows
+            error = nil
+        } catch is CancellationError {} catch {
+            if current() { self.error = error.localizedDescription }
+        }
     }
 }
 
@@ -185,11 +213,49 @@ struct EstimateDetailView: View {
     /// Opened from the job's next step: hand it to the customer as soon as it loads (TF-05), and
     /// go back to the job once they approve, where the invoice is the next step (TF-06).
     var presentsOnOpen = false
+    @EnvironmentObject private var session: SessionController
+    @State private var autoPresented = false
+    typealias LinesCard = EstimateDetailPage.LinesCard
+
+    struct Scope: Hashable {
+        let id: String
+        let revision: UUID
+    }
+
+    var body: some View {
+        if session.phase == .ready, session.can("estimate.view", feature: "estimates") {
+            // Retire the entire detail, including its editors and PDF, on changed access.
+            // Keep the one-time handoff flag outside so a refresh cannot send a draft again.
+            EstimateDetailPage(id: id, jobID: jobID, presentsOnOpen: presentsOnOpen,
+                               revision: session.authorityRevision, autoPresented: $autoPresented)
+                .id(Scope(id: id, revision: session.authorityRevision))
+        } else {
+            PaperInlineEmpty("You don’t have access to this estimate.")
+        }
+    }
+
+    static func reloadedDraft(_ stale: EstimateRecord, api: APIClient) async throws -> EstimateRecord {
+        let latest = try await api.liveFieldEstimate(stale.id)
+        guard latest.id == stale.id, latest.organizationId == stale.organizationId, latest.customerId == stale.customerId,
+              latest.updatedAt != stale.updatedAt || latest.currentRevisionNumber != stale.currentRevisionNumber ||
+                  latest.status != stale.status else {
+            throw Problem(title: "Estimate changed", status: 409,
+                          detail: "We couldn\u{2019}t check the new estimate. Try again before sending it.")
+        }
+        return latest
+    }
+}
+
+struct EstimateDetailPage: View {
+    let id: String
+    let jobID: String?
+    let presentsOnOpen: Bool
+    let revision: UUID
+    @Binding var autoPresented: Bool
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var session: SessionController
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    @State private var autoPresented = false
     @State private var record: EstimateRecord?
     /// The copy this phone last read, on screen until the live one lands. Looked at, never acted on.
     @State private var savedCopy: EstimateRecord?
@@ -716,7 +782,7 @@ struct EstimateDetailView: View {
         #if DEBUG
         if PaperPreview.enabled, PaperPreview.screen == "estimate-revisions", record != nil { showRevisions = true }
         #endif
-        guard presentsOnOpen, !autoPresented, let record, TechJobFlow.canShow(record, can: estimateAbilities) else { return }
+        guard !Task.isCancelled, revision == session.authorityRevision, presentsOnOpen, !autoPresented, let record, TechJobFlow.canShow(record, can: estimateAbilities) else { return }
         autoPresented = true
         await handToCustomer()
     }
@@ -841,23 +907,12 @@ struct EstimateDetailView: View {
                 : error.localizedDescription
         }
     }
-    static func reloadedDraft(_ stale: EstimateRecord, api: APIClient) async throws -> EstimateRecord {
-        let latest = try await api.liveFieldEstimate(stale.id)
-        guard latest.id == stale.id, latest.organizationId == stale.organizationId, latest.customerId == stale.customerId,
-              latest.updatedAt != stale.updatedAt || latest.currentRevisionNumber != stale.currentRevisionNumber ||
-                  latest.status != stale.status else {
-            throw Problem(title: "Estimate changed", status: 409,
-                          detail: "We couldn\u{2019}t check the new estimate. Try again before sending it.")
-        }
-        return latest
-    }
-
     private func readEstimate() async throws {
-        let generation = session.generation
+        guard !Task.isCancelled, session.authorityRevision == revision else { throw CancellationError() }
         let loaded: EstimateRecord
-        if let staleDraft { loaded = try await Self.reloadedDraft(staleDraft, api: api) }
+        if let staleDraft { loaded = try await EstimateDetailView.reloadedDraft(staleDraft, api: api) }
         else { loaded = try await api.fieldEstimate(id) }
-        guard !Task.isCancelled, session.generation == generation, loaded.id == id,
+        guard !Task.isCancelled, session.authorityRevision == revision, loaded.id == id,
               loaded.organizationId == session.activeOrganization?.id else { throw CancellationError() }
         record = loaded
         staleDraft = nil
@@ -870,8 +925,21 @@ struct EstimateDetailView: View {
     private func load() async {
         do { try await readEstimate() }
         catch is CancellationError {} catch {
-            // Refused or gone: the saved copy comes down with it. No signal keeps it on screen.
-            if !error.isConnectivityFailure { savedCopy = nil }
+            if !error.isConnectivityFailure {
+                record = nil
+                savedCopy = nil
+                staleDraft = nil
+                accepted = nil
+                memberPricing = nil
+                madeJobs = []
+                madeInvoices = []
+                showRevisionEditor = false
+                showRevisions = false
+                showPDF = false
+                confirm = false
+                openCustomer = nil
+                openedRoute = nil
+            }
             self.error = error.localizedDescription
         }
     }
@@ -908,12 +976,18 @@ struct InvoicesView: View {
     /// Opened from the scorecard: only the invoices behind Sold (TG-19), until cleared.
     var filter: RecordFilter? = nil
     @EnvironmentObject var api: APIClient
+    @EnvironmentObject var session: SessionController
     @EnvironmentObject var store: Store
     @State private var showAll = false
     @State private var missing = 0
-    @State private var records: [InvoiceRecord] = []
+    @State private var activeLoad: SessionRead?
+    @State private var loadedRecords: [InvoiceRecord] = []
+    private var records: [InvoiceRecord] {
+        activeLoad?.isCurrent(session) == true ? loadedRecords : []
+    }
     @State private var error: String?
-    @State private var loading = true
+    @State private var fetching = true
+    private var loading: Bool { SessionRead.financialListLoading(activeLoad, in: session, fetching: fetching) }
     @State private var search = ""
     /// Unpaid, Paid or Drafts (Paper 20F); Void only while there is a void invoice to show.
     @State private var tab = "Unpaid"
@@ -979,8 +1053,8 @@ struct InvoicesView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Invoices", subtitle: records.isEmpty && loading ? "Loading…" : invoicesSummary(records))
                     .environment(\.paperMenuButton, false)
-                if let error { ErrorBanner(message: error) { await load() } }
-                if let active = activeFilter { RecordFilterBar(filter: active, missing: missing) { showAll = true } }
+                if let error, activeLoad?.isCurrent(session) == true { ErrorBanner(message: error) { await load() } }
+                if let active = activeFilter { RecordFilterBar(filter: active, missing: activeLoad?.isCurrent(session) == true ? missing : 0) { showAll = true } }
                 DocumentSearchField(text: $search, label: "Search invoices")
                 if activeFilter == nil && !records.isEmpty {
                     RecordFilterChips(chips: tabKeys.map { .init(id: tabLabel($0), title: tabLabel($0)) },
@@ -1031,7 +1105,7 @@ struct InvoicesView: View {
         .background(Theme.canvas)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: showAll) { await load() }
+        .task(id: RecordListKey(filter: activeFilter, revision: session.authorityRevision)) { await load() }
         .refreshable { await load() }
     }
 
@@ -1064,20 +1138,37 @@ struct InvoicesView: View {
     private var activeFilter: RecordFilter? { showAll ? nil : filter }
 
     private func load() async {
-        loading = true
-        defer { loading = false }
-        if let active = activeFilter {
-            let result = await FilteredRecords.load(active.ids, fetch: { try await api.fieldInvoice($0) },
-                                                    cached: { JobDetailCache.invoice($0) })
-            // "Show all" while this was loading: the unfiltered list owns the screen now.
-            guard !Task.isCancelled, activeFilter == active else { return }
-            records = result.records
+        guard !Task.isCancelled else { return }
+        let request = SessionRead(session)
+        let selected = activeFilter
+        if activeLoad?.isCurrent(session) != true {
+            loadedRecords = []
+            missing = 0
+            error = nil
+        }
+        activeLoad = request
+        fetching = true
+        defer { if activeLoad == request { fetching = false } }
+        guard session.can("invoice.view", feature: "invoicing") else { return }
+        func current() -> Bool { request.mayPublish(session, latest: activeLoad) && activeFilter == selected }
+        if let selected {
+            let result = await FilteredRecords.load(selected.ids, isCurrent: current,
+                                                     fetch: { try await api.fieldInvoice($0) },
+                                                     cached: { JobDetailCache.invoice($0) })
+            guard let result, current() else { return }
+            loadedRecords = result.records
             missing = result.missing
             error = nil
             return
         }
-        do { records = try await api.fieldInvoices(); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        do {
+            let rows = try await api.fieldInvoices()
+            guard current() else { return }
+            loadedRecords = rows
+            error = nil
+        } catch is CancellationError {} catch {
+            if current() { self.error = error.localizedDescription }
+        }
     }
 }
 
@@ -1397,9 +1488,11 @@ struct InvoiceDetailView: View {
                 .presentationDragIndicator(.visible)
             }
         }
-        .task(id: session.generation) {
+        .task(id: session.authorityRevision) {
             paymentModel = nil
             record = nil
+            savedCopy = nil
+            guard session.can("invoice.view", feature: "invoicing") else { return }
             savedCopy = SavedDocumentPreview.invoice(JobDetailCache.invoice(id), id: id,
                                                      organization: session.activeOrganization?.id, scope: expectedJobScope)
             await load()
@@ -1727,7 +1820,7 @@ struct InvoiceDetailView: View {
 
     private func load(currentAuthority: @escaping @MainActor () -> Bool = { true }) async {
         guard currentAuthority() else { return }
-        let generation = session.generation
+        let revision = session.authorityRevision
         guard expectedJobScope.map({ $0.organizationID == session.activeOrganization?.id }) != false else {
             record = nil
             savedCopy = nil
@@ -1741,7 +1834,7 @@ struct InvoiceDetailView: View {
         }
         guard let paymentModel else { return }
         await paymentModel.load()
-        guard currentAuthority(), session.generation == generation else { return }
+        guard currentAuthority(), session.authorityRevision == revision else { return }
         record = paymentModel.invoice
         // The live read answered (or refused): the saved copy has done its job either way.
         savedCopy = nil

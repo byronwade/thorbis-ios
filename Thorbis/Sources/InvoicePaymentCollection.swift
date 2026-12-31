@@ -59,6 +59,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     private let makeIdempotencyKey: () -> String
     private var acceptedPaymentID: String?
     private var verifiedHistoryGeneration: UUID?
+    private var invoiceReadScope: UUID
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(api: APIClient, invoiceID: String,
@@ -66,6 +67,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
          makeIdempotencyKey: @escaping () -> String = { UUID().uuidString.lowercased() },
          expectedJobScope: JobDocumentScope? = nil) {
         self.api = api
+        self.invoiceReadScope = api.savedCopyScopeRevision
         self.invoiceID = invoiceID
         self.expectedJobScope = expectedJobScope
         self.intentStore = intentStore
@@ -100,7 +102,8 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     var collectableCents: Int? { outstandingCents.map { max(0, $0 - waitingCents) } }
 
     var canOfferCollection: Bool {
-        invoice?.status == "issued" && invoice?.currency == "USD" && (collectableCents ?? 0) > 0
+        invoiceReadScope == api.savedCopyScopeRevision &&
+            invoice?.status == "issued" && invoice?.currency == "USD" && (collectableCents ?? 0) > 0
     }
 
     var paymentTotalCents: Int? {
@@ -161,6 +164,14 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     func load() async {
         guard !isLoading else { return }
         let generation = api.requestGeneration
+        let readScope = api.savedCopyScopeRevision
+        if invoiceReadScope != readScope {
+            // A sheet may still own this model. An offline retry must not fall back
+            // to the invoice it held before access changed.
+            invoiceReadScope = readScope
+            invoice = nil
+            offlineCopy = false
+        }
         isLoading = true
         historyComplete = false
         verifiedHistoryGeneration = nil
@@ -171,11 +182,13 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             loadWaiters.removeAll()
             waiters.forEach { $0.resume() }
         }
+        var receivedInvoice = false
         do {
             try Task.checkCancellation()
             let loadedInvoice = try await api.fieldInvoice(invoiceID)
+            receivedInvoice = true
             try Task.checkCancellation()
-            guard generation == api.requestGeneration else { throw CancellationError() }
+            guard generation == api.requestGeneration, readScope == api.savedCopyScopeRevision else { throw CancellationError() }
             guard acceptInvoiceMutationResponse(loadedInvoice) else { return }
             // A copy saved on this phone is never charged: card, link and Tap to Pay wait for a live
             // read. Cash and check can still be taken and record once back online (OF-04, OF-08).
@@ -195,7 +208,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             try Task.checkCancellation()
             let loadedPayments = try await api.fieldPayments(invoiceID)
             try Task.checkCancellation()
-            guard generation == api.requestGeneration else { throw CancellationError() }
+            guard generation == api.requestGeneration, readScope == api.savedCopyScopeRevision else { throw CancellationError() }
             guard validHistory(loadedPayments, for: loadedInvoice) else {
                 throw Problem(title: "Payment history couldn't be verified. Refresh this invoice to try again.", status: nil, detail: nil)
             }
@@ -217,7 +230,19 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             pendingRequest = nil
             historyComplete = false
         } catch {
-            if error.isConnectivityFailure, outbox != nil,
+            guard generation == api.requestGeneration, readScope == api.savedCopyScopeRevision else {
+                invoice = nil
+                payments = []
+                return
+            }
+            // Payment history has its own feature gate. A refused page leaves the
+            // authorized invoice visible, with collection blocked by incomplete history.
+            if !receivedInvoice, let status = (error as? Problem)?.status, [403, 404, 410].contains(status) {
+                // Retire the displayed balance without deleting pending intents or queued work.
+                invoice = nil
+                offlineCopy = false
+            }
+            if error.isConnectivityFailure, outbox != nil, JobDetailCache.permitsDocument(invoiceID, invoice: true),
                let cached = invoice ?? JobDetailCache.invoice(invoiceID), acceptInvoiceMutationResponse(cached) {
                 // No signal: the last copy, so cash and check can still be taken (OF-04, OF-08).
                 useOfflineCopy(cached)
@@ -2138,8 +2163,7 @@ struct InvoicePaymentCollectionSheet: View {
         guard let job = nextStop else { return }
         let organizationID = session.activeOrganization?.id
         if session.can("customer.view", feature: "core_crm") {
-            await nextStopAddresses.load([job], api: api, organizationID: organizationID,
-                                         identity: "\(session.user?.id ?? "")|\(organizationID ?? "")|\(session.generation)")
+            await nextStopAddresses.load([job], api: api, session: session)
         }
         guard session.can("job.view", feature: "jobs"), !session.isOffline,
               let record = try? await api.fieldJob(job.id), record.organizationId == organizationID else { return }

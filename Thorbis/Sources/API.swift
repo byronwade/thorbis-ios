@@ -28,7 +28,7 @@ struct CustomerConditionalRead {
 }
 extension APIRead: Sendable where Value: Sendable {}
 
-struct Customer: Codable, Identifiable, Hashable {
+struct Customer: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let archived: Bool?
@@ -53,7 +53,7 @@ struct NewCustomerRequest: Encodable, Equatable {
     var taxExemptId: String? = nil
 }
 
-struct Job: Codable, Identifiable, Hashable {
+struct Job: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let customerId: String?
     let title: String
@@ -72,6 +72,7 @@ struct Items<T: Codable>: Codable {
     let items: [T]
     let nextCursor: String?
 }
+extension Items: Sendable where T: Sendable {}
 
 /// A list the app stopped reading while the server still had another page. Screens show `note`
 /// under such a list so it never looks complete when it is not.
@@ -286,13 +287,36 @@ final class APIClient: ObservableObject {
     @Published private(set) var requestGeneration = UUID()
     /// Reads this sign-in was refused, so a job screen does not ask again on every open.
     private var refusedReads = RefusedReads()
+    /// Ignore successful responses started before a refusal for the same document.
+    private var documentRefusals: [String: UUID] = [:]
     var onUnauthorized: (() -> Void)?
     /// The oldest app build the server works with, each time an answer names one (`AppUpdateGate`).
     var onMinimumBuild: ((String) -> Void)?
 
-    /// Called when the session's authority changes within one sign-in, so a read refused under
-    /// the old capabilities or features is asked again.
     func forgetRefusedReads() { refusedReads.forgetAll() }
+
+    /// A permission or scope change retires prior answers, including refusals and offline
+    /// copies. Keep the request generation so in-flight writes still receive their outcome.
+    func retireAuthorityReads(nextScope: String? = nil) {
+        if let savedCopyScope {
+            SavedCopyStore.shared.clear(scope: savedCopyScope)
+            if let nextScope, nextScope != savedCopyScope {
+                self.savedCopyScope = nextScope
+                return
+            }
+        }
+        retireReadScope()
+    }
+
+    private func retireReadScope() {
+        ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
+        forgetRefusedReads()
+        documentRefusals.removeAll()
+        recentReads = [:]
+        recentFailures = []
+        if !savedCopyPaths.isEmpty { savedCopyPaths = [:] }
+        savedCopyScopeRevision = UUID()
+    }
 
     func invalidateRequests() {
         ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
@@ -308,11 +332,7 @@ final class APIClient: ObservableObject {
     @Published private(set) var savedCopyScopeRevision = UUID()
     var savedCopyScope: String? {
         didSet {
-            if savedCopyScope != oldValue {
-                ScopedRecordFavorites.shared.retireAPI(origin: normalizedOrigin, generation: requestGeneration, savedCopyRevision: savedCopyScopeRevision)
-                savedCopyScopeRevision = UUID()
-                recentFailures = []
-            }
+            if savedCopyScope != oldValue { retireReadScope() }
         }
     }
     /// Set while the session knows there is no signal: kept reads answer from the phone at once
@@ -448,7 +468,7 @@ final class APIClient: ObservableObject {
         try await send("POST", "/v1/customers", body: request)
     }
 
-    struct EmptyResponse: Decodable { init(from decoder: Decoder) throws {} }
+    struct EmptyResponse: Decodable, Sendable { nonisolated init(from decoder: Decoder) throws {} }
     /// Better Auth's error body. `code` and `message` are read strictly, as before; `problem` (the
     /// name rule's reason on a name refusal) leniently, so an odd `problem` never loses the other two.
     private struct AuthError: Decodable {
@@ -497,6 +517,7 @@ final class APIClient: ObservableObject {
         // roster, a booking call, a customer's history, an invoice's activity) or that this
         // server does not have (the company layout's 404) is not asked for again this session.
         let scope = requestGeneration
+        let revision = savedCopyScopeRevision
         if method == "GET", refusedReads.isRefused(path, scope: scope) {
             throw Problem(title: "Not available", status: 403, detail: "This sign-in can\u{2019}t read that.")
         }
@@ -505,7 +526,9 @@ final class APIClient: ObservableObject {
                                               cursor: cursor, authed: authed, requireFresh: requireFresh)
             return try decodeResponse(response)
         } catch let problem as Problem {
-            if method == "GET" { refusedReads.note(path, status: problem.status, scope: scope) }
+            if method == "GET", revision == savedCopyScopeRevision, scope == requestGeneration {
+                refusedReads.note(path, status: problem.status, scope: scope)
+            }
             throw problem
         }
     }
@@ -719,7 +742,9 @@ final class APIClient: ObservableObject {
         origin.percentEncodedQuery = origin.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = origin.url else { throw Problem(title: "Bad API URL", status: nil, detail: nil) }
         let freshRead = requireFresh || (SavedCopies.liveOnly && method.uppercased() == "GET")
-        var req = URLRequest(url: url, cachePolicy: freshRead ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
+        // URLCache has no authority revision. Only reuse authenticated reads through our scoped caches.
+        let skipURLCache = freshRead || (authed && method.uppercased() == "GET")
+        var req = URLRequest(url: url, cachePolicy: skipURLCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
         if freshRead { req.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
         req.httpMethod = method
         let isGET = method.uppercased() == "GET"
@@ -728,6 +753,7 @@ final class APIClient: ObservableObject {
             mutationEpoch += 1
             recentReads = [:]
         }
+        let refusal = documentRefusals[path]
         let pageQuery = requestQueryItems.filter { $0.name != "cursor" }
         let isJSONRead = isGET && authed && body == nil && accept == "application/json" && !requireFresh
         let readKey = isJSONRead ? SavedCopies.key(origin: requestOrigin, path: path, query: requestQueryItems) : nil
@@ -751,7 +777,9 @@ final class APIClient: ObservableObject {
         }
         let keptKey = isJSONRead && copyScope != nil && SavedCopies.isKept(path, query: pageQuery) ? readKey : nil
         func savedCopy() -> DataResponse? {
-            guard !SavedCopies.liveOnly, let copyScope, let keptKey, generation == requestGeneration, savedCopyScope == copyScope,
+            guard refusal == documentRefusals[path],
+                  !SavedCopies.liveOnly, let copyScope, let keptKey, generation == requestGeneration,
+                  savedCopyScope == copyScope, savedCopyScopeRevision == copyScopeRevision,
                   let copy = SavedCopyStore.shared.read(scope: copyScope, key: keptKey) else { return nil }
             if savedCopyPaths[path] != copy.savedAt { savedCopyPaths[path] = copy.savedAt }
             PerfProbe.request(method, path, note: "saved copy")
@@ -812,12 +840,25 @@ final class APIClient: ObservableObject {
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
+        if isGET, authed, savedCopyScopeRevision != copyScopeRevision { throw CancellationError() }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if path.hasPrefix("/v1/"), let minimum = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: AppUpdateGate.header) {
             onMinimumBuild?(minimum)
         }
         if code == 401, authed { onUnauthorized?() }
         guard (200..<300).contains(code) else {
+            if isGET, authed, let copyScope, copyScope == savedCopyScope,
+               [403, 404, 410].contains(code) {
+                let parts = path.split(separator: "/")
+                if parts.count == 3, parts[0] == "v1", parts[1] == "estimates" || parts[1] == "invoices",
+                   UUID(uuidString: String(parts[2])) != nil {
+                    documentRefusals[path] = UUID()
+                    savedCopyPaths[path] = nil
+                    let key = SavedCopies.key(origin: requestOrigin, path: path, query: [])
+                    SavedCopyStore.shared.remove(scope: copyScope, key: key)
+                    JobDetailCache.setDocumentAccess(id: String(parts[2]), invoice: parts[1] == "invoices", scope: copyScope, allowed: false)
+                }
+            }
             noteFailure(method, path, status: code, title: (try? JSONDecoder().decode(Problem.self, from: data))?.title)
             if let decoded = try? JSONDecoder().decode(Problem.self, from: data),
                decoded.title != nil || decoded.detail != nil {
@@ -834,6 +875,13 @@ final class APIClient: ObservableObject {
                               refusedNameProblem: nameRefusal ? decoded.problem : nil)
             }
             throw Problem(title: "HTTP \(code)", status: code, detail: nil)
+        }
+        if isGET, authed, refusal != documentRefusals[path] { throw CancellationError() }
+        if isGET, authed, code == 200, let copyScope,
+           path.hasPrefix("/v1/invoices/") || path.hasPrefix("/v1/estimates/"),
+           path.split(separator: "/").count == 3, let id = path.split(separator: "/").last {
+            JobDetailCache.setDocumentAccess(id: String(id), invoice: path.hasPrefix("/v1/invoices/"),
+                                             scope: copyScope, allowed: true)
         }
         let response = DataResponse(data: data, status: code, contentType: (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
                                     provenance: provenance(.urlSession(cacheBypassed: freshRead)),
@@ -861,6 +909,5 @@ extension String {
 
 func relativeDay(_ iso: String?) -> String {
     guard let iso, let d = JobFiltering.isoFractional.date(from: iso) else { return "" }
-    let r = RelativeDateTimeFormatter(); r.unitsStyle = .short
-    return r.localizedString(for: d, relativeTo: Date())
+    return d.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
 }

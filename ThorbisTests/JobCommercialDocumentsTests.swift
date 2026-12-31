@@ -303,24 +303,76 @@ final class JobCommercialDocumentsTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.count, 2)
     }
 
+    func testSavedInvoiceDoesNotCrossReadScopesBeforeLiveResponse() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            JobDetailCache.bind(readCacheID: nil)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let previous = UUID()
+        let record = try JSONDecoder().decode(InvoiceRecord.self, from: Data(invoice(50).utf8))
+        func preview() -> InvoiceRecord? {
+            SavedDocumentPreview.invoice(JobDetailCache.invoice(record.id), id: record.id, organization: record.organizationId)
+        }
+        let legacy = directory.appendingPathComponent("JobDetailCache", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: legacy.appendingPathComponent("\(record.id).invoice.json"))
+        JobDetailCache.bind(readCacheID: previous, baseDirectory: directory)
+        XCTAssertNil(preview(), "Legacy files have no verified authority")
+        JobDetailCache.save(invoice: record)
+        JobDetailCache.save(invoices: [record], jobID: id(100))
+        JobDetailCache.bind(readCacheID: nil)
+        XCTAssertNil(preview())
+        JobDetailCache.bind(readCacheID: previous, baseDirectory: directory)
+        XCTAssertEqual(preview()?.id, record.id, "A verified offline reopen keeps the same invoice")
+        XCTAssertEqual(JobDetailCache.invoices(id(100))?.map(\.id), [record.id])
+        JobDetailCache.bind(readCacheID: UUID(), baseDirectory: directory)
+        XCTAssertNil(preview(), "The same organization and invoice id cannot restore a prior grant")
+        XCTAssertNil(JobDetailCache.invoices(id(100)))
+        JobDetailCache.bind(readCacheID: previous, baseDirectory: directory)
+        XCTAssertNil(preview(), "Superseded files are removed")
+    }
+
+    func testPreviouslyLoadedInvoiceCannotBecomeOfflineFallbackForAnotherScope() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            JobDetailCache.bind(readCacheID: nil)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let suite = "scoped-invoice-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let outbox = FieldOutbox(directory: directory, defaults: defaults)
+        outbox.bind(actorID: id(3), organizationID: id(1))
+        let client = api([.init(200, invoice(50)), .init(200, #"{"items":[]}"#), URLProtocolFixture.offline])
+        let model = InvoicePaymentCollectionModel(api: client, invoiceID: id(50),
+            intentStore: InvoicePaymentIntentStore(defaults: defaults), expectedJobScope: scope())
+        model.outbox = outbox
+        JobDetailCache.bind(readCacheID: UUID(), baseDirectory: directory)
+        await model.load()
+        XCTAssertTrue(model.canRecordPayment)
+        client.retireAuthorityReads()
+        JobDetailCache.bind(readCacheID: UUID(), baseDirectory: directory)
+        XCTAssertFalse(model.canRecordPayment)
+        await model.load()
+        XCTAssertNil(model.invoice)
+        XCTAssertFalse(model.offlineCopy)
+        XCTAssertFalse(model.canRecordPayment)
+    }
+
     func testOfflineCashAndCheckRemainAvailableThroughTheScopedPaymentRoute() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "job-payment-route-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        var cachedInvoiceIDs: [String] = []
-        defer {
-            let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("JobDetailCache", isDirectory: true)
-            for id in cachedInvoiceIDs { try? FileManager.default.removeItem(at: cache.appendingPathComponent("\(id).invoice.json")) }
-        }
+        JobDetailCache.bind(readCacheID: UUID(), baseDirectory: directory)
+        defer { JobDetailCache.bind(readCacheID: nil) }
         let outbox = FieldOutbox(directory: directory, defaults: defaults)
         outbox.bind(actorID: id(3), organizationID: id(1))
         for method in [FieldPaymentMethod.cash, .check] {
             let value = Int.random(in: 100_000_000...999_999_999)
             let record = try JSONDecoder().decode(InvoiceRecord.self, from: Data(invoice(value).utf8))
-            cachedInvoiceIDs.append(record.id)
             JobDetailCache.save(invoice: record)
             let model = InvoicePaymentCollectionModel(api: api([URLProtocolFixture.offline]), invoiceID: record.id,
                 intentStore: InvoicePaymentIntentStore(defaults: defaults), makeIdempotencyKey: { "offline-\(UUID().uuidString)" },

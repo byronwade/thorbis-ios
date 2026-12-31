@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// An image cache entry belongs to one actor, workspace and verified session.
-/// `authorizationEpoch` is unique to a thumbnail view so a new presentation must
-/// fetch through the job-authorized media download instead of reusing old bytes.
+/// `authorizationEpoch` is unique to a media presentation so a new presentation must
+/// fetch through the job-authorized media download while scroll-recycled cells reuse cached tiles.
 struct MediaThumbnailScope: Hashable {
     let actorID: String
     let organizationID: String
@@ -64,10 +64,10 @@ final class MediaThumbnailCache {
 struct MediaThumbnail: View {
     let record: MediaAssetRecord
     var attempt = 0
+    let authorizationEpoch: UUID
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @Environment(\.displayScale) private var scale
-    @State private var authorizationEpoch = UUID()
     @State private var loadedScope: MediaThumbnailScope?
     @State private var loadedID: String?
     @State private var image: UIImage?

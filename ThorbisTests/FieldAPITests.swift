@@ -7,6 +7,28 @@ final class FieldAPITests: XCTestCase {
     private let customerID = "00000000-0000-4000-8000-000000000003"
     private let jobID = "00000000-0000-4000-8000-000000000001"
 
+    func testRetiringAuthorityClearsOnlyCurrentSavedCopiesAndKeepsWriteGeneration() {
+        let client = APIClient(session: URLProtocolFixture.session([]), baseURL: "https://app.thorbis.com")
+        let scope = SavedCopies.scope(actorID: UUID().uuidString, organizationID: org)
+        let other = SavedCopies.scope(actorID: UUID().uuidString, organizationID: org)
+        let store = SavedCopyStore.shared
+        defer { store.clear(scope: scope); store.clear(scope: other) }
+        client.savedCopyScope = scope
+        let generation = client.requestGeneration
+        let revision = client.savedCopyScopeRevision
+        store.write(Data("{}".utf8), scope: scope, key: "record")
+        store.write(Data("{}".utf8), scope: other, key: "record")
+        store.waitForQueuedWrites()
+        XCTAssertTrue(store.exists(scope: scope, key: "record"))
+        store.write(Data("{}".utf8), scope: scope, key: "queued")
+        client.retireAuthorityReads()
+        XCTAssertEqual(client.requestGeneration, generation)
+        XCTAssertNotEqual(client.savedCopyScopeRevision, revision)
+        XCTAssertFalse(store.exists(scope: scope, key: "record"))
+        XCTAssertFalse(store.exists(scope: scope, key: "queued"))
+        XCTAssertTrue(store.exists(scope: other, key: "record"))
+    }
+
     func testLiveEstimateDoesNotSaveAfterSavedScopeRevisionChanges() async throws {
         let id = "00000000-0000-4000-8000-000000000008"
         let path = "/v1/estimates/\(id)"

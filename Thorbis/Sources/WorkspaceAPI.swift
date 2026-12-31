@@ -52,7 +52,7 @@ struct RevenueReport: Decodable {
     let truncated: Bool
 }
 
-struct PriceBookListItem: Identifiable {
+struct PriceBookListItem: Identifiable, Sendable {
     let id: String
     let description: String
     let unit: String
@@ -63,7 +63,7 @@ struct PriceBookListItem: Identifiable {
     let archivedAt: String?
 }
 
-struct PriceBookPage {
+struct PriceBookPage: Sendable {
     let items: [PriceBookListItem]
     let nextCursor: String?
 }

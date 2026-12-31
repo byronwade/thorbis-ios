@@ -27,6 +27,17 @@ final class PriceBookSearchTests: XCTestCase {
         PriceBookSearchIndex(items: catalog).search(query, kind: kind, usage: usage).map(\.item.description)
     }
 
+    func testOneEditOnSlicesAndExtendedCharacters() {
+        let word = "sku:valves".dropFirst(4).prefix(5)
+        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("vlave", word))
+        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne(word, "valves"))
+        XCTAssertFalse(PriceBookSearchIndex.editDistanceAtMostOne(word, "vlaev"))
+        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("a\r\nb", "ab"))
+        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("cafe\u{301}", "café"))
+        XCTAssertTrue(PriceBookSearchIndex.editDistanceAtMostOne("a👩🏽\u{200D}🔧b", "ab"))
+        XCTAssertFalse(PriceBookSearchIndex.editDistanceAtMostOne("a👩🏽\u{200D}🔧b", "ac"))
+    }
+
     func testWordsMatchInAnyOrderAsPrefixes() {
         XCTAssertEqual(search("cap 45").first, "Capacitor, 45/5 MFD dual run")
         XCTAssertEqual(search("dual cap 35"), ["Capacitor, 35/5 MFD dual run"])

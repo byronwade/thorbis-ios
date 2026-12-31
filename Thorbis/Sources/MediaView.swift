@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 import PhotosUI
 import QuickLook
 import UniformTypeIdentifiers
@@ -85,6 +86,8 @@ struct JobMediaView: View {
     @State private var loading = true
     /// Bumped by pull-to-refresh so thumbnails that failed to download try again.
     @State private var thumbnailAttempt = 0
+    /// Presentation-scoped epoch shared across grid tiles so scroll recycling hits `MediaThumbnailCache`.
+    @State private var thumbnailEpoch = UUID()
     /// A server change in flight (tag, archive, a file being prepared). Never blocks the camera.
     @State private var busy = false
     /// Uploads running in the background. Capture, tagging and launch never wait on this.
@@ -301,24 +304,34 @@ struct JobMediaView: View {
         }
         .onChange(of: launch.wrappedValue) { _, _ in consumeLaunch() }
         .refreshable { thumbnailAttempt += 1; await load() }
-        .onChange(of: selection) { _, item in
-            Task {
-                guard let item else { return }
-                busy = true
-                defer { busy = false }
-                do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+        .task(id: selection) {
+            guard !Task.isCancelled, let item = selection, let scope = readScope, canAdd else { return }
+            busy = true
+            defer {
+                if selection == item, scope == readScope, !Task.isCancelled {
+                    busy = false
                     selection = nil
-                    if let image = UIImage(data: data) {
-                        // A library photo goes through the same quick tag step as a new one.
-                        guard let jpeg = Self.jpeg(image) else { throw MediaSelectionError.tooLarge }
-                        capture = MediaCaptureRequest(mode: .library, stage: stage, held: jpeg)
-                    } else {
-                        let type = item.supportedContentTypes.first ?? .jpeg
-                        try select(data, mime: type.preferredMIMEType ?? "image/jpeg", filename: "photo." + (type.preferredFilenameExtension ?? "jpg"))
-                        enqueueSelection()
-                    }
-                } catch { self.error = error.localizedDescription }
+                }
+            }
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                guard !Task.isCancelled, selection == item, scope == readScope, canAdd else { return }
+                let prepared = await Task.detached(priority: .userInitiated) {
+                    Self.jpeg(from: data)
+                }.value
+                guard !Task.isCancelled, selection == item, scope == readScope, canAdd else { return }
+                if prepared.isImage {
+                    // A library photo goes through the same quick tag step as a new one.
+                    guard let jpeg = prepared.data else { throw MediaSelectionError.tooLarge }
+                    capture = MediaCaptureRequest(mode: .library, stage: stage, held: jpeg)
+                } else {
+                    let type = item.supportedContentTypes.first ?? .jpeg
+                    try select(data, mime: type.preferredMIMEType ?? "image/jpeg", filename: "photo." + (type.preferredFilenameExtension ?? "jpg"))
+                    enqueueSelection()
+                }
+            } catch {
+                guard !Task.isCancelled, selection == item, scope == readScope else { return }
+                self.error = error.localizedDescription
             }
         }
         .onChange(of: librarySelection) { _, items in
@@ -361,7 +374,12 @@ struct JobMediaView: View {
                 shareFiles = nil
             }
         }
-        .onChange(of: readScope) { _, _ in
+        .onChange(of: readScope) { _, nextScope in
+            selection = nil
+            if nextScope == nil {
+                thumbnailEpoch = UUID()
+                capture = nil
+            }
             preview.clear(); previewScope = nil; previewRecord = nil; busy = false; justCaptured = nil; captureMarkup = nil
             viewer = nil; showCompare = false; endSelecting()
         }
@@ -777,7 +795,7 @@ struct JobMediaView: View {
             }
         } label: {
             MediaTile(stage: mediaStageWord(record.tags), state: .of(record), selecting: selecting && stored, selected: isPicked) {
-                MediaThumbnail(record: record, attempt: thumbnailAttempt)
+                MediaThumbnail(record: record, attempt: thumbnailAttempt, authorizationEpoch: thumbnailEpoch)
             }
         }
         .buttonStyle(PressStyle())
@@ -1006,13 +1024,7 @@ struct JobMediaView: View {
     }
 
     private func photoDayLabel(_ day: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter.string(from: day)
+        day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone))
     }
 
     private func retag(_ record: MediaAssetRecord, _ stage: MediaStage) async {
@@ -1262,7 +1274,7 @@ struct JobMediaView: View {
     /// The library pick. One photo keeps the quick tag step; several photos and any videos are
     /// saved one by one in the order picked (untagged, to tag from the grid) and sent as they land.
     private func importLibrary(_ items: [PhotosPickerItem]) async {
-        guard canAdd, !items.isEmpty else { return }
+        guard canAdd, let scope = readScope, !items.isEmpty else { return }
         let kinds = items.map { MediaImportPlan.picked($0.supportedContentTypes) }
         if MediaImportPlan.route(kinds) == .tagOne, let item = items.first {
             selection = item
@@ -1276,7 +1288,7 @@ struct JobMediaView: View {
         var added = 0, failed = 0, trimmed = 0
         var firstProblem: String?
         for (position, item) in items.enumerated() {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled, readScope == scope, canAdd else { return }
             importLine = MediaImportPlan.progress(done: position, total: items.count)
             let when = MediaImportPlan.capturedAt(base: base, position: position)
             do {
@@ -1286,11 +1298,16 @@ struct JobMediaView: View {
                     defer { try? FileManager.default.removeItem(at: movie.url) }
                     let clip = try await VideoCapture.exportMP4(movie.url, allowLarge: largeAllowed)
                     defer { clip.removeFiles() }
+                    guard !Task.isCancelled, readScope == scope, canAdd else { return }
                     try await queueClip(clip, filename: MediaImportPlan.filename(.video, stamp: stamp, position: position), capturedAt: when)
                     if clip.trimmedTo != nil { trimmed += 1 }
                 case .photo:
-                    guard let data = try await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
-                          let jpeg = Self.jpeg(image) else { throw CocoaError(.fileReadCorruptFile) }
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                    let prepared = await Task.detached(priority: .userInitiated) {
+                        Self.jpeg(from: data)
+                    }.value
+                    guard !Task.isCancelled, readScope == scope, canAdd else { return }
+                    guard prepared.isImage, let jpeg = prepared.data else { throw CocoaError(.fileReadCorruptFile) }
                     try queueFile(jpeg, mime: "image/jpeg", filename: MediaImportPlan.filename(.photo, stamp: stamp, position: position),
                                   capturedAt: when)
                 case .other:
@@ -1436,7 +1453,7 @@ struct JobMediaView: View {
         await load()
     }
 
-    static func jpeg(_ image: UIImage) -> Data? {
+    nonisolated static func jpeg(_ image: UIImage) -> Data? {
         let longEdge = max(image.size.width, image.size.height)
         let scale = min(1, 2560 / max(longEdge, 1))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -1447,6 +1464,38 @@ struct JobMediaView: View {
             if let data = resized.jpegData(compressionQuality: quality), data.count <= 8 * 1024 * 1024 { return data }
         }
         return nil
+    }
+
+    nonisolated static func jpeg(from data: Data) -> (isImage: Bool, data: Data?) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0,
+              let rawType = CGImageSourceGetType(source) as String?,
+              UTType(rawType)?.conforms(to: .image) == true else {
+            return (false, nil)
+        }
+        var maxPixelSize = 2560
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+            let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+            let longest = max(width, height)
+            if longest > 0 { maxPixelSize = min(2560, longest) }
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return (false, nil)
+        }
+        let image = UIImage(cgImage: cgImage)
+        for quality in [0.82, 0.7, 0.55] {
+            if let encoded = image.jpegData(compressionQuality: quality), encoded.count <= 8 * 1024 * 1024 {
+                return (true, encoded)
+            }
+        }
+        return (true, nil)
     }
 
     /// Photos open in the viewer; documents and clips open in the system preview.
@@ -1655,6 +1704,35 @@ struct VideoCapture: UIViewControllerRepresentable {
             throw ExportError.failed
         }
         return Clip(url: output, trimmedTo: kept + 0.5 < original ? kept : nil)
+    }
+}
+
+/// File decoding can outlive a selection. Removing a photo or taking another one
+/// retires any older picker result, even when the same file is selected twice.
+struct EditablePhotoSelection {
+    private(set) var picked: UIImage?
+    var jpeg: Data?
+    private(set) var removed = false
+    private(set) var pending: UUID?
+
+    mutating func begin() -> UUID {
+        let id = UUID()
+        pending = id
+        return id
+    }
+
+    mutating func replace(_ image: UIImage?, jpeg: Data? = nil) {
+        pending = nil
+        picked = image
+        self.jpeg = jpeg
+        removed = image == nil
+    }
+
+    mutating func finish(_ id: UUID, with result: (image: UIImage, jpeg: Data?)?) -> Bool {
+        guard pending == id else { return false }
+        pending = nil
+        if let result { replace(result.image, jpeg: result.jpeg) }
+        return true
     }
 }
 

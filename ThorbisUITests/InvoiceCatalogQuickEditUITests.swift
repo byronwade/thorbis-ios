@@ -224,9 +224,9 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let add = app.buttons["invoice-add-item"]
         reveal(add, in: app)
         add.tap()
+        app.waitForPriceBookFocus()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10), "Add item must open the price book search")
-        search.tap()
         search.typeText(text)
         return search
     }

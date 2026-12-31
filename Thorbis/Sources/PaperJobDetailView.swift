@@ -189,6 +189,7 @@ struct JobDetailView: View {
     /// A web photo the media list holds a copy of shows once, as the web photo.
     private var mediaPhotos: [MediaAssetRecord] { JobWebPhotos.withoutCopies(mediaPhotosRead, web: webPhotos) }
     @State private var mediaHasMore = false
+    @State private var thumbnailEpoch = UUID()
     /// Photos the office added on the web, newest first (`JobWebPhotos`).
     @State private var webPhotos: [JobPhotoRecord] = []
     @State private var openedWebPhoto: LegacyCustomerPhoto?
@@ -604,6 +605,9 @@ struct JobDetailView: View {
         }
         .task(id: job?.status) {
             if let job, JobFieldSteps.step(for: job.status) != nil { visitSeen = true }
+        }
+        .onChange(of: liveMediaCountContext) { _, nextContext in
+            if nextContext == nil { thumbnailEpoch = UUID() }
         }
         .thorbisDestination(isPresented: $showAtAddress) {
             if let job { atAddressScreen(job) }
@@ -3305,7 +3309,7 @@ struct JobDetailView: View {
                             Button { openPhotos() } label: {
                                 Color.clear
                                     .frame(width: 96, height: 96)
-                                    .overlay(MediaThumbnail(record: photo))
+                                    .overlay(MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch))
                                     // Paper F3: the photo's own caption sits on its tile ("Condenser").
                                     .overlay(alignment: .bottomLeading) {
                                         if let caption = photo.caption, !caption.isEmpty {
@@ -4585,7 +4589,7 @@ struct JobDetailView: View {
                     HStack(spacing: 8) {
                         ForEach(entry.photos.prefix(3)) { photo in
                             Color.clear.frame(width: 60, height: 60)
-                                .overlay(MediaThumbnail(record: photo))
+                                .overlay(MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
@@ -5329,7 +5333,7 @@ struct JobDetailView: View {
             async let brief: Void = loadBrief()
             do {
                 let loadedNotes = try await api.fieldNotes(jobId)
-                if session.generation == generation {
+                if session.generation == generation, session.authorityRevision == authorityRevision {
                     notes = loadedNotes
                     JobDetailCache.save(notes: loadedNotes, jobID: jobId)
                     error = nil
@@ -5340,7 +5344,7 @@ struct JobDetailView: View {
             }
             _ = await (places, people, brief)
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard session.generation == generation, session.authorityRevision == authorityRevision else { return }
             if error.isConnectivityFailure {
                 // No signal: the last copy of this job, or what the schedule already knows.
                 if job == nil { showWhatThePhoneKnows() }

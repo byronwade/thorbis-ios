@@ -8,6 +8,65 @@ final class FinancialActionAPITests: XCTestCase {
     private let estimate = #"{"id":"00000000-0000-4000-8000-000000000008","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","createdByUserId":"00000000-0000-4000-8000-000000000004","status":"sent","currentRevisionNumber":1,"title":"Quote","lines":[],"createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#
     private let invoice = #"{"id":"00000000-0000-4000-8000-00000000000a","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000003","createdByUserId":"00000000-0000-4000-8000-000000000004","origin":"job_completion","sourceOperationKey":"completion:test","status":"draft","lines":[],"linesRevision":3,"amountPaid":0,"currency":"USD","createdAt":"2026-10-26T12:00:00Z","updatedAt":"2026-10-26T12:00:00Z"}"#
 
+    func testRefusedPaperCannotReturnThroughEitherOfflineCache() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let scopeID = UUID()
+        let scope = SavedCopies.scope(actorID: "test", organizationID: "fixture", readCacheID: scopeID)
+        JobDetailCache.bind(readCacheID: scopeID, baseDirectory: root)
+        defer {
+            JobDetailCache.bind(readCacheID: nil)
+            try? FileManager.default.removeItem(at: root)
+            SavedCopyStore.shared.clear(scope: scope)
+        }
+        for isInvoice in [false, true] {
+            let id = isInvoice ? invoiceID : estimateID
+            let path = "/v1/\(isInvoice ? "invoices" : "estimates")/\(id)"
+            let body = isInvoice ? invoice : estimate
+            let api = APIClient(session: URLProtocolFixture.session([]), baseURL: "https://app.thorbis.com")
+            api.savedCopyScope = scope
+            func fetch(_ key: String) async throws -> String {
+                if isInvoice { return try await api.fieldInvoice(key).id }
+                return try await api.fieldEstimate(key).id
+            }
+            func cached(_ key: String) -> String? {
+                isInvoice ? JobDetailCache.invoice(key)?.id : JobDetailCache.estimate(key)?.id
+            }
+            URLProtocolFixture.setRoutes([path: .init(200, body)])
+            if isInvoice { JobDetailCache.save(invoice: try await api.fieldInvoice(id)) }
+            else { JobDetailCache.save(estimate: try await api.fieldEstimate(id)) }
+            let list = isInvoice ? "/v1/invoices" : "/v1/estimates"
+            URLProtocolFixture.setRoutes([list: .init(200, "{\"items\":[\(body)]}")])
+            func listIDs() async throws -> [String] {
+                if isInvoice { return try await api.fieldInvoices().map(\.id) }
+                return try await api.fieldEstimates().map(\.id)
+            }
+            let before = try await listIDs()
+            XCTAssertEqual(before, [id])
+            if isInvoice { JobDetailCache.save(invoices: [try XCTUnwrap(JobDetailCache.invoice(id))], jobID: "job") }
+            SavedCopyStore.shared.waitForQueuedWrites()
+            XCTAssertEqual(cached(id), id)
+            URLProtocolFixture.setRoutes([path: .init(403, #"{"title":"Forbidden","status":403}"#)])
+            let denied = await FilteredRecords.load([id], isCurrent: { true }, fetch: fetch, cached: cached)
+            XCTAssertEqual(denied?.missing, 1)
+            JobDetailCache.bind(readCacheID: nil)
+            JobDetailCache.bind(readCacheID: scopeID, baseDirectory: root)
+            URLProtocolFixture.setRoutes([path: URLProtocolFixture.offline, list: URLProtocolFixture.offline])
+            let after = try await listIDs()
+            XCTAssertTrue(after.isEmpty)
+            if isInvoice { XCTAssertEqual(JobDetailCache.invoices("job")?.count, 0) }
+            let offline = await FilteredRecords.load(["first", id], isCurrent: { true }, fetch: { key in
+                if key == "first" { throw URLError(.notConnectedToInternet) }
+                return try await fetch(key)
+            }, cached: cached)
+            XCTAssertEqual(offline?.missing, 2)
+            do { _ = try await fetch(id); XCTFail("A refused response returned offline") }
+            catch { XCTAssertTrue(error.isConnectivityFailure) }
+            URLProtocolFixture.setRoutes([path: .init(200, body)])
+            let restored = try await fetch(id)
+            XCTAssertEqual(restored, id)
+        }
+    }
+
     func testRefundRequestTrimsReasonAndDecodesCanonicalPayment() async throws {
         let client = APIClient(session: URLProtocolFixture.session([.init(200, refundPayment())]), baseURL: "https://app.thorbis.com")
 

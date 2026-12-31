@@ -4,7 +4,7 @@ import Foundation
 // Every read degrades quietly: a 403 (technicians, until assigned-scope customer reads exist)
 // or a 404 (an older server) hides the section instead of showing an error.
 
-struct EquipmentRecord: Codable, Identifiable, Hashable {
+struct EquipmentRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let customerId: String
     var locationId: String?

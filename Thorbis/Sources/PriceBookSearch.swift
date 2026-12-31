@@ -150,17 +150,20 @@ struct PriceBookSearchIndex {
         guard !queryWords.isEmpty else {
             return candidates.sorted { $0.item.description.localizedStandardCompare($1.item.description) == .orderedAscending }
         }
-        // "R-410A" typed against a book that writes "R410A": try the query with each letter word
-        // joined to its neighbouring number too, the same join the index makes.
         // "R-410A" against "R410A", or "pipe 10 mm" against "Pipe 10mm": also try each typed number
         // joined to the word before it and to the word after it.
         let spellings = Set([
             queryWords, Self.joinedModelWords(queryWords, after: false), Self.joinedModelWords(queryWords, after: true),
-        ]).map { ($0, $0.joined(separator: " ")) }
+        ]).map { (words: $0.map(QueryWord.init), text: $0.joined(separator: " ")) }
         var scored: [(entry: Entry, tier: Int, frecency: Double)] = []
         for entry in candidates {
-            guard let tier = spellings.compactMap({ Self.tier(of: entry, queryWords: $0.0, normalizedQuery: $0.1) }).min()
-            else { continue }
+            var best: Int?
+            for spelling in spellings {
+                guard let tier = Self.tier(of: entry, queryWords: spelling.words, normalizedQuery: spelling.text) else { continue }
+                best = min(best ?? tier, tier)
+                if tier == 0 { break }
+            }
+            guard let tier = best else { continue }
             scored.append((entry, tier, usage[entry.item.id]?.frecency(now: now) ?? 0))
         }
         scored.sort { lhs, rhs in
@@ -226,17 +229,39 @@ struct PriceBookSearchIndex {
         return joined
     }
 
+    /// Properties of the typed word are identical across the whole catalog.
+    private struct QueryWord {
+        let text: String
+        let count: Int
+        let hasNumber: Bool
+
+        init(_ text: String) {
+            self.text = text
+            count = text.count
+            hasNumber = text.contains(where: \.isNumber)
+        }
+    }
+
     /// 0 whole description, 1 description starts with the query, 2 every word a word start,
     /// 3 some word only contained, 4 some word only within one typo. Nil when any word misses.
-    private static func tier(of entry: Entry, queryWords: [String], normalizedQuery: String) -> Int? {
+    private static func tier(of entry: Entry, queryWords: [QueryWord], normalizedQuery: String) -> Int? {
+        // The description is built from the same space-separated words. A
+        // prefix can only shorten the last word, which is still being typed.
+        if entry.normalizedDescription == normalizedQuery { return 0 }
+        if entry.normalizedDescription.hasPrefix(normalizedQuery) { return 1 }
         var worst = WordMatch.exact
         for (index, word) in queryWords.enumerated() {
             let typing = index == queryWords.count - 1
-            guard let match = entry.words.compactMap({ match(word, against: $0, typing: typing) }).max() else { return nil }
-            worst = min(worst, match)
+            var best: WordMatch?
+            for candidate in entry.words {
+                guard let quality = match(word, against: candidate, typing: typing) else { continue }
+                best = max(best ?? quality, quality)
+                // Prefix and exact have the same tier after the checks above.
+                if quality >= .prefix { break }
+            }
+            guard let best else { return nil }
+            worst = min(worst, best)
         }
-        if entry.normalizedDescription == normalizedQuery { return 0 }
-        if entry.normalizedDescription.hasPrefix(normalizedQuery) { return 1 }
         switch worst {
         case .exact, .prefix: return 2
         case .contains: return 3
@@ -248,31 +273,75 @@ struct PriceBookSearchIndex {
     /// takes a typo or a contains match, and only the word still being typed may match a longer
     /// one as a prefix. So "R420A" never finds "R410A", "10mm" never finds "110mm", and "12"
     /// stops finding "120" once the next word is typed.
-    private static func match(_ query: String, against word: String, typing: Bool) -> WordMatch? {
+    private static func match(_ term: QueryWord, against word: String, typing: Bool) -> WordMatch? {
+        let query = term.text
         if word == query { return .exact }
-        if query.contains(where: \.isNumber) { return typing && word.hasPrefix(query) ? .prefix : nil }
+        if term.hasNumber { return typing && word.hasPrefix(query) ? .prefix : nil }
         if word.hasPrefix(query) { return .prefix }
-        if query.count >= 3, word.contains(query) { return .contains }
-        guard query.count >= 4 else { return nil }
-        if abs(word.count - query.count) <= 1, editDistanceAtMostOne(query, word) { return .typo }
+        if term.count >= 3, word.contains(query) { return .contains }
+        guard term.count >= 4 else { return nil }
+        let length = word.count
+        if abs(length - term.count) <= 1, editDistanceAtMostOne(query, word) { return .typo }
         // While typing, a typo inside the part typed so far still counts ("capicit" → "capacitor").
-        if typing, word.count > query.count, editDistanceAtMostOne(query, String(word.prefix(query.count))) { return .typo }
+        if typing, length > term.count, editDistanceAtMostOne(query, word.prefix(term.count)) { return .typo }
         return nil
     }
 
     /// Damerau-Levenshtein distance ≤ 1: one insertion, deletion, substitution or swap of neighbours.
-    static func editDistanceAtMostOne(_ a: String, _ b: String) -> Bool {
-        let x = Array(a), y = Array(b)
-        if x == y { return true }
-        if abs(x.count - y.count) > 1 { return false }
-        var i = 0
-        while i < min(x.count, y.count), x[i] == y[i] { i += 1 }
-        if x.count == y.count {
-            if Array(x[(i + 1)...]) == Array(y[(i + 1)...]) { return true }
-            return i + 1 < x.count && x[i] == y[i + 1] && x[i + 1] == y[i] && Array(x[(i + 2)...]) == Array(y[(i + 2)...])
+    static func editDistanceAtMostOne(_ a: some StringProtocol, _ b: some StringProtocol) -> Bool {
+        let au = a.utf8, bu = b.utf8
+        if isSimpleASCII(au), isSimpleASCII(bu) {
+            return editDistanceAtMostOneUTF8(au, bu)
         }
-        let (short, long) = x.count < y.count ? (x, y) : (y, x)
-        return Array(short[i...]) == Array(long[(i + 1)...])
+        return editDistanceAtMostOneCharacters(a, b)
+    }
+
+    private static func isSimpleASCII(_ utf8: some Collection<UInt8>) -> Bool {
+        utf8.allSatisfy { $0 < 0x80 && $0 != 0x0D }
+    }
+
+    private static func editDistanceAtMostOneUTF8<A: Collection, B: Collection>(
+        _ x: A,
+        _ y: B
+    ) -> Bool where A.Element == UInt8, B.Element == UInt8 {
+        let xCount = x.count, yCount = y.count
+        if abs(xCount - yCount) > 1 { return false }
+        var xi = x.startIndex, yi = y.startIndex
+        while xi < x.endIndex, yi < y.endIndex, x[xi] == y[yi] {
+            x.formIndex(after: &xi)
+            y.formIndex(after: &yi)
+        }
+        if xi == x.endIndex, yi == y.endIndex { return true }
+        if xCount == yCount {
+            let xMismatch = x[xi], yMismatch = y[yi]
+            let xNext = x.index(after: xi), yNext = y.index(after: yi)
+            if x[xNext...].elementsEqual(y[yNext...]) { return true }
+            guard xNext < x.endIndex, xMismatch == y[yNext], x[xNext] == yMismatch else { return false }
+            return x[x.index(after: xNext)...].elementsEqual(y[y.index(after: yNext)...])
+        }
+        if xCount < yCount {
+            return x[xi...].elementsEqual(y[y.index(after: yi)...])
+        }
+        return y[yi...].elementsEqual(x[x.index(after: xi)...])
+    }
+
+    private static func editDistanceAtMostOneCharacters(_ x: some StringProtocol, _ y: some StringProtocol) -> Bool {
+        var xi = x.startIndex, yi = y.startIndex
+        while xi < x.endIndex, yi < y.endIndex, x[xi] == y[yi] {
+            x.formIndex(after: &xi)
+            y.formIndex(after: &yi)
+        }
+        if xi == x.endIndex, yi == y.endIndex { return true }
+        if xi == x.endIndex { return y.index(after: yi) == y.endIndex }
+        if yi == y.endIndex { return x.index(after: xi) == x.endIndex }
+        let xNext = x.index(after: xi), yNext = y.index(after: yi)
+        if x[xNext...].elementsEqual(y[yNext...]) { return true }
+        if x[xi...].elementsEqual(y[yNext...]) { return true }
+        if x[xNext...].elementsEqual(y[yi...]) { return true }
+        if xNext < x.endIndex, yNext < y.endIndex, x[xi] == y[yNext], x[xNext] == y[yi] {
+            return x[x.index(after: xNext)...].elementsEqual(y[y.index(after: yNext)...])
+        }
+        return false
     }
 
     // MARK: Text

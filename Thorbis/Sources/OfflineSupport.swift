@@ -33,6 +33,7 @@ struct WorkspaceCache {
         let savedAt: Date
         let jobs: [Job]
         let customers: [Customer]
+        var readCacheID: UUID? = nil
     }
 
     private let directory: URL
@@ -63,6 +64,10 @@ struct WorkspaceCache {
         }
     }
 
+    func remove(actorID: String, organizationID: String) {
+        try? FileManager.default.removeItem(at: file(actorID: actorID, organizationID: organizationID))
+    }
+
     func clearAll() {
         try? FileManager.default.removeItem(at: directory)
     }
@@ -70,13 +75,61 @@ struct WorkspaceCache {
 
 /// Job details, notes, the closeout checklist, invoices and payments as last read, so a job
 /// opened before still opens and can be worked without signal (OF-04).
+@MainActor
 enum JobDetailCache {
-    private static var directory: URL {
+    private static var directory: URL?
+    private static var refusedDocuments = Set<String>()
+    private static var support: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("JobDetailCache", isDirectory: true)
+    }
+
+    /// A verified snapshot can reopen its own details offline. Rotate the directory
+    /// before looking at any files, so even an interrupted cleanup cannot grant access.
+    static func bind(readCacheID: UUID?, baseDirectory: URL? = nil) {
+        guard let readCacheID else { directory = nil; refusedDocuments.removeAll(); return }
+        let root = (baseDirectory ?? support).appendingPathComponent("JobDetailCache", isDirectory: true)
+        let next = root.appendingPathComponent(readCacheID.uuidString, isDirectory: true)
+        guard directory != next else { return }
+        refusedDocuments.removeAll()
+        directory = next
+        refusedDocuments = read(Set<String>.self, "refused-documents.json") ?? []
+        // Only read copies live here. Outbox, media and payment intents have their own stores.
+        let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        for file in files ?? [] where file.lastPathComponent != readCacheID.uuidString {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    /// Discard only the refused document in the cache that made the read.
+    static func setDocumentAccess(id: String, invoice: Bool, scope: String, allowed: Bool) {
+        guard let directory, scope.hasSuffix("_" + directory.lastPathComponent),
+              UUID(uuidString: id) != nil else { return }
+        let name = invoice ? "\(id).invoice.json" : "\(id).estimate.json"
+        if allowed {
+            guard refusedDocuments.remove(name) != nil else { return }
+        } else {
+            refusedDocuments.insert(name)
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            if invoice { try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(id).payments.json")) }
+        }
+        // Saved list pages have independent keys and can outlive the current session.
+        write(refusedDocuments, "refused-documents.json")
+    }
+
+    static func permitsDocument(_ id: String, invoice: Bool) -> Bool {
+        !refusedDocuments.contains(invoice ? "\(id).invoice.json" : "\(id).estimate.json")
+    }
+
+    static func visibleInvoices(_ rows: [InvoiceRecord]) -> [InvoiceRecord] {
+        refusedDocuments.isEmpty ? rows : rows.filter { permitsDocument($0.id, invoice: true) }
+    }
+
+    static func visibleEstimates(_ rows: [EstimateRecord]) -> [EstimateRecord] {
+        refusedDocuments.isEmpty ? rows : rows.filter { permitsDocument($0.id, invoice: false) }
     }
 
     private static func write<T: Encodable>(_ value: T, _ name: String) {
+        guard let directory, !name.contains("/"), !refusedDocuments.contains(name) else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try JSONEncoder().encode(value).write(to: directory.appendingPathComponent(name),
@@ -85,7 +138,8 @@ enum JobDetailCache {
     }
 
     private static func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
-        (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
+        guard let directory, !name.contains("/"), !refusedDocuments.contains(name) else { return nil }
+        return (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }
 
     static func save(_ job: JobRecord) { write(job, "\(job.id).job.json") }
@@ -99,7 +153,10 @@ enum JobDetailCache {
     static func save(stop: NextStopPlace) { write(stop, "\(stop.jobID).stop.json") }
     static func stop(_ id: String) -> NextStopPlace? { read(NextStopPlace.self, "\(id).stop.json") }
     static func closeout(_ jobID: String) -> FieldCloseout? { read(FieldCloseout.self, "\(jobID).closeout.json") }
-    static func invoices(_ jobID: String) -> [InvoiceRecord]? { read([InvoiceRecord].self, "\(jobID).invoices.json") }
+    static func invoices(_ jobID: String) -> [InvoiceRecord]? {
+        guard let rows = read([InvoiceRecord].self, "\(jobID).invoices.json") else { return nil }
+        return visibleInvoices(rows)
+    }
     static func invoice(_ id: String) -> InvoiceRecord? { read(InvoiceRecord.self, "\(id).invoice.json") }
     static func estimate(_ id: String) -> EstimateRecord? { read(EstimateRecord.self, "\(id).estimate.json") }
     static func payments(_ invoiceID: String) -> [FieldPaymentRecord]? { read([FieldPaymentRecord].self, "\(invoiceID).payments.json") }
@@ -108,7 +165,10 @@ enum JobDetailCache {
     struct SavedHistory: Codable { let savedAt: Date; let history: JobPropertyHistory }
     static func save(history: JobPropertyHistory) { write(SavedHistory(savedAt: .now, history: history), "\(history.jobId).history.json") }
     static func history(_ jobID: String) -> SavedHistory? { read(SavedHistory.self, "\(jobID).history.json") }
-    static func clearAll() { try? FileManager.default.removeItem(at: directory) }
+    static func clearAll() {
+        directory = nil
+        try? FileManager.default.removeItem(at: support.appendingPathComponent("JobDetailCache", isDirectory: true))
+    }
 }
 
 /// The estimate or invoice as this phone last read it, shown for the moment before the live one

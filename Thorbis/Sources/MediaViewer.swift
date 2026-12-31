@@ -432,6 +432,7 @@ struct MediaCompareView: View {
     @State private var beforeID: String
     @State private var afterID: String
     @State private var split: CGFloat = 0.5
+    @State private var thumbnailEpoch = UUID()
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// The side-by-side picture handed to the share sheet (Paper 21P "Share with customer").
     @State private var shared: MediaShareFiles?
@@ -607,7 +608,7 @@ struct MediaCompareView: View {
                     ForEach(records) { record in
                         Button { selection.wrappedValue = record.id } label: {
                             // Paper 21P: 72pt tiles, radius 14, the chosen one ringed in brand.
-                            MediaThumbnail(record: record)
+                            MediaThumbnail(record: record, authorizationEpoch: thumbnailEpoch)
                                 .frame(width: 72, height: 72)
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)

@@ -259,11 +259,30 @@ struct ScheduleMapView: View {
             return
         }
         let request = placeKey
+        let customerIDs = Array(Set(jobs.compactMap(\.customerId)))
+        let client = api
+        let maxConcurrency = 6
         var byCustomer: [String: [ServiceLocationRecord]] = [:]
-        for customerID in Set(jobs.compactMap(\.customerId)) where !Task.isCancelled {
-            let locations = (try? await api.fieldLocations(customerID)) ?? []
-            guard !Task.isCancelled, request == placeKey else { return }
-            byCustomer[customerID] = JobLocationPolicy.accountLocations(locations, customerID: customerID, organizationID: organizationID)
+        await withTaskGroup(of: (String, [ServiceLocationRecord]).self) { group in
+            var next = 0
+            while next < min(customerIDs.count, maxConcurrency) {
+                let customerID = customerIDs[next]
+                group.addTask {
+                    (customerID, (try? await client.fieldLocations(customerID)) ?? [])
+                }
+                next += 1
+            }
+            while let (customerID, locations) = await group.next() {
+                guard !Task.isCancelled, request == placeKey else { group.cancelAll(); return }
+                byCustomer[customerID] = JobLocationPolicy.accountLocations(locations, customerID: customerID, organizationID: organizationID)
+                if next < customerIDs.count {
+                    let nextID = customerIDs[next]
+                    group.addTask {
+                        (nextID, (try? await client.fieldLocations(nextID)) ?? [])
+                    }
+                    next += 1
+                }
+            }
         }
         guard !Task.isCancelled, request == placeKey else { return }
         var found: [String: ServiceLocationRecord] = [:]

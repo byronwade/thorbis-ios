@@ -32,6 +32,69 @@ final class SpotlightIndexTests: XCTestCase {
         XCTAssertNil(SpotlightCatalog.target(identifier: "j1", scope: scope))
     }
 
+    @MainActor
+    func testColdLaunchInvalidatesSpotlightBeforeListsArrive() async throws {
+        let suite = "spotlight-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previous = UUID()
+        let scope = try XCTUnwrap(SpotlightCatalog.scope(actorID: "u", organizationID: "a", readCacheID: previous))
+        defaults.set(scope, forKey: "thorbis.spotlight.scope")
+        let item = SpotlightCatalog.identifier(.job("prior"), scope: scope)
+        var deletions = 0
+        var opened: [SpotlightCatalog.Target] = []
+        func launch() -> SpotlightIndex {
+            let index = SpotlightIndex(defaults: defaults) { deletions += 1 }
+            index.onOpen = { opened.append($0) }
+            index.open(identifier: item)
+            return index
+        }
+        let same = launch()
+        same.bind(actorID: "u", organizationID: "a", readCacheID: previous)
+        await same.waitForPendingUpdates()
+        XCTAssertEqual(opened, [.job("prior")])
+        XCTAssertEqual(deletions, 0)
+
+        let narrower = launch()
+        narrower.bind(actorID: "u", organizationID: "a", readCacheID: UUID())
+        narrower.open(identifier: item)
+        await narrower.waitForPendingUpdates()
+        XCTAssertEqual(opened, [.job("prior")], "Reject old taps both before and after binding")
+        XCTAssertEqual(deletions, 1)
+        XCTAssertNil(defaults.string(forKey: "thorbis.spotlight.scope"))
+
+        // A changed catalog followed by a failed features request never reaches bind.
+        defaults.set(scope, forKey: "thorbis.spotlight.scope")
+        let interrupted = launch()
+        interrupted.clear()
+        await interrupted.waitForPendingUpdates()
+        XCTAssertEqual(deletions, 2)
+        XCTAssertNil(defaults.string(forKey: "thorbis.spotlight.scope"))
+    }
+
+    @MainActor
+    func testRecentTitlesAndSearchWordsFollowVerifiedReadScope() throws {
+        let suite = "recents-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previous = UUID()
+        let initial = RecentItems(defaults: defaults)
+        initial.bind(actorID: "u", organizationID: "a", readCacheID: previous)
+        initial.record(.customer, id: "c", title: "Prior customer", subtitle: "Customer")
+        initial.recordSearch("Prior address")
+        let reopened = RecentItems(defaults: defaults)
+        reopened.bind(actorID: "u", organizationID: "a", readCacheID: previous)
+        XCTAssertEqual(reopened.items.map(\.id), ["c"])
+        XCTAssertEqual(reopened.searches, ["Prior address"])
+        reopened.bind(actorID: "u", organizationID: "a", readCacheID: UUID())
+        XCTAssertTrue(reopened.items.isEmpty)
+        XCTAssertTrue(reopened.searches.isEmpty)
+        let afterRestart = RecentItems(defaults: defaults)
+        afterRestart.bind(actorID: "u", organizationID: "a", readCacheID: previous)
+        XCTAssertTrue(afterRestart.items.isEmpty)
+        XCTAssertTrue(afterRestart.searches.isEmpty)
+    }
+
     func testEntriesCarryOnlyTitleCustomerStatusAndTime() throws {
         let scope = try XCTUnwrap(SpotlightCatalog.scope(actorID: "u", organizationID: "a"))
         let customers = [Customer(id: "c1", name: "Dana Ortiz", archived: false, createdAt: nil),

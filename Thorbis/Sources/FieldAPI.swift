@@ -91,7 +91,7 @@ struct FieldJobDraft: Equatable {
     }
 }
 
-struct CustomerRecord: Codable, Identifiable, Hashable {
+struct CustomerRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let organizationId: String
     let name: String
@@ -153,7 +153,7 @@ struct CustomerHistoryEntry: Decodable, Identifiable, Hashable {
     var id: String { "\(occurredAt)|\(kind)|\(subjectId)|\(summary)" }
 }
 
-struct CustomerContactRecord: Codable, Identifiable, Hashable {
+struct CustomerContactRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let organizationId: String
     let customerId: String
@@ -166,12 +166,12 @@ struct CustomerContactRecord: Codable, Identifiable, Hashable {
     let updatedAt: String
 }
 
-struct FieldCoordinates: Codable, Hashable {
+struct FieldCoordinates: Codable, Hashable, Sendable {
     let latitude: Double
     let longitude: Double
 }
 
-struct ServiceLocationRecord: Codable, Identifiable, Hashable {
+struct ServiceLocationRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let organizationId: String
     let customerId: String
@@ -1222,7 +1222,7 @@ extension APIClient {
     }
 
     func fieldEstimates() async throws -> [EstimateRecord] {
-        let estimates: [EstimateRecord] = try await allFieldPages("/v1/estimates")
+        let estimates: [EstimateRecord] = JobDetailCache.visibleEstimates(try await allFieldPages("/v1/estimates"))
         if let taxed = estimates.first(where: { !$0.lines.salesTaxLines.isEmpty }) {
             SalesTaxSeen.note(taxed.lines, companyID: taxed.organizationId)
         }
@@ -1230,7 +1230,7 @@ extension APIClient {
     }
     func fieldEstimates(customerID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [EstimateRecord] {
         guard UUID(uuidString: customerID) != nil else { throw Problem(title: "Invalid record ID", status: nil, detail: customerID) }
-        return try await allFieldPages("/v1/estimates", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent)
+        return JobDetailCache.visibleEstimates(try await allFieldPages("/v1/estimates", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent))
     }
     func fieldEstimate(_ id: String, requireFresh: Bool = false) async throws -> EstimateRecord {
         let estimate: EstimateRecord = try await send("GET", fieldPath("/v1/estimates", id: id), requireFresh: requireFresh)
@@ -1246,7 +1246,8 @@ extension APIClient {
     }
     /// Estimates related to a job (`GET /v1/jobs/{id}/estimates`), as link records.
     func fieldJobEstimateLinks(_ jobID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [JobEstimateLink] {
-        try await allFieldPages(fieldPath("/v1/jobs", id: jobID, suffix: "/estimates"), isCurrent: isCurrent)
+        let links: [JobEstimateLink] = try await allFieldPages(fieldPath("/v1/jobs", id: jobID, suffix: "/estimates"), isCurrent: isCurrent)
+        return links.filter { JobDetailCache.permitsDocument($0.estimateId, invoice: false) }
     }
     /// One uncached job/estimate association; never use a saved copy for issued terms.
     func liveFieldJobEstimateLink(_ jobID: String, estimateID: String) async throws -> JobEstimateLink {
@@ -1279,7 +1280,7 @@ extension APIClient {
     }
 
     func fieldInvoices() async throws -> [InvoiceRecord] {
-        let invoices: [InvoiceRecord] = try await allFieldPages("/v1/invoices")
+        let invoices: [InvoiceRecord] = JobDetailCache.visibleInvoices(try await allFieldPages("/v1/invoices"))
         if let taxed = invoices.first(where: { !$0.lines.salesTaxLines.isEmpty }) {
             SalesTaxSeen.note(taxed.lines, companyID: taxed.organizationId)
         }
@@ -1287,7 +1288,7 @@ extension APIClient {
     }
     func fieldInvoices(customerID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [InvoiceRecord] {
         guard UUID(uuidString: customerID) != nil else { throw Problem(title: "Invalid record ID", status: nil, detail: customerID) }
-        return try await allFieldPages("/v1/invoices", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent)
+        return JobDetailCache.visibleInvoices(try await allFieldPages("/v1/invoices", queryItems: [URLQueryItem(name: "customerId", value: customerID)], isCurrent: isCurrent))
     }
     func fieldInvoice(_ id: String) async throws -> InvoiceRecord {
         let invoice: InvoiceRecord = try await send("GET", fieldPath("/v1/invoices", id: id))
@@ -1300,7 +1301,7 @@ extension APIClient {
     /// A job's invoices, drafts included (`GET /v1/jobs/{id}/invoices`). Unlike the invoice list this
     /// answers for a technician through the assigned job, so a fresh device still sees the job's paper.
     func fieldJobInvoices(_ jobID: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> [InvoiceRecord] {
-        try await allFieldPages(fieldPath("/v1/jobs", id: jobID, suffix: "/invoices"), isCurrent: isCurrent)
+        JobDetailCache.visibleInvoices(try await allFieldPages(fieldPath("/v1/jobs", id: jobID, suffix: "/invoices"), isCurrent: isCurrent))
     }
     func ensureFieldCompletionInvoice(_ jobID: String) async throws -> InvoiceRecord {
         try await send("POST", fieldPath("/v1/jobs", id: jobID, suffix: "/completion-invoice"), body: EmptyObject())

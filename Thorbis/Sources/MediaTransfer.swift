@@ -46,24 +46,46 @@ final class MediaTransfer {
         }
     }
 
-    private let api: APIClient
-    private let storageSession: URLSession
+    private static let sharedRedirectDelegate = NoRedirects()
+    private static let sharedStorageSession: URLSession = {
+        let configuration = makeStorageConfiguration(protocolClasses: nil)
+        return URLSession(configuration: configuration, delegate: sharedRedirectDelegate, delegateQueue: nil)
+    }()
 
-    init(api: APIClient, storageSession: URLSession? = nil) {
-        self.api = api
+    private static func makeStorageConfiguration(protocolClasses: [AnyClass]?) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = storageSession?.configuration.protocolClasses
+        configuration.protocolClasses = protocolClasses
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.storageSession = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        return configuration
     }
 
-    // A URLSession keeps its delegate until invalidated; one is made per transfer.
-    deinit { storageSession.finishTasksAndInvalidate() }
+    private let api: APIClient
+    private let storageSession: URLSession
+    private let ownsStorageSession: Bool
+
+    init(api: APIClient, storageSession: URLSession? = nil) {
+        self.api = api
+        if let storageSession {
+            let configuration = Self.makeStorageConfiguration(protocolClasses: storageSession.configuration.protocolClasses)
+            self.storageSession = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+            self.ownsStorageSession = true
+        } else {
+            self.storageSession = Self.sharedStorageSession
+            self.ownsStorageSession = false
+        }
+    }
+
+    // Custom test/preview sessions hold their own delegate and are invalidated; the shared pool stays alive.
+    deinit {
+        if ownsStorageSession {
+            storageSession.finishTasksAndInvalidate()
+        }
+    }
 
     func upload(jobID: String, clientAssetID: String, kind: String, mime: String,
                 originalFilename: String, data: Data, tags: [String] = [], caption: String? = nil, capturedAt: Date? = nil,

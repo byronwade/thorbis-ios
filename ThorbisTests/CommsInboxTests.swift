@@ -3,6 +3,58 @@ import XCTest
 
 @MainActor
 final class CommsInboxTests: XCTestCase {
+    func testBackgroundFlushMakesTheLatestEditReadableBeforeReturning() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = CommsLocalStore(file: file, requiresPersistence: true)
+        let id = try XCTUnwrap(store.threadForPhone("5550101000"))
+        store.setComposing(id, "First version", debounced: true)
+        store.setComposing(id, "Latest edit", debounced: true)
+        store.flushComposing()
+        let saved = CommsLocalStore(file: file, requiresPersistence: true)
+        XCTAssertEqual(saved.thread(id)?.composing, "Latest edit")
+        store.setComposing(id, "", debounced: true)
+        store.flushComposing()
+        XCTAssertNil(CommsLocalStore(file: file, requiresPersistence: true).thread(id)?.composing)
+    }
+
+    func testWorkspaceInvalidationPreservesLatestEditAndDeletionOnlyForOriginalScope() throws {
+        let actor = UUID().uuidString, workspace = UUID().uuidString
+        defer { CommsLocalStore.clearAll() }
+        let old = CommsLocalStore.shared(actorID: actor, organizationID: workspace)
+        let id = try XCTUnwrap(old.threadForPhone("5550101000"))
+        old.setComposing(id, "Last edit", debounced: true)
+        CommsLocalStore.invalidateCached()
+        XCTAssertFalse(old.isActive)
+        XCTAssertTrue(old.threads.isEmpty)
+        XCTAssertTrue(CommsLocalStore.shared(actorID: actor, organizationID: UUID().uuidString).threads.isEmpty)
+        XCTAssertTrue(CommsLocalStore.shared(actorID: UUID().uuidString, organizationID: workspace).threads.isEmpty)
+        let reopened = CommsLocalStore.shared(actorID: actor, organizationID: workspace)
+        XCTAssertEqual(reopened.thread(id)?.composing, "Last edit")
+        reopened.setComposing(id, "Saved")
+        reopened.setComposing(id, "", debounced: true)
+        CommsLocalStore.invalidateCached()
+        let deleted = CommsLocalStore.shared(actorID: actor, organizationID: workspace)
+        XCTAssertNotNil(deleted.thread(id))
+        XCTAssertNil(deleted.thread(id)?.composing)
+    }
+
+    func testDebounceCannotRestoreDraftAfterCommitOrSignOut() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = CommsLocalStore(file: file, requiresPersistence: true)
+        let id = try XCTUnwrap(store.threadForPhone("5550101000"))
+        store.setComposing(id, "Do not restore", debounced: true)
+        XCTAssertTrue(store.commitText(id, body: "Saved"))
+        store.setComposing(id, "Discarded with the session", debounced: true)
+        store.invalidate()
+        store.flushComposing()
+        try await Task.sleep(for: .milliseconds(400))
+        let saved = CommsLocalStore(file: file, requiresPersistence: true)
+        XCTAssertNil(saved.thread(id)?.composing)
+        XCTAssertEqual(saved.thread(id)?.messages.last?.body, "Saved")
+    }
+
     func testDiscardEmailDraftReportsFailedWriteAndKeepsDiskCopy() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let active = root.appendingPathComponent("active", isDirectory: true)

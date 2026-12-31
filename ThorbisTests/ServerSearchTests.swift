@@ -103,6 +103,16 @@ final class ServerSearchTests: XCTestCase {
         XCTAssertTrue(found.groups.isEmpty)
     }
 
+    func testRetiredAccessExcludesServerAndPhoneMatches() {
+        let previous = Customer(id: "cus-1", name: "Prior match", archived: nil, createdAt: nil)
+        let hits = ["customer", "job", "estimate", "invoice"].map { result($0, "old", "Prior match") }
+        let found = SearchResultsBuilder(terms: SearchTerms("Prior"), jobs: [], customers: [previous], customerRecords: [],
+                                         estimates: [], invoices: [], street: { _ in nil }, server: hits, phoneMatch: previous,
+                                         actions: [], canJobs: false, canCustomers: false, canEstimates: false, canInvoices: false).build()
+        XCTAssertNil(found.top)
+        XCTAssertTrue(found.all.isEmpty)
+    }
+
     private func result(_ type: String, _ id: String, _ title: String) -> ServerSearchResult {
         ServerSearchResult(sourceId: type, resultType: type, entityId: id, title: title, subtitle: nil, status: nil)
     }

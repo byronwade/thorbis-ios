@@ -493,15 +493,15 @@ private struct IssuedEstimatePreview: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
+        private static let sanitizeRegexes: [NSRegularExpression] = [
+            #"(?is)<\s*(script|iframe|object|embed|form)\b[^>]*>.*?<\s*/\s*\1\s*>"#,
+            #"(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#,
+            #"(?is)\s+(?:src|href)\s*=\s*(?:"https?://[^"]*"|'https?://[^']*'|https?://[^\s>]+)"#
+        ].compactMap { try? NSRegularExpression(pattern: $0) }
+
         private static func sanitized(_ raw: String) -> String {
             var html = raw
-            let patterns = [
-                #"(?is)<\s*(script|iframe|object|embed|form)\b[^>]*>.*?<\s*/\s*\1\s*>"#,
-                #"(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#,
-                #"(?is)\s+(?:src|href)\s*=\s*(?:"https?://[^"]*"|'https?://[^']*'|https?://[^\s>]+)"#
-            ]
-            for pattern in patterns {
-                guard let expression = try? NSRegularExpression(pattern: pattern) else { continue }
+            for expression in sanitizeRegexes {
                 let range = NSRange(html.startIndex..<html.endIndex, in: html)
                 html = expression.stringByReplacingMatches(in: html, range: range, withTemplate: "")
             }

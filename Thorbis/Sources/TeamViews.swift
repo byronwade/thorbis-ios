@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// `GET /v1/organization/role-members` item (access-control RoleMemberListItem).
-struct RoleMember: Codable, Identifiable, Hashable {
-    struct Identity: Codable, Hashable {
-        struct LegalRole: Codable, Hashable { let id: String; let label: String }
+struct RoleMember: Codable, Identifiable, Hashable, Sendable {
+    struct Identity: Codable, Hashable, Sendable {
+        struct LegalRole: Codable, Hashable, Sendable { let id: String; let label: String }
         let memberId: String
         let userId: String
         let displayName: String
@@ -11,14 +11,14 @@ struct RoleMember: Codable, Identifiable, Hashable {
         let isLegalOwner: Bool
         let legalMembershipRoles: [LegalRole]
     }
-    struct Authority: Codable, Hashable {
-        struct Role: Codable, Hashable {
+    struct Authority: Codable, Hashable, Sendable {
+        struct Role: Codable, Hashable, Sendable {
             let name: String
             let description: String?
             var roleId: String? = nil
             var currentRevision: Int? = nil
         }
-        struct LegalRole: Codable, Hashable { let label: String }
+        struct LegalRole: Codable, Hashable, Sendable { let label: String }
         let kind: String
         let role: Role?
         let roles: [LegalRole]?
@@ -39,9 +39,9 @@ struct RoleMember: Codable, Identifiable, Hashable {
 }
 
 /// One custom role from GET /v1/organization/roles (role plus its current revision).
-struct OrganizationRole: Codable, Identifiable, Hashable {
-    struct Role: Codable, Hashable { let id: String; let currentRevision: Int }
-    struct Revision: Codable, Hashable { let name: String; let description: String? }
+struct OrganizationRole: Codable, Identifiable, Hashable, Sendable {
+    struct Role: Codable, Hashable, Sendable { let id: String; let currentRevision: Int }
+    struct Revision: Codable, Hashable, Sendable { let name: String; let description: String? }
     let role: Role
     let revision: Revision
     var id: String { role.id }
@@ -107,6 +107,7 @@ struct TeamView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.openURL) private var openURL
     @State private var members: [RoleMember] = []
+    @State private var activeLoad: SessionRead?
     @State private var loading = true
     @State private var error: String?
     @State private var search = ""
@@ -293,7 +294,7 @@ struct TeamView: View {
             }
         }
         .refreshable { await load() }
-        .task {
+        .task(id: session.authorityRevision) {
             #if DEBUG
             if PaperPreview.opensSheet("team-invite") || PaperPreview.opensSheet("team-role-picker") { inviting = true }
             #endif
@@ -343,21 +344,38 @@ struct TeamView: View {
     }
 
     private func load() async {
-        let generation = session.generation
+        guard !Task.isCancelled, session.phase == .ready else { return }
+        let request = SessionRead(session)
+        if activeLoad?.isCurrent(session) != true {
+            members = []
+            customRoles = []
+            invitations = []
+            invitationsMore = false
+            error = nil
+        }
+        activeLoad = request
+        let canManage = self.canManage
+        let canInvite = self.canInvite
+        let api = self.api
         loading = true
-        defer { loading = false }
+        defer { if activeLoad == request { loading = false } }
         do {
-            let loaded = try await api.roleMembers()
-            guard session.generation == generation else { return }
+            async let loadedMembers = api.roleMembers()
+            async let loadedRoles: [OrganizationRole]? = canManage ? (try? await api.organizationRoles()) : nil
+            async let loadedInvites: (items: [TeamInvitation], more: Bool)? = canInvite ? (try? await api.openInvitations()) : nil
+            let loaded = try await loadedMembers
+            let roles = await loadedRoles
+            let open = await loadedInvites
+            guard request.mayPublish(session, latest: activeLoad) else { return }
             members = loaded
-            if canManage { customRoles = (try? await api.organizationRoles()) ?? customRoles }
-            if canInvite, let open = try? await api.openInvitations() {
+            if let roles { customRoles = roles }
+            if let open {
                 invitations = open.items
                 invitationsMore = open.more
             }
             error = nil
         } catch is CancellationError {} catch {
-            guard session.generation == generation else { return }
+            guard request.mayPublish(session, latest: activeLoad) else { return }
             self.error = error.localizedDescription
         }
     }

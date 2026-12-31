@@ -1,18 +1,18 @@
 import Foundation
 
-struct SessionUser: Codable, Identifiable, Equatable {
+struct SessionUser: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String?
     let email: String?
     var emailVerified: Bool?
 }
 
-struct SessionOrganization: Codable, Identifiable, Equatable {
+struct SessionOrganization: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
 }
 
-struct FeatureDecision: Codable, Equatable {
+struct FeatureDecision: Codable, Equatable, Sendable {
     let enabled: Bool
     let released: Bool
     let entitled: Bool
@@ -20,8 +20,8 @@ struct FeatureDecision: Codable, Equatable {
     let reason: String?
 }
 
-private struct SessionPayload: Decodable {
-    struct Session: Decodable {
+private struct SessionPayload: Decodable, Sendable {
+    struct Session: Decodable, Sendable {
         let userId: String?
         let activeOrganizationId: String?
         let expiresAt: String
@@ -30,8 +30,8 @@ private struct SessionPayload: Decodable {
     let session: Session
 }
 
-private struct CatalogPayload: Decodable {
-    struct Authority: Decodable {
+private struct CatalogPayload: Decodable, Sendable {
+    struct Authority: Decodable, Sendable {
         let actorId: String
         let organizationId: String
         let policyVersion: Int
@@ -45,16 +45,49 @@ private struct CatalogPayload: Decodable {
     let views: [APIClient.EmptyResponse]
 }
 
-private struct FeaturesPayload: Decodable {
+private extension SessionSnapshot {
+    func matches(_ binding: CatalogPayload.Authority, origin: String?) -> Bool {
+        user.id == binding.actorId && organization.id == binding.organizationId &&
+            policyVersion == binding.policyVersion && authorityGeneration == binding.generation &&
+            origin != nil && authorityOrigin == origin
+    }
+
+    var savedCopyScope: String {
+        SavedCopies.scope(actorID: user.id, organizationID: organization.id, readCacheID: readCacheID)
+    }
+}
+
+private struct FeaturesPayload: Decodable, Sendable {
     let organizationId: String
     let evaluatedAt: String
     let features: [String: FeatureDecision]
 }
 
+/// One screen read, scoped to a session and its exact permissions. An older request
+/// loses to a refresh even if both started under the same authority.
+struct SessionRead: Equatable {
+    private let request = UUID()
+    let generation: UUID
+    let revision: UUID
+
+    @MainActor init(_ session: SessionController) {
+        generation = session.generation
+        revision = session.authorityRevision
+    }
+
+    @MainActor func isCurrent(_ session: SessionController) -> Bool {
+        session.phase == .ready && session.generation == generation && session.authorityRevision == revision
+    }
+
+    @MainActor func mayPublish(_ session: SessionController, latest: SessionRead?) -> Bool {
+        !Task.isCancelled && self == latest && isCurrent(session)
+    }
+}
+
 /// What a revalidation compares. When any part (or the API origin) differs from what the session
 /// holds, `authorityRevision` changes before the new authority is published, retiring work captured
-/// under the old one, and reads the server refused under the old authority are asked again
-/// (`APIClient.forgetRefusedReads`). An identical answer changes neither; only
+/// under the old one. Previously returned or refused reads must be requested again.
+/// An identical answer changes neither; only
 /// `verificationRevision` ticks.
 struct SessionAuthority: Equatable {
     let capabilities: Set<String>
@@ -118,6 +151,14 @@ final class SessionController: ObservableObject {
     private(set) var authorityGeneration: String?
     private var authorityOrigin: String?
 
+    /// Unlike the per-launch request revision, this identifier can be recovered from
+    /// a matching verified snapshot. An unbound or legacy cache cannot authorize itself.
+    private(set) var readCacheID = UUID()
+    var savedCopyScope: String? {
+        guard let actor = user?.id, let organization = activeOrganization?.id else { return nil }
+        return SavedCopies.scope(actorID: actor, organizationID: organization, readCacheID: readCacheID)
+    }
+
     var priceBookAuthority: PriceBookAuthority? {
         guard can("pricebook.view", feature: "price_book"), let actor = user?.id,
               let policyVersion, policyVersion > 0, let authorityGeneration, !authorityGeneration.isEmpty,
@@ -135,6 +176,7 @@ final class SessionController: ObservableObject {
     @Published private(set) var authorityRevision = UUID() {
         didSet {
             recheckRevision = UUID()
+            if phase == .ready { onReadAuthorityChanged?() }
             ScopedRecordFavorites.shared.retireSession(generation: generation, authority: oldValue)
         }
     }
@@ -153,6 +195,19 @@ final class SessionController: ObservableObject {
         didSet { ScopedRecordFavorites.shared.retireSession(generation: oldValue, authority: authorityRevision) }
     }
     var onInvalidate: (() -> Void)?
+    /// Retire externally visible copies before a changed capability set becomes visible.
+    var onReadAuthorityChanged: (() -> Void)?
+    /// Only a changed scope within the same session retires the offline lists.
+    /// A normal restore can still need them when the network is unavailable.
+    var onRevalidatedScopeChange: (() -> Void)?
+
+    private func reviseReadAuthority() {
+        readCacheID = UUID()
+        api.retireAuthorityReads(nextScope: savedCopyScope)
+        authorityRevision = UUID()
+        onRevalidatedScopeChange?()
+    }
+
     /// Called as soon as an authoritative answer retires access to saved job details.
     var onJobAuthorityRevoked: (() -> Void)?
     /// Non-nil only after actor and workspace authority are verified. A nil pair
@@ -262,9 +317,8 @@ final class SessionController: ObservableObject {
             // An identical answer keeps the revision, so a foreground or reconnect check leaves open
             // work (a customer's approval, an open document, a held create) as it was.
             if held != fresh || authorityOrigin != api.normalizedOrigin {
-                api.forgetRefusedReads()
                 // Changed before the new authority is published, so work captured under the old one retires.
-                authorityRevision = UUID()
+                reviseReadAuthority()
             } else {
                 // Per-job records (media, a customer's lists) are re-checked on every answered check.
                 recheckRevision = UUID()
@@ -315,17 +369,31 @@ final class SessionController: ObservableObject {
     /// and wait for the complete features response before granting or saving new ones.
     private func applyCatalogRemovals(_ catalog: CatalogPayload) -> Bool {
         let allowed = Set(catalog.capabilities)
+        let binding = catalog.authority
         var retiredJobs = false
         if let saved = snapshots.load(),
-           saved.user.id != catalog.authority.actorId || saved.organization.id != catalog.authority.organizationId
-            || !Set(saved.capabilities).isSubset(of: allowed) {
+           !saved.matches(binding, origin: api.normalizedOrigin) || !Set(saved.capabilities).isSubset(of: allowed) {
             retiredJobs = saved.capabilities.contains("job.view") && !allowed.contains("job.view")
             snapshots.clear()
+            if phase != .ready {
+                SavedCopyStore.shared.clear(scope: saved.savedCopyScope)
+                onReadAuthorityChanged?()
+            }
         }
-        if phase == .ready, !capabilities.isSubset(of: allowed) {
-            retiredJobs = retiredJobs || (capabilities.contains("job.view") && !allowed.contains("job.view"))
-            authorityRevision = UUID()
-            capabilities.formIntersection(allowed)
+        // A new binding can narrow row access without changing any capability names.
+        // Do not wait for features, which can fail, or let an interrupted check restore it.
+        let changedBinding = policyVersion != binding.policyVersion || authorityGeneration != binding.generation ||
+            authorityOrigin != api.normalizedOrigin
+        if phase == .ready, changedBinding || !capabilities.isSubset(of: allowed) {
+            retiredJobs = retiredJobs || (capabilities.contains("job.view") && (changedBinding || !allowed.contains("job.view")))
+            reviseReadAuthority()
+            if changedBinding {
+                capabilities = []
+                authorityGeneration = nil
+                authorityOrigin = nil
+            } else {
+                capabilities.formIntersection(allowed)
+            }
         }
         if retiredJobs { onJobAuthorityRevoked?() }
         return retiredJobs
@@ -336,7 +404,8 @@ final class SessionController: ObservableObject {
         snapshots.save(SessionSnapshot(user: user, organization: activeOrganization, organizations: organizations,
                                        capabilities: capabilities.sorted(), features: features, policyVersion: policyVersion,
                                        sessionDeadline: sessionDeadline, authorityDeadline: authorityDeadline,
-                                       authorityGeneration: authorityGeneration, authorityOrigin: authorityOrigin))
+                                       authorityGeneration: authorityGeneration, authorityOrigin: authorityOrigin,
+                                       readCacheID: readCacheID))
     }
 
     /// Cold launch with no signal: adopt the last verified authority if it has not expired.
@@ -355,6 +424,11 @@ final class SessionController: ObservableObject {
         policyVersion = snapshot.policyVersion
         authorityGeneration = snapshot.authorityOrigin == api.normalizedOrigin ? snapshot.authorityGeneration : nil
         authorityOrigin = authorityGeneration == nil ? nil : snapshot.authorityOrigin
+        if authorityGeneration != nil, let savedID = snapshot.readCacheID {
+            readCacheID = savedID
+        } else {
+            onReadAuthorityChanged?()
+        }
         api.auth = .session
         api.displayName = snapshot.user.name ?? snapshot.user.email ?? ""
         error = nil
@@ -621,6 +695,7 @@ final class SessionController: ObservableObject {
     private func invalidate(next: Phase) -> UUID {
         authorityRevision = UUID()
         generation = UUID()
+        readCacheID = UUID()
         revalidation = nil
         isOffline = false
         policyVersion = nil
@@ -647,6 +722,15 @@ final class SessionController: ObservableObject {
         onInvalidate?()
         if next == .signedOut || next == .failed { onVerifiedIdentity?(nil, nil) }
         return generation
+    }
+
+    /// Retire externally visible copies while the previous verified owner is still known.
+    /// A later catalog check cannot see a snapshot discarded during membership resolution.
+    private func discardWorkspaceSnapshot(_ held: SessionSnapshot) {
+        SavedCopyStore.shared.clear(scope: held.savedCopyScope)
+        onReadAuthorityChanged?()
+        if held.capabilities.contains("job.view") { onJobAuthorityRevoked?() }
+        snapshots.clear()
     }
 
     private func loadSession(generation requestGeneration: UUID,
@@ -690,7 +774,7 @@ final class SessionController: ObservableObject {
                     // person was removed from (removal nulls the active company).
                     if generation == requestGeneration, let held = snapshots.load(),
                        held.user.id != payload.user.id || held.organization.id != payload.session.activeOrganizationId {
-                        snapshots.clear()
+                        discardWorkspaceSnapshot(held)
                     }
                     throw error
                 }
@@ -701,11 +785,13 @@ final class SessionController: ObservableObject {
             else { throw SessionValidationError(reason: "Invalid workspace list.") }
             // A removed member's sessions come back with no active company (the server nulls it), so
             // the offline copy is forgotten here, before the no-workspace and picker paths, whenever
-            // it names another account or a company this account no longer belongs to. Otherwise a
+            // it names another account, a different active company or a lost membership. Otherwise a
             // later launch without signal would reopen the company the person was removed from.
             if let held = snapshots.load(),
-               held.user.id != payload.user.id || !memberships.contains(where: { $0.id == held.organization.id }) {
-                snapshots.clear()
+               held.user.id != payload.user.id ||
+               payload.session.activeOrganizationId.map({ $0 != held.organization.id }) == true ||
+               !memberships.contains(where: { $0.id == held.organization.id }) {
+                discardWorkspaceSnapshot(held)
             }
             user = payload.user
             organizations = memberships
@@ -780,6 +866,16 @@ final class SessionController: ObservableObject {
             guard exposure.organizationId == organization.id,
                   Self.date(exposure.evaluatedAt) != nil
             else { throw SessionValidationError(reason: "Workspace features could not be verified.") }
+            if let saved = snapshots.load() {
+                if saved.matches(binding, origin: api.normalizedOrigin),
+                   Set(saved.capabilities) == Set(catalog.capabilities), saved.features == exposure.features,
+                   let savedID = saved.readCacheID {
+                    readCacheID = savedID
+                } else {
+                    SavedCopyStore.shared.clear(scope: saved.savedCopyScope)
+                    onReadAuthorityChanged?()
+                }
+            }
             self.authorityRevision = UUID()
             self.user = actor
             self.activeOrganization = organization

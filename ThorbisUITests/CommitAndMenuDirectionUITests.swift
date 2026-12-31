@@ -111,11 +111,13 @@ final class CommitAndMenuDirectionUITests: XCTestCase {
         property.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Options for ")).firstMatch
             .waitForExistence(timeout: 30), app.debugDescription)
+        // New job belongs to the outgoing customer page. Wait for that transition
+        // to finish before measuring a location on the Property page.
+        XCTAssertTrue(app.buttons["customer-new-job-action"].waitForNonExistence(timeout: 10), app.debugDescription)
         let window = app.windows.firstMatch.frame
-        let newJob = app.buttons["customer-new-job-action"]
+        let floor = window.maxY - 60
         let menus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Options for "))
         func lowerMenu() -> XCUIElement? {
-            let floor = newJob.exists ? newJob.frame.minY - 8 : window.maxY - 60
             return menus.allElementsBoundByIndex.first { $0.frame.midY > window.midY && $0.frame.maxY < floor && $0.isHittable }
         }
         for _ in 0..<20 where lowerMenu() == nil {

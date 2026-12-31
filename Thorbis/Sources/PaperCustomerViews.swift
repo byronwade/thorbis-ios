@@ -39,9 +39,9 @@ struct CustomersView: View {
     @State private var stateFilter = "Any state"
     /// Narrows the book by name, street or phone where the shell has no Search to hand over to.
     @State private var query = ""
-    @State private var records: [CustomerRecord] = []
-    @State private var recordsLoading = true
-    @State private var loadGeneration = 0
+    @StateObject private var book = CustomerBook()
+    private var records: [CustomerRecord] { book.records(in: session) ?? [] }
+    private var recordsLoading: Bool { book.loading }
     @State private var busy = false
     @State private var error: String?
     /// Paper 48H "Archived customers", pushed from the filter circle.
@@ -101,7 +101,7 @@ struct CustomersView: View {
                                           .init(id: CustomerListScope.recent.rawValue, title: "Recent")],
                                   selection: $selectedView, hint: "Filters the customers", inset: PaperCardMetrics.margin)
                     .padding(.top, 12)
-                if let error = error ?? store.error {
+                if let error = error ?? book.error ?? store.error {
                     ErrorBanner(message: error) { _ = await store.refresh(api); await loadCustomers() }
                         .padding(.top, 12)
                 }
@@ -126,7 +126,7 @@ struct CustomersView: View {
                 }
                 if items.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recordsLoading {
                     ListRoomEmpty(symbol: "magnifyingglass", title: "No customers match", message: "Try a name, street or phone number.")
-                } else if items.isEmpty && !recordsLoading && error == nil && store.error == nil {
+                } else if items.isEmpty && !recordsLoading && error == nil && book.error == nil && store.error == nil {
                     if scope == .archived {
                         ListRoomEmpty(glyph: .person, title: "No archived customers", message: "Customers you archive move here.")
                     } else {
@@ -147,7 +147,15 @@ struct CustomersView: View {
                 FloatingCreateButton(title: "New customer", disabled: busy) { showNew = true }
             }
         }
-        .task(id: store.customers.map(\.id).sorted().joined(separator: "|")) { await loadCustomers() }
+        .task(id: "\(session.authorityRevision)|\(store.customers.map(\.id).sorted().joined(separator: "|"))") {
+            await loadCustomers()
+        }
+        .onChange(of: session.authorityRevision) {
+            query = ""
+            newJobFor = nil
+            archiveTarget = nil
+            error = nil
+        }
         .sheet(isPresented: $showNew) { SheetSurface {
             NewCustomerSheet(onCreated: { _ in Task { await loadCustomers() } }, offersBooking: true)
         } }
@@ -322,21 +330,8 @@ struct CustomersView: View {
     }
 
     private func loadCustomers() async {
-        guard session.can("customer.view", feature: "core_crm") else { return }
-        loadGeneration += 1
-        let request = loadGeneration
-        recordsLoading = true
-        defer { if loadGeneration == request { recordsLoading = false } }
-        do {
-            let loaded = try await api.fieldCustomers(includeArchived: true)
-            guard loadGeneration == request else { return }
-            records = loaded
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            guard loadGeneration == request else { return }
-            self.error = error.localizedDescription
-        }
+        await book.load(api: api, session: session)
+        if book.error == nil { error = nil }
     }
 }
 
@@ -456,6 +451,63 @@ private enum CustomerContactSheetItem: Identifiable {
     }
 }
 
+/// The book includes archived records the schedule does not hold. A failed refresh
+/// can retain a matching offline list, never one from a superseded scope.
+@MainActor
+final class CustomerBook: ObservableObject {
+    @Published private(set) var loading = true
+    @Published private(set) var error: String?
+    @Published private var rows: [CustomerRecord]?
+    private var latest: SessionRead?
+
+    func records(in session: SessionController) -> [CustomerRecord]? {
+        guard latest?.isCurrent(session) == true, session.can("customer.view", feature: "core_crm") else { return nil }
+        return rows
+    }
+
+    func load(api: APIClient, session: SessionController) async {
+        guard !Task.isCancelled else { return }
+        if latest?.isCurrent(session) != true { rows = nil }
+        let read = SessionRead(session)
+        latest = read
+        loading = true
+        error = nil
+        defer { if latest == read { loading = false } }
+        guard read.isCurrent(session), session.can("customer.view", feature: "core_crm") else { return }
+        do {
+            let loaded = try await api.fieldCustomers(includeArchived: true)
+            guard read.mayPublish(session, latest: latest) else { return }
+            guard loaded.allSatisfy({ $0.organizationId == session.activeOrganization?.id }) else {
+                throw Problem(title: "Customers could not be verified", status: nil, detail: nil)
+            }
+            rows = loaded
+        } catch is CancellationError {
+        } catch {
+            guard read.mayPublish(session, latest: latest) else { return }
+            if !error.isConnectivityFailure { rows = nil }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// A navigation path can outlive its original access. Only use its ID.
+    static func listed(_ id: String, store: Store, session: SessionController) -> Customer? {
+        guard session.phase == .ready, store.workspaceRevision == session.authorityRevision,
+              session.can("customer.view", feature: "core_crm") else { return nil }
+        return store.customers.first { $0.id == id }
+    }
+
+    static func verified(_ record: CustomerRecord, for id: String, read: SessionRead,
+                         session: SessionController, recents: RecentItems) throws -> CustomerRecord {
+        guard !Task.isCancelled, read.isCurrent(session) else { throw CancellationError() }
+        guard record.id == id, record.organizationId == session.activeOrganization?.id,
+              session.can("customer.view", feature: "core_crm") else {
+            throw Problem(title: "Customer could not be verified", status: nil, detail: nil)
+        }
+        recents.record(.customer, id: id, title: record.name, subtitle: "Customer")
+        return record
+    }
+}
+
 /// Identity and authority that authorized a compiled customer record.
 struct CustomerRecordsScope: Equatable, Sendable {
     let actorID: String
@@ -482,9 +534,31 @@ struct CustomerRecordsScope: Equatable, Sendable {
 }
 
 struct CustomerDetailView: View {
+    let customer: Customer
+    @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        // Do not restore a retained path's name, contacts or child pages under new access.
+        CustomerDetailPage(customerID: customer.id, revision: session.authorityRevision,
+                           listed: CustomerBook.listed(customer.id, store: store, session: session))
+            .id("\(session.authorityRevision)|\(customer.id)")
+    }
+}
+
+private struct CustomerDetailPage: View {
     @ObservedObject private var favorites = ScopedRecordFavorites.shared
     @Environment(\.dynamicTypeSize) private var typeSize
-    let customer: Customer
+    let customerID: String
+    let revision: UUID
+    let listed: Customer?
+    private var customer: Customer {
+        if let record {
+            return Customer(id: record.id, name: record.name, archived: record.archived,
+                            createdAt: record.createdAt, address: record.address)
+        }
+        return listed ?? Customer(id: customerID, name: "Customer", archived: nil, createdAt: nil)
+    }
     @EnvironmentObject var api: APIClient
     @EnvironmentObject var store: Store
     @EnvironmentObject var session: SessionController
@@ -493,6 +567,7 @@ struct CustomerDetailView: View {
     @StateObject private var customerWindowAnchor = CustomerWindowAnchor()
     @Environment(\.dismiss) private var dismiss
     @State private var record: CustomerRecord?
+    @State private var detailRefused = false
     @State private var contactState = CustomerContactCollectionState()
     @State private var loadGeneration = 0
     @State private var activity: [CustomerHistoryEntry] = []
@@ -619,6 +694,25 @@ struct CustomerDetailView: View {
     }
 
     var body: some View {
+        ZStack(alignment: .topLeading) {
+            if revision != session.authorityRevision || !session.can("customer.view", feature: "core_crm") {
+                PaperInlineEmpty("You don’t have access to this customer’s records.")
+            } else if record != nil || (listed != nil && !detailRefused) {
+                content
+            } else if let error {
+                ScrollView {
+                    ErrorBanner(message: error) { await load() }.padding(.top, 12)
+                }
+                .background(Theme.canvas)
+            } else {
+                ScrollView { SkeletonPanel(count: 4).paperCardMargin().padding(.top, 12) }
+                    .background(Theme.canvas)
+            }
+        }
+        .task { await load() }
+    }
+
+    private var content: some View {
         ScrollViewReader { reader in
         ScrollView {
             // Paper 48N: the name, one line of facts, New job with Call and Text, then one card that
@@ -680,7 +774,6 @@ struct CustomerDetailView: View {
             }
         }
         .deviceHandoffs($handoff)
-        .task { await load() }
         .task { await loadSmsConsent() }
         .task { await loadJobEmails(); await loadSharedNotes() }
         // Keyed on the switch too, so turning it on while the page is open fills the rows.
@@ -715,7 +808,6 @@ struct CustomerDetailView: View {
         }
         .onAppear {
             customerWindowAnchor.visible = true
-            RecentItems.shared.record(.customer, id: customer.id, title: customer.name, subtitle: "Customer")
             #if DEBUG
             // Once: coming back from the pushed page must not push it again.
             if PaperPreview.enabled && !previewOpened {
@@ -740,11 +832,13 @@ struct CustomerDetailView: View {
         }
         .refreshable {
             await SavedCopies.$liveOnly.withValue(true) {
-                await load()
-                await loadActivity(reset: true)
-                await loadSelectedRecords()
-                await loadSharedNotes()
-                if tab == "Jobs" { await loadJobRecords() }
+                let isJobsTab = tab == "Jobs"
+                async let customerLoad: Void = load()
+                async let activityLoad: Void = loadActivity(reset: true)
+                async let recordsLoad: Void = loadSelectedRecords()
+                async let jobsLoad: Void = isJobsTab ? loadJobRecords() : ()
+                async let sharedNotesLoad: Void = loadSharedNotes()
+                _ = await (customerLoad, activityLoad, recordsLoad, jobsLoad, sharedNotesLoad)
             }
         }
         // New job and the location sheets present from whichever screen is showing: here, or the
@@ -2448,26 +2542,40 @@ struct CustomerDetailView: View {
     private func emptyText(_ text: String) -> some View { PaperInlineEmpty(text).padding(.vertical, 6) }
     private func unavailable(_ title: String, _ message: String) -> some View { VStack(alignment: .leading, spacing: 6) { sectionTitle(title); emptyText(message) } }
     private func load(currentAuthority: @escaping @MainActor () -> Bool = { true }) async {
-        guard currentAuthority() else { return }
+        let authority = SessionRead(session)
+        guard currentAuthority(), authority.isCurrent(session), !Task.isCancelled,
+              revision == authority.revision, session.can("customer.view", feature: "core_crm") else { return }
         loadGeneration += 1
         let requestGeneration = loadGeneration
         let locationRequestGeneration = locationState.beginLoad()
         let contactRequestGeneration = contactState.beginLoading()
+        let api = self.api
+        let customerID = self.customerID
+        var customerVerified = false
         do {
-            let loadedRecord = try await api.fieldCustomer(customer.id)
-            guard currentAuthority(), loadGeneration == requestGeneration else { return }
-            record = loadedRecord
-            let loadedContacts = try await api.fieldContacts(customer.id)
-            guard currentAuthority(), loadGeneration == requestGeneration else { return }
+            async let recordTask = api.fieldCustomer(customerID)
+            async let contactsTask = api.fieldContacts(customerID)
+            async let locationsTask = api.fieldLocations(customerID)
+            let loadedRecord = try await recordTask
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
+            record = try CustomerBook.verified(loadedRecord, for: customerID, read: authority, session: session, recents: .shared)
+            customerVerified = true
+            detailRefused = false
+            let loadedContacts = try await contactsTask
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
             contactState.receive(loadedContacts, generation: contactRequestGeneration)
-            let loadedLocations = try await api.fieldLocations(customer.id)
-            guard currentAuthority(), loadGeneration == requestGeneration else { return }
+            let loadedLocations = try await locationsTask
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
             if locationState.receive(loadedLocations, generation: locationRequestGeneration) {
                 locationError = nil
             }
             error = nil
         } catch is CancellationError {} catch {
-            guard loadGeneration == requestGeneration else { return }
+            guard !Task.isCancelled, authority.isCurrent(session), currentAuthority(), loadGeneration == requestGeneration else { return }
+            if !customerVerified && !error.isConnectivityFailure {
+                record = nil
+                detailRefused = true
+            }
             self.error = error.localizedDescription
         }
     }
@@ -2526,15 +2634,14 @@ private struct CustomerActivityMark {
 /// Customers list reads it.
 private struct RecentlyArchivedCustomersPage: View {
     @EnvironmentObject private var api: APIClient
-    @State private var records: [CustomerRecord] = []
-    @State private var loaded = false
-    @State private var error: String?
+    @EnvironmentObject private var session: SessionController
+    @StateObject private var book = CustomerBook()
 
     var body: some View {
         Group {
-            if loaded {
-                ArchivedCustomersView(customers: records) { _ in await load() }
-            } else if let error {
+            if let records = book.records(in: session) {
+                ArchivedCustomersView(customers: records) { _ in await book.load(api: api, session: session) }
+            } else if let error = book.error {
                 ScrollView { ErrorBanner(message: error, outer: PaperCardMetrics.margin).padding(.top, 12) }
                     .background(Theme.canvas)
             } else {
@@ -2542,17 +2649,6 @@ private struct RecentlyArchivedCustomersPage: View {
                     .background(Theme.canvas)
             }
         }
-        .task { await load() }
-    }
-
-    private func load() async {
-        do {
-            records = try await api.fieldCustomers(includeArchived: true)
-            loaded = true
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            self.error = error.localizedDescription
-        }
+        .task(id: session.authorityRevision) { await book.load(api: api, session: session) }
     }
 }

@@ -301,7 +301,7 @@ struct JobCloseoutView: View {
             if case .payment(let payment) = entry.action, payment.jobId == jobID { payment.invoiceId } else { nil }
         } + outbox.recordedPayments.filter { $0.jobId == jobID }.map(\.invoiceId))
         guard let invoices = CloseoutInvoiceEvidence.resolve(
-            listed: listed, paidHere: paidHere, id: { $0.id }, cached: JobDetailCache.invoice,
+            listed: listed, paidHere: paidHere, id: { $0.id }, cached: { JobDetailCache.invoice($0) },
             equivalent: { $0 == $1 }, valid: { $0.jobId == jobID && $0.organizationId == organizationID && $0.customerId == job.customerId }
         ) else { return false }
         var owing: [(String, Int)] = []
@@ -842,9 +842,12 @@ struct JobCloseoutView: View {
     }
 
     private func load() async {
+        let revision = session.authorityRevision
         do {
             let loadedJob = try await api.fieldJob(jobID)
+            guard session.authorityRevision == revision, !Task.isCancelled else { return }
             let loadedCloseout = try await api.fieldCloseout(jobID)
+            guard session.authorityRevision == revision, !Task.isCancelled else { return }
             job = loadedJob
             closeout = loadedCloseout
             outbox.learn(loadedJob)
@@ -853,6 +856,7 @@ struct JobCloseoutView: View {
             error = nil
             await loadBill()
         } catch is CancellationError {} catch {
+            guard session.authorityRevision == revision, !Task.isCancelled else { return }
             if error.isConnectivityFailure {
                 // OF-04: the last copy of this checklist, so it can still be worked without signal.
                 job = job ?? JobDetailCache.job(jobID)

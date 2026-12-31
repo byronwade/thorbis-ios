@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -301,7 +302,8 @@ struct SearchResultsBuilder {
     let canInvoices: Bool
 
     private func customerName(_ id: String?) -> String {
-        customers.first { $0.id == id }?.name ?? customerRecords.first { $0.id == id }?.name ?? "Customer"
+        guard canCustomers else { return "Customer" }
+        return customers.first { $0.id == id }?.name ?? customerRecords.first { $0.id == id }?.name ?? "Customer"
     }
     private func record(_ id: String?) -> CustomerRecord? { customerRecords.first { $0.id == id } }
 
@@ -464,17 +466,21 @@ struct SearchResultsBuilder {
         for result in server ?? [] {
             switch result.resultType {
             case "job":
+                guard canJobs else { continue }
                 if let job = jobs.first(where: { $0.id == result.entityId }) { add(jobHit(job), to: &jobHits) }
                 else { add(serverHit(result), to: &jobHits) }
             case "customer":
+                guard canCustomers else { continue }
                 if let customer = customers.first(where: { $0.id == result.entityId }) { add(customerHit(customer), to: &customerHits) }
                 else if let record = record(result.entityId) {
                     add(customerHit(Customer(id: record.id, name: record.name, archived: record.archived, createdAt: record.createdAt)), to: &customerHits)
                 } else { add(serverHit(result), to: &customerHits) }
             case "estimate":
+                guard canEstimates else { continue }
                 if let estimate = estimates.first(where: { $0.id == result.entityId }) { add(estimateHit(estimate), to: &estimateHits) }
                 else { add(serverHit(result), to: &estimateHits) }
             case "invoice":
+                guard canInvoices else { continue }
                 if let invoice = invoices.first(where: { $0.id == result.entityId }) { add(invoiceHit(invoice), to: &invoiceHits) }
                 else { add(serverHit(result), to: &invoiceHits) }
             default:
@@ -486,7 +492,7 @@ struct SearchResultsBuilder {
                 otherGroups[result.resultType] = list
             }
         }
-        if let phoneMatch { add(customerHit(phoneMatch), to: &customerHits) }
+        if canCustomers, let phoneMatch { add(customerHit(phoneMatch), to: &customerHits) }
         localJobs.forEach { add(jobHit($0), to: &jobHits) }
         localCustomers.forEach { add(customerHit($0), to: &customerHits) }
         localEstimates.forEach { add(estimateHit($0), to: &estimateHits) }
@@ -518,7 +524,7 @@ struct SearchResultsBuilder {
         if let job = jobs.first(where: { terms.isReference($0.shortRef) }) { return jobHit(job) }
         if let estimate = estimates.first(where: { terms.isReference(Self.estimateRef($0.id)) }) { return estimateHit(estimate) }
         if let invoice = invoices.first(where: { terms.isReference(Self.invoiceRef($0.id)) }) { return invoiceHit(invoice) }
-        if let phoneMatch { return customerHit(phoneMatch) }
+        if canCustomers, let phoneMatch { return customerHit(phoneMatch) }
         let wholePhone = customers.filter { terms.isWholePhone(record($0.id)?.phone) }
         if wholePhone.count == 1, let customer = wholePhone.first { return customerHit(customer) }
         let named = customers.filter { $0.name.caseInsensitiveCompare(terms.text) == .orderedSame }
@@ -567,6 +573,46 @@ final class SearchModel: ObservableObject {
     @Published private(set) var submits = 0
     let addresses = JobAddressBook()
     private var loadedFor: String?
+    private weak var readSession: SessionController?
+    private var authorityLink: AnyCancellable?
+    private var consumedInitialQuery = false
+
+    func applyInitialQuery(_ text: String) {
+        guard !consumedInitialQuery else { return }
+        consumedInitialQuery = true
+        if query.isEmpty { query = text }
+    }
+
+    private func observeAuthority(_ session: SessionController) {
+        guard readSession !== session else { return }
+        if authorityLink != nil { retireQuery() }
+        readSession = session
+        clearResults()
+        authorityLink = session.$authorityRevision.dropFirst().sink { [weak self] _ in
+            self?.retireQuery()
+            self?.clearResults()
+        }
+    }
+
+    private func retireQuery() {
+        // A retained Search destination must not reapply a shortcut or send
+        // the prior person's words to the server under the new scope.
+        consumedInitialQuery = true
+        query = ""
+    }
+
+    private func clearResults() {
+        loadedFor = nil
+        server = []
+        serverQuery = ""
+        serverFailed = false
+        phoneMatch = nil
+        customerRecords = nil
+        estimates = nil
+        invoices = nil
+        selection = nil
+        searching = false
+    }
 
     /// Return in the field.
     func submit() { submits += 1 }
@@ -575,7 +621,9 @@ final class SearchModel: ObservableObject {
     func opened() { loadedFor = nil }
 
     func loadRecords(api: APIClient, session: SessionController, store: Store) async {
-        let identity = "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)"
+        observeAuthority(session)
+        let read = SessionRead(session)
+        let identity = "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.authorityRevision)"
         guard loadedFor != identity else { return }
         loadedFor = identity
         let canCustomers = session.can("customer.view", feature: "core_crm")
@@ -585,31 +633,32 @@ final class SearchModel: ObservableObject {
         async let estimateRead: [EstimateRecord]? = canEstimates ? try? await api.fieldEstimates() : nil
         async let invoiceRead: [InvoiceRecord]? = canInvoices ? try? await api.fieldInvoices() : nil
         let (customers, estimates, invoices) = await (customerRead, estimateRead, invoiceRead)
-        guard loadedFor == identity else { return }
+        guard !Task.isCancelled, read.isCurrent(session), loadedFor == identity else { return }
         if let customers { customerRecords = customers }
         if let estimates { self.estimates = estimates }
         if let invoices { self.invoices = invoices }
         if canCustomers {
-            await addresses.load(Array(store.jobs.prefix(60)), api: api, organizationID: session.activeOrganization?.id,
-                                 identity: identity)
+            await addresses.load(Array(store.jobs.prefix(60)), api: api, session: session)
         }
     }
 
     /// The company-wide search, after a pause in typing. A whole phone number also asks the
     /// exact phone lookup the intake form uses, so the right customer can lead.
     func runServer(_ text: String, api: APIClient, session: SessionController) async {
+        observeAuthority(session)
         guard !text.isEmpty, !session.isOffline else { return }
+        let read = SessionRead(session)
         try? await Task.sleep(nanoseconds: 250_000_000)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, read.isCurrent(session) else { return }
         searching = true
-        defer { searching = false }
+        defer { if read.isCurrent(session) { searching = false } }
         let terms = SearchTerms(text)
         let lookPhone = terms.phoneShaped && terms.digits.count >= 7 && session.can("customer.view", feature: "core_crm")
         async let phone: CustomerPhoneLookup? = lookPhone ? try? await api.lookupCustomer(phone: text) : nil
         do {
             let page = try await api.search(text)
             let lookup = await phone
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, read.isCurrent(session), readSession === session else { return }
             server = page.items
             serverQuery = text
             serverFailed = false
@@ -617,7 +666,7 @@ final class SearchModel: ObservableObject {
         } catch is CancellationError {
         } catch {
             _ = await phone
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, read.isCurrent(session), readSession === session else { return }
             serverFailed = true
         }
     }
@@ -705,7 +754,7 @@ private struct SearchScreen: View {
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)
                     .task {
-                        if model.query.isEmpty, !initialQuery.isEmpty { model.query = initialQuery }
+                        model.applyInitialQuery(initialQuery)
                     }
                     .toolbar {
                         if !embedded {
@@ -825,11 +874,12 @@ private struct SearchScreen: View {
                 if hits.indices.contains(selection) { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(hits[selection].id) } }
             }
         }
-        .task(id: terms.text) {
+        .task(id: "\(session.authorityRevision)|\(terms.text)") { [revision = session.authorityRevision] in
+            guard revision == session.authorityRevision, !Task.isCancelled else { return }
             await model.runServer(terms.text, api: api, session: session)
         }
         // Read once per opening, so recent jobs lead with their street and typing answers at once.
-        .task(id: "records|\(session.generation)") {
+        .task(id: "records|\(session.authorityRevision)") {
             await model.loadRecords(api: api, session: session, store: store)
         }
         .onChange(of: model.submits) { openSelected() }

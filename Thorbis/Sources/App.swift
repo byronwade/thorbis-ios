@@ -57,13 +57,19 @@ struct ThorbisApp: App {
         #else
         let pendingMedia = PendingMediaStore.shared
         #endif
-        let store = Store { [weak session] api in
+        let store = Store(session: session) { [weak session] api in
             guard let session else { throw CancellationError() }
             return try await Store.fetchAuthorized(api: api, session: session)
         }
         store.lookUpNames = { [weak session] api, ids in
             guard let session, session.phase == .ready, session.can("customer.view", feature: "core_crm") else { return [:] }
             return await api.customerNames(ids)
+        }
+        let bindReadCaches: @MainActor (String?, String?) -> Void = { [weak session] actorID, organizationID in
+            let scope = actorID != nil && organizationID != nil ? session?.readCacheID : nil
+            JobDetailCache.bind(readCacheID: scope)
+            RecentItems.shared.bind(actorID: actorID, organizationID: organizationID, readCacheID: scope)
+            SpotlightIndex.shared.bind(actorID: actorID, organizationID: organizationID, readCacheID: scope)
         }
         session.onInvalidate = { [weak store, weak pendingMedia] in
             CommsLocalStore.invalidateCached()
@@ -73,6 +79,19 @@ struct ThorbisApp: App {
             JobLiveActivity.retire()
         }
         session.onJobAuthorityRevoked = { JobLiveActivity.retire(); TodaySnapshot.clear() }
+        session.onRevalidatedScopeChange = { [weak session, weak store] in
+            store?.retireWorkspaceReads()
+            bindReadCaches(session?.user?.id, session?.activeOrganization?.id)
+        }
+        session.onReadAuthorityChanged = {
+            DayPrefetch.shared.cancel()
+            JobDetailCache.bind(readCacheID: nil)
+            RecentItems.shared.bind(actorID: nil, organizationID: nil)
+            TodaySnapshot.clear()
+            // A cold launch may not have bound an index yet. Retire the persisted
+            // domain and pending tap even if the new workspace cannot finish loading.
+            SpotlightIndex.shared.clear()
+        }
         session.onSignedOut = { [weak store, weak outbox, weak pendingMedia, weak api] in
             DayPrefetch.shared.cancel()
             api?.savedCopyScope = nil
@@ -92,7 +111,8 @@ struct ThorbisApp: App {
             BillingMoneyIntents().clearAll()
             TeamGoalsCache.clear()
             ReviewRequestsCache.clear()
-            Task { @MainActor in RecentItems.shared.clear(); SpotlightIndex.shared.clear() }
+            RecentItems.shared.clear()
+            SpotlightIndex.shared.clear()
         }
         session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak session] actorID, organizationID in
             if let actorID, let organizationID {
@@ -102,8 +122,7 @@ struct ThorbisApp: App {
             }
             outbox?.bind(actorID: actorID, organizationID: organizationID)
             store?.bindCache(actorID: actorID, organizationID: organizationID, edits: outbox)
-            if let actorID, let organizationID {
-                let scope = SavedCopies.scope(actorID: actorID, organizationID: organizationID)
+            if actorID != nil, organizationID != nil, let scope = session?.savedCopyScope {
                 if api?.savedCopyScope != scope { SavedCopyStore.shared.prune(scope: scope) }
                 api?.savedCopyScope = scope
             } else {
@@ -117,16 +136,13 @@ struct ThorbisApp: App {
             if let actorID, let organizationID, let origin = api?.normalizedOrigin {
                 pendingMedia?.bind(PendingMediaScope(actorID: actorID, organizationID: organizationID, origin: origin))
             } else { pendingMedia?.bind(nil) }
-            Task { @MainActor in
-                RecentItems.shared.bind(actorID: actorID, organizationID: organizationID)
-                SpotlightIndex.shared.bind(actorID: actorID, organizationID: organizationID)
-            }
+            bindReadCaches(actorID, organizationID)
         }
-        store.onRefreshed = { [weak session, weak api] jobs, customers in
-            guard let session, session.phase == .ready else { return }
+        store.onRefreshed = { [weak session, weak api, weak store] jobs, customers in
+            guard let session, session.phase == .ready, store?.workspaceRevision == session.authorityRevision else { return }
             // An emptied list replaces the widgets' old rows; the writer skips an empty store so a
             // cold launch does not flash "No more jobs today".
-            if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.save(TodaySnapshot(items: [], writtenAt: Date())) }
+            if jobs.isEmpty, session.can("job.view", feature: "jobs") { TodaySnapshot.saveAsync(TodaySnapshot(items: [], writtenAt: Date())) }
             if let api { DayPrefetch.shared.start(jobs: jobs, api: api, session: session) }
             SpotlightIndex.shared.replace(jobs: jobs, customers: customers,
                                           includeJobs: session.can("job.view", feature: "jobs"),
@@ -480,33 +496,42 @@ final class Store: ObservableObject {
     private var cacheIdentity: (actorID: String, organizationID: String)?
     var cache = WorkspaceCache()
     private var refreshID = UUID()
+    private weak var session: SessionController?
+    @Published private(set) var workspaceRevision: UUID?
     private let fetch: @MainActor (APIClient) async throws -> ([Job], [Customer])
     var onUnauthorized: (() -> Void)?
 
-    init(fetch: @escaping @MainActor (APIClient) async throws -> ([Job], [Customer]) = { api in
+    init(session: SessionController? = nil, fetch: @escaping @MainActor (APIClient) async throws -> ([Job], [Customer]) = { api in
         async let jobs = api.jobs()
         async let customers = api.customers()
         return try await (jobs, customers)
     }) {
+        self.session = session
         self.fetch = fetch
     }
 
     static func fetchAuthorized(api: APIClient, session: SessionController) async throws -> ([Job], [Customer]) {
         let identity = session.generation
+        let revision = session.authorityRevision
         guard session.phase == .ready else { throw CancellationError() }
-        let jobs = session.can("job.view", feature: "jobs") ? try await api.jobs() : []
-        guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
-        var customers = session.can("customer.view", feature: "core_crm") ? try await api.customers() : []
-        guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
+        let canViewJobs = session.can("job.view", feature: "jobs")
+        let canViewCustomers = session.can("customer.view", feature: "core_crm")
+        async let jobsTask: [Job] = canViewJobs ? api.jobs() : []
+        async let customersTask: [Customer] = canViewCustomers ? api.customers() : []
+        let (jobs, initialCustomers) = try await (jobsTask, customersTask)
+        var customers = initialCustomers
+        guard !Task.isCancelled, session.generation == identity, session.authorityRevision == revision, session.phase == .ready else { throw CancellationError() }
         // Technicians get an empty customer list by design and read each customer through their
         // assigned job, so read the names today's, upcoming and open jobs need, in that order. The
         // first ones come with the jobs; every other one follows once they show (`fillNames`).
         if session.can("customer.view", feature: "core_crm") {
             let known = Set(customers.map(\.id))
             let missing = Array(CustomerNameLookup.order(jobs).open.filter { !known.contains($0) }.prefix(nameBatch))
-            let found = await api.customerNames(missing)
-            customers += missing.compactMap { found[$0] }
-            guard session.generation == identity, session.phase == .ready else { throw CancellationError() }
+            if !missing.isEmpty {
+                let found = await api.customerNames(missing)
+                customers += missing.compactMap { found[$0] }
+                guard !Task.isCancelled, session.generation == identity, session.authorityRevision == revision, session.phase == .ready else { throw CancellationError() }
+            }
         }
         return (jobs, customers)
     }
@@ -528,22 +553,45 @@ final class Store: ObservableObject {
         let missing = order.open.filter { !fresh.contains($0) } + order.finished.filter { !known.contains($0) }
         guard !missing.isEmpty, let lookUpNames else { return }
         let currentGeneration = generation
+        let revision = session?.authorityRevision
         nameFill = Task { [weak self] in
             for start in stride(from: 0, to: missing.count, by: Self.nameBatch) {
+                guard !Task.isCancelled, self?.session?.authorityRevision == revision else { return }
                 let ids = Array(missing[start..<min(start + Self.nameBatch, missing.count)])
                 let found = await lookUpNames(api, ids)
-                guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
+                guard let self, !Task.isCancelled, self.generation == currentGeneration,
+                      self.session?.authorityRevision == revision,
+                      self.session?.can("customer.view", feature: "core_crm") != false else { return }
                 let updated = CustomerNameLookup.keepingRead(self.customers, read: ids.compactMap { found[$0] })
                 if updated != self.customers { self.customers = updated }
             }
             guard let self, let identity = self.cacheIdentity, self.cachedAt == nil else { return }
-            self.cache.save(.init(savedAt: Date(), jobs: self.listedJobs, customers: self.customers),
+            self.cache.save(.init(savedAt: Date(), jobs: self.listedJobs, customers: self.customers, readCacheID: self.session?.readCacheID),
                             actorID: identity.actorID, organizationID: identity.organizationID)
         }
     }
 
     /// Lets a test wait for the names that are read after the jobs show.
     func waitForNames() async { await nameFill?.value }
+
+    /// A narrower scope can leave both list permissions enabled. Retire the old
+    /// rows and their name/address indexes before a replacement read can fail.
+    /// Keep the bound identity, edit subscriptions and pending title overlays.
+    func retireWorkspaceReads() {
+        nameFill?.cancel()
+        nameFill = nil
+        refreshID = UUID()
+        loading = false
+        listedJobs = []
+        jobs = []
+        customers = []
+        cachedAt = nil
+        if let identity = cacheIdentity {
+            cache.remove(actorID: identity.actorID, organizationID: identity.organizationID)
+        }
+        // Keep the old workspaceRevision until the new authorized lists arrive.
+        // GlanceSync uses the mismatch to refresh and suppress stale writes.
+    }
 
     func invalidate() {
         nameFill?.cancel()
@@ -558,6 +606,7 @@ final class Store: ObservableObject {
         error = nil
         loading = false
         cachedAt = nil
+        workspaceRevision = nil
         cacheIdentity = nil
     }
 
@@ -574,10 +623,17 @@ final class Store: ObservableObject {
         }
         cacheIdentity = (actorID, organizationID)
         if listedJobs.isEmpty && customers.isEmpty, let cached = cache.load(actorID: actorID, organizationID: organizationID) {
-            listedJobs = cached.jobs
-            showJobs()
-            customers = cached.customers
-            cachedAt = cached.savedAt
+            // A role can keep both list capabilities while losing access to individual rows.
+            // Never stamp a previous scope's lists with this session's revision.
+            if cached.readCacheID == session?.readCacheID {
+                listedJobs = session?.can("job.view", feature: "jobs") == false ? [] : cached.jobs
+                showJobs()
+                workspaceRevision = session?.authorityRevision
+                customers = session?.can("customer.view", feature: "core_crm") == false ? [] : cached.customers
+                cachedAt = cached.savedAt
+            } else {
+                cache.remove(actorID: actorID, organizationID: organizationID)
+            }
         }
         if let edits {
             edits.$entries.sink { [weak self] entries in self?.followEdits(entries) }.store(in: &editLinks)
@@ -590,6 +646,7 @@ final class Store: ObservableObject {
     @discardableResult
     func refresh(_ api: APIClient) async -> StoreRefreshResult {
         let currentGeneration = generation
+        let revision = session?.authorityRevision
         let requestID = UUID()
         refreshID = requestID
         loading = true
@@ -599,16 +656,21 @@ final class Store: ObservableObject {
             let (newJobs, newCustomers) = try await PerfProbe.measure("store-refresh") {
                 try await SavedCopies.$liveOnly.withValue(true) { try await fetch(api) }
             }
-            guard generation == currentGeneration, refreshID == requestID else { return .superseded }
-            let named = CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: customers)
+            guard !Task.isCancelled, generation == currentGeneration, refreshID == requestID,
+                  session?.authorityRevision == revision else { return .superseded }
+            // A same-session role or scope change also retires names retained for assigned jobs.
+            let known = workspaceRevision == revision ? customers : []
+            let named = session?.can("customer.view", feature: "core_crm") == false ? [] :
+                CustomerNameLookup.keepingKnown(newCustomers, jobs: newJobs, known: known)
             listedJobs = newJobs
             showJobs()
             customers = named
+            workspaceRevision = revision
             error = nil
             cachedAt = nil
             onServerReached?()
             if let identity = cacheIdentity {
-                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named),
+                cache.save(.init(savedAt: Date(), jobs: newJobs, customers: named, readCacheID: session?.readCacheID),
                            actorID: identity.actorID, organizationID: identity.organizationID)
                 onRefreshed?(newJobs, named)
             }
@@ -617,7 +679,8 @@ final class Store: ObservableObject {
         } catch is CancellationError {
             return .superseded
         } catch {
-            guard generation == currentGeneration, refreshID == requestID else { return .superseded }
+            guard !Task.isCancelled, generation == currentGeneration, refreshID == requestID,
+                  session?.authorityRevision == revision else { return .superseded }
             if let problem = error as? Problem, problem.status == 401 {
                 invalidate()
                 onUnauthorized?()
