@@ -62,6 +62,49 @@ final class SessionControllerTests: XCTestCase {
         XCTFail("Expected simultaneous requests for \(paths)")
     }
 
+    func testCloseoutReconcilesAnUnreadableSuccessOrCancelledResponseBeforePostingAgain() async throws {
+        let writer = catalog.replacingOccurrences(of: "customer.view", with: "job.note")
+        let (session, api) = controller([
+            .init(200, activeSession), .init(200, oneOrganization), .init(200, writer), .init(200, readingFeatures)
+        ])
+        await session.restore()
+        let job = "019f0000-0000-7000-8000-0000000000a1"
+        let path = "/v1/jobs/\(job)/notes"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let box = FieldOutbox(directory: dir, defaults: isolatedDefaults())
+        box.bind(actorID: actor, organizationID: first)
+        for cancel in [false, true] {
+            let body = cancel ? "Valve installed" : "Valve ordered"
+            let gate = cancel ? URLProtocolFixture.Gate() : nil
+            URLProtocolFixture.setRoutes([path: .init(201, "{}", gate: gate)])
+            let send = Task { @MainActor in
+                await JobNotePoster.post(body, jobID: job, api: api, session: session, outbox: box)
+            }
+            if let gate {
+                try await waitForRequests([path])
+                send.cancel()
+                gate.release()
+            }
+            let result = await send.value
+            XCTAssertEqual(result, .queued)
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
+            let receipt = try XCTUnwrap(box.entries.first)
+            XCTAssertNotNil(receipt.attemptedSince)
+            XCTAssertFalse(receipt.viaCommand)
+            let now = ISO8601DateFormatter().string(from: Date())
+            let saved = #"{"id":"\#(UUID().uuidString.lowercased())","organizationId":"\#(first)","jobId":"\#(job)","authorUserId":"\#(actor)","body":"\#(body)","createdAt":"\#(now)"}"#
+            URLProtocolFixture.setRoutes([path: .init(200, #"{"items":[\#(saved)]}"#)])
+            await box.drain(api: api, useCommandEndpoint: true)
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+            XCTAssertTrue(box.entries.isEmpty)
+        }
+        URLProtocolFixture.setRoutes([path: .init(403, #"{"title":"Not permitted","status":403}"#)])
+        let refusal = await JobNotePoster.post("New note", jobID: job, api: api, session: session, outbox: box)
+        XCTAssertFalse(refusal.succeeded)
+        XCTAssertTrue(box.entries.isEmpty)
+    }
+
     func testReducedScopeInvalidatesMoneyEvenWhenTheInvoiceCapabilityRemains() async {
         let original = catalog.replacingOccurrences(of: "customer.view", with: "invoice.view")
         let both = readingFeatures.replacingOccurrences(of: "estimates", with: "payments")

@@ -147,6 +147,36 @@ final class InvoicePaymentCollectionTests: XCTestCase {
         XCTAssertFalse(model.hasRecordedCardPresentPayment(tapIntent))
     }
 
+    func testClosedCollectionReconcilesOnlyItsRecordedTapOnTheFullyPaidInvoice() async throws {
+        let key = "tap-paid.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        func terminal() -> TapToPayController {
+            TapToPayController(invoiceID: invoiceID, organizationID: "00000000-0000-4000-8000-000000000002", defaults: defaults)
+        }
+        let card = tapIntent
+        let full = CardPresentIntent(attemptId: card.attemptId, clientSecret: card.clientSecret,
+                                     paymentIntentId: card.paymentIntentId, locationId: card.locationId,
+                                     amount: FieldMoney(amount: 10000, currency: "USD"), expiresAt: card.expiresAt)
+        await terminal().confirmAndRecord(full, confirm: { throw URLError(.timedOut) }) { _ in false }
+        XCTAssertTrue(terminal().blocksOtherMethods)
+        let matching = payment(idempotencyKey: "tap:\(invoiceID):\(card.attemptId)")
+            .replacingOccurrences(of: #""amount":2500"#, with: #""amount":10000"#)
+        let other = matching.replacingOccurrences(of: card.attemptId, with: UUID().uuidString)
+        let api = APIClient(session: URLProtocolFixture.session([
+            .init(200, invoice(amountPaid: 10000)), .init(200, #"{"items":[\#(other)]}"#),
+            .init(200, invoice(amountPaid: 10000)), .init(200, #"{"items":[\#(matching)]}"#)
+        ]), baseURL: "https://app.thorbis.com")
+        let model = InvoicePaymentCollectionModel(api: api, invoiceID: invoiceID, tapReceiptDefaults: defaults)
+        await model.load()
+        XCTAssertEqual(model.outstandingCents, 0)
+        XCTAssertTrue(terminal().blocksOtherMethods)
+        await model.load()
+        XCTAssertTrue(model.hasRecordedCardPresentPayment(full))
+        XCTAssertFalse(terminal().blocksOtherMethods)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "GET", "GET", "GET"])
+    }
+
     func testWorkspaceInvalidationCannotConfirmFormerlyVerifiedTapReceipt() async {
         let receipt = payment(idempotencyKey: "tap:\(invoiceID):\(tapIntent.attemptId)")
         let api = APIClient(session: URLProtocolFixture.session([

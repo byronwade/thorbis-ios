@@ -44,7 +44,7 @@ final class TapToPayController: ObservableObject {
         case failed(String)
     }
 
-    /// Non-secret receipt stored while a confirmed card charge waits on Thorbis's webhook.
+    /// Non-secret receipt saved before confirmation leaves the phone.
     /// Deliberately excludes `clientSecret` so it can never be re-collected or re-confirmed.
     struct PendingCharge: Codable, Equatable {
         let attemptId: String
@@ -87,16 +87,31 @@ final class TapToPayController: ObservableObject {
     private let organizationID: String?
     private let defaults: UserDefaults
     private var intent: CardPresentIntent?
-    private var pendingKey: String { Self.pendingKeyPrefix + "\(organizationID ?? "none").\(invoiceID)" }
+    private static let unknownStatus = "Check the payment status before taking another payment. If the status stays unclear, ask the office to verify it."
+    private static func key(_ invoiceID: String, _ organizationID: String?) -> String {
+        pendingKeyPrefix + "\(organizationID ?? "none").\(invoiceID)"
+    }
+    private var pendingKey: String { Self.key(invoiceID, organizationID) }
+
+    /// A zero-balance invoice may never present its collection sheet again.
+    /// Only freshly verified history for this exact receipt can retire the hold.
+    static func reconcile(invoiceID: String, organizationID: String, defaults: UserDefaults,
+                          recorded: (CardPresentIntent) -> Bool) {
+        let key = Self.key(invoiceID, organizationID)
+        guard let data = defaults.data(forKey: key),
+              let receipt = try? JSONDecoder().decode(PendingCharge.self, from: data),
+              recorded(receipt.asIntent), defaults.data(forKey: key) == data else { return }
+        defaults.removeObject(forKey: key)
+    }
 
     init(invoiceID: String, organizationID: String? = nil, defaults: UserDefaults = .standard) {
         self.invoiceID = invoiceID
         self.organizationID = organizationID
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.pendingKeyPrefix + "\(organizationID ?? "none").\(invoiceID)"),
+        if let data = defaults.data(forKey: Self.key(invoiceID, organizationID)),
            let pending = try? JSONDecoder().decode(PendingCharge.self, from: data) {
             self.intent = pending.asIntent
-            self.phase = .recordingPending("The card was charged. Thorbis is still recording the payment; check status before trying another method.")
+            self.phase = .recordingPending(Self.unknownStatus)
         }
     }
 
@@ -108,20 +123,24 @@ final class TapToPayController: ObservableObject {
     var blocksOtherMethods: Bool { busy || isRecordingPending || phase == .paid }
     var verifiedAmount: FieldMoney? { phase == .paid ? intent?.amount : nil }
 
-    private func persistPending(_ intent: CardPresentIntent) {
+    private func persistPending(_ intent: CardPresentIntent) -> Bool {
         let pending = PendingCharge(attemptId: intent.attemptId, paymentIntentId: intent.paymentIntentId,
                                     locationId: intent.locationId, amount: intent.amount, expiresAt: intent.expiresAt)
+        guard let data = try? JSONEncoder().encode(pending), defaults.object(forKey: pendingKey) == nil else { return false }
+        defaults.set(data, forKey: pendingKey)
+        guard defaults.data(forKey: pendingKey) == data else { return false }
         self.intent = pending.asIntent
-        if let data = try? JSONEncoder().encode(pending) {
-            defaults.set(data, forKey: pendingKey)
-        }
+        return true
     }
 
     private func clearPending() {
-        defaults.removeObject(forKey: pendingKey)
+        guard let intent, let organizationID else { return }
+        Self.reconcile(invoiceID: invoiceID, organizationID: organizationID, defaults: defaults) {
+            $0.attemptId == intent.attemptId && $0.paymentIntentId == intent.paymentIntentId
+        }
     }
 
-    /// Re-checks webhook settlement for a charge that already succeeded. Never starts a new charge.
+    /// Check the original attempt. Never submit a new charge on an uncertain response.
     func checkStatus(refresh: @escaping @MainActor (CardPresentIntent) async -> Bool) async {
         guard isRecordingPending, let intent else { return }
         phase = .recording
@@ -129,7 +148,7 @@ final class TapToPayController: ObservableObject {
             clearPending()
             phase = .paid
         } else {
-            phase = .recordingPending("Thorbis is still recording this card payment. Check again in a moment — don\u{2019}t charge the card twice.")
+            phase = .recordingPending(Self.unknownStatus)
         }
     }
 
@@ -155,9 +174,9 @@ final class TapToPayController: ObservableObject {
             let paymentIntent = try await Terminal.shared.retrievePaymentIntent(clientSecret: intent.clientSecret)
             phase = .waitingForCard
             let collected = try await Terminal.shared.collectPaymentMethod(paymentIntent)
-            phase = .processing
-            _ = try await Terminal.shared.confirmPaymentIntent(collected)
-            await recordConfirmed(intent, refresh: refresh)
+            await confirmAndRecord(intent, confirm: {
+                _ = try await Terminal.shared.confirmPaymentIntent(collected)
+            }, refresh: refresh)
         } catch is CancellationError {
             phase = .idle
         } catch {
@@ -165,15 +184,41 @@ final class TapToPayController: ObservableObject {
         }
     }
 
-    /// Once confirmed, a cancelled polling task must never make this invoice
-    /// chargeable again. A later status check reads the same receipt.
-    func recordConfirmed(_ confirmed: CardPresentIntent,
-                         refresh: @MainActor (CardPresentIntent) async -> Bool) async {
-        persistPending(confirmed)
+    /// A timeout or cancellation during confirmation can hide a successful
+    /// charge. Save a status-only receipt first and fail closed on ambiguity.
+    func confirmAndRecord(_ confirmed: CardPresentIntent,
+                          confirm: @MainActor () async throws -> Void,
+                          refresh: @MainActor (CardPresentIntent) async -> Bool) async {
+        guard organizationID != nil, !Task.isCancelled else { phase = .idle; return }
+        if defaults.object(forKey: pendingKey) != nil {
+            intent = defaults.data(forKey: pendingKey)
+                .flatMap { try? JSONDecoder().decode(PendingCharge.self, from: $0) }?.asIntent
+            phase = .recordingPending(Self.unknownStatus)
+            return
+        }
+        guard persistPending(confirmed) else {
+            phase = .failed("Couldn’t save a payment receipt. Check this invoice before trying again.")
+            return
+        }
+        phase = .processing
+        do {
+            try await confirm()
+        } catch {
+            let nsError = error as NSError
+            if nsError.domain == ErrorDomain, let code = ErrorCode.Code(rawValue: nsError.code),
+               code == .declinedByStripeAPI || code == .declinedByReader {
+                clearPending()
+                intent = nil
+                phase = .failed(Self.message(for: error))
+            } else {
+                phase = .recordingPending(Self.unknownStatus)
+            }
+            return
+        }
         phase = .recording
         for attempt in 0..<20 {
             guard !Task.isCancelled else { break }
-            if await refresh(confirmed) {
+            if let intent, await refresh(intent) {
                 clearPending()
                 phase = .paid
                 return
@@ -182,7 +227,7 @@ final class TapToPayController: ObservableObject {
                 try await Task.sleep(nanoseconds: UInt64(min(1 + attempt, 4)) * 1_000_000_000)
             } catch { break }
         }
-        phase = .recordingPending("The card was charged. Check payment status before taking another payment.")
+        phase = .recordingPending(Self.unknownStatus)
     }
 
     func reset() {

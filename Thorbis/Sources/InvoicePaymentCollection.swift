@@ -58,12 +58,14 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     private let intentStore: InvoicePaymentIntentStore
     private let makeIdempotencyKey: () -> String
     private var acceptedPaymentID: String?
+    private let tapReceiptDefaults: UserDefaults
     private var verifiedHistoryGeneration: UUID?
     private var invoiceReadScope: UUID
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(api: APIClient, invoiceID: String,
          intentStore: InvoicePaymentIntentStore = .shared,
+         tapReceiptDefaults: UserDefaults = .standard,
          makeIdempotencyKey: @escaping () -> String = { UUID().uuidString.lowercased() },
          expectedJobScope: JobDocumentScope? = nil) {
         self.api = api
@@ -71,6 +73,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
         self.invoiceID = invoiceID
         self.expectedJobScope = expectedJobScope
         self.intentStore = intentStore
+        self.tapReceiptDefaults = tapReceiptDefaults
         self.makeIdempotencyKey = makeIdempotencyKey
     }
 
@@ -144,7 +147,8 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     /// receipt nor a zero invoice balance proves that this particular card was recorded.
     func hasRecordedCardPresentPayment(_ intent: CardPresentIntent) -> Bool {
         guard historyComplete, !isLoading, loadError == nil,
-              verifiedHistoryGeneration == api.requestGeneration, let invoice,
+              verifiedHistoryGeneration == api.requestGeneration, !offlineCopy,
+              invoiceReadScope == api.savedCopyScopeRevision, let invoice,
               paymentTotalCents == invoice.amountPaid,
               UUID(uuidString: intent.attemptId) != nil,
               intent.amount.amount > 0, intent.amount.currency == invoice.currency else { return false }
@@ -178,6 +182,10 @@ final class InvoicePaymentCollectionModel: ObservableObject {
         payments = []
         defer {
             isLoading = false
+            if historyComplete, !offlineCopy, let invoice {
+                TapToPayController.reconcile(invoiceID: invoiceID, organizationID: invoice.organizationId,
+                                             defaults: tapReceiptDefaults, recorded: hasRecordedCardPresentPayment)
+            }
             let waiters = loadWaiters
             loadWaiters.removeAll()
             waiters.forEach { $0.resume() }
@@ -1584,8 +1592,8 @@ struct InvoicePaymentCollectionSheet: View {
         case .preparing: "Getting ready…"
         case .waitingForCard: "Hold card near your phone"
         case .processing: "Processing…"
-        case .recording: "Approved · recording payment"
-        case .recordingPending: "Approved · checking status"
+        case .recording: "Checking payment status…"
+        case .recordingPending: "Payment status pending"
         case .paid: "Paid"
         case .unavailable: "Choose another payment method"
         default: "Tap to Pay on iPhone"

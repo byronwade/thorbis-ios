@@ -61,17 +61,20 @@ enum JobNotePoster {
         }
         // Retry the receipt, never a second direct POST after a lost response.
         if session.isOffline || reconcileSince != nil { return queue(attemptedSince: reconcileSince) }
+        guard !Task.isCancelled else { return .failed("The note wasn’t sent. Try again.") }
         let started = Date()
         do {
             _ = try await api.addFieldNote(jobID, body: trimmed)
             return .saved
-        } catch is CancellationError {
-            return .failed("The note wasn’t sent. Try again.")
         } catch {
-            // A timeout or a dropped connection may have reached the server, so the replay looks for
-            // the note from `started` on first. A send that never left the phone is just resent.
-            guard error.isConnectivityFailure else { return .failed(error.localizedDescription) }
-            return queue(attemptedSince: error.neverReachedServer ? nil : started)
+            if error.neverReachedServer { return queue(attemptedSince: nil) }
+            if RetryKey<String>.isDefinite(error) {
+                return .failed(error.localizedDescription)
+            }
+            // Dispatch already started. Cancellation, a malformed 201, a timeout
+            // or a server error can all hide a committed append. The outbox
+            // looks up this actor's matching note before attempting a replay.
+            return queue(attemptedSince: started)
         }
     }
 }

@@ -38,6 +38,32 @@ final class TapToPayReadinessTests: XCTestCase {
         XCTAssertFalse(probed)
     }
 
+    func testUnansweredConfirmationKeepsAStatusOnlyReceiptAcrossRelaunch() async throws {
+        let key = "tap-interrupt.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let receipt = CardPresentIntent(attemptId: UUID().uuidString, clientSecret: "fixture",
+                                        paymentIntentId: "payment", locationId: "store",
+                                        amount: .init(amount: 34_000, currency: "USD"), expiresAt: "expiry")
+        for error in [CancellationError() as Error, URLError(.timedOut)] {
+            let bill = UUID().uuidString
+            let terminal = TapToPayController(invoiceID: bill, organizationID: "company", defaults: defaults)
+            await terminal.confirmAndRecord(receipt, confirm: {
+                XCTAssertTrue(TapToPayController(invoiceID: bill, organizationID: "company", defaults: defaults).blocksOtherMethods)
+                throw error
+            }) { _ in XCTFail("Ambiguous confirmation is not settlement"); return true }
+            XCTAssertTrue(terminal.blocksOtherMethods)
+            XCTAssertNil(terminal.verifiedAmount)
+            let restored = TapToPayController(invoiceID: bill, organizationID: "company", defaults: defaults)
+            XCTAssertTrue(restored.isRecordingPending)
+            await restored.checkStatus { candidate in
+                XCTAssertTrue(candidate.clientSecret.isEmpty)
+                return candidate.attemptId == receipt.attemptId
+            }
+            XCTAssertEqual(restored.verifiedAmount, receipt.amount)
+        }
+    }
+
     func testConfirmedCardStaysExclusiveOnCancellationAndRestoresOnlyItsReceipt() async throws {
         let key = "tap-test.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
@@ -47,7 +73,7 @@ final class TapToPayReadinessTests: XCTestCase {
                                         amount: .init(amount: 34_000, currency: "USD"), expiresAt: "expiry")
         let terminal = TapToPayController(invoiceID: "bill", organizationID: "company", defaults: defaults)
         let settle = Task { @MainActor in
-            await terminal.recordConfirmed(receipt) { _ in
+            await terminal.confirmAndRecord(receipt, confirm: {}) { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
                 return false
             }
