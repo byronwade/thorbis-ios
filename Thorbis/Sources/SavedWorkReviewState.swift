@@ -32,9 +32,31 @@ struct SavedWorkScope: Identifiable, Equatable {
         isCurrent(session: session, api: api, media: media, outbox: outbox) && session.can("job.edit", feature: "jobs")
     }
 
+    /// A note author can verify their own uncertain append, even without
+    /// permission to edit a job. This never grants access to queue replay.
+    func canCheckNote(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> Bool {
+        guard isCurrent(session: session, api: api, media: media, outbox: outbox),
+              session.can("job.note", feature: "jobs") || session.can("job.edit", feature: "jobs"),
+              !outbox.isComposingNote(id),
+              let entry = outbox.entries.first(where: { $0.id == id && $0.actorId == actorID && $0.organizationId == organizationID }),
+              case .note = entry.action else { return false }
+        return entry.checksNoteOnly && entry.state == .pending
+    }
+
+    func checkNote(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) async {
+        await outbox.checkNoteDelivery(id, api: api) {
+            !session.isOffline && canCheckNote(id, session: session, api: api, media: media, outbox: outbox)
+        }
+    }
+
     /// The confirmation retains an ID only; the current refused or stuck row is fetched again.
     @discardableResult
     func discardCommand(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> Bool {
+        if canCheckNote(id, session: session, api: api, media: media, outbox: outbox),
+           let entry = outbox.entries.first(where: { $0.id == id }) {
+            outbox.dismiss(entry)
+            return true
+        }
         guard let entry = reviewableCommand(id, session: session, api: api, media: media, outbox: outbox) else { return false }
         outbox.dismiss(entry)
         return true
@@ -53,6 +75,8 @@ struct SavedWorkScope: Identifiable, Equatable {
         guard canEdit(session: session, api: api, media: media, outbox: outbox),
               let entry = outbox.entries.first(where: { $0.id == id && $0.actorId == actorID && $0.organizationId == organizationID })
         else { return nil }
+        // These receipts use only the read-only check above, never the generic Retry action.
+        guard !entry.checksNoteOnly && !outbox.isComposingNote(id) else { return nil }
         if case .rejected = entry.state { return entry }
         return entry.stuckReason == nil ? nil : entry
     }

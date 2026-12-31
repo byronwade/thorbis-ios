@@ -143,7 +143,9 @@ struct SavedWorkReviewView: View {
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .padding(.top, 12)
                     } else if !editable {
-                        Text("You can review saved work. Your current access doesn't allow retrying or discarding changes.")
+                        Text(session.can("job.note", feature: "jobs")
+                             ? "You can check or discard your own unconfirmed notes. Other changes are read-only."
+                             : "You can review saved work. Your current access doesn't allow retrying or discarding changes.")
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .padding(.top, 12)
                     }
@@ -321,7 +323,7 @@ struct SavedWorkReviewView: View {
                         HStack(spacing: 8) { recoveryButtons(row) }
                     }
                 }
-                .disabled(!editable || busy)
+                .disabled(!canRecover(row) || busy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -344,15 +346,38 @@ struct SavedWorkReviewView: View {
             .foregroundStyle(sending || noSignal ? Theme.foreground : Theme.muted)
     }
 
+    private func canRecover(_ row: SavedWorkRow) -> Bool {
+        if row.state.checksNoteOnly {
+            return scope.canCheckNote(row.originalID, session: session, api: api, media: media, outbox: outbox)
+        }
+        return editable
+    }
+
+    private func checkNote(_ id: String) {
+        guard !busy, !session.isOffline,
+              scope.canCheckNote(id, session: session, api: api, media: media, outbox: outbox) else { return }
+        let operation = UUID(); workID = operation
+        work = Task { @MainActor in
+            defer { finishWork(operation) }
+            await session.revalidate()
+            guard !Task.isCancelled else { return }
+            await scope.checkNote(id, session: session, api: api, media: media, outbox: outbox)
+        }
+    }
+
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.
     @ViewBuilder private func recoveryButtons(_ row: SavedWorkRow) -> some View {
-        Button { retryCommand(row.originalID) } label: {
+        Button {
+            if row.state.checksNoteOnly { checkNote(row.originalID) }
+            else { retryCommand(row.originalID) }
+        } label: {
             Text(row.state.checksNoteOnly ? "Check again" : "Retry").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(row.state.checksNoteOnly ? "Check delivery of \(row.title) again" : "Retry \(row.title)")
         .accessibilityIdentifier("saved-work-retry-\(row.originalID)")
-        Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
+        .disabled(row.state.checksNoteOnly && session.isOffline)
+        Button(role: .destructive) { if canRecover(row) { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
             Text("Discard").paperButton(.secondary, tone: .dangerQuiet)
         }
         .buttonStyle(PressStyle())

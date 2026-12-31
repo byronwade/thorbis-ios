@@ -151,7 +151,7 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     var stuckReason: String? {
         guard state == .pending else { return nil }
         if photoHold?.needsPhotos == true { return OutboxPhotoHold.reason }
-        if protectNoteRetry == true, attempted == true, retry != nil {
+        if protectNoteRetry == true, attempted == true, checksNoteOnly || retry != nil {
             if !checksNoteOnly { return "This note is waiting for the office to confirm its original request." }
             switch matchingNoteSeen {
             case .some(true): return "A matching note is on the job. Check with the office before discarding this copy."
@@ -296,7 +296,8 @@ final class FieldOutbox: ObservableObject {
     /// look collectable again in between.
     private(set) var recordedPayments: [OutboxEntry.PaymentPayload] = []
 
-    private var composingNotes = Set<String>()
+    @Published private var composingNotes = Set<String>()
+    func isComposingNote(_ id: String) -> Bool { composingNotes.contains(id) }
     var pending: [OutboxEntry] { entries.filter { $0.state == .pending } }
     /// Everything on this phone that hasn't reached the server yet.
     var waitingCount: Int { pending.count + waitingPhotos }
@@ -1073,17 +1074,7 @@ final class FieldOutbox: ObservableObject {
                     let earlier = await noteExists(payload, entry: entry, api: api, current: current)
                     guard current() else { return .stop }
                     if entry.protectNoteRetry == true {
-                        // REST has no attempt ID. Even a new live row can
-                        // belong to another device. Only a direct response,
-                        // an ID-correlated command or explicit review may
-                        // settle a protected note. A failed GET is not a
-                        // refusal of the earlier write.
-                        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return .stop }
-                        switch earlier {
-                        case .found: entries[index].matchingNoteSeen = true
-                        case .notFound: entries[index].matchingNoteSeen = false
-                        case .unknown, .failed, .refused: entries[index].matchingNoteSeen = nil
-                        }
+                        recordNoteCheck(entry.id, earlier)
                         return .failed
                     }
                     if let result = settle(entry, after: earlier) { return result }
@@ -1235,6 +1226,34 @@ final class FieldOutbox: ObservableObject {
                 record.createdByUserId == actorID && (JobFiltering.date(record.createdAt).map { $0 >= earliest } ?? true)
         }
         return found ? .found : .notFound
+    }
+
+    /// Check just this receipt. A note author need not be a job editor,
+    /// and reading a note must not send other work from the queue.
+    func checkNoteDelivery(_ id: String, api: APIClient, canCheck: @MainActor () -> Bool) async {
+        guard canCheck(), !Task.isCancelled, !syncing, !isComposingNote(id),
+              let entry = entries.first(where: { $0.id == id }), entry.state == .pending,
+              entry.checksNoteOnly, case .note(let payload) = entry.action else { return }
+        let token = binding, generation = api.requestGeneration, origin = api.normalizedOrigin
+        func current() -> Bool {
+            binding == token && api.requestGeneration == generation && api.normalizedOrigin == origin &&
+                !Task.isCancelled && canCheck()
+        }
+        let result = await noteExists(payload, entry: entry, api: api, current: current)
+        guard current() else { return }
+        recordNoteCheck(id, result)
+        persist()
+    }
+
+    /// REST has no attempt ID. Another phone can create an identical row.
+    /// A failed lookup is not a refusal of the original write, either.
+    private func recordNoteCheck(_ id: String, _ result: EarlierSend) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        switch result {
+        case .found: entries[index].matchingNoteSeen = true
+        case .notFound: entries[index].matchingNoteSeen = false
+        case .unknown, .failed, .refused: entries[index].matchingNoteSeen = nil
+        }
     }
 
     /// Live evidence for manual checks. Only legacy entries infer delivery from a match.

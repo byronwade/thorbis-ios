@@ -361,7 +361,7 @@ final class FieldOutboxTests: XCTestCase {
             let reply = lost ? URLProtocolFixture.Reply(200, #"{"items":[]}"#)
                 : .init(201, noteJSON("Valve", at: Date()))
             let refusal = URLProtocolFixture.Reply(400, #"{"title":"Refused","status":400}"#)
-            let replies = lost ? [refusal, reply] : [refusal, reply]
+            let replies = [refusal, reply]
             await box.drain(api: api(replies), useCommandEndpoint: true, retryNow: true)
             XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), lost ? ["POST", "GET"] : ["POST", "POST"])
             let path = "/v1/jobs/\(jobA)/notes"
