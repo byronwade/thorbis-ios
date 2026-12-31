@@ -403,7 +403,13 @@ struct WorkspaceGateView: View {
                                 if index > 0 { WellDivider(leading: PaperCardMetrics.inset + 40) }
                                 Button {
                                     opening = organization.id
-                                    Task { await session.selectOrganization(id: organization.id); opening = nil; dismiss() }
+                                    Task {
+                                        await session.selectOrganization(id: organization.id)
+                                        opening = nil
+                                        if session.activeOrganization?.id == organization.id {
+                                            dismiss()
+                                        }
+                                    }
                                 } label: {
                                     WorkspaceChoiceRow(title: organization.name, current: current) {
                                         if opening == organization.id {
@@ -1037,6 +1043,7 @@ struct CompanyDetailsForm: View {
                                     .buttonStyle(RowPressStyle())
                                     WellDivider(leading: PaperCardMetrics.inset + 38)
                                 }
+                                #if DEBUG
                                 NavigationLink { CompanyFeaturesView().thorbisBackButton() } label: {
                                     PaperListRow(leading: .icon("square.grid.2x2"), title: "Plan and features") {
                                         PaperChevron()
@@ -1044,6 +1051,7 @@ struct CompanyDetailsForm: View {
                                     }
                                 }
                                 .buttonStyle(RowPressStyle())
+                                #endif
                             }
                         }
                         .padding(.top, 22)
@@ -1509,7 +1517,9 @@ struct BusinessSetupView: View {
             if OperatingFacts.offered(profile.profile) { rows.append(.hours) }
             if session.can("job.view", feature: "jobs") { rows.append(.checklists) }
             if MenuItem.notices.permitted(session) { rows.append(.notices) }
-            if editsSettings { rows.append(.workflows) }
+            if editsSettings && (session.isFeatureOn(AlphaFeature.jobTexts) || PushNotifications.receivesMorningDigest(session)) {
+                rows.append(.workflows)
+            }
             return rows
         }
         var team: [BusinessPlace] {
@@ -1594,7 +1604,7 @@ struct BusinessSetupView: View {
             NavigationLink(value: PaperRoute.notices) { placeLabel(.bizBell, "Notification rules", "Who hears about booked and changed jobs") }
                 .buttonStyle(RowPressStyle())
         case .workflows:
-            NavigationLink { WorkflowsView().thorbisBackButton() } label: { placeLabel(.bizWorkflows, "Workflows") }
+            NavigationLink { WorkflowsView().thorbisBackButton() } label: { placeLabel(.bizWorkflows, "Automatic updates") }
                 .buttonStyle(RowPressStyle())
                 .accessibilityIdentifier("settings-workflows")
         case .team:

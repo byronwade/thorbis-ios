@@ -244,7 +244,8 @@ final class PriceBookPickerUITests: XCTestCase {
 
     /// Paper 33: the invoice picker is one of Add materials' three ways in, and search stays with them.
     func testInvoicePickerShowsAddMaterialsSegments() {
-        let app = openPriceBook()
+        let app = launchInvoiceEditor(textSize: "UICTContentSizeCategoryL")
+        openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         for name in ["Scan", "Paste", "Price book"] {
@@ -252,6 +253,20 @@ final class PriceBookPickerUITests: XCTestCase {
             XCTAssertTrue(segment.waitForExistence(timeout: 5), "\(name) is one of the picker's segments")
         }
         XCTAssertTrue(app.buttons["price-book-done"].exists, "Showing the segments leaves the picker open")
+    }
+
+    func testInvoiceMaterialsChooserPreservesAllModesAtAccessibilityLarge() {
+        let app = launchInvoiceEditor(textSize: "UICTContentSizeCategoryAccessibilityL")
+        openPicker(in: app, addItem: "invoice-add-item")
+        let modes = app.buttons["Showing Price book"].firstMatch
+        XCTAssertTrue(modes.waitForExistence(timeout: 10))
+        app.waitForPriceBookFocus()
+        modes.tap()
+        for name in ["Scan", "Paste", "Price book"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 5), name)
+        }
+        app.buttons["Paste"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Showing Paste"].firstMatch.waitForExistence(timeout: 10))
     }
 
     func testInvoicePickerCanAddAnItemBeyondTheFirstFifty() {
@@ -416,10 +431,11 @@ final class PriceBookPickerUITests: XCTestCase {
         return Int(header.label.components(separatedBy: "·").last?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
     }
 
-    private func launchInvoiceEditor() -> XCUIApplication {
+    private func launchInvoiceEditor(textSize: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "invoice-editor", "--paper-preview-catalog-pages"]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         XCTAssertTrue(app.staticTexts["Edit invoice"].waitForExistence(timeout: 20))
         return app

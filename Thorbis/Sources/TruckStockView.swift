@@ -236,10 +236,9 @@ struct TruckStockView: View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
             Button { editor = TruckStockEditorRequest() } label: {
-                PaperIcon(.plusLight, size: 20)
+                PaperIcon(.plusLight, size: 20, color: Theme.onInk)
                     .frame(width: 50, height: 50)
-                    .background(Theme.panel, in: Circle())
-                    .background(Theme.quietFill, in: Circle())
+                    .background(Theme.ink, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(PressStyle())

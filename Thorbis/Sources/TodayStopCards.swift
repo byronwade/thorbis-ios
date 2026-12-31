@@ -424,8 +424,8 @@ private struct TodayStopCard<Commit: View>: View {
                                                         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
                 meta {
                     Text(TodayStopOrder.firstLine(index: index, total: total, time: time, isNext: isNext))
-                        .font(Theme.font(14, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(Theme.brandText)
+                        .font(Theme.font(13, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
                     if showsStatus {

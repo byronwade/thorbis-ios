@@ -197,7 +197,7 @@ struct MoneyHomeView: View {
         PaperHeader(title: "Money", subtitle: officeSubtitle)
             .environment(\.paperMenuButton, false)
         if let error { ErrorBanner(message: error) { await load() } }
-        PaperSearchBar(placeholder: "Search or ask") { EmptyView() }
+        PaperSearchBar(placeholder: "Search") { EmptyView() }
             .paperCardMargin()
             .padding(.top, 2)
         PaperTabs(options: ["This week", "Month", "Quarter"], selection: $period).padding(.top, 16)

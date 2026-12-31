@@ -190,7 +190,7 @@ struct InviteMemberSheet: View {
             #endif
         }
         .sheet(isPresented: $pickingRole) {
-            RolePickerSheet(current: role, allowed: Set(roles.map(\.id))) { role = $0 }
+            SheetSurface { RolePickerSheet(current: role, allowed: Set(roles.map(\.id))) { role = $0 } }
         }
         // MA-16: a typed address is not lost to a stray swipe.
         .interactiveDismissDisabled(busy || !email.isEmpty)

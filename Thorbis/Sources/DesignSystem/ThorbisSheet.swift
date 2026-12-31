@@ -208,7 +208,7 @@ struct PaperTaskBar: View {
             .accessibilityLabel(cancelAccessibilityLabel ?? cancelTitle)
             .modifier(OptionalIdentifier(identifier: cancelIdentifier))
             Spacer(minLength: 8)
-            if titleInRow { titleText.lineLimit(1).fixedSize(); Spacer(minLength: 8) }
+            if titleInRow { titleText.lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true); Spacer(minLength: 8) }
             if let commit {
                 Button(action: commit.action) {
                     PaperButtonLabel(title: commit.title, tone: .ink, busy: commit.busy)

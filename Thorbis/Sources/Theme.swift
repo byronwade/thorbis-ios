@@ -331,9 +331,9 @@ private struct CommitGround: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         content
-            .foregroundStyle(type.opacity(on ? 1 : 0.8))
-            .tint(type)
-            .background(fill.opacity(on ? 1 : 0.4), in: shape)
+            .foregroundStyle(on ? type : Theme.subtle)
+            .tint(on ? type : Theme.subtle)
+            .background(on ? fill : Theme.fill, in: shape)
             .overlay(shape.inset(by: 0.5).stroke(LinearGradient(colors: [Color.white.opacity(pressed || !on ? 0 : 0.22), .clear],
                                                                 startPoint: .top, endPoint: .center), lineWidth: 1))
             .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))

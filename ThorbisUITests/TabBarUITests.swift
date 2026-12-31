@@ -34,12 +34,20 @@ final class TabBarUITests: XCTestCase {
             XCTAssertEqual(item.label, word, "Tab \(id) says \(word)", file: file, line: line)
             XCTAssertTrue(item.isHittable, "\(id) is visible", file: file, line: line)
             XCTAssertGreaterThanOrEqual(item.frame.height, 56, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(item.frame.width, 44, file: file, line: line)
             XCTAssertTrue(screen.contains(item.frame), "\(id) is fully on screen", file: file, line: line)
             widths.append(item.frame.width)
         }
-        // Equal slots in the pill: the width less the 16pt margins, the two 56pt round buttons with
-        // their 8pt gaps, and the pill's inset.
-        let expected = (screen.width - 32 - 2 * (56 + 8) - 8) / CGFloat(words.count)
+        // The pill fills the gap between Search and Settings, with an 8pt gap and 4pt inset per side.
+        let search = app.buttons["bar-search"].frame
+        let settings = app.buttons["bar-account"].frame
+        XCTAssertEqual(search.minX - screen.minX, 12, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(screen.maxX - settings.maxX, 12, accuracy: 1, file: file, line: line)
+        for button in [search, settings] {
+            XCTAssertEqual(button.width, 48, accuracy: 1, file: file, line: line)
+            XCTAssertEqual(button.height, 48, accuracy: 1, file: file, line: line)
+        }
+        let expected = (settings.minX - search.maxX - 2 * (8 + 4)) / CGFloat(words.count)
         for width in widths { XCTAssertEqual(width, expected, accuracy: 2, "Equal full-width slots", file: file, line: line) }
     }
 

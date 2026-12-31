@@ -72,13 +72,21 @@ struct DashboardTile: View {
     var detail: String? = nil
     /// Paper 52 draws the office tiles' figure in 28 Bold; 58 in 26.
     var figureSize: CGFloat = 26
+    /// Distinguishes tappable KPI cards from static summary tiles.
+    var showsChevron: Bool = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-            Text(value).font(Theme.font(figureSize, weight: .bold)).tracking(-0.02 * figureSize)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                if showsChevron {
+                    Spacer(minLength: 0)
+                    PaperIcon(.chevronRight, size: 12, color: Theme.muted).accessibilityHidden(true)
+                }
+            }
+            Text(value).font(Theme.monoFont(figureSize, weight: .medium)).tracking(-0.02 * figureSize)
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.6)
             if let delta {
@@ -170,7 +178,7 @@ struct DashboardAmountRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let note { Text(note).font(Theme.font(13)).foregroundStyle(Theme.muted) }
-                Text(amount).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
+                Text(amount).font(Theme.moneyFont(.row)).foregroundStyle(Theme.foreground)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
         }
@@ -305,25 +313,32 @@ enum DashboardBooks {
         return sent.reduce(0) { $0 + total($1) } / sent.count
     }
 
-    /// Of the estimates sent in the interval, the share approved, in whole percent; nil with none sent.
-    static func closeRate(_ estimates: [EstimateRecord], in interval: DateInterval) -> Int? {
+    /// Sent and approved estimate counts in the interval.
+    static func estimateApprovalCounts(_ estimates: [EstimateRecord], in interval: DateInterval) -> (sent: Int, approved: Int) {
         let sent = estimates.filter { estimate in
             guard estimate.status != "draft", let date = JobFiltering.date(estimate.sentAt) else { return false }
             return date >= interval.start && date < interval.end
         }
-        guard !sent.isEmpty else { return nil }
-        return Int((Double(sent.filter { $0.status == "approved" }.count) / Double(sent.count) * 100).rounded())
+        return (sent.count, sent.filter { $0.status == "approved" }.count)
+    }
+
+    /// Of the estimates sent in the interval, the share approved, in whole percent; nil with none sent.
+    static func closeRate(_ estimates: [EstimateRecord], in interval: DateInterval) -> Int? {
+        let counts = estimateApprovalCounts(estimates, in: interval)
+        guard counts.sent > 0 else { return nil }
+        return Int((Double(counts.approved) / Double(counts.sent) * 100).rounded())
     }
 }
 
 /// Paper 52/58: a dashboard's header carries Search as its right-hand circle (no create button).
-/// The circle opens the shell's Search; where the shell offers none (iPad column, pushed) it is absent.
+/// Hidden when Bottom Bar mode already floats Search at the bottom.
 struct DashboardHeader: View {
     let title: String
     let subtitle: String
+    @EnvironmentObject private var layout: MenuLayout
 
     var body: some View {
         // The shared header draws Search: in its own top row on a place root, in the bar otherwise.
-        PaperHeader(title: title, subtitle: subtitle, showsSearch: true)
+        PaperHeader(title: title, subtitle: subtitle, showsSearch: !layout.usesBottomBar)
     }
 }

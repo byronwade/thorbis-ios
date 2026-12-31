@@ -99,7 +99,7 @@ struct RelatedLink: Identifiable {
     let title: String
     var detail: String? = nil
     var hint: String? = nil
-    let action: () -> Void
+    var action: (() -> Void)? = nil
 }
 
 /// The records a page belongs with, as quiet chips directly under its header: the same place on a
@@ -111,44 +111,49 @@ struct RelatedRow: View {
 
     var body: some View {
         if !links.isEmpty {
-            Group {
-                if typeSize.isAccessibilitySize {
-                    // Large text: the pills wrap onto their own lines instead of scrolling sideways.
-                    FlowRow(spacing: 8, lineSpacing: 0) { pills }
-                        .padding(.horizontal, 16)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) { pills }.padding(.horizontal, 16)
-                    }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Related")
-            .accessibilityIdentifier("record-related")
+            FlowRow(spacing: 8, lineSpacing: 8) { pills }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Related")
+                .accessibilityIdentifier("record-related")
         }
     }
 
     @ViewBuilder private var pills: some View {
         ForEach(links) { link in
-            Button(action: link.action) {
-                (Text(link.title).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+            if let action = link.action {
+                Button(action: action) {
+                    (Text(link.title).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                     + Text(link.detail.map { " \u{00B7} \($0)" } ?? "").font(Theme.font(13)).foregroundStyle(Theme.muted))
+                        .monospacedDigit()
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .frame(minWidth: 44, minHeight: PaperControl.chipHeight)
+                        // A capsule on one line; at large text the words wrap and the ends stay round.
+                        .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: PaperControl.chipHeight / 2, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: PaperControl.chipHeight / 2, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel([link.title, link.detail].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityHint(link.hint ?? "Opens it")
+                .accessibilityIdentifier(link.id)
+            } else {
+                (Text(link.title).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                  + Text(link.detail.map { " \u{00B7} \($0)" } ?? "").font(Theme.font(13)).foregroundStyle(Theme.muted))
                     .monospacedDigit()
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .frame(minWidth: 44, minHeight: PaperControl.chipHeight)
-                    // A capsule on one line; at large text the words wrap and the ends stay round.
-                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: PaperControl.chipHeight / 2, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: PaperControl.chipHeight / 2, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .frame(minHeight: 44, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel([link.title, link.detail].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityIdentifier(link.id)
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel([link.title, link.detail].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityHint(link.hint ?? "Opens it")
-            .accessibilityIdentifier(link.id)
         }
     }
 }
@@ -299,13 +304,15 @@ struct MarkedDetail: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let mark {
-                Circle().fill(mark).frame(width: 6, height: 6).accessibilityHidden(true)
+                Circle().fill(mark).frame(width: 6, height: 6)
+                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3 }
+                    .accessibilityHidden(true)
             }
             Text(text).font(Theme.font(13)).monospacedDigit()
                 .foregroundStyle(mark == nil ? Theme.muted : Theme.subtle)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

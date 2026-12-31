@@ -143,7 +143,14 @@ final class PublicEstimateActionModel: ObservableObject {
     /// so the screen can say it in the customer's words instead of the raw text.
     private(set) var loadFailure: Error?
     private(set) var actionFailure: Error?
-    @Published var selectedOptionID: String?
+    @Published var selectedOptionID: String? {
+        didSet {
+            guard oldValue != selectedOptionID else { return }
+            consent = false
+            actionError = nil
+            actionFailure = nil
+        }
+    }
     @Published var signerName = ""
     @Published var consent = false
     @Published var changeMessage = ""

@@ -11,9 +11,11 @@ struct InvoicePaymentLinkView: View {
     let isCreating: Bool
     let canCreate: Bool
     let error: String?
+    var linkByText = false
     let onCreate: () -> Void
     let onDone: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// Nil while the code is being drawn. `image` is nil when the link is too long to draw as a code.
     @State private var renderedCode: (url: URL, image: CGImage?)?
     @State private var copiedURL: URL?
@@ -25,12 +27,15 @@ struct InvoicePaymentLinkView: View {
                 // customer in 15 muted, the code on a white card, the scan caption and the waiting line,
                 // then the link.
                 VStack(alignment: .center, spacing: 20) {
-                    PaperPageTitle(title: "Scan to pay", columnInset: Theme.gutter)
+                    PaperPageTitle(title: linkByText ? "Send pay link" : "Scan to pay", columnInset: Theme.gutter)
                     VStack(spacing: 0) {
-                        Text(money(model.outstandingCents ?? 0, currency: model.invoice?.currency ?? "USD"))
+                        let balanceLabel = (model.historyComplete && model.loadError == nil)
+                            ? model.outstandingCents.map { money($0, currency: model.invoice?.currency ?? "USD") }
+                            : nil
+                        Text(balanceLabel ?? "—")
                             .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
                             .lineLimit(1).minimumScaleFactor(0.5)
-                            .accessibilityLabel("Balance due \(money(model.outstandingCents ?? 0, currency: model.invoice?.currency ?? "USD"))")
+                            .accessibilityLabel(balanceLabel.map { "Balance due \($0)" } ?? "Checking balance due")
                         Text("\(invoiceReference) \u{00B7} \(customerName)")
                             .font(Theme.font(15)).foregroundStyle(Theme.muted)
                             .multilineTextAlignment(.center)
@@ -52,9 +57,9 @@ struct InvoicePaymentLinkView: View {
                         model.paymentTotalCents != model.invoice?.amountPaid {
                         Button { Task { await model.load() } } label: {
                             Label("Check payment status", systemImage: "arrow.clockwise")
-                                .font(Theme.font(15, weight: .medium))
-                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .paperButton(.secondary, tone: .quiet, fills: true)
                         }
+                        .buttonStyle(PressStyle())
                         .disabled(model.isLoading || isCreating)
                         .accessibilityIdentifier("check-invoice-payment-status")
                     }
@@ -108,9 +113,13 @@ struct InvoicePaymentLinkView: View {
     private func handoff(at date: Date) -> some View {
         switch invoiceState {
         case .paid:
-            Label("Invoice paid", systemImage: "checkmark.circle.fill")
-                .font(Theme.font(22, weight: .bold)).foregroundStyle(Theme.success)
-                .accessibilityIdentifier("invoice-payment-confirmed")
+            Label {
+                Text("Invoice paid").foregroundStyle(Theme.foreground)
+            } icon: {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
+            }
+            .font(Theme.font(22, weight: .bold))
+            .accessibilityIdentifier("invoice-payment-confirmed")
         case .changed:
             recovery("Invoice changed", message: "The balance or invoice status has changed. Use a new link for the current balance.")
         case .ready:
@@ -143,25 +152,29 @@ struct InvoicePaymentLinkView: View {
                         .accessibilityHidden(true)
                 }
                 // Paper 39C: the caption as wide as the code, then the waiting line with its spinner.
-                Text("Ask the customer to scan with their phone camera")
+                Text(linkByText
+                     ? "Tap below to text or share this checkout link. The code also works in person."
+                     : "Ask the customer to scan with their phone camera")
                     .font(Theme.font(15)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 240)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 240)
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(Theme.brandText)
+                    ProgressView().controlSize(.small)
                         .accessibilityHidden(true)
                     Text("Waiting for payment")
                         .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
-                Button(copiedURL == url ? "Link copied" : "Copy link") {
+                Button {
                     UIPasteboard.general.string = url.absoluteString
                     copiedURL = url
+                } label: {
+                    Text(copiedURL == url ? "Link copied" : "Copy link")
+                        .paperButton(.secondary, tone: .quiet, fills: true)
                 }
-                .font(Theme.font(15, weight: .medium))
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .buttonStyle(PressStyle())
                 Text("Expires \(expiration.stampLabel())")
                     .font(Theme.font(12)).foregroundStyle(Theme.subtle)
             case .expired:
@@ -180,7 +193,8 @@ struct InvoicePaymentLinkView: View {
            model.paymentTotalCents == model.invoice?.amountPaid, invoiceState == .ready,
            case .ready(let url, _) = PaymentLinkPresentation(link: payLink, at: date) {
             ShareLink(item: url) {
-                Text("Text the link instead").paperButton(.commit, tone: .quiet, fills: true)
+                Text(linkByText ? "Text payment link" : "Share payment link")
+                    .paperButton(.commit, tone: linkByText ? .ink : .quiet, fills: true)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("share-invoice-payment-link")

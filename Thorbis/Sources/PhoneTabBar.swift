@@ -97,12 +97,17 @@ extension PaperGlyph {
     static let tabMenu = PaperGlyph(box: 20, [.stroke("M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H16.5", 1.6)])
     static let tabMore = PaperGlyph(box: 20, [.circle(4.5, 10, 1.5), .circle(10, 10, 1.5), .circle(15.5, 10, 1.5)])
 
+    /// Clean dollar-coin mark for Money in the dock (avoids the rectangular camera look).
+    static let tabMoney = PaperGlyph(box: 20, [.circle(10, 10, 7.25, 1.6),
+                                               .stroke("M10 6V14M12.3 8.1C12 7.2 11.1 6.8 10 6.8C8.6 6.8 7.8 7.5 7.8 8.4C7.8 9.4 8.7 9.8 10 10C11.4 10.2 12.3 10.6 12.3 11.7C12.3 12.7 11.3 13.3 10 13.3C8.8 13.3 7.9 12.8 7.6 11.9", 1.5)])
+
     /// A place's mark in the dock: 18A's own where it draws one, else the drawer's.
     static func tab(_ item: MenuItem) -> PaperGlyph {
         switch item {
         case .schedule: .tabCalendar
         case .jobs: .tabJobs
         case .customers: .tabPeople
+        case .money: .tabMoney
         default: .place(symbol: item.symbol) ?? .tabMore
         }
     }
@@ -133,9 +138,11 @@ struct PhoneTabBar: View {
     var openAccount: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
-    /// The side margins: the standard 16.
-    static let margin: CGFloat = 16
-    /// The round buttons and the pill share one height.
+    /// Side margin keeps every pill button at least 44pt wide even on 375pt phones.
+    static let margin: CGFloat = 12
+    /// Round Search / Account buttons sized so 5 pill slots keep >=44pt width on 375pt screens.
+    static let roundSize: CGFloat = 48
+    /// The pill's height.
     static let height: CGFloat = 56
 
     /// A place not in the bar (opened from the menu, a link or a notification) lights the menu.
@@ -186,7 +193,7 @@ struct PhoneTabBar: View {
                              @ViewBuilder content: () -> some View) -> some View {
         Button(action: action) {
             content()
-                .frame(width: Self.height, height: Self.height)
+                .frame(width: Self.roundSize, height: Self.roundSize)
                 .background(Theme.panel, in: Circle())
                 .overlay { Circle().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }
                 .contentShape(Circle())
@@ -216,11 +223,12 @@ struct PhoneTabBar: View {
                 // The whole slot takes the tap, not just the circle.
                 .frame(maxWidth: .infinity, minHeight: Self.height)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(title)
         .accessibilityValue(value ?? "")
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             PaperIcon(glyph, size: 22)
             Text(title)

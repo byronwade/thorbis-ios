@@ -117,7 +117,9 @@ struct NewJobSheet: View {
     // Who goes
     @State private var tech: FieldAssignee?
     @State private var people: [FieldAssignee] = []
+    @State private var peopleLoaded = false
     @State private var peopleProblem: Error?
+    @State private var confirmDiscard = false
 
     /// The one key of this form's job, and of the customer added in it, the same on every try
     /// (`NewRecordKey`). A customer that was saved spends their key: the next one added gets a new one.
@@ -224,10 +226,7 @@ struct NewJobSheet: View {
                             techSection.id("book-job-tech")
                         }
                         if let error {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .font(Theme.font(13))
-                                .foregroundStyle(Theme.destructive)
-                                .fixedSize(horizontal: false, vertical: true)
+                            ProblemLine(message: error)
                                 .accessibilityIdentifier("new-job-error")
                             if savedJob != nil && retryLeft {
                                 Button("Try again") { Task { await book() } }
@@ -258,8 +257,21 @@ struct NewJobSheet: View {
                 }
             }
             .foregroundStyle(Theme.foreground).background(Theme.canvas).buttonStyle(.plain)
-            // Paper 75: the one commit is the brand circle in the header, so typing never hides it.
             .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PaperActionBar(title: savedJob == nil ? "Book job" : "Try saving again",
+                               busy: busy,
+                               disabled: !session.can("job.create", feature: "jobs") || session.isOffline,
+                               disabledReason: bookDisabledReason,
+                               identifier: "book-job-commit") {
+                    if savedJob == nil && !canBook { showProblems(); return }
+                    Task { await book() }
+                }
+            }
+            .thorbisConfirm("Discard this new job?",
+                            message: "What you typed won\u{2019}t be saved.",
+                            isPresented: $confirmDiscard,
+                            actions: [ThorbisConfirmAction("Discard", role: .destructive) { dismiss() }])
             .onAppear(perform: start)
             .onChange(of: draft.customerID) { _, _ in callerProblem = nil; needsSiteChoice = false }
             .onChange(of: newName) { _, _ in callerProblem = nil }
@@ -307,7 +319,9 @@ struct NewJobSheet: View {
     private var topBar: some View {
         let workspace = session.activeOrganization?.name ?? "Workspace"
         return HStack(spacing: 8) {
-            Button { dismiss() } label: { CreamCircleLabel(symbol: "xmark") }
+            Button {
+                if savedJob == nil && hasTypedAnything { confirmDiscard = true } else { dismiss() }
+            } label: { CreamCircleLabel(symbol: "xmark") }
             .accessibilityLabel("Cancel new job").disabled(busy)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
@@ -324,7 +338,7 @@ struct NewJobSheet: View {
             .accessibilityLabel("New job in \(workspace)")
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            commit
+            Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
     }
@@ -364,19 +378,19 @@ struct NewJobSheet: View {
         return FlowRow(spacing: 8, lineSpacing: 4) {
             composerChip(customerName ?? "Customer", symbol: "person", isSet: customerName != nil,
                          spoken: customerName.map { "Customer, \($0)" } ?? "Customer, not chosen") {
-                withAnimation { reader.scrollTo("book-job-caller-section", anchor: .top) }
+                withMotion { reader.scrollTo("book-job-caller-section", anchor: .top) }
                 if draft.customerID.isEmpty && !addingCustomer { focus = .caller }
             }
             if canAssign {
                 composerChip(scheduleChipTitle ?? "Schedule", symbol: "clock", isSet: scheduleChipTitle != nil,
                              spoken: scheduleChipTitle.map { "Schedule, \($0)" } ?? "Schedule, not set") {
                     focus = nil
-                    withAnimation { reader.scrollTo("book-job-when", anchor: .top) }
+                    withMotion { reader.scrollTo("book-job-when", anchor: .top) }
                 }
                 composerChip(tech?.displayName ?? "Assignee", symbol: "person.badge.plus", isSet: tech != nil,
                              spoken: tech.map { "Assignee, \($0.displayName)" } ?? "Assignee, nobody yet") {
                     focus = nil
-                    withAnimation { reader.scrollTo("book-job-tech", anchor: .top) }
+                    withMotion { reader.scrollTo("book-job-tech", anchor: .top) }
                 }
             }
         }
@@ -469,7 +483,7 @@ struct NewJobSheet: View {
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.muted)
-                                    .frame(width: 32, height: 32).contentShape(Rectangle())
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .accessibilityLabel("Clear search")
                         }
@@ -596,7 +610,7 @@ struct NewJobSheet: View {
                 Text("New customer").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                 Spacer()
                 Button("Search instead") { addingCustomer = false; focus = .caller }
-                    .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.brandText).frame(minHeight: 32)
+                    .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.brandText).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .disabled(busy)
             }
             .padding(.horizontal, 4).padding(.bottom, -6)
@@ -610,7 +624,7 @@ struct NewJobSheet: View {
             // Email, account type and how they like to be reached stay one tap away.
             Button { showFullCustomer = true } label: {
                 Text("More details (email, account, prefers)…").font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.brandText)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .disabled(busy)
             if !NewCustomerSave.nameFits(newName) {
@@ -839,8 +853,10 @@ struct NewJobSheet: View {
             .disabled(busy || techSaved)
             if let peopleProblem {
                 loadProblem("The team list didn't load.", peopleProblem) { await loadPeople() }
-            } else if people.isEmpty {
+            } else if !peopleLoaded {
                 Text("Loading the team…").font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
+            } else if people.isEmpty {
+                Text("No techs available to assign.").font(Theme.font(13)).foregroundStyle(Theme.muted).padding(.horizontal, 4)
             }
         }
     }
@@ -891,30 +907,10 @@ struct NewJobSheet: View {
             && session.can("job.create", feature: "jobs")
     }
 
-    /// The one commit is never pre-disabled (design.thorbis.com "Don't lock the commit"): pressed
-    /// with something missing, it says what under the field. Paper 75 draws it as the header's
-    /// brand circle with an up arrow; while saving the arrow gives way to a turning mark.
-    private var commit: some View {
-        let allowed = session.can("job.create", feature: "jobs")
-        return Button {
-            if savedJob == nil && !canBook { showProblems(); return }
-            Task { await book() }
-        } label: {
-            ZStack {
-                CreamCircleLabel(symbol: savedJob == nil ? "arrow.up" : "arrow.clockwise", ink: true)
-                    .opacity(busy ? 0 : 1)
-                if busy {
-                    ProgressView()
-                        .frame(width: 44, height: 44)
-                        .tint(Theme.onInk).background(Theme.ink, in: Circle())
-                }
-            }
-            .opacity(allowed ? 1 : 0.4)
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(savedJob == nil ? "Book job" : "Try saving again")
-        .accessibilityIdentifier("book-job-commit")
-        .disabled(busy || !allowed)
+    private var bookDisabledReason: String? {
+        if !session.can("job.create", feature: "jobs") { return "Your role can\u{2019}t book jobs." }
+        if session.isOffline { return "Booking a job needs signal." }
+        return nil
     }
 
     /// Says what's missing under each field, and moves to the first one.
@@ -997,16 +993,19 @@ struct NewJobSheet: View {
 
     private func loadPeople() async {
         peopleProblem = nil
-        guard canAssign else { people = []; return }
+        peopleLoaded = false
+        guard canAssign else { people = []; peopleLoaded = true; return }
         let generation = session.generation
         do {
             let team = try await api.fieldAssignees()
             guard session.generation == generation, !Task.isCancelled else { return }
             people = team
+            peopleLoaded = true
         } catch {
             guard session.generation == generation, !Task.isCancelled else { return }
             people = []
             peopleProblem = error
+            peopleLoaded = true
         }
     }
 

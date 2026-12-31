@@ -602,6 +602,59 @@ final class EstimateBuilderTests: XCTestCase {
         XCTAssertNil(lines.discountPreview("10.125", percent: true, storesGroups: false))
     }
 
+    func testItemDestinationsCannotCollideWithANumberedPackageName() {
+        func destinations(_ names: [String]) -> [(title: String, subtitle: String?)] {
+            names.enumerated().map { index, name in
+                EstimateRevisionOptionDraft(id: String(index), title: name, description: "", lines: [])
+            }.itemDestinations
+        }
+        let unique = destinations([" Good ", "Better", "Best"])
+        XCTAssertEqual(unique.map { $0.title }, ["Good", "Better", "Best"])
+        XCTAssertEqual(unique[0].subtitle, "Option 1")
+
+        let collision = destinations(["Option 2 · Best", "Best", " best "])
+        XCTAssertEqual(collision.map { $0.title }, ["Option 1 · Option 2 · Best", "Option 2 · Best", "Option 3 · best"])
+        XCTAssertTrue(collision.allSatisfy { $0.subtitle == nil })
+        XCTAssertEqual(destinations(["", "Option 1"]).map { $0.title }, ["Option 1", "Option 2 · Option 1"])
+        XCTAssertEqual(destinations([" ", ""]).map { $0.title }, ["Option 1", "Option 2"])
+    }
+
+    func testOptionDiscountFollowsOnlyItsOwnMaterialsAndMemberPrice() {
+        for grouped in [false, true] {
+            var lines: [EstimateRevisionLineDraft] = []
+            lines.addPriceBookItem(item(1, "Valve", kind: "material", cents: 10_000))
+            lines.addCreditLine(EstimateDiscount.words(percent: "10"), cents: 1_000, storesGroups: grouped)
+            let other = EstimateRevisionOptionDraft(id: "other", title: "Other", description: "",
+                                                    lines: [.init(description: "Inspection", quantity: "1", unitPrice: "75.00")])
+            let original = [EstimateRevisionOptionDraft(id: "repair", title: "Repair", description: "", lines: lines), other]
+            var options = [other, original[0]]
+            options[1].lines.addPriceBookItem(item(2, "Pipe", kind: "material", cents: 10_000))
+            options.settlePercentDiscounts(after: original, storesGroups: grouped, memberPricing: nil)
+            XCTAssertEqual(options[0], other)
+            XCTAssertEqual(options[1].lines.subtotal(), 18_000)
+            XCTAssertEqual(options[1].lines.creationLines(storesGroups: grouped).first { $0.unitPrice.amount < 0 }?.unitPrice.amount, -2_000)
+            XCTAssertTrue(options.awaitingMemberPrice(for: "member", pricedCustomerID: "previous"))
+            let member = MemberPricing(isMember: true, discountPercent: 20, membership: nil)
+            options.repricePercentDiscounts(from: nil, to: member, storesGroups: grouped)
+            XCTAssertFalse(options.awaitingMemberPrice(for: "member", pricedCustomerID: "member"))
+            XCTAssertEqual(options[1].lines.memberTotal(member), 14_400)
+            XCTAssertEqual(options[1].lines.first(where: \.isCredit)?.lineTotal, -1_600)
+            XCTAssertEqual(options[0], other)
+            options.repricePercentDiscounts(from: member, to: nil, storesGroups: grouped)
+            XCTAssertEqual(options[1].lines.subtotal(), 18_000)
+        }
+    }
+
+    func testOptionMembershipCheckDoesNotCombineUnrelatedPackages() {
+        var catalog: [EstimateRevisionLineDraft] = []
+        catalog.addPriceBookItem(item(1, "Valve", kind: "material", cents: 10_000))
+        var manual = [EstimateRevisionLineDraft(description: "Visit", quantity: "1", unitPrice: "100.00")]
+        manual.addCreditLine(EstimateDiscount.words(percent: "10"), cents: 1_000)
+        let options = [EstimateRevisionOptionDraft(id: "valve", title: "Valve", description: "", lines: catalog),
+                       EstimateRevisionOptionDraft(id: "visit", title: "Visit", description: "", lines: manual)]
+        XCTAssertFalse(options.awaitingMemberPrice(for: "customer", pricedCustomerID: nil))
+    }
+
     func testChangingCustomerRepricesOnlyCurrentPercentageCreditsBeforePresentation() throws {
         let member = MemberPricing(isMember: true, discountPercent: 20, membership: nil)
         for groups in [false, true] {

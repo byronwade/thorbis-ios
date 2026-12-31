@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     /// Saved on this phone: the review of what has not synced yet (it used to hang off the gear).
     @State private var reviewScope: SavedWorkScope?
+    @State private var showWorkspace = false
     @Environment(\.dismiss) private var dismiss
     @State private var notifications: UNAuthorizationStatus?
     /// Paper 65 "Saved signature · On file": whether this person has drawn one on this phone.
@@ -42,7 +43,8 @@ struct SettingsView: View {
                     AccountPageTitle(title: "Settings", underBar: false)
 
                     // Paper 65: the person, then a chevron into Account and data (67).
-                    AccountGroup(title: "Account") {
+                    let showsCompany = session.organizations.count > 1
+                    AccountGroup(title: "Account", framed: showsCompany) {
                         NavigationLink { AccountAndDataView().thorbisBackButton() } label: {
                             AccountPersonRow(name: session.user?.name ?? session.user?.email ?? "Account",
                                              email: session.user?.name == nil ? nil : session.user?.email)
@@ -51,13 +53,21 @@ struct SettingsView: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityHint("Opens Account and data")
                         .accessibilityIdentifier("settings-account-data")
+                        if showsCompany {
+                            WellDivider(leading: AccountRow<EmptyView>.dividerInset)
+                            Button { showWorkspace = true } label: {
+                                AccountRow(glyph: .bizCompany, glyphSize: 18, title: "Company", value: session.activeOrganization?.name)
+                            }
+                            .buttonStyle(RowPressStyle())
+                            .accessibilityIdentifier("settings-company-switcher")
+                        }
                     }
                     .padding(.top, 20)
 
                     // Paper 65 draws three category switches and Quiet hours here; the server keeps
                     // no per-person choices yet, so this is the one real row: the phone's own
                     // permission, opening My notifications (65C).
-                    AccountGroup(title: "Notifications") {
+                    AccountGroup(title: "Notifications", framed: false) {
                         NavigationLink { MyNotificationsView().thorbisBackButton() } label: {
                             AccountRow(glyph: .setBell, title: "My notifications", value: notificationLabel)
                         }
@@ -85,14 +95,16 @@ struct SettingsView: View {
 
                     // Paper 65 "Work preferences": the person's own saved signature. Offline mode has
                     // no switch: the app always keeps jobs for low signal.
-                    AccountGroup(title: "Work preferences") {
+                    let workOnPhone = savedWork
+                    let showsBusiness = reachesBusinessSettingsHere
+                    AccountGroup(title: "Work preferences", framed: workOnPhone != nil || showsBusiness) {
                         NavigationLink { SavedSignatureView().thorbisBackButton() } label: {
                             AccountRow(glyph: .setPencil, title: "Saved signature", value: signatureOnFile ? "On file" : "Not set")
                         }
                         .buttonStyle(RowPressStyle())
                         .accessibilityIdentifier("settings-saved-signature")
                         // Work this phone still holds, with its review. Shown only while there is some.
-                        if let savedWork {
+                        if let savedWork = workOnPhone {
                             WellDivider(leading: AccountRow<EmptyView>.dividerInset)
                             Button { reviewScope = savedWorkScope } label: {
                                 AccountRow(symbol: savedWork.needsPerson ? "exclamationmark.triangle" : "arrow.triangle.2.circlepath",
@@ -109,7 +121,7 @@ struct SettingsView: View {
                         }
                         // Owners have Business settings in their menu; everyone else who may open
                         // one of its pages gets the row here.
-                        if reachesBusinessSettingsHere {
+                        if showsBusiness {
                             WellDivider(leading: AccountRow<EmptyView>.dividerInset)
                             NavigationLink(value: PaperRoute.businessSetup) {
                                 AccountRow(glyph: .bizCompany, glyphSize: 18, title: "Business settings")
@@ -132,8 +144,14 @@ struct SettingsView: View {
                     }
 
                     AccountGroup(title: "App") {
+                        NavigationLink { WhatsNewHistoryView().thorbisBackButton() } label: {
+                            AccountRow(symbol: "sparkles", glyphColor: Theme.muted, title: "What\u{2019}s new")
+                        }
+                        .buttonStyle(RowPressStyle())
+                        .accessibilityIdentifier("settings-whats-new")
+                        WellDivider(leading: AccountRow<EmptyView>.dividerInset)
                         NavigationLink(value: PaperRoute.help) {
-                            AccountRow(glyph: .setHelp, title: "Help and support", end: .arrowOut)
+                            AccountRow(glyph: .setHelp, title: "Help and support")
                         }
                         .buttonStyle(RowPressStyle())
                         .accessibilityIdentifier("settings-help")
@@ -166,12 +184,15 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .paperDestinations()
             .sheet(item: $reviewScope) { value in SheetSurface { SavedWorkReviewView(scope: value) } }
+            .sheet(isPresented: $showWorkspace) { SheetSurface { WorkspaceSelectionView() } }
             .onChange(of: reviewScope?.isCurrent(session: session, api: api, media: pendingMedia, outbox: outbox) ?? true) { _, valid in
                 if !valid { reviewScope = nil }
             }
             .sheet(isPresented: $confirmSignOut) {
-                SignOutSheet(company: session.activeOrganization?.name, warning: signOutWarning) {
-                    Task { dismiss(); await session.signOut() }
+                SheetSurface {
+                    SignOutSheet(company: session.activeOrganization?.name, warning: signOutWarning) {
+                        Task { dismiss(); await session.signOut() }
+                    }
                 }
             }
             .task {
@@ -225,6 +246,7 @@ struct SignOutSheet: View {
     let warning: String
     let signOut: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var height: CGFloat = 320
 
     private var unsynced: Bool { SignOutLoss.isNamed(in: warning) }
@@ -265,7 +287,10 @@ struct SignOutSheet: View {
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .background(Theme.warningSurface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             }
-            HStack(spacing: 10) {
+            let buttons = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            buttons {
                 Button { dismiss() } label: {
                     Text("Cancel").paperButton(.commit, tone: .quiet, fills: true)
                 }
@@ -391,7 +416,7 @@ private struct SettingsThemeSketch: View {
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 5) {
-                Capsule().fill(Theme.brand).frame(width: 14, height: 5)
+                Capsule().fill(Theme.chosen).frame(width: 14, height: 5)
                 Capsule().fill(line).frame(width: 12, height: 4)
                 Capsule().fill(line).frame(width: 12, height: 4)
                 Spacer(minLength: 0)
@@ -405,7 +430,7 @@ private struct SettingsThemeSketch: View {
                 Capsule().fill(line).frame(width: 34, height: 4)
                 Capsule().fill(line).frame(width: 22, height: 4)
                 Spacer(minLength: 0)
-                Capsule().fill(Theme.brand).frame(height: 9)
+                Capsule().fill(Theme.ink).frame(height: 9)
             }
             .padding(6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

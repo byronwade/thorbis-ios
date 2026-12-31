@@ -73,7 +73,8 @@ struct SavedWorkReviewView: View {
                             // Paper 73A/73B: the back circle alone at the leading edge; "Keep working"
                             // under the list is the other way out.
                             ThorbisToolbarItem(placement: .topBarLeading) {
-                                ThorbisBackButton(action: { close() }).accessibilityIdentifier("saved-work-done")
+                                PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.card) { close() }
+                                    .accessibilityIdentifier("saved-work-done")
                             }
                         }
                 }
@@ -86,7 +87,7 @@ struct SavedWorkReviewView: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
-        .thorbisSheetSurface()
+        .paperPageGround()
         .presentationDragIndicator(.visible)
         .onChange(of: current) { _, valid in if !valid { discardID = nil; close() } }
         .onChange(of: editable) { _, allowed in
@@ -115,14 +116,14 @@ struct SavedWorkReviewView: View {
 
     private var review: some View {
         let state = snapshot
-        let refused = rejectedCount(state)
+        let attention = state.attentionCount
         let total = state.totalCount
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                // Paper 73A / 73B: a 34 Bold heading and one 15 muted line that counts. Refused
-                // changes lead ("Needs your attention"); otherwise it is the outbox.
-                PaperPageTitle(title: refused > 0 ? "Needs your attention" : "Saved on this phone",
-                               subtitle: refused > 0 ? "\(refused) \(refused == 1 ? "change" : "changes") could not be saved"
+                // Paper 73A / 73B: a 34 Bold heading and one 15 muted line that counts. Items
+                // needing attention (refused, stuck, or failed media) lead.
+                PaperPageTitle(title: attention > 0 ? "Needs your attention" : "Saved on this phone",
+                               subtitle: attention > 0 ? "\(attention) \(attention == 1 ? "item needs" : "items need") attention"
                                    : (total > 0 ? "\(total) \(total == 1 ? "thing" : "things") waiting to send"
                                                 : "Review saved changes, photos and scans by job."),
                                columnInset: PaperCardMetrics.margin)
@@ -159,7 +160,7 @@ struct SavedWorkReviewView: View {
                 }
                 .padding(.horizontal, 4)
                 if state.groups.isEmpty {
-                    Text(state.isSending ? "Waiting for the current sync to finish." : "No pending items listed for this workspace.")
+                    Text(state.isSending ? "Waiting for the current sync to finish." : "Nothing waiting to send.")
                         .font(Theme.font(15)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 4).padding(.top, 12)
                         .accessibilityIdentifier("saved-work-empty")
@@ -188,7 +189,7 @@ struct SavedWorkReviewView: View {
                 // Paper's footnote under the list. Left out while a payment recorded on this phone
                 // is still waiting here, so the line never contradicts the list above it.
                 if total > 0 && !hasQueuedPayment {
-                    Text(refused > 0 ? "Money never moves while you are offline." : "Payments are never taken while you are offline.")
+                    Text(attention > 0 ? "Money never moves while you are offline." : "Payments are never taken while you are offline.")
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).padding(.top, 12)
@@ -208,20 +209,29 @@ struct SavedWorkReviewView: View {
         .background(Theme.canvas).foregroundStyle(Theme.foreground)
     }
 
-    /// Paper 73B's two answers: "Send now" on the brand pill, "Keep working" on the fill pill under
-    /// it. Both 50 tall, 8 apart.
+    /// Paper 73B's two answers: "Send now" on the ink commit (when items exist), "Keep working" on the quiet pill under it.
     private var actionButtons: some View {
-        VStack(spacing: 8) {
-            Button { startSync() } label: {
-                ZStack {
-                    Text("Send now")
-                    if busy { HStack { ProgressView(); Spacer() } }
+        let total = snapshot.totalCount
+        let sendReason: String? = !editable ? "Your role can\u{2019}t retry saved changes."
+            : (session.isOffline ? "Sending needs signal." : nil)
+        return VStack(spacing: 8) {
+            if total > 0 {
+                Button { startSync() } label: {
+                    ZStack {
+                        Text("Send now")
+                        if busy { HStack { ProgressView(); Spacer() } }
+                    }
+                    .inkCommit()
                 }
-                .inkCommit()
+                .buttonStyle(PressStyle())
+                .disabled(!editable || session.isOffline || busy)
+                .accessibilityHint(sendReason ?? "")
+                .accessibilityIdentifier("saved-work-sync")
+                if let sendReason, !busy {
+                    Text(sendReason).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
             }
-            .buttonStyle(PressStyle())
-            .disabled(!editable || session.isOffline || busy)
-            .accessibilityIdentifier("saved-work-sync")
             Button { close() } label: {
                 Text("Keep working").paperButton(.commit, tone: .quiet, fills: true)
             }
@@ -336,10 +346,10 @@ struct SavedWorkReviewView: View {
         .accessibilityLabel("Retry \(row.title)")
         .accessibilityIdentifier("saved-work-retry-\(row.originalID)")
         Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
-            Text("Dismiss").paperButton(.secondary, tone: .quiet)
+            Text("Discard").paperButton(.secondary, tone: .dangerQuiet)
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("Dismiss \(row.title)")
+        .accessibilityLabel("Discard \(row.title)")
         .accessibilityIdentifier("saved-work-dismiss-\(row.originalID)")
     }
 

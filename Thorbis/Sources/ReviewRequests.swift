@@ -88,9 +88,9 @@ enum ReviewRequestsCache {
 @MainActor
 final class ReviewRequestsModel: ObservableObject {
     @Published var linkDraft = ""
-    @Published var askForReviews = true
+    @Published var askForReviews = false
     @Published private(set) var savedLink: String?
-    @Published private(set) var savedOn = true
+    @Published private(set) var savedOn = false
     @Published private(set) var loaded = false
     @Published private(set) var saving = false
     @Published private(set) var waitingToSync = false
@@ -113,6 +113,7 @@ final class ReviewRequestsModel: ObservableObject {
 
     /// What the owner reads under the switch.
     var summary: String {
+        guard loaded else { return "Checking current setting…" }
         if !askForReviews { return "Off. No review texts are sent." }
         if savedLink == nil, linkDraft.trimmingCharacters(in: .whitespaces).isEmpty {
             return "On once you add your review link."
@@ -158,8 +159,14 @@ final class ReviewRequestsModel: ObservableObject {
             if let cached = cached(organizationID: organizationID) {
                 savedLink = cached.link
                 savedOn = cached.on
-            } else if !error.isTransientServerFailure {
-                loadError = error.localizedDescription
+            } else {
+                // Never default the switch to "On" when neither server nor cache answered.
+                loadError = error.isTransientServerFailure
+                    ? "Couldn\u{2019}t load review request settings. Check your connection and try again."
+                    : error.localizedDescription
+                waitingToSync = !pending.changes(actorID: actorID, organizationID: organizationID).isEmpty
+                loaded = false
+                return
             }
         }
         // Queued changes are what the owner last chose; show them over the server's values.
@@ -241,7 +248,7 @@ final class ReviewRequestsModel: ObservableObject {
                     savedLink = confirmed?.link
                 } else {
                     switchError = error.localizedDescription
-                    savedOn = confirmed?.on ?? true
+                    savedOn = confirmed?.on ?? false
                     askForReviews = savedOn
                 }
             }
@@ -258,14 +265,21 @@ struct ReviewRequestsView: View {
     @FocusState private var editingLink: Bool
 
     private var canEdit: Bool { session.can("organization.settings.edit") }
+    private var enabled: Bool { session.isFeatureOn(AlphaFeature.jobTexts) }
 
     var body: some View {
         ScrollView {
             // As Notification rules (Paper 96): the title in 34 Bold, one muted line, then cards
             // on the canvas with their 13 Semibold labels.
             VStack(alignment: .leading, spacing: 0) {
-                PaperPageTitle(title: "Review requests", subtitle: "One text after an invoice is paid", columnInset: PaperCardMetrics.margin)
+                PaperPageTitle(title: "Review requests", subtitle: enabled ? "One text after an invoice is paid" : "Not enabled for this company", columnInset: PaperCardMetrics.margin)
                     .padding(.bottom, 16)
+                if !enabled {
+                    Text("Review request texts aren\u{2019}t available for this company yet.")
+                        .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                } else {
                 if let error = model.loadError {
                     InlineProblem(message: error).padding(.horizontal, 4).padding(.bottom, 12)
                 }
@@ -328,9 +342,10 @@ struct ReviewRequestsView: View {
                         .padding(PaperCardMetrics.inset)
                     }
                 }
+                }
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 32)
-            .disabled(!canEdit || !model.loaded)
+            .disabled(!canEdit || !model.loaded || !enabled)
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Theme.foreground)
@@ -338,7 +353,7 @@ struct ReviewRequestsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             // The commit is the brand pill at the foot, there once something changed.
-            if canEdit, model.dirty || model.saving {
+            if enabled, canEdit, model.dirty || model.saving {
                 PaperActionBar(title: "Save", busy: model.saving) {
                     editingLink = false
                     Task {
@@ -351,7 +366,8 @@ struct ReviewRequestsView: View {
             }
         }
         .sensoryFeedback(.success, trigger: saved)
-        .task(id: session.isOffline) {
+        .task(id: "\(session.isOffline)|\(enabled)") {
+            guard enabled else { return }
             await model.load(api: api, actorID: session.user?.id, organizationID: session.activeOrganization?.id)
         }
     }

@@ -172,6 +172,7 @@ struct PublicEstimateActionView: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .accessibilityLabel("Issued estimate document preview")
             }
+            .padding(.top, 8)
         } else if let lines = action.scopeLines, !lines.isEmpty {
             // Paper 39E: the lines on one card with hairlines between, then the total row.
             VStack(spacing: 0) {

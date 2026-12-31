@@ -97,8 +97,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Approve and sign")).firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.collectionViews["customer-document-pages"].waitForNonExistence(timeout: 5), "The review must replace the document pages")
         XCTAssertTrue(app.buttons["Not today"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 5))
+        returnToDocumentPages(app)
         app.buttons["Choose a job document"].tap()
         app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
@@ -125,8 +124,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         XCTAssertTrue(review.waitForExistence(timeout: 15))
         thorbisStableButton(app, "customer-book-review-sign").tap()
         XCTAssertTrue(app.scrollViews["customer-estimate-presentation-00000000-0000-4000-8000-000000002218"].waitForExistence(timeout: 15))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
+        returnToDocumentPages(app)
         app.buttons["Choose a job document"].tap()
         app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
@@ -134,7 +132,11 @@ final class CustomerDocumentBookUITests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
         sign.tap()
-        app.navigationBars.buttons.firstMatch.tap()
+        // The staff job's navigation bar stays underneath the customer window.
+        // Leave the active invoice while its signing request is still in flight.
+        let back = app.navigationBars["INV-002209"].buttons["Back"]
+        XCTAssertTrue(app.thorbisWaitToReach(back, timeout: 5))
+        back.tap()
         XCTAssertTrue(app.scrollViews["customer-job-documents-list"].waitForExistence(timeout: 10))
         XCTAssertTrue(estimate.waitForExistence(timeout: 10))
         let canReopen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: estimate)
@@ -162,8 +164,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["customer-book-review-sign"].waitForExistence(timeout: 15))
         thorbisStableButton(app, "customer-book-review-sign").tap()
         XCTAssertTrue(app.scrollViews["customer-estimate-presentation-00000000-0000-4000-8000-000000002218"].waitForExistence(timeout: 15))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
+        returnToDocumentPages(app)
         app.buttons["Choose a job document"].tap()
         app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
@@ -192,8 +193,7 @@ final class CustomerDocumentBookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["customer-book-review-sign"].waitForExistence(timeout: 15))
         thorbisStableButton(app, "customer-book-review-sign").tap()
         XCTAssertTrue(app.scrollViews["customer-estimate-presentation-00000000-0000-4000-8000-000000002218"].waitForExistence(timeout: 15))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10))
+        returnToDocumentPages(app)
         app.buttons["Choose a job document"].tap()
         app.buttons["INV-002209"].tap()
         let sign = app.buttons["Sign for the work"]
@@ -267,6 +267,26 @@ final class CustomerDocumentBookUITests: XCTestCase {
         }
         XCTAssertTrue(title.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["customer-book-review-sign"].waitForExistence(timeout: 10))
+    }
+
+    func testSelectedPackageAmountCarriesThroughToUnsignedPad() {
+        let app = jobEstimateFixture(withOptions: true)
+        let choose = app.buttons["Choose Sample package"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        choose.tap()
+        let review = app.buttons["customer-review-choice"]
+        XCTAssertEqual(review.label, "Review Sample package · $250.00")
+        review.tap()
+        let approve = app.buttons["customer-estimate-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        XCTAssertEqual(approve.label, "Approve Sample package · $250.00")
+        approve.tap()
+        let pad = app.descendants(matching: .any)["customer-estimate-signature-pad"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 10))
+        XCTAssertEqual(pad.value as? String, "Signature required")
+        let submit = app.buttons["customer-estimate-submit-approval"]
+        XCTAssertEqual(submit.label, "Approve $250.00")
+        XCTAssertFalse(submit.isEnabled)
     }
 
     func testApprovedBookShowsOnlySignedPackageReceipt() {
@@ -411,6 +431,14 @@ final class CustomerDocumentBookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Go back"].exists)
         let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in membershipReads() > before }, object: receipt)
         XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 15), .completed)
+    }
+
+    private func returnToDocumentPages(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        // The bar's leading control can leave the whole book. The review owns its return action.
+        let back = app.buttons["Back to job documents"]
+        XCTAssertTrue(app.thorbisWaitToReach(back, timeout: 10), file: file, line: line)
+        back.tap()
+        XCTAssertTrue(app.staticTexts["customer-document-position"].waitForExistence(timeout: 10), file: file, line: line)
     }
 
     private func jobEstimateFixture(failRefresh: Bool = false, withOptions: Bool = false, receiptFixture: Bool = false, wrongReceipt: Bool = false, retireReceipt: Bool = false, removeLinkAfterReceipt: Bool = false, removeLinkOnReturn: Bool = false) -> XCUIApplication {

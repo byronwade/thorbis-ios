@@ -92,7 +92,7 @@ private struct SearchRouteContent: View {
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return HStack(spacing: 8) {
             PaperIcon(.search, size: 18, color: model.query.isEmpty ? Theme.muted : Theme.foreground)
-            TextField("Search or ask", text: $model.query, prompt: .placeholder("Search or ask"))
+            TextField("Search", text: $model.query, prompt: .placeholder("Search"))
                 .font(Theme.font(16))
                 .focused($fieldFocused)
                 .submitLabel(.search)

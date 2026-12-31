@@ -72,6 +72,19 @@ enum TechJobStep: Equatable {
     }
 }
 
+/// Field mode's post-arrival visit stage (TF-01..TF-12): the tech stays on Working until they
+/// explicitly open Wrap up, or until the job's completion invoice is fully settled.
+enum FieldVisitStage: Int, Equatable {
+    case working = 2
+    case wrapUp = 3
+    case paid = 4
+
+    static func resolve(paid: Bool, wrapUpOpen: Bool) -> FieldVisitStage {
+        if paid { return .paid }
+        return wrapUpOpen ? .wrapUp : .working
+    }
+}
+
 enum TechJobFlow {
     /// Status steps that move the call forward, in the order they happen. Pause, reschedule and
     /// dispatch-back are never the next step (TF-04); they stay on the job as rows.
@@ -214,7 +227,7 @@ extension TechJobStep {
 /// One thing "Add to job" can offer (Paper 22's rows, plus the money moves a tech reaches for
 /// at any stage).
 enum JobAddKind: String, Equatable, CaseIterable {
-    case estimate, showEstimate, invoice, openInvoice, payment, plan, photo, checklist, note, contact
+    case estimate, showEstimate, invoice, openInvoice, material, payment, plan, photo, checklist, note, contact
 }
 
 /// What "Add to job" offers. The server refuses none of these by job stage (only a canceled job
@@ -229,6 +242,8 @@ enum JobAddOffer {
         var canCreateInvoice = false
         /// The job has an invoice this person may open.
         var canOpenInvoice = false
+        /// Adds parts or labor from the price book onto the job's bill or draft estimate.
+        var canAddMaterial = false
         /// Something is owed on an issued invoice and this person may take the payment.
         var canCollect = false
         var canAddMedia = false
@@ -247,6 +262,7 @@ enum JobAddOffer {
             if inputs.canCreateEstimate { billing.append(.estimate) }
             if inputs.canShowEstimates { billing.append(.showEstimate) }
             if inputs.canCreateInvoice { billing.append(.invoice) } else if inputs.canOpenInvoice { billing.append(.openInvoice) }
+            if inputs.canAddMaterial { billing.append(.material) }
             if inputs.canCollect { billing.append(.payment) }
             if inputs.canAddPlan { billing.append(.plan) }
             if inputs.canAddMedia { onTheJob.append(.photo) }

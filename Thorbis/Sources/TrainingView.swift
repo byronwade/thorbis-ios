@@ -349,7 +349,7 @@ struct TrainingView: View {
         guard !credentials.isEmpty else { return "Licenses, certifications and courses" }
         let count = credentials.count == 1 ? "1 license" : "\(credentials.count) licenses"
         let due = credentials.filter { CredentialExpiry(expiresOn: $0.expiresOn, today: today).needsAttention }.count
-        return due == 0 ? "\(count) \u{00B7} all in date" : "\(count) \u{00B7} \(due) need attention"
+        return due == 0 ? "\(count) \u{00B7} all in date" : "\(count) \u{00B7} \(due) \(due == 1 ? "needs" : "need") attention"
     }
 
     var body: some View {

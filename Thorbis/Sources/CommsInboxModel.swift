@@ -173,6 +173,10 @@ struct CommsInboxAccess: Equatable {
 
     var visible: Bool { workspace || notices || calls }
 
+    /// Whether the Messages menu entry should appear alongside Notifications. When only
+    /// job booking notices are enabled, Notifications already owns that feed.
+    var showsMessagesMenu: Bool { workspace || calls }
+
     var sections: [CommsInboxSection] {
         var sections: [CommsInboxSection] = [.all]
         if calls { sections += [.calls, .voicemail] }

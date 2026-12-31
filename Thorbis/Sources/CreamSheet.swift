@@ -650,18 +650,17 @@ struct PlaceRow: View {
                 if let count { PlaceCountLabel(count: count) }
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: max(44, height), alignment: .leading)
             .background {
                 if here { RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Theme.sidebarAccent) }
             }
-            // A 40pt row still takes a 44pt touch: the target reaches 2pt past the row each way.
-            .contentShape(Rectangle().inset(by: min(0, (height - 44) / 2)))
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
         }
         .buttonStyle(RowPressStyle())
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(count?.spoken ?? "")
-        .accessibilityAddTraits(here ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(here ? .isSelected : [])
         .accessibilityIdentifier(id)
     }
 }

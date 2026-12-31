@@ -65,7 +65,7 @@ private struct ReportExportMenu: ViewModifier {
                 }
             }
             .sheet(isPresented: $choosing) {
-                ReportExportSheet(exports: exports) { export in open(export) }
+                SheetSurface { ReportExportSheet(exports: exports) { export in open(export) } }
             }
             .sheet(isPresented: Binding(get: { preview.url != nil }, set: { if !$0 { preview.clear() } })) {
                 if let url = preview.url { NativeDocumentPreview(url: url).ignoresSafeArea() }

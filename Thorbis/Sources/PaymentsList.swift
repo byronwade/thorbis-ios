@@ -257,7 +257,7 @@ struct CompanyPaymentsView: View {
                     wideBar
                 } else {
                     // Paper 54A: the period chip in the field, the filter circle choosing the period.
-                    PlaceSearchField(query: $search, placeholder: "Search or ask", chips: periodChips, identifier: "payments-search") {
+                    PlaceSearchField(query: $search, placeholder: "Search", chips: periodChips, identifier: "payments-search") {
                         ThorbisMenu(items: periodMenu, title: "Show", accessibilityLabel: "Choose the period") {
                             PaperFilterCircle(active: false)
                         }

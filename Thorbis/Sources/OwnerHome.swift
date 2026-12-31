@@ -132,6 +132,7 @@ struct OwnerHomeView: View {
     @State private var estimates: [EstimateRecord] = []
     @State private var revenue: RevenueReport?
     @State private var operations: OperationsReport?
+    @State private var reportError: String?
     @State private var loaded = false
     @State private var error: String?
     @State private var reviewScope: SavedWorkScope?
@@ -163,7 +164,8 @@ struct OwnerHomeView: View {
                 OfflineBanner()
                 SavedCopyNote(savedAt: savedAt).padding(.bottom, 6)
                 if let error = store.error { ErrorBanner(message: error) { _ = await store.refresh(api) } }
-                if let error { ErrorBanner(message: error) }
+                if let error { ErrorBanner(message: error) { await load() } }
+                if let reportError { ErrorBanner(message: reportError) { await load() } }
                 if isOwner {
                     PaperTabs(options: DashboardPeriod.allCases.map(\.rawValue), selection: $ownerPeriod).padding(.top, 2)
                 } else {
@@ -171,7 +173,11 @@ struct OwnerHomeView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     if isOwner {
-                        ownerFigures
+                        if !loaded && revenue == nil && operations == nil {
+                            SkeletonPanel(count: 4, leading: false)
+                        } else {
+                            ownerFigures
+                        }
                     } else {
                         officeRevenue
                         if store.loading && store.jobs.isEmpty {
@@ -251,6 +257,12 @@ struct OwnerHomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        if revenue?.truncated == true || operations?.truncated == true {
+            Text("Some figures are capped on mobile. Open full reports on the web for complete totals.")
+                .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
     }
 
     /// "Revenue" over the period's invoiced total in 44 Bold, "↑ 12% vs Jun" under it, and the
@@ -267,6 +279,7 @@ struct OwnerHomeView: View {
                         if months.count > 1 {
                             Text("Trailing \(months.count) mo").font(Theme.font(13)).foregroundStyle(Theme.muted)
                         }
+                        PaperIcon(.chevronRight, size: 12, color: Theme.muted).accessibilityHidden(true)
                     }
                     HStack(alignment: .bottom, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -304,18 +317,28 @@ struct OwnerHomeView: View {
             let before = range.before.flatMap { DashboardBooks.averageTicket(invoices, in: $0) }
             tiles.append(AnyView(NavigationLink(value: PaperRoute.revenue) {
                 DashboardTile(label: "Avg ticket", value: money(ticket, currency: "USD"),
-                              delta: .percent(now: ticket, before: before, versus: versus))
+                              delta: .percent(now: ticket, before: before, versus: versus), showsChevron: true)
             }.buttonStyle(PressStyle()).accessibilityHint("Opens revenue")))
         }
         if let report = operations, !report.truncated,
            let totals = period.totals(report.months.map { (key: $0.month, value: $0.completed) }) {
-            tiles.append(AnyView(DashboardTile(label: "Jobs completed", value: "\(totals.now)",
-                                               delta: .difference(now: totals.now, before: totals.before))))
+            tiles.append(AnyView(NavigationLink(value: PaperRoute.reports) {
+                DashboardTile(label: "Jobs completed", value: "\(totals.now)",
+                              delta: .difference(now: totals.now, before: totals.before), showsChevron: true)
+            }.buttonStyle(PressStyle()).accessibilityHint("Opens reports")))
         }
         if canEstimates, loaded, let rate = DashboardBooks.closeRate(estimates, in: range.current) {
             let before = range.before.flatMap { DashboardBooks.closeRate(estimates, in: $0) }
-            tiles.append(AnyView(DashboardTile(label: "Close rate", value: "\(rate)%",
-                                               delta: .difference(now: rate, before: before, unit: " pts"))))
+            let detail: String? = {
+                let counts = DashboardBooks.estimateApprovalCounts(estimates, in: range.current)
+                guard counts.sent > 0 else { return nil }
+                return "\(counts.approved) of \(counts.sent) approved"
+            }()
+            tiles.append(AnyView(NavigationLink(value: PaperRoute.estimates) {
+                DashboardTile(label: "Close rate", value: "\(rate)%",
+                              delta: .difference(now: rate, before: before, unit: " pts"),
+                              detail: detail, showsChevron: true)
+            }.buttonStyle(PressStyle()).accessibilityHint("Opens estimates")))
         }
         return tiles
     }
@@ -376,7 +399,7 @@ struct OwnerHomeView: View {
                               detail: people.isEmpty ? "No one booked today"
                                   : out == people.count ? "Everyone is on a job"
                                   : "\(people.count - out) not on a job",
-                              figureSize: 28)
+                              figureSize: 28, showsChevron: true)
             }
             .buttonStyle(PressStyle())
             .accessibilityHint("Shows the techs")
@@ -384,7 +407,7 @@ struct OwnerHomeView: View {
             NavigationLink(value: PaperRoute.homeList(.jobs(.onSite))) {
                 DashboardTile(label: "Jobs in progress", value: "\(onSite)",
                               detail: onTheWay == 0 ? "None on the way" : "\(onTheWay) on the way",
-                              figureSize: 28)
+                              figureSize: 28, showsChevron: true)
             }
             .buttonStyle(PressStyle())
             .accessibilityHint("Lists them")
@@ -403,8 +426,12 @@ struct OwnerHomeView: View {
             guard job.status != "canceled", let date = JobFiltering.date(job.scheduledFor) else { return false }
             return date >= range.start && date <= Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: .now))!
         }
-        let done = booked.filter { $0.status == "completed" }.count
-        return NavigationLink(value: PaperRoute.homeList(.jobs(.done))) {
+        let doneJobs = booked.filter { $0.status == "completed" }
+        let done = doneJobs.count
+        let destination: PaperRoute = period == .today
+            ? .homeList(.jobs(.done))
+            : .filteredJobs(RecordFilter(ids: doneJobs.map(\.id), title: "Completed \(period.suffix)"))
+        return NavigationLink(value: destination) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Completed \(period.suffix)").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
@@ -413,7 +440,7 @@ struct OwnerHomeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(done)").font(Theme.font(28, weight: .bold)).tracking(-0.36).foregroundStyle(Theme.foreground)
+                Text("\(done)").font(Theme.monoFont(24, weight: .medium)).tracking(-0.36).foregroundStyle(Theme.foreground)
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -422,7 +449,7 @@ struct OwnerHomeView: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Lists today's finished jobs")
+        .accessibilityHint(period == .today ? "Lists today's finished jobs" : "Lists finished jobs for \(period.suffix)")
         .accessibilityIdentifier("home-progress")
     }
 
@@ -584,12 +611,30 @@ struct OwnerHomeView: View {
         } catch is CancellationError {
             return
         } catch {
-            self.error = error.localizedDescription
+            self.error = error.plainMessage(subject: "Dashboard")
         }
         loaded = true
         if isOwner {
-            if MenuItem.money.permitted(session) { revenue = (try? await api.revenueReport()) ?? revenue }
-            if canEstimates { operations = (try? await api.operationsReport()) ?? operations }
+            var reportFailures: [String] = []
+            if MenuItem.money.permitted(session) {
+                do {
+                    revenue = try await api.revenueReport()
+                } catch is CancellationError {
+                    return
+                } catch {
+                    reportFailures.append(error.plainMessage(subject: "Revenue report"))
+                }
+            }
+            if canEstimates {
+                do {
+                    operations = try await api.operationsReport()
+                } catch is CancellationError {
+                    return
+                } catch {
+                    reportFailures.append(error.plainMessage(subject: "Operations report"))
+                }
+            }
+            reportError = reportFailures.isEmpty ? nil : reportFailures.joined(separator: " ")
         }
         // Paper 52 "Collected today": the newest page of payments, counted only when it reaches
         // back past midnight (or is the whole tape), so the row never comes up short.

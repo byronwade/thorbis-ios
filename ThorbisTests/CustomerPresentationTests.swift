@@ -32,13 +32,16 @@ final class CustomerPresentationTests: XCTestCase {
         var flow = CustomerEstimateFlow(estimate: estimate(options: options))
         XCTAssertEqual(flow.step, .choose)
         XCTAssertFalse(flow.canReview)
-        flow.review()
+        XCTAssertFalse(flow.review())
         XCTAssertEqual(flow.step, .choose, "choosing is required before reviewing")
+        XCTAssertNil(flow.selectedOptionID)
+        XCTAssertNil(flow.total)
         XCTAssertEqual(flow.reviewTitle, "Choose an option")
 
         flow.choose("better")
         XCTAssertEqual(flow.reviewTitle, "Review Better · \(money(248_000, currency: "USD"))")
-        flow.review()
+        XCTAssertFalse(flow.reviewTitle.localizedCaseInsensitiveContains("cart"))
+        XCTAssertTrue(flow.review())
         XCTAssertEqual(flow.step, .review)
         XCTAssertEqual(flow.total, 248_000)
         XCTAssertEqual(flow.choiceName, "Better")
@@ -107,13 +110,17 @@ final class CustomerPresentationTests: XCTestCase {
     }
 
     func testCustomerTypeStepsUpOnIPad() {
-        // The phone wears Paper's sizes (37, 38, 38A); iPad keeps the step up.
-        XCTAssertEqual(CustomerType(.compact).body, 16)
-        XCTAssertEqual(CustomerType(.regular).body, 22)
+        // CP-05 floor on phone (17/20/24/34/56); stepped up on iPad (regular width).
+        XCTAssertEqual(CustomerType(.compact).small, 17)
+        XCTAssertEqual(CustomerType(.compact).body, 20)
+        XCTAssertEqual(CustomerType(.compact).heading, 24)
         XCTAssertEqual(CustomerType(.compact).total, 34)
-        XCTAssertEqual(CustomerType(nil).small, 15)
+        XCTAssertEqual(CustomerType(.compact).target, 56)
+        XCTAssertEqual(CustomerType(nil).small, 17)
         XCTAssertEqual(CustomerType(.regular).small, 17)
-        XCTAssertEqual(CustomerType(.compact).target, 50)
+        XCTAssertEqual(CustomerType(.regular).body, 22)
+        XCTAssertEqual(CustomerType(.regular).heading, 28)
+        XCTAssertEqual(CustomerType(.regular).total, 40)
         XCTAssertEqual(CustomerType(.regular).target, 56)
     }
 

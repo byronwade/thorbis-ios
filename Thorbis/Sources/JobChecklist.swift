@@ -200,7 +200,7 @@ struct JobChecklistSheet: View {
     /// "AC repair · 5 of 8 done" while a run is open; what to do otherwise.
     private var headerSubtitle: String {
         if let run, let template { return "\(template.title) · \(run.doneCount(template)) of \(template.items.count) done" }
-        return finished ? "Added to the job\u{2019}s notes" : "Choose a checklist for this job"
+        return finished ? "Added to the job\u{2019}s notes" : "Templates for this visit"
     }
 
     // MARK: Pick a template

@@ -3,6 +3,27 @@ import XCTest
 /// One search (the drawer's), one create (the header's + menu), and Schedule straight from a row.
 @MainActor
 final class JobListSearchUITests: XCTestCase {
+    func testSavedViewsStayInReachBesideLargeScrollingJobFilters() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        let manage = app.buttons["jobviews-manage"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 20))
+        XCTAssertTrue(manage.isHittable, "Managing views shouldn't require finding the end of the list")
+        let all = app.buttons["jobviews-builtin-All jobs"]
+        all.tap()
+        XCTAssertTrue(all.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let chips = app.scrollViews["jobviews-chips"]
+        chips.swipeLeft()
+        XCTAssertTrue(manage.isHittable)
+        XCTAssertTrue(app.buttons["On hold"].exists)
+        manage.tap()
+        XCTAssertTrue(app.staticTexts["Saved views"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "jobviews-row-")).firstMatch.exists)
+    }
+
     func testBarSearchFindsJobsAndClosingRestoresTheBoard() {
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs"]
@@ -18,7 +39,7 @@ final class JobListSearchUITests: XCTestCase {
         // sheet has its own field. Both are `search-field` and take the typing straight away.
         let field = app.searchField
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        if !app.usesTabletLayout { XCTAssertEqual(field.placeholderValue, "Search or ask") }
+        if !app.usesTabletLayout { XCTAssertEqual(field.placeholderValue, "Search") }
         field.typeText("Kitchen")
         // Until the typing lands, both layouts show search's empty state (Recently viewed, Open
         // jobs), which lists both jobs; the first keyboard of a fresh simulator can deliver it
@@ -83,8 +104,10 @@ final class JobListSearchUITests: XCTestCase {
         XCTAssertTrue(customer.waitForExistence(timeout: 10))
         let commit = app.buttons["book-job-commit"]
         XCTAssertTrue(commit.exists)
-        // Paper 75: the commit is the header's arrow, above the caller.
-        XCTAssertLessThan(commit.frame.minY, customer.frame.minY)
+        // BookJobSheet keeps the action in a bottom inset below the caller field.
+        XCTAssertTrue(app.thorbisWaitToReach(commit, timeout: 5))
+        XCTAssertGreaterThanOrEqual(commit.frame.minY, customer.frame.maxY)
+        assertMinimumTarget(commit.frame)
         // Since #216 the commit is never pre-disabled ("Don't lock the commit"): pressed without a
         // caller it books nothing, stays on the sheet and says what is missing under the caller.
         commit.tap()
@@ -97,6 +120,7 @@ final class JobListSearchUITests: XCTestCase {
     }
 
     func testUnscheduledRowOpensScheduleSheetDirectly() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule-unscheduled"]
         app.launch()
@@ -104,10 +128,12 @@ final class JobListSearchUITests: XCTestCase {
         // Jobs, whose rows carry the same Schedule button.
         if app.usesTabletLayout {
             app.openPlace("jobs")
-            let all = app.buttons["jobviews-builtin-All jobs"]
-            XCTAssertTrue(all.waitForExistence(timeout: 10))
+            // The jobs column appears while the sidebar is still sliding away.
+            // An unassigned visit is absent until the All jobs filter takes effect.
+            let all = thorbisStableButton(app, "jobviews-builtin-All jobs")
             XCTAssertTrue(app.thorbisWaitToReach(all, timeout: 10), "All jobs is not reachable")
             all.tap()
+            XCTAssertTrue(all.wait(for: \.isSelected, toEqual: true, timeout: 5), "All jobs must include unassigned visits")
         }
         let row = app.buttons["schedule-row-00000000-0000-4000-8000-000000002232"]
         XCTAssertTrue(row.waitForExistence(timeout: 30))

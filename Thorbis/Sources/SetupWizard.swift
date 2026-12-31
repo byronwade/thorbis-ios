@@ -41,7 +41,7 @@ enum SetupStep: String, CaseIterable, Identifiable {
         switch self {
         case .trade: "Choose the work you do. You can change your trade later in Settings."
         case .company: "Add your business name, address and phone number for estimates and invoices."
-        case .legal: "Optional. Payment providers and lenders ask for these, so you only type them once."
+        case .legal: "Optional. Payment providers ask for these, so you only type them once."
         case .messages: "Estimates and invoices are emailed in your company’s name, and replies come back to you."
         case .customers: "Bring your customers over now, or skip and add them as you go."
         case .services: "Add the services and parts you sell with prices. These become line items on estimates and invoices."
@@ -241,7 +241,7 @@ struct SetupWizardView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sensoryFeedback(.success, trigger: advanced)
         .sheet(isPresented: $addingItem) {
-            PriceBookItemEditor(api: api, existing: nil) { Task { await loadItems() } }
+            PriceBookItemEditor(api: api, existing: nil) { Task { await loadItems() } }.paperPageGround()
         }
         .sheet(isPresented: $inviting) {
             InviteMemberSheet { invitation in invites.insert(invitation, at: 0) }.paperPageGround()
@@ -253,6 +253,7 @@ struct SetupWizardView: View {
                 PaymentsSetupView()
                     .toolbar { ThorbisToolbarItem(placement: .confirmationAction, prominent: true) { Button("Done") { showStripe = false } } }
             }
+            .paperPageGround()
         }
         .task {
             let resume = start ?? SetupProgress.load(session.activeOrganization?.id)

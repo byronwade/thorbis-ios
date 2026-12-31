@@ -96,11 +96,11 @@ struct PropertiesView: View {
         return "no notes"
     }
 
-    /// Paper 87A: "Search or ask" on the card with the filter circle inside it. The words hand
+    /// Paper 87A: "Search" on the card with the filter circle inside it. The words hand
     /// over to Search (which finds a street, a place or its customer); the circle holds the same
     /// three choices as the segments.
     private var searchField: some View {
-        PaperSearchBar(placeholder: "Search or ask") {
+        PaperSearchBar(placeholder: "Search") {
             ThorbisMenu(items: [PropertiesView.allFilter, PropertiesView.openFilter, PropertiesView.commercialFilter].map { name in
                 ThorbisMenuItem(name, isSelected: name == filter) { filter = name }
             }, title: "Show", accessibilityLabel: "Filter properties") {

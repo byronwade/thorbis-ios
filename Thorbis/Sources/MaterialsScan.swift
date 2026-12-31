@@ -46,12 +46,16 @@ private struct MaterialsLoadScope: Equatable {
 /// `openPriceBook`, when given, adds Paper's "Price book" segment; it runs after this sheet closes.
 struct AddMaterialsSheet: View {
     let canUsePriceBook: Bool
+    let destination: String?
     let unavailableReason: String?
     /// A limit that still applies while adding (e.g. a draft that can't be saved yet).
     let notice: String?
     let addItem: (PriceBookListItem) -> String?
     let refresh: (_ force: Bool) async -> Void
     let openPriceBook: (() -> Void)?
+    var quantityInDraft: ((String) -> Int?)? = nil
+    var secondaryPriceText: ((PriceBookListItem) -> String?)? = nil
+    var addCustomLine: ((String) -> Void)? = nil
 
     @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var api: APIClient
@@ -63,29 +67,45 @@ struct AddMaterialsSheet: View {
     @State private var pasteRows: [StagedMaterial] = []
     @State private var pasteText = ""
     @State private var pasteEdited = false
+    @State private var bookQuery = ""
+    @State private var bookKind = PriceBookKindFilter.all
+    @State private var bookAdded = 0
+    @State private var bookError: String?
 
     init(initialMode: AddMaterialsMode = .scan,
          canUsePriceBook: Bool,
+         destination: String? = nil,
          unavailableReason: String? = nil,
          notice: String? = nil,
          addItem: @escaping (PriceBookListItem) -> String?,
          refresh: @escaping (_ force: Bool) async -> Void,
-         openPriceBook: (() -> Void)? = nil) {
+         openPriceBook: (() -> Void)? = nil,
+         quantityInDraft: ((String) -> Int?)? = nil,
+         secondaryPriceText: ((PriceBookListItem) -> String?)? = nil,
+         addCustomLine: ((String) -> Void)? = nil) {
         self.canUsePriceBook = canUsePriceBook
+        self.destination = destination
         self.unavailableReason = unavailableReason
         self.notice = notice
         self.addItem = addItem
         self.refresh = refresh
         self.openPriceBook = openPriceBook
+        self.quantityInDraft = quantityInDraft
+        self.secondaryPriceText = secondaryPriceText
+        self.addCustomLine = addCustomLine
         _mode = State(initialValue: initialMode)
         _tab = State(initialValue: initialMode.title)
     }
 
     private static let priceBookTab = "Price book"
 
+    private var inlinePriceBook: Bool {
+        openPriceBook != nil || quantityInDraft != nil
+    }
+
     private var tabOptions: [String] {
         var options = AddMaterialsMode.allCases.map { $0.title }
-        if openPriceBook != nil { options.append(Self.priceBookTab) }
+        if inlinePriceBook { options.append(Self.priceBookTab) }
         return options
     }
 
@@ -107,12 +127,16 @@ struct AddMaterialsSheet: View {
                 ErrorBanner(message: error, action: ErrorBanner.Action(title: "Try again") { await refresh(true) },
                             outer: PaperCardMetrics.margin)
             }
-            switch mode {
-            case .scan:
-                MaterialsScanView(canAdd: canUsePriceBook, rows: $scanRows, add: addOne, finish: { dismiss() })
-            case .paste:
-                MaterialsPasteView(canAdd: canUsePriceBook, text: $pasteText, rows: $pasteRows, edited: $pasteEdited,
-                                   add: addOne, finish: { dismiss() })
+            if tab == Self.priceBookTab {
+                inlinePriceBookView
+            } else {
+                switch mode {
+                case .scan:
+                    MaterialsScanView(canAdd: canUsePriceBook, rows: $scanRows, add: addOne, finish: { dismiss() })
+                case .paste:
+                    MaterialsPasteView(canAdd: canUsePriceBook, text: $pasteText, rows: $pasteRows, edited: $pasteEdited,
+                                       add: addOne, finish: { dismiss() })
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -125,13 +149,74 @@ struct AddMaterialsSheet: View {
             await refresh(false)
         }
         .onChange(of: tab) { _, value in
-            if value == Self.priceBookTab {
-                // Tell the host first, so it opens the price book once this sheet has closed.
-                openPriceBook?()
-                dismiss()
-            } else if let picked = AddMaterialsMode.allCases.first(where: { $0.title == value }) {
+            if let picked = AddMaterialsMode.allCases.first(where: { $0.title == value }) {
                 mode = picked
             }
+        }
+    }
+
+    /// Single-sheet Price book tab: switches in place without dismissing and reopening a sheet (MF-11).
+    private var inlinePriceBookView: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let bookError { ErrorBanner(message: bookError) }
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                        TextField("Search price book", text: $bookQuery, prompt: .placeholder("Search price book"))
+                            .font(Theme.font(16))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                        if !bookQuery.isEmpty {
+                            Button { bookQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Clear search")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                    .padding(.horizontal, PaperCardMetrics.margin)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(PriceBookKindFilter.allCases, id: \.self) { filter in
+                                Button { bookKind = filter } label: {
+                                    Text(filter.title).choiceChip(isOn: bookKind == filter)
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                        .padding(.horizontal, PaperCardMetrics.margin)
+                    }
+
+                    PriceBookResultsList(
+                        catalog: catalog, context: context, query: bookQuery, kind: bookKind,
+                        canUsePriceBook: canUsePriceBook,
+                        quantityInCurrentDraft: { quantityInDraft?($0) },
+                        secondaryPriceText: { secondaryPriceText?($0) },
+                        addItem: { item in
+                            if let problem = addOne(item) {
+                                bookError = problem
+                            } else {
+                                bookError = nil
+                                bookAdded += 1
+                            }
+                        },
+                        addCustomLine: addCustomLine.map { custom in { text in custom(text); dismiss() } },
+                        retry: { Task { await refresh(true) } }
+                    )
+                }
+                .padding(.top, 14).padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            PaperActionBar(title: bookAdded == 0 ? "Done" : "Done · \(bookAdded) \(bookAdded == 1 ? "item" : "items")",
+                           identifier: "materials-price-book-done", action: { dismiss() })
         }
     }
 
@@ -141,7 +226,7 @@ struct AddMaterialsSheet: View {
             PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.card, action: { dismiss() })
                 .accessibilityIdentifier("materials-close")
                 .padding(.horizontal, PaperCardMetrics.margin)
-            PaperPageTitle(title: "Add materials", underBar: false)
+            PaperPageTitle(title: "Add materials", subtitle: destination.map { "Adding to \($0)" }, underBar: false)
             if tabOptions.count > 1 {
                 PaperTabs(options: tabOptions, selection: $tab)
                     .padding(.top, 16)

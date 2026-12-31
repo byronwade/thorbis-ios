@@ -831,12 +831,13 @@ final class APIClient: ObservableObject {
             }
             // A change says plainly that it needs signal; changes that can wait are kept by their
             // screens (FieldOutbox, PendingMediaStore) before this message is ever shown.
-            let detail = (error as? URLError).map { offline.contains($0.code) } == true
+            let isOfflineCode = (error as? URLError).map { offline.contains($0.code) } == true
+            let detail = isOfflineCode
                 ? (isGET ? "No connection. Check your signal and try again." : "This needs a connection. Try again when you have signal.")
                 : error.localizedDescription
             noteFailure(method, path, status: nil, title: nil)
             throw Problem(title: "Network error", status: nil, detail: detail,
-                          neverSent: (error as? URLError)?.code.neverLeavesThePhone == true, transportFailure: true)
+                          neverSent: (error as? URLError)?.code.neverLeavesThePhone == true, transportFailure: isOfflineCode)
         }
         try Task.checkCancellation()
         guard generation == requestGeneration else { throw CancellationError() }
@@ -873,6 +874,10 @@ final class APIClient: ObservableObject {
                 throw Problem(title: decoded.code, status: code, detail: decoded.message,
                               code: nameRefusal ? decoded.code : nil,
                               refusedNameProblem: nameRefusal ? decoded.problem : nil)
+            }
+            if (300..<400).contains(code) {
+                throw Problem(title: "Server redirect", status: code,
+                              detail: "The server returned an unexpected redirect (HTTP \(code)). Try again later or check for an app update.")
             }
             throw Problem(title: "HTTP \(code)", status: code, detail: nil)
         }

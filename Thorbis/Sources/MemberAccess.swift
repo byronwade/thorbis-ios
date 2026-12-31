@@ -180,9 +180,11 @@ struct MemberAccessView: View {
         }
         .sheet(isPresented: $changingRole) { SheetSurface { MemberRoleSheet(member: member) { await onChanged() } } }
         .sheet(isPresented: $offboarding) {
-            MemberOffboardSheet(member: member) {
-                await onChanged()
-                dismiss()
+            SheetSurface {
+                MemberOffboardSheet(member: member) {
+                    await onChanged()
+                    dismiss()
+                }
             }
         }
         .thorbisDestination(isPresented: $editingAccess) {

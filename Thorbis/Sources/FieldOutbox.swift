@@ -336,8 +336,12 @@ final class FieldOutbox: ObservableObject {
 
     private func persistRecorded() {
         guard let recordedFile else { return }
-        try? JSONEncoder().encode(recordedPayments)
-            .write(to: recordedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        do {
+            try JSONEncoder().encode(recordedPayments)
+                .write(to: recordedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            if !storageFailed { storageFailed = true }
+        }
     }
 
     /// An invoice's history from the server now holds these payments, and that history is
@@ -383,6 +387,7 @@ final class FieldOutbox: ObservableObject {
                 if !data.isEmpty, !FileManager.default.fileExists(atPath: aside.path) {
                     try? data.write(to: aside, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 }
+                if !data.isEmpty { storageFailed = true }
             }
         } else {
             entries = []

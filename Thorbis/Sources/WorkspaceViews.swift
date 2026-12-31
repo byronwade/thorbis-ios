@@ -169,7 +169,7 @@ struct WorkspaceRevenueView: View {
     private func load() async {
         guard available else { return }
         do { report = try await api.revenueReport(); error = nil }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = error.plainMessage(subject: "money reports") }
     }
 }
 
@@ -276,13 +276,29 @@ struct WorkspacePriceBookView: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if hasCurrentOwner, let error { ErrorBanner(message: error) { await refresh() } }
                         if showingPreviousItems {
-                            HStack {
+                            HStack(spacing: 12) {
                                 Text("Showing previously loaded items. Refresh to update.")
                                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
-                                Spacer()
-                                Button("Refresh") { Task { await refresh() } }
-                                    .disabled(loading)
+                                Spacer(minLength: 8)
+                                Button { Task { await refresh() } } label: {
+                                    Text("Refresh").paperButton(.secondary, tone: .quiet)
+                                }
+                                .buttonStyle(PressStyle())
+                                .disabled(loading)
                             }.frame(minHeight: 44).padding(.horizontal, ListRoom.gutter)
+                        }
+                        if !search.isEmpty && currentCursor != nil {
+                            HStack(spacing: 12) {
+                                Text("Searching \(itemsToShow.count) loaded items")
+                                    .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                                Spacer(minLength: 8)
+                                Button { Task { await loadMore() } } label: {
+                                    Text("Load more").paperButton(.secondary, tone: .quiet)
+                                }
+                                .buttonStyle(PressStyle())
+                                .disabled(loading)
+                            }
+                            .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
                         }
                         if (loading || !hasCurrentOwner) && itemsToShow.isEmpty && error == nil { ListRoomSkeleton(count: 6, threeLines: false) }
                         ForEach(grouping.groups, id: \.name) { entry in
@@ -308,7 +324,7 @@ struct WorkspacePriceBookView: View {
                                 .frame(minHeight: 44, alignment: .bottom)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressStyle())
                             .accessibilityLabel("\(groupName), \(grouped.count)\(currentCursor == nil ? "" : " loaded")")
                             .accessibilityValue(collapsedGroups.contains(groupName) ? "Collapsed" : "Expanded")
                             if !collapsedGroups.contains(groupName) {
@@ -357,7 +373,7 @@ struct WorkspacePriceBookView: View {
                             } else {
                                 PaperEmptyState(symbol: "magnifyingglass", title: "No matching items",
                                                 message: showingPreviousItems ? "No previously loaded items match. Refresh to search the current price book." : (currentCursor == nil ? "Nothing in \(category == "All" ? "the price book" : category.lowercased()) matches that search." : "No loaded items match. Load more items to search the rest."),
-                                                actionTitle: "Clear filters") { search = ""; category = "All" }
+                                                actionTitle: category == "All" ? "Clear search" : "Clear filters") { search = ""; category = "All" }
                             }
                         }
                     }
@@ -453,26 +469,9 @@ struct WorkspacePriceBookView: View {
                 })
     }
 
-    /// Paper 34: the search field on the card (46 tall, radius 14), under the title. It narrows the
-    /// items already on the phone, so it says what it searches.
+    /// The search field on the card (48 tall, radius 14), under the title.
     private func searchBar(categories: [String]) -> some View {
-        HStack(spacing: 8) {
-            PaperIcon(.search, size: 18, color: Theme.muted).accessibilityHidden(true)
-            TextField("Search price book", text: $search, prompt: .placeholder("Search or ask"))
-                .font(Theme.font(16)).foregroundStyle(Theme.foreground)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .submitLabel(.search)
-                .frame(minHeight: 46)
-                .accessibilityIdentifier("price-book-list-search")
-            if !search.isEmpty {
-                Button { search = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Clear search")
-            }
-            // Paper 34: the 40pt filter circle at the field's trailing edge chooses the kind, the
-            // same choice the segments under it make.
+        PaperSearchInput(text: $search, label: "Search price book", placeholder: "Search price book") {
             if categories.count > 1 {
                 ThorbisMenu(items: categories.map { name in
                     ThorbisMenuItem(name == "All" ? "All items" : name, isSelected: category == name) {
@@ -484,11 +483,8 @@ struct WorkspacePriceBookView: View {
                 }
             }
         }
-        .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: 46)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-        .padding(.horizontal, PaperCardMetrics.margin)
+            .accessibilityIdentifier("price-book-list-search")
+            .padding(.horizontal, PaperCardMetrics.margin)
     }
 
     private func row(_ item: PriceBookListItem, showFullDescription: Bool = false) -> some View {
@@ -656,7 +652,7 @@ private struct PriceBookItemSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(price).font(Theme.font(34, weight: .medium)).monospacedDigit()
+                Text(price).moneyStyle(.hero)
                 Text(PriceBookPresentation.title(description)).font(Theme.font(20, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -693,7 +689,7 @@ private struct WorkspacePriceBookDetailView: View {
         // design 2026-10-30: price first, the full description, the facts on one panel.
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if let error { ProblemLine(message: error) }
+                if let error { ErrorBanner(message: error, action: .init(title: String(localized: "Try again"), run: { await load() }), outer: 0) }
                 if let detail {
                     PriceBookItemSummary(description: detail.revision.description,
                                          price: money(detail.revision.sellPrice.amount, currency: detail.revision.sellPrice.currency),
@@ -723,7 +719,13 @@ private struct WorkspacePriceBookDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             if canEdit, detail?.item.status == "active" {
-                ThorbisToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
+                ThorbisToolbarItem(placement: .topBarTrailing) {
+                    Button { editing = true } label: {
+                        Text("Edit").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(PressStyle())
+                }
             }
         }
         .sheet(isPresented: $editing) { SheetSurface {
@@ -731,14 +733,16 @@ private struct WorkspacePriceBookDetailView: View {
                 PriceBookItemEditor(api: api, existing: detail) { Task { await load() } }
             }
         } }
-        .thorbisConfirm("Remove this item from the price book?", isPresented: $confirmArchive,
+        .thorbisConfirm("Remove this item from the price book?",
+                        message: "Estimates and invoices that already use this item keep their prices. It will stop appearing in search.",
+                        isPresented: $confirmArchive,
                         actions: [ThorbisConfirmAction("Remove", role: .destructive) { Task { await archive() } }])
         .task { await load() }
     }
 
     private func load() async {
         do { detail = try await api.priceBookItem(id); error = nil }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
+        catch is CancellationError {} catch { self.error = error.plainMessage(subject: "this item") }
     }
 
     private func archive() async {
@@ -746,7 +750,7 @@ private struct WorkspacePriceBookDetailView: View {
         do {
             _ = try await api.archivePriceBookItem(id, expectedRevision: detail.item.currentRevision)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.plainMessage(subject: "this item") }
     }
 }
 
@@ -768,8 +772,24 @@ struct PriceBookItemEditor: View {
     @State private var nameProblem: String?
     @State private var priceProblem: String?
     @State private var unitProblem: String?
+    @State private var confirmDiscard = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
     private enum Field: Hashable { case name, price, unit }
+
+    private var hasChanges: Bool {
+        if let existing {
+            let r = existing.revision
+            return content.description != r.description
+                || content.unit != r.unit
+                || content.kind != r.kind
+                || content.taxClassification != r.taxClassification
+                || priceText != paymentAmountText(r.sellPrice.amount)
+        }
+        return !content.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !priceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || content.unit != "each"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -778,7 +798,10 @@ struct PriceBookItemEditor: View {
             // what a change does under them.
             // Never pre-disabled: pressed with something missing, it says what under the field.
             ThorbisSheetHeader(title: existing == nil ? "New price book item" : "Edit item",
-                               closeLabel: "Cancel", onClose: { if !busy { dismiss() } },
+                               closeLabel: "Cancel", onClose: {
+                                   guard !busy else { return }
+                                   if hasChanges { confirmDiscard = true } else { dismiss() }
+                               },
                                closeStyle: .headerPill,
                                trailing: ThorbisSheetHeaderAction(title: existing == nil ? "Add" : "Save", busy: busy,
                                                                   identifier: "price-book-item-commit") {
@@ -793,6 +816,7 @@ struct PriceBookItemEditor: View {
                             TextField("Replace capacitor", text: $content.description, prompt: .placeholder("Replace capacitor"), axis: .vertical).lineLimit(1...3)
                                 .font(Theme.font(17, weight: .medium))
                                 .focused($focus, equals: .name)
+                                .submitLabel(.next).onSubmit { focus = .price }
                                 .accessibilityLabel("Name customers see")
                         }
                         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -804,15 +828,18 @@ struct PriceBookItemEditor: View {
                         VStack(spacing: 0) {
                             editorRow("Price") {
                                 TextField("0.00", text: $priceText, prompt: .placeholder("0.00")).keyboardType(.decimalPad)
-                                    .font(Theme.font(16, weight: .semibold)).monospacedDigit()
-                                    .multilineTextAlignment(.trailing)
+                                    .font(Theme.monoFont(16, weight: .medium))
+                                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                                     .focused($focus, equals: .price)
+                                    .submitLabel(.next).onSubmit { focus = .unit }
                                     .accessibilityLabel("Price")
                             }
                             editorRow("Unit") {
                                 TextField("each, hour, foot…", text: $content.unit, prompt: .placeholder("each, hour, foot…"))
-                                    .font(Theme.font(16)).multilineTextAlignment(.trailing)
+                                    .font(Theme.font(16))
+                                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                                     .focused($focus, equals: .unit)
+                                    .submitLabel(.done).onSubmit { focus = nil }
                                     .accessibilityLabel("Unit")
                             }
                             .overlay(alignment: .top) { WellDivider(leading: 0) }
@@ -847,6 +874,13 @@ struct PriceBookItemEditor: View {
         }
         .background(Theme.canvas)
         .paperPageGround()
+        .keyboardDoneButton()
+        .interactiveDismissDisabled(busy || hasChanges)
+        .thorbisConfirm("Discard changes?",
+                        message: "Your edits to this price book item will not be saved.",
+                        isPresented: $confirmDiscard,
+                        cancelTitle: "Keep editing",
+                        actions: [ThorbisConfirmAction("Discard", role: .destructive) { dismiss() }])
         .onChange(of: content.description) { _, _ in nameProblem = nil }
         .onChange(of: priceText) { _, _ in priceProblem = nil }
         .onChange(of: content.unit) { _, _ in unitProblem = nil }
@@ -873,14 +907,18 @@ struct PriceBookItemEditor: View {
                 set: { content.taxClassification = $0 ? "taxable" : "non_taxable" })
     }
 
-    /// One row of a Paper 34A card: the label on the left (16), the answer on the right.
+    /// One row of a Paper 34A card: the label on the left (16), the answer on the right (stacked at AX sizes).
     private func editorRow<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
             Text(label).font(Theme.font(16)).foregroundStyle(Theme.foreground)
                 .accessibilityHidden(true)
             field()
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(maxWidth: .infinity, alignment: stacked ? .leading : .trailing)
         }
+        .padding(.vertical, stacked ? 10 : 0)
         .frame(minHeight: 56)
     }
 
@@ -925,7 +963,7 @@ struct PriceBookItemEditor: View {
             dismiss()
         } catch is CancellationError {
         } catch {
-            self.error = error.isConnectivityFailure ? "Saving needs a connection." : error.localizedDescription
+            self.error = error.isConnectivityFailure ? "Saving needs a connection." : error.plainMessage(subject: "this item")
         }
     }
 }

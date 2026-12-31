@@ -1,0 +1,27 @@
+{
+  "id": "2026-12-27-estimate-handoff",
+  "date": "2026-12-27",
+  "highlights": [
+    {
+      "symbol": "doc.text",
+      "title": "A clearer start to each estimate",
+      "detail": "Search the price book, add a custom item or copy past work, with missing details flagged as you save."
+    },
+    {
+      "symbol": "square.stack",
+      "title": "Add parts to the right option",
+      "detail": "See which option you’re adding to as you search, and keep percentage discounts in step with its items."
+    },
+    {
+      "symbol": "checkmark.circle",
+      "title": "Review the chosen option",
+      "detail": "Customers can see which option they picked, check its price and change their choice before signing."
+    },
+    {
+      "symbol": "list.bullet",
+      "title": "Simpler lists",
+      "detail": "Single rows in Jobs, Schedule, Customers and Settings use less decoration and keep the same actions."
+    }
+  ],
+  "fixes": 4
+}

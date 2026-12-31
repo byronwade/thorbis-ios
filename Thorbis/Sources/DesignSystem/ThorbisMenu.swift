@@ -669,17 +669,15 @@ struct ThorbisMenuCard: View {
             ScrollView { content }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width: 460, height: regularHeight)
-                .background(Theme.surface)
+                .thorbisSheetSurface()
                 .presentationSizing(.fitted)
-                .presentationBackground(Theme.surface)
                 .presentationCornerRadius(Theme.cardRadius)
                 .presentationDragIndicator(.hidden)
         } else {
             ScrollView { content }
                 .scrollBounceBehavior(.basedOnSize)
-                .background(Theme.surface)
+                .thorbisSheetSurface()
                 .presentationDetents(detents)
-                .presentationBackground(Theme.surface)
                 .presentationCornerRadius(Theme.cardRadius)
                 .presentationDragIndicator(.visible)
         }

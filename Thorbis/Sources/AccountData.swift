@@ -237,12 +237,20 @@ struct DeleteAccountSheet: View {
     @State private var busy = false
     @State private var outcome: AccountDeletionOutcome?
     @State private var missingWord = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var fieldFocused: Bool
     @FocusState private var passwordFocused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
+            HStack {
+                PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.fill) { dismiss() }
+                    .accessibilityIdentifier("account-delete-close")
+                Spacer()
+            }
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
                 Text("Delete account?")
                     .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                     .accessibilityAddTraits(.isHeader)
@@ -316,29 +324,34 @@ struct DeleteAccountSheet: View {
                         .padding(.top, 10)
                         .accessibilityIdentifier("account-delete-outcome")
                 }
-
-                HStack(spacing: 10) {
-                    Button { dismiss() } label: {
-                        Text("Keep my account").paperButton(.commit, tone: .quiet, fills: true)
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityIdentifier("account-delete-keep")
-                    Button { Task { await submit() } } label: {
-                        HStack(spacing: 6) {
-                            if busy { ProgressView() }
-                            Text("Delete my account")
-                        }
-                        .paperButton(.commit, tone: .danger, fills: true)
-                    }
-                    .buttonStyle(PressStyle())
-                    .disabled(busy)
-                    .accessibilityIdentifier("account-delete-commit")
-                }
-                .padding(.top, 20)
             }
-            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 24)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            let buttons = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            buttons {
+                Button { dismiss() } label: {
+                    Text("Keep my account").paperButton(.commit, tone: .quiet, fills: true)
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("account-delete-keep")
+                Button { Task { await submit() } } label: {
+                    HStack(spacing: 6) {
+                        if busy { ProgressView() }
+                        Text("Delete my account")
+                    }
+                    .paperButton(.commit, tone: .danger, fills: true)
+                }
+                .buttonStyle(PressStyle())
+                .disabled(busy)
+                .accessibilityIdentifier("account-delete-commit")
+            }
+            .paperActionBarGround(Theme.surface)
+        }
+        }
         .foregroundStyle(Theme.foreground)
         .thorbisSheetPresentation([.large])
         .onDisappear { password = "" }

@@ -354,8 +354,8 @@ struct CommsCallCard: View {
             if let summary = call.summary?.text, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        PaperIcon(.sparkle, size: 14, color: Theme.brandText)
-                        Text(kind == .voicemail ? "Voicemail" : "AI summary").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.brandText)
+                        PaperIcon(.sparkle, size: 14, color: Theme.muted)
+                        Text(kind == .voicemail ? "Voicemail" : "AI summary").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                     }
                     Text(kind == .voicemail ? "\u{201C}\(summary)\u{201D}" : summary)
                         .font(Theme.font(15)).lineSpacing(3).textSelection(.enabled)
@@ -378,8 +378,7 @@ struct CommsCallCard: View {
         }
     }
 
-    /// Paper 51's chips, 40 tall: which way the call went (brand at 24%; a missed or dropped call
-    /// in the destructive ink), when, and how long.
+    /// Clean muted call metadata (no decorative chip chrome on non-interactive values).
     private func chips(_ kind: CommsCallKind) -> some View {
         let alarming = kind == .missed || kind == .dropped
         let word: String = switch kind {
@@ -389,29 +388,27 @@ struct CommsCallCard: View {
         case .ongoing: "On the call"
         case .dropped: "Dropped"
         }
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                                                  : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-        return layout {
-            HStack(spacing: 6) {
-                PaperIcon(.arrowInbound, size: 14, color: alarming ? Theme.destructive : Theme.muted)
-                Text(word).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
-            }
-            .factChip()
-            if let when = call.startedDate {
-                HStack(spacing: 6) {
-                    PaperIcon(.clockSmall, size: 14, color: Theme.muted)
-                    Text(Self.stamp(when)).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .factChip()
-            }
-            if let length = call.length, kind != .missed {
-                Text(length >= 60 ? "\(length / 60)m \(length % 60)s" : "\(length)s")
-                    .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                    .factChip()
-                    .accessibilityLabel("\(length / 60) minutes \(length % 60) seconds")
-            }
+        let durationText: String? = call.length.flatMap { length in
+            guard kind != .missed else { return nil }
+            return length >= 60 ? "\(length / 60)m \(length % 60)s" : "\(length)s"
         }
+        let spokenDuration: String? = call.length.flatMap { length in
+            guard kind != .missed else { return nil }
+            return length >= 60 ? "\(length / 60) minutes \(length % 60) seconds" : "\(length) seconds"
+        }
+        let parts: [String] = [word, call.startedDate.map { Self.stamp($0) }, durationText].compactMap { $0 }
+        let spokenParts: [String] = [word, call.startedDate.map { Self.stamp($0) }, spokenDuration].compactMap { $0 }
+        return HStack(spacing: 6) {
+            if alarming {
+                Circle().fill(Theme.statusAttention).frame(width: 6, height: 6).accessibilityHidden(true)
+            }
+            Text(parts.joined(separator: " \u{00B7} "))
+                .font(Theme.font(13, weight: .medium)).monospacedDigit()
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenParts.joined(separator: ", "))
     }
 
     /// "Today · 8:42 AM", "Yesterday · 4:27 PM", "Nov 14 · 6:33 PM".
@@ -437,7 +434,7 @@ struct CommsCallCard: View {
             } label: {
                 HStack(spacing: 8) {
                     Text(showTranscript ? "Hide transcript" : "Transcript")
-                        .font(Theme.font(13, weight: .semibold)).foregroundStyle(showTranscript ? Theme.muted : Theme.brandText)
+                        .font(Theme.font(13, weight: .semibold)).foregroundStyle(showTranscript ? Theme.muted : Theme.foreground)
                     Spacer()
                     if showTranscript && !segments.isEmpty {
                         Text("\(segments.count)").font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -518,7 +515,7 @@ struct CommsCallCard: View {
             transcriptError = nil
         } catch is CancellationError {
         } catch {
-            transcriptError = error.isConnectivityFailure ? "The transcript needs a connection." : error.localizedDescription
+            transcriptError = error.isConnectivityFailure ? "The transcript needs a connection." : error.plainMessage(subject: "this transcript")
         }
     }
 
@@ -533,7 +530,7 @@ struct CommsCallCard: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch is CancellationError {
         } catch {
-            linkError = (error as? Problem)?.status == 403 ? "Linking needs permission to edit that job." : error.localizedDescription
+            linkError = (error as? Problem)?.status == 403 ? "Linking needs permission to edit that job." : error.plainMessage(subject: "this call")
         }
     }
 }
@@ -805,7 +802,7 @@ struct CommsLocalThreadView: View {
                 if !items.isEmpty {
                     ThorbisMenu(items: items, accessibilityLabel: "Options for this message") {
                         Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
-                            .frame(width: 44, height: 32).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                 }
             }
@@ -839,7 +836,7 @@ struct CommsLocalThreadView: View {
                 if !items.isEmpty {
                     ThorbisMenu(items: items, accessibilityLabel: "Options for this email") {
                         Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
-                            .frame(width: 44, height: 32).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                 }
             }
@@ -971,10 +968,10 @@ struct CommsTextComposer: View {
         [ThorbisMenuItem("Schedule draft", icon: "clock", isDisabled: !ready) { scheduling = true }] + cannedItems
     }
 
-    /// Saves the text as a draft (nothing sends): the brand circle with an up arrow.
+    /// Saves the text as a draft (nothing sends live): draft glyph instead of send arrow.
     private func sendButton(ready: Bool) -> some View {
         Button { save(nil) } label: {
-            Image(systemName: "arrow.up").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.onInk)
+            Image(systemName: "square.and.pencil").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.onInk)
                 .frame(width: 36, height: 36)
                 .background(Theme.ink, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -1326,7 +1323,8 @@ private struct CommsNewMessageSheet: View {
                 .accessibilityLabel("Text message")
                 .accessibilityIdentifier("inbox-new-text-message")
             Button(action: start) {
-                PaperIcon(.arrowUp, size: 18, color: ready ? Theme.onInk : Theme.subtleForeground)
+                Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(ready ? Theme.onInk : Theme.subtleForeground)
                     .frame(width: 44, height: 44)
                     .background(ready ? Theme.ink : Theme.fill, in: Circle())
                     .contentShape(Circle())
@@ -1579,17 +1577,15 @@ struct CommsMailSheet: View {
                     .lineLimit(6...14).font(Theme.font(16)).fieldWell()
                     .accessibilityIdentifier("inbox-mail-body").disabled(recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
             }
-            Text("Send queues it \u{2014} no email provider is connected. Drafts stay on this device.")
+            Text("Save to queue keeps it on this device \u{2014} no email provider is connected. Drafts also stay on this device.")
                 .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let saveFailure {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(saveFailure == .storage
+                    ProblemLine(message: saveFailure == .storage
                          ? "The save could not be confirmed. Copy your email, reopen the app, and check drafts before trying again."
                          : saveFailure == .recipient ? "Add a recipient before queueing this email."
                          : "This draft or conversation changed. Your text is still here; save a new draft to keep it.")
-                        .font(Theme.font(14)).foregroundStyle(Theme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
                     if saveFailure == .conflict {
                         Button("Save as new draft") { saveSeparateDraft() }
                             .inboxQuietAction()
@@ -1602,7 +1598,7 @@ struct CommsMailSheet: View {
                 }
             }
             VStack(spacing: 4) {
-                Button { commit(send: true) } label: { Text("Send").inkCommit(enabled: ready) }
+                Button { commit(send: true) } label: { Text("Save to queue").inkCommit(enabled: ready) }
                     .buttonStyle(PressStyle())
                     .disabled(!ready || saveFailure == .storage || recoveryCandidate != nil || recoveryBlocked || savedThreadAwaitingCleanup != nil)
                     .accessibilityHint("Saves the email on this device. It will not send automatically.")

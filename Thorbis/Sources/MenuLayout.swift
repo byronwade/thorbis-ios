@@ -189,7 +189,7 @@ enum MenuItem: String, CaseIterable, Codable, Identifiable {
         case .home: session.can("job.view", feature: "jobs") && WorkRole(session) != .technician
         case .customers, .properties: session.can("customer.view", feature: "core_crm")
         case .attention: session.can("invoice.view", feature: "invoicing") || session.can("estimate.view", feature: "estimates")
-        case .inbox: CommsInboxAccess(session).visible
+        case .inbox: CommsInboxAccess(session).showsMessagesMenu
         case .estimates: session.can("estimate.view", feature: "estimates")
         case .invoices: session.can("invoice.view", feature: "invoicing")
         case .billing: session.can("invoice.view", feature: "progress_billing")
@@ -723,7 +723,7 @@ struct CustomizeMenuView: View {
     @ViewBuilder private var actionSection: some View {
         if !company && !layout.isDefault {
             Section {
-                Button { withAnimation { layout.reset() } } label: { RimmedButtonLabel(title: "Reset to the standard layout", symbol: "arrow.counterclockwise") }
+                Button { withMotion { layout.reset() } } label: { RimmedButtonLabel(title: "Reset to the standard layout", symbol: "arrow.counterclockwise") }
                     .buttonStyle(PressStyle())
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())

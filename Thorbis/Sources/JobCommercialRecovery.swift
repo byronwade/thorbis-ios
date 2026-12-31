@@ -12,7 +12,13 @@ enum CloseoutNextStep: Equatable {
     case openBilling
     /// Satisfied by the unpaid follow-up fields further down the screen.
     case recordUnpaid
-    /// Done elsewhere on the job (a note, photos, a signature, a check), so only words.
+    /// Missing job note: opens the note sheet right from closeout.
+    case addNote
+    /// Missing job photo: opens the camera / photo capture right from closeout.
+    case addPhoto
+    /// Missing customer authorization: opens signature capture on the job's invoice.
+    case collectSignature
+    /// Done elsewhere on the job (a check), so only words.
     case hint(String)
 
     init?(_ requirement: FieldCloseoutRequirement) {
@@ -22,9 +28,9 @@ enum CloseoutNextStep: Equatable {
         case "reconcile_commercial_state": self = fromSchedule ? .openBilling : .createInvoice
         case "collect_payment": self = fromSchedule ? .openBilling : .collectPayment
         case "record_unpaid_disposition": self = .recordUnpaid
-        case "add_job_note": self = .hint("Add a note on the job.")
-        case "add_job_photo": self = .hint("Add photos on the job.")
-        case "collect_customer_authorization": self = .hint("Get the customer's signature on the invoice.")
+        case "add_job_note": self = .addNote
+        case "add_job_photo": self = .addPhoto
+        case "collect_customer_authorization": self = .collectSignature
         default:
             if action.hasPrefix("acknowledge_check:") { self = .hint("Confirm it below.") } else { return nil }
         }
@@ -36,6 +42,9 @@ enum CloseoutNextStep: Equatable {
         case .collectPayment: "The invoice still has a balance."
         case .openBilling: "This balance is on a billing schedule."
         case .recordUnpaid: "Collect payment, or record why it stays unpaid below."
+        case .addNote: "Add a note on the job."
+        case .addPhoto: "Add photos on the job."
+        case .collectSignature: "Get the customer's signature on the invoice."
         case .hint(let text): text
         }
     }
@@ -45,6 +54,9 @@ enum CloseoutNextStep: Equatable {
         case .createInvoice: "Create invoice"
         case .collectPayment, .recordUnpaid: "Collect payment"
         case .openBilling: "Open billing"
+        case .addNote: "Add note"
+        case .addPhoto: "Add photo"
+        case .collectSignature: "Sign"
         case .hint: nil
         }
     }
@@ -53,7 +65,10 @@ enum CloseoutNextStep: Equatable {
     var capabilities: [String] {
         switch self {
         case .createInvoice: ["invoice.create", "invoice.view"]
-        case .collectPayment, .openBilling, .recordUnpaid: ["invoice.view"]
+        case .collectPayment, .recordUnpaid, .openBilling: ["invoice.view"]
+        case .addNote: ["job.note"]
+        case .addPhoto: ["job.edit"]
+        case .collectSignature: ["invoice.view", "invoice.edit"]
         case .hint: []
         }
     }

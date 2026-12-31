@@ -197,14 +197,28 @@ struct RunningLateSheet: View {
 
     // MARK: How late
 
-    /// One row of four; one column at accessibility sizes so the words stay whole.
+    /// Balanced 2×2 grid on phones (or 4-up if wide enough), single column at accessibility sizes.
     private var delayChips: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            ForEach(RunningLateChoice.quickSteps, id: \.self) { minutes in
-                chip(.minutes(minutes), label: "+\(minutes) min", symbol: nil)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 8) {
+                    ForEach(RunningLateChoice.quickSteps, id: \.self) { minutes in
+                        chip(.minutes(minutes), label: "+\(minutes) min", symbol: nil)
+                    }
+                    chip(.pickedTime, label: "Pick a time", symbol: "clock")
+                }
+            } else {
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        chip(.minutes(RunningLateChoice.quickSteps[0]), label: "+\(RunningLateChoice.quickSteps[0]) min", symbol: nil)
+                        chip(.minutes(RunningLateChoice.quickSteps[1]), label: "+\(RunningLateChoice.quickSteps[1]) min", symbol: nil)
+                    }
+                    HStack(spacing: 8) {
+                        chip(.minutes(RunningLateChoice.quickSteps[2]), label: "+\(RunningLateChoice.quickSteps[2]) min", symbol: nil)
+                        chip(.pickedTime, label: "Pick a time", symbol: "clock")
+                    }
+                }
             }
-            chip(.pickedTime, label: "Pick a time", symbol: "clock")
         }
     }
 
@@ -231,7 +245,6 @@ struct RunningLateSheet: View {
             .contentShape(shape)
         }
         .buttonStyle(PressStyle())
-        .layoutPriority(symbol == nil ? 0 : 1)
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(value == .pickedTime ? "running-late-pick" : "running-late-\(label.filter(\.isNumber))")
     }

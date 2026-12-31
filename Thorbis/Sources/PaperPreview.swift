@@ -375,7 +375,15 @@ enum PaperPreview {
         func line(_ id: Int, _ text: String, _ quantity: Int, _ cents: Int, list: Int? = nil) -> FieldLine {
             FieldLine(id: String(format: "00000000-0000-4000-8000-0000000093%02d", id), description: text, quantity: quantity,
                       unitPrice: FieldMoney(amount: cents, currency: "USD"),
-                      source: list.map { FieldLineSource(kind: "price_book", originalUnitPrice: FieldMoney(amount: $0, currency: "USD")) })
+                      source: list.map {
+                          FieldLineSource(
+                              kind: "price_book",
+                              priceBookItemId: String(format: "00000000-0000-4000-8000-0000000095%02d", id),
+                              priceBookRevision: 1,
+                              originalDescription: text,
+                              originalUnitPrice: FieldMoney(amount: $0, currency: "USD")
+                          )
+                      })
         }
         func option(_ id: Int, _ title: String, _ text: String, _ lines: [FieldLine]) -> FieldEstimateOption {
             FieldEstimateOption(id: String(format: "00000000-0000-4000-8000-0000000094%02d", id), title: title, description: text, lines: lines,
@@ -390,12 +398,15 @@ enum PaperPreview {
         let replace = [line(6, "3-ton high-efficiency condenser matched to your existing furnace and coil.", 1, 690_000, list: 766_700),
                        line(7, "Installation and haul-away of the old unit, permit and an efficiency check after install.", 1, 220_000),
                        line(8, "Ten-year warranty registration with the manufacturer.", 1, 75_000)]
+        // Keep the price stress case on the issued-line path, with no override to its total.
+        let largeTotal = ProcessInfo.processInfo.arguments.contains("--paper-preview-option-large-total")
+        let firstLines = largeTotal ? [line(1, "Equipment service", 12_000, 9_999_999)] : repair
         let repairDescription = ProcessInfo.processInfo.arguments.contains("--paper-preview-option-long-description")
             ? "Replace the failed capacitor and clean the coil. We will protect the work area, check the electrical connections, clean both coils and test the system under normal conditions.\n\nFinal detail: we will explain the results and leave the work area clean."
             : "Replace the failed capacitor and clean the coil."
         return EstimateRecord(id: estimate.id, organizationId: estimate.organizationId, customerId: customerID, createdByUserId: estimate.createdByUserId,
                               locationId: nil, status: "sent", currentRevisionNumber: 2, title: "AC not cooling", lines: [],
-                              options: [option(1, "Repair", repairDescription, repair),
+                              options: [option(1, "Repair", largeTotal ? "Service all units." : repairDescription, firstLines),
                                         option(2, "Repair and protect", "The repair plus a surge protector and a one-year parts warranty.", better),
                                         option(3, "Replace", "A new high-efficiency unit with a ten-year warranty.", replace)],
                               createdAt: estimate.createdAt, updatedAt: estimate.updatedAt, sentAt: estimate.sentAt, approvedAt: nil, declinedAt: nil)
@@ -788,18 +799,26 @@ private final class PreviewRefundIntentStore: PaymentRefundIntentStoring {
 }
 
 struct PaperPreviewConnectionMenu: View {
-    var body: some View {
-        Menu("Sample connection") {
-            Button("Make sample estimate unavailable") { PaperPreviewProtocol.makeSampleEstimateUnavailable() }
-            Button("Restore sample connection") { PaperPreviewProtocol.restoreReviewConnection() }
-            if ProcessInfo.processInfo.arguments.contains("--paper-preview-documents-status-change") {
-                Button("Change sample document statuses") { PaperPreviewProtocol.changeSampleDocumentStatuses() }
-            }
+    private var actions: [ThorbisMenuItem] {
+        var items = [
+            ThorbisMenuItem("Make sample estimate unavailable") { PaperPreviewProtocol.makeSampleEstimateUnavailable() },
+            ThorbisMenuItem("Restore sample connection") { PaperPreviewProtocol.restoreReviewConnection() }
+        ]
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-documents-status-change") {
+            items.append(ThorbisMenuItem("Change sample document statuses") { PaperPreviewProtocol.changeSampleDocumentStatuses() })
         }
-        .font(.system(size: 17, weight: .medium))
-        .foregroundStyle(Color.orange)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(Color.black)
+        return items
+    }
+
+    var body: some View {
+        // Use the app's popover so the sample menu stays in the protected customer window.
+        ThorbisMenu(items: actions) {
+            Text("Sample connection")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color.orange)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.black)
+        }
     }
 }
 
@@ -1296,7 +1315,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             let photos: [String: Any] = ["requirement": "photos", "kind": "photos", "outcome": "satisfied",
                                          "detail": "2 of 2 photos added", "nextAction": NSNull(), "commercialSource": NSNull()]
             let notes: [String: Any] = ["requirement": "notes", "kind": "notes", "outcome": "blocked",
-                                        "detail": "Add a note about the work", "nextAction": "Add a note", "commercialSource": NSNull()]
+                                        "detail": "Add a note about the work", "nextAction": "add_job_note", "commercialSource": NSNull()]
             return ["policy": ["organizationId": org, "requireNotes": true, "requiredPhotoCount": 2,
                                "requiredChecks": [["key": "site-clean", "label": "Work area cleaned up", "kind": "acknowledgement", "allowUnpaidDisposition": NSNull()]],
                                "updatedByUserId": NSNull(), "updatedAt": NSNull()],
@@ -1720,10 +1739,15 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     "requirements": ["eventuallyDueCount": 1, "currentlyDueCount": 2, "pastDueCount": 0]] as [String: Any]
         }
         if path == "/v1/reports/operations" {
+            let cal = Calendar.current
+            func ym(_ back: Int) -> String {
+                let d = cal.date(byAdding: .month, value: -back, to: Date()) ?? Date()
+                return String(format: "%04d-%02d", cal.component(.year, from: d), cal.component(.month, from: d))
+            }
             return ["freshness": "live", "generatedAt": now, "periodBasis": "utc-month", "reportVersion": 1, "truncated": false,
                     "estimates": ["drafts": 4, "presented": 31, "approved": 18, "declined": 6, "conversionBps": 5806],
                     "jobs": ["booked": 86, "completed": 71, "canceled": 3, "open": 12],
-                    "months": [["month": "2026-08", "booked": 74, "completed": 70], ["month": "2026-09", "booked": 81, "completed": 77], ["month": "2026-10", "booked": 86, "completed": 71]]] as [String: Any]
+                    "months": [["month": ym(2), "booked": 74, "completed": 70], ["month": ym(1), "booked": 81, "completed": 77], ["month": ym(0), "booked": 86, "completed": 71]]] as [String: Any]
         }
         if path == "/v1/reports/payment-activity" {
             return ["freshness": "live", "generatedAt": now, "periodBasis": "utc-month", "reportVersion": 1, "truncated": false,
@@ -1740,8 +1764,13 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     "assignees": [], "backlog": ["unscheduledOpenJobs": 3, "overdueScheduledJobs": 1]] as [String: Any]
         }
         if path == "/v1/reports/revenue" {
-            let months = [("2026-05", 3_812_000, 3_540_000), ("2026-06", 4_105_000, 3_960_000), ("2026-07", 3_980_000, 4_020_000),
-                          ("2026-08", 4_612_000, 4_230_000), ("2026-09", 4_390_000, 4_480_000), ("2026-10", 4_892_000, 4_105_000)]
+            let cal = Calendar.current
+            func ym(_ back: Int) -> String {
+                let d = cal.date(byAdding: .month, value: -back, to: Date()) ?? Date()
+                return String(format: "%04d-%02d", cal.component(.year, from: d), cal.component(.month, from: d))
+            }
+            let months = [(ym(5), 3_812_000, 3_540_000), (ym(4), 4_105_000, 3_960_000), (ym(3), 3_980_000, 4_020_000),
+                          (ym(2), 4_612_000, 4_230_000), (ym(1), 4_390_000, 4_480_000), (ym(0), 4_892_000, 4_105_000)]
             return ["freshness": "live", "generatedAt": now, "periodBasis": "utc_month", "reportVersion": 1, "truncated": false,
                     "months": months.map { ["month": $0.0, "revenue": $0.1, "collected": $0.2] },
                     "receivable": ["openInvoices": 9, "balance": 733_000, "overdueInvoices": 2, "overdueBalance": 620_000]] as [String: Any]
@@ -1775,7 +1804,9 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             fresh["id"] = "00000000-0000-4000-8000-000000002228"
             fresh["customerId"] = "00000000-0000-4000-8000-000000000416"
             fresh["title"] = "Ductless mini-split for the garage"
+            fresh["status"] = "approved"
             fresh["sentAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-86_400))
+            fresh["approvedAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-43_200))
             fresh["options"] = NSNull()
             return ["items": [waiting, fresh]]
         }
@@ -1839,7 +1870,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             if PaperPreview.isJobDocumentsPreview, scenario.lock.withLock({ scenario.invoiceEditRevoked }) { capabilities.removeAll { $0 == "invoice.edit" } }
             if PaperPreview.isJobDocumentsPreview, scenario.lock.withLock({ scenario.completionViewRevoked }) { capabilities.removeAll { $0 == "invoice.view" } }
             if PaperPreview.screen == "price-book", scenario.lock.withLock({ scenario.priceBookViewRevoked }) { capabilities.removeAll { $0 == "pricebook.view" } }
-            if PaperPreview.isPaymentCollectionPreview, !scenario.lock.withLock({ scenario.paymentPermissionRevoked }) {
+            if (PaperPreview.isPaymentCollectionPreview || PaperPreview.screen == "invoice-detail"), !scenario.lock.withLock({ scenario.paymentPermissionRevoked }) {
                 capabilities.append("invoice.payment.create")
             }
             if PaperPreview.isPaymentRefundPreview { capabilities.append("invoice.refund") }
@@ -1871,7 +1902,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             // Design previews show the places held out of the alpha too (BYR-2004).
             enabledFeatures += [AlphaFeature.equipmentMemberships, AlphaFeature.teamGoals, AlphaFeature.deviceBooks]
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-estimate-group-feature") { enabledFeatures.append("estimate_line_groups") }
-            if PaperPreview.isPaymentRefundPreview || PaperPreview.isPaymentCollectionPreview || ["revenue", "owner-home", "payments-list"].contains(PaperPreview.screen) { enabledFeatures.append("payments") }
+            if PaperPreview.isPaymentRefundPreview || PaperPreview.isPaymentCollectionPreview || ["revenue", "owner-home", "payments-list", "invoice-detail"].contains(PaperPreview.screen) { enabledFeatures.append("payments") }
             if PaperPreview.screen.hasPrefix("billing") { enabledFeatures.append("progress_billing") }
             if ["notices", "inbox"].contains(PaperPreview.screen) { enabledFeatures.append("job_booking_notices") }
             if PaperPreview.screen == "inbox", !ProcessInfo.processInfo.arguments.contains("--paper-preview-inbox-no-calls") { enabledFeatures.append("call_recording") }
@@ -2303,7 +2334,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                                     "label": ProcessInfo.processInfo.arguments.contains("--paper-preview-long-location-label")
                                         ? "Birch Community Hall North Building Utility Room and Accessible Service Entrance Near the West Courtyard"
                                         : "Home", "kind": "service", "address": address,
-                                    "notes": "Sample location for design preview",
+                                    "notes": "Gate code 4821# · Dog in backyard",
                                     "coordinates": previewCoordinates(customerID: id),
                                     "gateCode": "4821#", "alarmCode": "7350",
                                     "dogOnSite": "Rusty — friendly, stays in the back yard",

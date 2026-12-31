@@ -90,6 +90,8 @@ struct JobCustomerDocumentsView: View {
     @State private var approving = false
     @State private var editingDetails = false
     @State private var started = false
+    @State private var visitPhotos: [MediaAssetRecord] = []
+    @State private var selectedPhotoIndex: Int?
 
     private var currentWorkspace: Bool { sourceGeneration == session.generation && session.user != nil && session.activeOrganization?.id == scope.organizationID }
     private var canViewEstimates: Bool { session.can("estimate.view", feature: "estimates") }
@@ -123,6 +125,7 @@ struct JobCustomerDocumentsView: View {
                         }
                         if canViewEstimates { estimateRows }
                         if canViewInvoices { invoiceRows }
+                        if !visitPhotos.isEmpty { visitPhotosSection }
                         if canEditDetails { detailsRow }
                         if canViewEstimates { approveEstimates }
                     }
@@ -247,6 +250,9 @@ struct JobCustomerDocumentsView: View {
                 customerHandBackState(withAction: true)
             }
         }
+        .sheet(isPresented: Binding(get: { selectedPhotoIndex != nil }, set: { if !$0 { selectedPhotoIndex = nil } })) {
+            SheetSurface { CustomerJobPhotoGallerySheet(photos: visitPhotos, initialIndex: selectedPhotoIndex ?? 0) }
+        }
         .task(id: session.generation) {
             paperGeneration = UUID(); paper = nil
             book = nil
@@ -332,15 +338,42 @@ struct JobCustomerDocumentsView: View {
                                        detail: facts.detail, amount: facts.amount)
     }
 
-    /// Paper's invoice row: the job's name over "INV-002209 · $340.00 due", the total, a chevron.
+    /// Customer home invoice row: avoids repeating the amount next to the trailing total.
     private func invoiceRow(_ invoice: InvoiceRecord, fresh: Bool) -> CustomerHomeDocumentRow {
         let facts = JobDocumentRow(invoice: invoice, fresh: fresh, customerFacing: true)
-        let word = invoice.status == "issued" ? (facts.detail ?? "Unpaid") : invoice.status.statusLabel
+        let word: String = {
+            guard invoice.status == "issued" else { return invoice.status.statusLabel }
+            if TechJobFlow.due(invoice) == 0 { return "Paid" }
+            return invoice.amountPaid > 0 ? "Partly paid" : "Balance due"
+        }()
         return CustomerHomeDocumentRow(title: invoice.isDeposit || jobTitle.isEmpty ? facts.title : jobTitle,
                                        reference: facts.reference,
                                        word: fresh ? word : "Needs refresh",
                                        tint: fresh ? StatusWord.documentTint(invoice.status) : nil,
                                        amount: facts.amount)
+    }
+
+    private var visitPhotosSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            customerSectionLabel("Photos from today's visit")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(visitPhotos.enumerated()), id: \.element.id) { offset, photo in
+                        Button { selectedPhotoIndex = offset } label: {
+                            MediaThumbnail(record: photo)
+                                .frame(width: 96, height: 96)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel(photo.caption?.isEmpty == false ? photo.caption! : "Visit photo \(offset + 1)")
+                    }
+                }
+                .padding(12)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .panelBackground()
+        }
+        .accessibilityIdentifier("customer-visit-photos")
     }
 
     /// Approving goes through the job's one multi-estimate review: select one or several, review,
@@ -470,6 +503,14 @@ struct JobCustomerDocumentsView: View {
     private func refresh() async {
         error = nil
         let generation = session.generation
+        if currentWorkspace && session.can("job.view", feature: "jobs") {
+            if let page = try? await api.fieldMediaPage(scope.jobID),
+               !Task.isCancelled, session.generation == generation, currentWorkspace {
+                visitPhotos = CustomerSafeJobPhotos.filter(page.items, jobID: scope.jobID, organizationID: scope.organizationID)
+            }
+        } else {
+            visitPhotos = []
+        }
         if currentWorkspace && canViewEstimates {
             await documents.loadEstimates(scope: scope, api: api) {
                 session.generation == generation && currentWorkspace && canViewEstimates

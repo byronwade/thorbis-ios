@@ -114,6 +114,14 @@ for fill in ["brandFill", "destructiveFill", "successFill"]:
         ok = r >= 4.5
         fails += not ok
         print(f"  {mode:5} {r:.2f}{'' if ok else ' FAIL'}")
+# Disabled commits and controls (subtle on fill) plus BannerPill (foreground on card)
+# must stay at WCAG AA 4.5:1 instead of fading via low opacity.
+print("== disabled controls & banner pills, text 4.5:1")
+for mode in ["light", "dark", "highLight", "highDark"]:
+    r_dis = ratio(tokens["subtle"][mode], tokens["fill"][mode])
+    r_pill = ratio(tokens["foreground"][mode], tokens["card"][mode])
+    fails += (r_dis < 4.5) + (r_pill < 4.5)
+    print(f"  {mode:9} disabled(subtle/fill) {r_dis:.2f}{'' if r_dis >= 4.5 else ' FAIL'} | bannerPill(fg/card) {r_pill:.2f}{'' if r_pill >= 4.5 else ' FAIL'}")
 # Sink: a field sits one step darker than the panel it is in, in both themes, and never at the
 # panel's own tone.
 print("== field sinks below the card")

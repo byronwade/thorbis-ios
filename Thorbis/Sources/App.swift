@@ -74,6 +74,7 @@ struct ThorbisApp: App {
         session.onInvalidate = { [weak store, weak pendingMedia] in
             CommsLocalStore.invalidateCached()
             DayPrefetch.shared.cancel()
+            DayMoney.shared.reset()
             store?.invalidate()
             pendingMedia?.bind(nil)
             JobLiveActivity.retire()
@@ -94,6 +95,7 @@ struct ThorbisApp: App {
         }
         session.onSignedOut = { [weak store, weak outbox, weak pendingMedia, weak api] in
             DayPrefetch.shared.cancel()
+            DayMoney.shared.reset()
             api?.savedCopyScope = nil
             SavedCopyStore.shared.clearAll()
             CommsLocalStore.clearAll()
@@ -110,11 +112,14 @@ struct ThorbisApp: App {
             PendingOrganizationFacts().clearAll()
             BillingMoneyIntents().clearAll()
             TeamGoalsCache.clear()
+            ScorecardCache.clearAll()
+            TapToPayController.clearAllPending()
             ReviewRequestsCache.clear()
             RecentItems.shared.clear()
             SpotlightIndex.shared.clear()
         }
         session.onVerifiedIdentity = { [weak inboxBoard, weak store, weak outbox, weak pendingMedia, weak api, weak session] actorID, organizationID in
+            DayMoney.shared.reset()
             if let actorID, let organizationID {
                 inboxBoard?.bind(actorID: actorID, organizationID: organizationID)
             } else {
@@ -227,33 +232,43 @@ struct ThorbisApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ZStack {
-            Group {
+            VStack(spacing: 0) {
                 #if DEBUG
-                if PaperPreview.enabled, PaperPreview.screen.hasPrefix("present-") {
-                    CustomerPresentationPreview(screen: PaperPreview.screen)
-                } else if PaperPreview.enabled, PaperPreview.screen.hasPrefix("glance-") {
-                    GlanceGallery(screen: PaperPreview.screen)
-                } else if PaperPreview.enabled, PaperPreview.screen.hasPrefix("tool-") {
-                    OnsiteToolsPreview(screen: PaperPreview.screen)
-                } else if PaperPreview.enabled, let screen = PaperPreview.onboardingScreen {
-                    OnboardingPreview(screen: screen)
-                } else if PaperPreview.enabled, let screen = PaperPreview.statesScreen {
-                    StatesPreview(screen: screen)
-                } else {
-                    appContent
+                if PaperPreview.enabled && ProcessInfo.processInfo.arguments.contains("--paper-preview-review-failure") {
+                    PaperPreview.reviewConnectionControl
                 }
-                #else
-                appContent
+                if PaperPreview.enabled {
+                    PaperPreview.banner.allowsHitTesting(false)
+                }
                 #endif
-            }
-            }
-            .fullScreenCover(isPresented: Binding(get: { estimateHandoff.active != nil && !estimateHandoff.usesSceneWindow }, set: { _ in })) {
-                if let model = estimateHandoff.active {
-                    JobEstimateProtectedOwner(model: model, presenter: estimateHandoff)
+                ZStack {
+                Group {
+                    #if DEBUG
+                    if PaperPreview.enabled, PaperPreview.screen.hasPrefix("present-") {
+                        CustomerPresentationPreview(screen: PaperPreview.screen)
+                    } else if PaperPreview.enabled, PaperPreview.screen.hasPrefix("glance-") {
+                        GlanceGallery(screen: PaperPreview.screen)
+                    } else if PaperPreview.enabled, PaperPreview.screen.hasPrefix("tool-") {
+                        OnsiteToolsPreview(screen: PaperPreview.screen)
+                    } else if PaperPreview.enabled, let screen = PaperPreview.onboardingScreen {
+                        OnboardingPreview(screen: screen)
+                    } else if PaperPreview.enabled, let screen = PaperPreview.statesScreen {
+                        StatesPreview(screen: screen)
+                    } else {
+                        appContent
+                    }
+                    #else
+                    appContent
+                    #endif
                 }
+                }
+                .fullScreenCover(isPresented: Binding(get: { estimateHandoff.active != nil && !estimateHandoff.usesSceneWindow }, set: { _ in })) {
+                    if let model = estimateHandoff.active {
+                        JobEstimateProtectedOwner(model: model, presenter: estimateHandoff)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvas)
             .environmentObject(estimateHandoff)
             .environmentObject(legacyHandoff)
@@ -272,13 +287,6 @@ struct ThorbisApp: App {
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .tint(Theme.brandText)
             #if DEBUG
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if PaperPreview.enabled && ProcessInfo.processInfo.arguments.contains("--paper-preview-review-failure") {
-                    PaperPreview.reviewConnectionControl
-                }
-            }
-            // Takes its own room at the top so it never covers a screen's back button or title.
-            .safeAreaInset(edge: .top, spacing: 0) { if PaperPreview.enabled { PaperPreview.banner.allowsHitTesting(false) } }
             // `--paper-preview-scroll center|bottom`: opens scroll views part-way so lower sections can be captured.
             .modifier(PaperPreviewScrollAnchor())
             #endif

@@ -176,7 +176,7 @@ struct FormField<Content: View>: View {
             HStack(spacing: 6) {
                 Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                 // Same marker as PaperFormField ("Notes for the tech · Optional"), one form grammar.
-                if optional { Text("\u{00B7} Optional").font(Theme.font(13)).foregroundStyle(Theme.muted.opacity(0.8)) }
+                if optional { Text("\u{00B7} Optional").font(Theme.font(13)).foregroundStyle(Theme.muted) }
             }
             .accessibilityHidden(true)
             content

@@ -28,6 +28,8 @@ enum WorkflowAutomations {
     struct Inputs: Equatable {
         /// May change company settings (review requests).
         var canEditSettings = false
+        /// Whether job SMS notices (including automated review texts) are enabled for this company.
+        var reviewTextsEnabled = true
         /// May open Notification rules.
         var canManageNotices = false
         /// Gets the 6:30 digest on this phone, and whether it is switched on.
@@ -49,11 +51,13 @@ enum WorkflowAutomations {
 
     static func items(_ inputs: Inputs) -> [WorkflowAutomation] {
         var items: [WorkflowAutomation] = []
-        let review = reviewState(inputs)
-        items.append(.init(id: "review-request", title: "Send review request",
-                           trigger: "Runs when an invoice is paid in full",
-                           state: review?.word, isOn: review?.on ?? false,
-                           destination: inputs.canEditSettings ? .reviewRequests : nil))
+        if inputs.reviewTextsEnabled {
+            let review = reviewState(inputs)
+            items.append(.init(id: "review-request", title: "Send review request",
+                               trigger: "Runs when an invoice is paid in full",
+                               state: review?.word, isOn: review?.on ?? false,
+                               destination: inputs.canEditSettings ? .reviewRequests : nil))
+        }
         items.append(.init(id: "booking-notices", title: "Tell the team about bookings",
                            trigger: "Runs when a job is booked, changed or canceled",
                            destination: inputs.canManageNotices ? .notices : nil))
@@ -77,6 +81,7 @@ struct WorkflowsView: View {
 
     private var inputs: WorkflowAutomations.Inputs {
         .init(canEditSettings: session.can("organization.settings.edit"),
+              reviewTextsEnabled: session.isFeatureOn(AlphaFeature.jobTexts),
               canManageNotices: MenuItem.notices.permitted(session),
               receivesDigest: PushNotifications.receivesMorningDigest(session),
               digestOn: digestOn,
@@ -89,10 +94,9 @@ struct WorkflowsView: View {
         let items = WorkflowAutomations.items(inputs)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PaperHeader(title: "Workflows", subtitle: items.count == 1 ? "1 runs on its own" : "\(items.count) run on their own")
+                PaperHeader(title: "Automatic updates", subtitle: items.count == 1 ? "1 runs on its own" : "\(items.count) run on their own")
                     .environment(\.paperMenuButton, false)
                     .environment(\.paperDrawer, nil)
-                // Paper 92: the "Active" card, then one centred line saying where workflows are built.
                 VStack(alignment: .leading, spacing: 16) {
                     PaperSection("Active", count: items.count) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -100,7 +104,7 @@ struct WorkflowsView: View {
                             row(item)
                         }
                     }
-                    Text("Workflows are built on the web. None are kept or run on this phone; these run for your company without one.")
+                    Text("These updates run automatically for your company.")
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)

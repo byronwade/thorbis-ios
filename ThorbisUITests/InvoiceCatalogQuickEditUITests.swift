@@ -29,9 +29,9 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let close = app.buttons["Close line"].firstMatch
         reveal(close, in: app)
         close.tap()
-        let issue = app.buttons["Issue invoice"]
-        XCTAssertTrue(app.thorbisWaitToReach(issue, timeout: 5))
-        issue.tap()
+        let saveAndIssue = app.buttons["Save & issue · $460.00"]
+        XCTAssertTrue(app.thorbisWaitToReach(saveAndIssue, timeout: 5))
+        saveAndIssue.tap()
         let card = app.descendants(matching: .any).matching(identifier: "thorbis-confirm").firstMatch
         XCTAssertTrue(card.staticTexts["Issue invoice?"].waitForExistence(timeout: 5))
         let amount = card.staticTexts.matching(NSPredicate(format: "label CONTAINS '460.00'")).firstMatch
@@ -53,6 +53,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         XCTAssertTrue(review.waitForNonExistence(timeout: 5))
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
+        let issue = app.buttons["Issue invoice"]
         XCTAssertTrue(app.thorbisWaitToReach(issue, timeout: 5))
         issue.tap()
         XCTAssertTrue(card.staticTexts["Issue this invoice for $497.95?"].waitForExistence(timeout: 5))
@@ -224,9 +225,9 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let add = app.buttons["invoice-add-item"]
         reveal(add, in: app)
         add.tap()
+        app.waitForPriceBookFocus()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10), "Add item must open the price book search")
-        search.tap()
         search.typeText(text)
         return search
     }
@@ -323,7 +324,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "for 10", "2,450.00")).firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 5), "The closed line keeps the edited quantity")
         XCTAssertTrue(app.buttons["Save draft"].isHittable)
-        XCTAssertTrue(app.buttons["Issue invoice"].isHittable)
+        XCTAssertTrue(app.thorbisWaitToReach(app.buttons["Save & issue · $3,035.00"], timeout: 5))
     }
 
     func testClosingFocusedPriceKeepsAndFormatsTheEnteredAmount() {
@@ -353,7 +354,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         XCTAssertTrue(price.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Save draft"].isHittable)
-        XCTAssertTrue(app.buttons["Issue invoice"].isHittable)
+        XCTAssertTrue(app.thorbisWaitToReach(app.buttons["Save & issue · $232.50"], timeout: 5))
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Compressor diagnostic", "12.50")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
@@ -537,7 +538,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let close = app.buttons["Close line"].firstMatch
         reveal(close, in: app)
         close.tap()
-        let save = app.buttons["Save draft"], issue = app.buttons["Issue invoice"]
+        let save = app.buttons["Save draft"], issue = app.buttons["Save & issue · $830.00"]
         XCTAssertTrue(save.isHittable)
         XCTAssertTrue(issue.isHittable)
         XCTAssertGreaterThan(save.frame.width, 300, "Save draft must have room for its full label")
