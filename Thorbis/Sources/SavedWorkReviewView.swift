@@ -143,11 +143,17 @@ struct SavedWorkReviewView: View {
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .padding(.top, 12)
                     } else if !editable {
-                        Text(session.can("job.note", feature: "jobs")
-                             ? "You can check or discard your own unconfirmed notes. Other changes are read-only."
-                             : "You can review saved work. Your current access doesn't allow retrying or discarding changes.")
-                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                            .padding(.top, 12)
+                        Group {
+                            if state.groups.contains(where: { group in
+                                group.rows.contains { $0.state.checksNoteOnly && canRecover($0) }
+                            }) {
+                                Text("You can check or discard your own unconfirmed notes. Other changes are read-only.")
+                            } else {
+                                Text("You can review saved work. Your current access doesn't allow retrying or discarding changes.")
+                            }
+                        }
+                        .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                        .padding(.top, 12)
                     }
                     if let warning = outbox.storageWarning {
                         Label(warning, systemImage: "exclamationmark.triangle")
