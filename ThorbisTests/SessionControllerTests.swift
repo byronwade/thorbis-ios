@@ -71,6 +71,9 @@ final class SessionControllerTests: XCTestCase {
         let refresh = SessionRead(session)
         XCTAssertFalse(firstRead.mayPublish(session, latest: refresh))
         XCTAssertTrue(refresh.mayPublish(session, latest: refresh))
+        XCTAssertTrue(SessionRead.financialListLoading(nil, in: session, fetching: false))
+        XCTAssertTrue(SessionRead.financialListLoading(refresh, in: session, fetching: true))
+        XCTAssertFalse(SessionRead.financialListLoading(refresh, in: session, fetching: false))
         var retirements = 0
         session.onReadAuthorityChanged = { retirements += 1 }
         await recheck(session, catalog: catalog)
@@ -83,6 +86,8 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertGreaterThan(retirements, 0)
         XCTAssertFalse(refresh.isCurrent(session))
         XCTAssertFalse(refresh.mayPublish(session, latest: refresh))
+        XCTAssertTrue(SessionRead.financialListLoading(refresh, in: session, fetching: false))
+        XCTAssertFalse(SessionRead.financialListLoading(SessionRead(session), in: session, fetching: false))
     }
 
     func testAddressBatchCannotSurviveNarrowedCustomerAccess() async throws {

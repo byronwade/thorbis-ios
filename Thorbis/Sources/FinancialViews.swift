@@ -7,6 +7,14 @@ import SwiftUI
 // (`RecordFilterChips`) in place of the segmented control, and draw `RecordListRow`.
 import UIKit
 
+extension SessionRead {
+    /// The new authority renders before its replacement task starts. An empty
+    /// result is meaningful only once a read for that authority has settled.
+    @MainActor static func financialListLoading(_ read: SessionRead?, in session: SessionController, fetching: Bool) -> Bool {
+        fetching || read?.isCurrent(session) != true
+    }
+}
+
 struct EstimatesView: View {
     /// Opened from the scorecard: only the estimates behind Close rate (TG-19), until cleared.
     var filter: RecordFilter? = nil
@@ -20,7 +28,8 @@ struct EstimatesView: View {
     private var records: [EstimateRecord] {
         activeLoad?.isCurrent(session) == true ? loadedRecords : []
     }
-    @State private var loading = true
+    @State private var fetching = true
+    private var loading: Bool { SessionRead.financialListLoading(activeLoad, in: session, fetching: fetching) }
     @State private var error: String?
     @State private var search = ""
     /// Open, Approved or Declined (Paper 20E).
@@ -75,7 +84,7 @@ struct EstimatesView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Estimates", subtitle: records.isEmpty && loading ? "Loading…" : estimatesSummary(records))
                     .environment(\.paperMenuButton, false)
-                if let error { ErrorBanner(message: error) { await load() } }
+                if let error, activeLoad?.isCurrent(session) == true { ErrorBanner(message: error) { await load() } }
                 if let active = activeFilter { RecordFilterBar(filter: active, missing: activeLoad?.isCurrent(session) == true ? missing : 0) { showAll = true } }
                 DocumentSearchField(text: $search, label: "Search estimates")
                 if activeFilter == nil && !records.isEmpty {
@@ -171,8 +180,8 @@ struct EstimatesView: View {
             error = nil
         }
         activeLoad = request
-        loading = true
-        defer { if activeLoad == request { loading = false } }
+        fetching = true
+        defer { if activeLoad == request { fetching = false } }
         guard session.can("estimate.view", feature: "estimates") else { return }
         func current() -> Bool { request.mayPublish(session, latest: activeLoad) && activeFilter == selected }
         if let selected {
@@ -977,7 +986,8 @@ struct InvoicesView: View {
         activeLoad?.isCurrent(session) == true ? loadedRecords : []
     }
     @State private var error: String?
-    @State private var loading = true
+    @State private var fetching = true
+    private var loading: Bool { SessionRead.financialListLoading(activeLoad, in: session, fetching: fetching) }
     @State private var search = ""
     /// Unpaid, Paid or Drafts (Paper 20F); Void only while there is a void invoice to show.
     @State private var tab = "Unpaid"
@@ -1043,7 +1053,7 @@ struct InvoicesView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Invoices", subtitle: records.isEmpty && loading ? "Loading…" : invoicesSummary(records))
                     .environment(\.paperMenuButton, false)
-                if let error { ErrorBanner(message: error) { await load() } }
+                if let error, activeLoad?.isCurrent(session) == true { ErrorBanner(message: error) { await load() } }
                 if let active = activeFilter { RecordFilterBar(filter: active, missing: activeLoad?.isCurrent(session) == true ? missing : 0) { showAll = true } }
                 DocumentSearchField(text: $search, label: "Search invoices")
                 if activeFilter == nil && !records.isEmpty {
@@ -1137,8 +1147,8 @@ struct InvoicesView: View {
             error = nil
         }
         activeLoad = request
-        loading = true
-        defer { if activeLoad == request { loading = false } }
+        fetching = true
+        defer { if activeLoad == request { fetching = false } }
         guard session.can("invoice.view", feature: "invoicing") else { return }
         func current() -> Bool { request.mayPublish(session, latest: activeLoad) && activeFilter == selected }
         if let selected {
