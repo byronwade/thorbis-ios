@@ -63,31 +63,35 @@ enum JobNotePoster {
             return prior.attempted == true ? .checking : .queued
         }
         let offline = session.isOffline || api.knownOffline
-        // The REST endpoint is append-only. Persist lookup-only state *before*
-        // dispatch. Even a process death during the POST must leave a receipt.
+        // Save an unsent copy first. If the phone stops during the initial
+        // read, the same receipt can resume safely on the next launch.
         guard let receipt = outbox.enqueue(.note(payload), policyVersion: session.policyVersion ?? 0,
-                                           attemptedSince: offline ? nil : Date(), requirePersistence: true,
-                                           protectNoteRetry: true) else {
+                                           requirePersistence: true, protectNoteRetry: true) else {
             return .failed("This phone couldn’t keep the note. Free up space and try again.")
         }
         if offline { return .queued }
-        do {
-            let saved = try await api.addFieldNote(jobID, body: trimmed)
-            guard current() else { return changed }
-            guard saved.jobId == jobID, saved.organizationId == organization,
-                  saved.authorUserId == actor, saved.body == trimmed else { return .checking }
-            outbox.dismiss(receipt)
-            onSaved(saved)
-            return .saved
-        } catch {
-            guard current() else { return changed }
-            if RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429 {
-                outbox.dismiss(receipt)
-                return .failed(error.localizedDescription)
+        return await outbox.whileComposingNote(receipt) {
+            guard await outbox.prepareNoteAppend(receipt, api: api, current: current) else {
+                return current() ? .queued : changed
             }
-            // iOS can even report a disconnected network after the server
-            // accepted the note. Only reconciliation may retire this attempt.
-            return .checking
+            do {
+                let saved = try await api.addFieldNote(jobID, body: trimmed)
+                guard current() else { return changed }
+                guard saved.jobId == jobID, saved.organizationId == organization,
+                      saved.authorUserId == actor, saved.body == trimmed else { return .checking }
+                outbox.dismiss(receipt)
+                onSaved(saved)
+                return .saved
+            } catch {
+                guard current() else { return changed }
+                if RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429 {
+                    outbox.dismiss(receipt)
+                    return .failed(error.localizedDescription)
+                }
+                // iOS can even report a disconnected network after the server
+                // accepted the note. Only reconciliation may retire this attempt.
+                return .checking
+            }
         }
     }
 }

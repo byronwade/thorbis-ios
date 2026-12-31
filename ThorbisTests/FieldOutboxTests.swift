@@ -360,10 +360,12 @@ final class FieldOutboxTests: XCTestCase {
             if lost { await box.drain(api: api([URLProtocolFixture.timedOut]), useCommandEndpoint: true) }
             let reply = lost ? URLProtocolFixture.Reply(200, #"{"items":[]}"#)
                 : .init(201, noteJSON("Valve", at: Date()))
-            await box.drain(api: api([.init(400, #"{"title":"Refused","status":400}"#), reply]),
-                            useCommandEndpoint: true, retryNow: true)
-            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), lost ? ["POST", "GET"] : ["POST", "POST"])
-            XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands", "/v1/jobs/\(jobA)/notes"])
+            let refusal = URLProtocolFixture.Reply(400, #"{"title":"Refused","status":400}"#)
+            let replies = lost ? [refusal, reply] : [refusal, .init(200, #"{"items":[]}"#), reply]
+            await box.drain(api: api(replies), useCommandEndpoint: true, retryNow: true)
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), lost ? ["POST", "GET"] : ["POST", "GET", "POST"])
+            let path = "/v1/jobs/\(jobA)/notes"
+            XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, lost ? ["/v1/commands", path] : ["/v1/commands", path, path])
             XCTAssertEqual(box.entries.isEmpty, !lost)
             if lost { box.dismiss(entry) }
         }
@@ -373,8 +375,8 @@ final class FieldOutboxTests: XCTestCase {
         let box = outbox()
         box.enqueue(.note(.init(jobId: jobA, body: "Fan checked")),
                     policyVersion: 1, requirePersistence: true, protectNoteRetry: true)
-        await box.drain(api: api([URLProtocolFixture.offline]), useCommandEndpoint: false)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
+        await box.drain(api: api([.init(200, #"{"items":[]}"#), URLProtocolFixture.offline]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
         let reopened = outbox()
         await reopened.drain(api: api([.init(200, #"{"items":[]}"#)]), useCommandEndpoint: true, retryNow: true)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
@@ -385,8 +387,8 @@ final class FieldOutboxTests: XCTestCase {
         let box = outbox()
         let draft = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Tank fitted")),
             policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
-        await box.drain(api: api([.init(201, "{}")]), useCommandEndpoint: false)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
+        await box.drain(api: api([.init(200, #"{"items":[]}"#), .init(201, "{}")]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
         let restored = outbox()
         XCTAssertEqual(restored.entries.first?.id, draft.id)
         XCTAssertEqual(restored.entries.first?.viaCommand, false)
@@ -403,10 +405,12 @@ final class FieldOutboxTests: XCTestCase {
         let first = outbox()
         let started = Date()
         let draft = try XCTUnwrap(first.enqueue(.note(.init(jobId: jobA, body: "Seal")),
-            policyVersion: 1, attemptedSince: started, requirePersistence: true, protectNoteRetry: true))
+            policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
+        await first.drain(api: api([.init(200, #"{"items":[]}"#), URLProtocolFixture.timedOut]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
         let saved = noteJSON("Seal", at: started)
         let wrong = saved.replacingOccurrences(of: jobA, with: jobB)
-        await first.drain(api: api([.init(200, #"{"items":[\#(wrong)]}"#)]), useCommandEndpoint: false)
+        await first.drain(api: api([.init(200, #"{"items":[\#(wrong)]}"#)]), useCommandEndpoint: false, retryNow: true)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
         XCTAssertNotNil(first.entries.first?.stuckReason)
         let reopened = outbox()

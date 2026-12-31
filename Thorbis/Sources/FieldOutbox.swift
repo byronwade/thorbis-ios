@@ -137,6 +137,10 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     /// dispatched note, but an empty read cannot authorize a second append.
     /// Optional so entries saved by older clients keep their recovery policy.
     var protectNoteRetry: Bool? = nil
+    /// Existing IDs for this author and text, observed before the REST append.
+    /// Nil means the read could not establish a baseline. Never infer success
+    /// from a matching string alone in that case.
+    var priorNoteIDs: Set<String>? = nil
     /// Set while the server keeps failing on this change (`OutboxRetry`). It still waits to send.
     var retry: OutboxRetry? = nil
     /// Set while a completion waits for its job's photos (`OutboxPhotoHold`).
@@ -280,6 +284,7 @@ final class FieldOutbox: ObservableObject {
     /// look collectable again in between.
     private(set) var recordedPayments: [OutboxEntry.PaymentPayload] = []
 
+    private var composingNotes = Set<String>()
     var pending: [OutboxEntry] { entries.filter { $0.state == .pending } }
     /// Everything on this phone that hasn't reached the server yet.
     var waitingCount: Int { pending.count + waitingPhotos }
@@ -713,6 +718,7 @@ final class FieldOutbox: ObservableObject {
         var queue: [OutboxEntry] {
             var held = heldJobs
             return pending.filter { entry in
+                if composingNotes.contains(entry.id) { held.insert(entry.jobID) }
                 if staysForPhotos.contains(entry.id), waitsOnPhotos(entry) { held.insert(entry.jobID) }
                 return !held.contains(entry.jobID)
             }
@@ -1053,7 +1059,7 @@ final class FieldOutbox: ObservableObject {
                     // retry is also lookup-only, including after an app restart.
                     if entry.protectNoteRetry == true { return .failed }
                 }
-                guard markAttempted(entry.id) else { return .failed }
+                guard await prepareNoteAppend(entry, api: api, current: current) else { return .failed }
                 _ = try await api.addFieldNote(payload.jobId, body: payload.body)
             case .acknowledgeCheck(let payload):
                 _ = try await api.acknowledgeFieldCheck(payload.jobId, checkKey: payload.checkKey)
@@ -1132,13 +1138,53 @@ final class FieldOutbox: ObservableObject {
         }
     }
 
+    /// Keep a direct append out of the automatic drain, together with
+    /// later changes for its job. Other jobs can still sync during a save.
+    func whileComposingNote<T>(_ receipt: OutboxEntry, perform: @MainActor () async -> T) async -> T {
+        composingNotes.insert(receipt.id)
+        defer { composingNotes.remove(receipt.id) }
+        return await perform()
+    }
+
+    /// Capture only matching IDs. Reading a previous same-text note after a
+    /// lost reply cannot prove that this particular append reached the office.
+    func prepareNoteAppend(_ entry: OutboxEntry, api: APIClient, current: @MainActor () -> Bool) async -> Bool {
+        guard case .note(let payload) = entry.action, current(), !Task.isCancelled else { return false }
+        if entry.protectNoteRetry != true { return markAttempted(entry.id) }
+        let generation = api.requestGeneration
+        let scope = api.savedCopyScopeRevision
+        let records = try? await SavedCopies.$liveOnly.withValue(true) {
+            try await api.fieldNotesForReconciliation(payload.jobId, isCurrent: current)
+        }
+        guard current(), !Task.isCancelled, generation == api.requestGeneration,
+              scope == api.savedCopyScopeRevision,
+              let queued = entries.first(where: { $0.id == entry.id }),
+              queued.state == .pending, queued.attempted != true else { return false }
+        let existing: Set<String>?
+        if let records, api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil {
+            existing = Set(records.compactMap { row in
+                guard row.jobId == payload.jobId, row.organizationId == entry.organizationId,
+                      row.authorUserId == entry.actorId, row.body == payload.body else { return nil }
+                return row.id
+            })
+        } else {
+            // A separate read permission is not a prerequisite to write. If
+            // confirmation is lost we will need the office to verify it.
+            existing = nil
+        }
+        return markAttempted(entry.id, priorNoteIDs: existing)
+    }
+
     /// Marks a note or follow-up as about to be sent, keeping the start of its first such send.
     @discardableResult
-    private func markAttempted(_ id: String) -> Bool {
+    private func markAttempted(_ id: String, priorNoteIDs: Set<String>? = nil) -> Bool {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
         let before = entries[index]
         entries[index].attempted = true
-        if entries[index].protectNoteRetry == true { entries[index].restOnly = true }
+        if entries[index].protectNoteRetry == true {
+            entries[index].restOnly = true
+            entries[index].priorNoteIDs = priorNoteIDs
+        }
         if entries[index].attemptedSince == nil { entries[index].attemptedSince = Date() }
         if !persist(), before.protectNoteRetry == true {
             // The queue on disk must not show an unsent note after it was sent.
@@ -1195,7 +1241,8 @@ final class FieldOutbox: ObservableObject {
         } catch { return EarlierSend(lookupError: error) }
         guard current(), api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil else { return .unknown }
         let found = records.contains { record in
-            record.organizationId == entry.organizationId && record.jobId == payload.jobId &&
+            if entry.protectNoteRetry == true, entry.priorNoteIDs?.contains(record.id) != false { return false }
+            return record.organizationId == entry.organizationId && record.jobId == payload.jobId &&
                 record.body == payload.body && record.authorUserId == entry.actorId &&
                 (JobFiltering.date(record.createdAt).map { $0 >= entry.lookupStart } ?? false)
         }
