@@ -232,7 +232,9 @@ final class JobListSearchUITests: XCTestCase {
         let row = app.buttons["schedule-row-00000000-0000-4000-8000-000000002232"]
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         XCTAssertEqual(row.label, "Schedule Garbage disposal jammed — Alvarez")
-        XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+        // Accessibility can report 43.99999999999994 for a 44-point hit target.
+        // Allow only sub-nanopoint roundoff, well below a display pixel.
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44 - 1e-9)
         XCTAssertFalse(app.buttons["slotqueue-schedule-00000000-0000-4000-8000-00000000b001"].exists)
         row.tap()
         XCTAssertTrue(app.buttons["Save schedule"].waitForExistence(timeout: 10))
