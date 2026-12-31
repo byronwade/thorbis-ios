@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-27-field-flow-polish",
+  "date": "2026-12-27",
+  "highlights": [
+    {
+      "symbol": "wrench.and.screwdriver",
+      "title": "Stay in control on every visit",
+      "detail": "Switch between Working and Wrap up anytime, with photos, notes, and signing right on the visit."
+    },
+    {
+      "symbol": "magnifyingglass",
+      "title": "Faster estimate building",
+      "detail": "Search your price book inline, filter by type, and build Good, Better, and Best options on one screen."
+    },
+    {
+      "symbol": "person.crop.rectangle",
+      "title": "Clearer customer review",
+      "detail": "Customers can read larger text and compare what each option includes before signing."
+    },
+    {
+      "symbol": "key",
+      "title": "One-tap access details",
+      "detail": "Gate and alarm codes sit on separate rows with copy buttons, plus call and text while driving."
+    },
+    {
+      "symbol": "camera",
+      "title": "Quicker photo tagging",
+      "detail": "Burst mode keeps your chosen stage, and quick tags label issues, equipment, and completed work."
+    }
+  ],
+  "fixes": 8
+}

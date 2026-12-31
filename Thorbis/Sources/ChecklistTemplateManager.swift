@@ -112,7 +112,7 @@ final class ChecklistTemplatesModel: ObservableObject {
     func setArchived(_ template: ServerChecklistTemplate, _ archived: Bool, api: APIClient) async -> String? {
         #if DEBUG
         if isPreview {
-            var next = template; next.archivedAt = archived ? ISO8601DateFormatter().string(from: Date()) : nil
+            var next = template; next.archivedAt = archived ? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()) : nil
             put(next); return nil
         }
         #endif

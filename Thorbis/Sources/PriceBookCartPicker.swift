@@ -160,7 +160,7 @@ struct PriceBookCartPicker: View {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
-                    TextField(canUsePriceBook ? "Search price book" : "Type a custom item", text: $query, prompt: .placeholder(canUsePriceBook ? "Search or ask" : "Type a custom item"))
+                    TextField(canUsePriceBook ? "Search price book" : "Type a custom item", text: $query, prompt: .placeholder(canUsePriceBook ? "Search" : "Type a custom item"))
                         .font(Theme.font(16))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -173,7 +173,7 @@ struct PriceBookCartPicker: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressStyle())
                         .accessibilityLabel("Clear search")
                     }
                     if canUsePriceBook {

@@ -66,6 +66,7 @@ struct JobPanelLabel: View {
     /// Draws the action as this glyph instead of its words (Paper 21: the plus beside
     /// "Contacts · 3"); `actionTitle` is then what VoiceOver says.
     var actionSymbol: String? = nil
+    var actionTint: Color = Theme.brandText
     var actionIdentifier: String? = nil
     var action: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -101,12 +102,12 @@ struct JobPanelLabel: View {
                         if let actionSymbol {
                             Image(systemName: actionSymbol)
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Theme.brandText)
+                                .foregroundStyle(actionTint)
                         } else {
                             // Paper: 13 Semibold in the brand text tone ("Edit").
                             Text(actionTitle)
                                 .font(Theme.font(13, weight: .semibold))
-                                .foregroundStyle(Theme.brandText)
+                                .foregroundStyle(actionTint)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -368,20 +369,32 @@ struct JobAccessBanner: View {
     /// site's warning shows.
     var showsCodes = true
 
-    /// One row of "Know before you knock".
+    /// One row of "Know before you knock" (JS-07: one fact per row, codes monospaced with copy).
     private struct KnowRow: Identifiable {
         let id: String
         let symbol: String
         let title: String
+        var value: String? = nil
+        var isCode = false
         var subtitle: String? = nil
     }
 
     private var knowRows: [KnowRow] {
         guard showsCodes else { return [] }
         var rows: [KnowRow] = []
-        if !headline.isEmpty {
-            rows.append(KnowRow(id: "codes", symbol: "key", title: headline, subtitle: caveat))
-        } else if let caveat {
+        let accessFacts = facts.filter { $0.label != "Site notes" }
+        for (offset, fact) in accessFacts.enumerated() {
+            let symbol: String = switch fact.label {
+            case "Gate code": "key"
+            case "Alarm code": "lock.shield"
+            case "Dog": "pawprint"
+            case "Parking": "car"
+            default: "info.circle"
+            }
+            rows.append(KnowRow(id: "fact-\(offset)-\(fact.label)", symbol: symbol,
+                                title: fact.label, value: fact.value, isCode: fact.isCode))
+        }
+        if let caveat {
             rows.append(KnowRow(id: "caveat", symbol: "house", title: caveat))
         }
         if let equipment, !equipment.isEmpty {
@@ -444,21 +457,42 @@ struct JobAccessBanner: View {
                                     .foregroundStyle(Theme.muted)
                                     .frame(width: 28)
                                     .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(row.title)
-                                        .font(Theme.font(17, weight: .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Theme.foreground)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if let value = row.value {
+                                        Text(row.title)
+                                            .font(Theme.font(13, weight: .medium))
+                                            .foregroundStyle(Theme.muted)
+                                        Text(value)
+                                            .font(row.isCode ? Theme.monoFont(17, weight: .medium) : Theme.font(15, weight: .medium))
+                                            .foregroundStyle(Theme.foreground)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    } else {
+                                        Text(row.title)
+                                            .font(Theme.font(15, weight: .medium))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Theme.foreground)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                     if let subtitle = row.subtitle {
-                                        Text(subtitle).font(Theme.font(14)).foregroundStyle(Theme.muted)
+                                        Text(subtitle).font(Theme.font(13)).foregroundStyle(Theme.muted)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                if row.isCode, let value = row.value {
+                                    Button { AccessCodeCopy.copy(value) } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(Theme.foreground)
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(PressStyle())
+                                    .accessibilityLabel("Copy \(row.title.lowercased())")
+                                }
                             }
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+                            .padding(.leading, 16).padding(.trailing, row.isCode ? 6 : 16).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                         }
                     }
                     .panelBackground(cornerRadius: Theme.cardRadius)
@@ -474,7 +508,7 @@ struct JobAccessBanner: View {
                 Button("Copy \(fact.label.lowercased())", systemImage: "doc.on.doc") { AccessCodeCopy.copy(fact.value) }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: facts.contains(where: \.isCode) ? .contain : .combine)
         .accessibilityLabel(["Before you go in", showsCodes ? headline : "", notes ?? "",
                              showsCodes ? (equipment ?? "") : "", showsCodes ? (description ?? "") : ""]
             .filter { !$0.isEmpty }.joined(separator: ". "))
@@ -491,6 +525,9 @@ struct JobFieldSteps: View {
     let current: Int
     /// Paper F6 "Paid": the last step is behind too, so every bar is green.
     var allDone = false
+    /// Steps the tech may tap directly (e.g. Working ↔ Wrap up once on site).
+    var selectableSteps: Set<Int> = []
+    var onSelectStep: ((Int) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The step for a job status; nil when the job is not out on its visit.
@@ -510,31 +547,49 @@ struct JobFieldSteps: View {
         return index == shown ? Theme.brand : Theme.fill
     }
 
+    @ViewBuilder private func stepLabel(_ index: Int) -> some View {
+        VStack(spacing: 6) {
+            Capsule().fill(tint(index)).frame(height: 4)
+            // Five words do not fit across at accessibility sizes; the current one reads below.
+            if !typeSize.isAccessibilitySize {
+                Text(Self.titles[index])
+                    .font(Theme.font(12, weight: .medium))
+                    .foregroundStyle(index == shown ? Theme.foreground : Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: onSelectStep != nil ? 44 : nil)
+        .contentShape(Rectangle())
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let interactive = onSelectStep != nil && !selectableSteps.isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 4) {
                 ForEach(0..<Self.titles.count, id: \.self) { index in
-                    VStack(spacing: 6) {
-                        Capsule().fill(tint(index)).frame(height: 4)
-                        // Five words do not fit across at accessibility sizes; the current one reads below.
-                        if !typeSize.isAccessibilitySize {
-                            Text(Self.titles[index])
-                                .font(Theme.font(12, weight: .semibold))
-                                .foregroundStyle(index == shown ? Theme.foreground : Theme.muted)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
+                    if let onSelectStep, selectableSteps.contains(index) {
+                        Button { onSelectStep(index) } label: { stepLabel(index) }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel(Self.titles[index])
+                            .accessibilityValue(index == shown ? "Current step" : "Step \(index + 1) of \(Self.titles.count)")
+                            .accessibilityAddTraits(index == shown ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityIdentifier("job-field-step-\(index)")
+                    } else {
+                        stepLabel(index)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Self.titles[index])
+                            .accessibilityValue(index == shown ? "Current step" : (index < shown || allDone ? "Done" : "Step \(index + 1) of \(Self.titles.count)"))
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
             if typeSize.isAccessibilitySize {
                 Text(Self.titles[shown])
-                    .font(Theme.font(12, weight: .semibold))
+                    .font(Theme.font(12, weight: .medium))
                     .foregroundStyle(Theme.foreground)
             }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: interactive ? .contain : .ignore)
         .accessibilityLabel("Visit progress")
         .accessibilityValue("\(Self.titles[shown]), step \(shown + 1) of \(Self.titles.count)")
         .accessibilityIdentifier("job-field-steps")

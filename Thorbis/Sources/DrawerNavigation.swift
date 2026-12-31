@@ -65,9 +65,8 @@ struct DrawerRecent: Identifiable {
 
 /// The drawer's words for a place.
 enum DrawerPlaces {
-    /// Paper v2's words: Dashboard, Messages, Team.
     static func title(_ item: MenuItem, role: WorkRole) -> String {
-        item.title
+        item.navigationTitle
     }
 }
 
@@ -114,6 +113,8 @@ struct AppDrawer: View {
     /// Paper 77: opens the Notifications screen. Nil when the person has no access to job notices;
     /// the bell then opens Messages, as before.
     var openNotifications: (() -> Void)? = nil
+    /// Unread badge/dot for the Notifications row.
+    var notificationsCount: PlaceCount? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -141,8 +142,14 @@ struct AppDrawer: View {
                 // Notifications is a row like any other place, word and all, not a footer button.
                 if openNotifications != nil || hasMessages || sections.places.contains(.inbox) {
                     PlaceRow(title: "Notifications", symbol: "bell", tint: Theme.subtle, here: current == "notifications",
-                             count: nil, id: "drawer-notifications", height: role != .technician ? 40 : 46) {
+                             count: notificationsCount, id: "drawer-notifications", height: 44) {
                         if let openNotifications { openNotifications() } else { openPlace(.inbox) }
+                    }
+                }
+                if savedWork?.needsPerson == true {
+                    PlaceRow(title: "Saved on this phone", symbol: "exclamationmark.triangle", tint: Theme.warning,
+                             here: false, count: nil, id: "drawer-saved-work", height: 44) {
+                        openSavedWork()
                     }
                 }
                 PlacesList(sections: sections, title: { DrawerPlaces.title($0, role: role) },
@@ -182,10 +189,17 @@ struct AppDrawer: View {
                         .frame(width: 28, height: 28)
                         .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .accessibilityHidden(true)
-                    // A long company name wraps to a second line rather than ending in "…".
-                    Text(title).font(Theme.font(17, weight: .semibold))
+                    // Keep "· Preview" attached cleanly without an orphaned leading middot.
+                    Text(title.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
+                        .font(Theme.font(17, weight: .semibold))
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).multilineTextAlignment(.leading).truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
+                    if session.organizations.count > 1 {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -204,16 +218,16 @@ struct AppDrawer: View {
         .padding(.top, 16).padding(.bottom, 10)
     }
 
-    /// Paper v2: "Search or ask" in a 42pt field on the card, under the header.
+    /// Paper v2: "Search" in a 42pt field on the card, under the header.
     private var searchField: some View {
         Button(action: search) {
             HStack(spacing: 8) {
                 PaperIcon(.searchSmall, size: 16, color: Theme.muted)
-                Text("Search or ask").font(Theme.font(15)).foregroundStyle(Theme.muted)
+                Text("Search").font(Theme.font(15)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -280,11 +294,10 @@ struct AppDrawer: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
         }
         .buttonStyle(RowPressStyle())
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Settings")
-        .accessibilityAddTraits(.isButton)
         .accessibilityValue([personName, roleWord, savedWork?.words].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("drawer-settings")
     }

@@ -36,8 +36,38 @@ struct JobSavedViewChips: View {
     var builtIn: [(id: String, title: String)] = []
     var selectedBuiltIn: String? = nil
     var onBuiltIn: (String) -> Void = { _ in }
+    @State private var moreTrailing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        HStack(spacing: 4) {
+            ScrollViewReader { reader in
+                choices
+                    .onChange(of: selectedID ?? selectedBuiltIn) { _, id in
+                        guard let id else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            reader.scrollTo(id, anchor: .center)
+                        }
+                    }
+            }
+            if !entries.isEmpty {
+                Button(action: onManage) {
+                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.foreground)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.panel, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Saved views")
+                .accessibilityHint("Rename, star or archive a view")
+                .accessibilityIdentifier("jobviews-manage")
+                .padding(.trailing, PaperCardMetrics.margin)
+            }
+        }
+    }
+
+    private var choices: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(builtIn, id: \.id) { view in
@@ -50,9 +80,10 @@ struct JobSavedViewChips: View {
                     .accessibilityValue(selected ? "Showing" : "")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("jobviews-builtin-\(view.id)")
+                    .id(view.id)
                 }
                 ForEach(entries) { entry in
-                    chip(entry)
+                    chip(entry).id(entry.id)
                 }
                 if showsSave {
                     Button(action: onSave) {
@@ -65,22 +96,10 @@ struct JobSavedViewChips: View {
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("jobviews-save")
                 }
-                if !entries.isEmpty {
-                    Button(action: onManage) {
-                        Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.foreground)
-                            .frame(width: 40, height: 40)
-                            .background(Theme.panel, in: Circle())
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel("Saved views")
-                    .accessibilityHint("Rename, star or archive a view")
-                    .accessibilityIdentifier("jobviews-manage")
-                }
             }
             .padding(.horizontal, PaperCardMetrics.margin)
         }
+        .paperTrailingScrollFade($moreTrailing)
         .accessibilityIdentifier("jobviews-chips")
     }
 
@@ -206,7 +225,7 @@ struct JobSavedViewSaveSheet: View {
                 dismiss()
             } catch is CancellationError {
             } catch {
-                problem = "Could not save the view. \(error.localizedDescription)"
+                problem = error.plainMessage(subject: "Saving this view")
             }
         }
     }
@@ -277,7 +296,7 @@ struct JobSavedViewsSheet: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                             }
-                            .foregroundStyle(Theme.brandText)
+                            .foregroundStyle(Theme.foreground)
                             .padding(.horizontal, 16).frame(minHeight: 56)
                             .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                             .contentShape(Rectangle())
@@ -314,7 +333,7 @@ struct JobSavedViewsSheet: View {
         let starred = book.favorites.contains(view.id)
         let mine = JobSavedViewsBook.canChange(view, me: session.user?.id, canEditOrganization: canEditOrganization)
         let busy = busyID == view.id
-        return HStack(spacing: 4) {
+        return HStack(spacing: 8) {
             Button { star(view, on: !starred) } label: {
                 Image(systemName: starred ? "star.fill" : "star").font(.system(size: 16, weight: .medium))
                     .foregroundStyle(starred ? Theme.brandText : Theme.subtle)
@@ -393,7 +412,7 @@ struct JobSavedViewsSheet: View {
             defer { busyID = nil }
             do { try await work() }
             catch is CancellationError {}
-            catch { problem = "Could not change \u{201C}\(view.label)\u{201D}. \(error.localizedDescription)" }
+            catch { problem = error.plainMessage(subject: "Changing \u{201C}\(view.label)\u{201D}") }
         }
     }
 }
@@ -417,7 +436,7 @@ private struct JobSavedViewRenameSheet: View {
 
     var body: some View {
         ThorbisModalSheet(title: "Rename view", closeLabel: "Cancel", onClose: busy ? nil : { dismiss() },
-                          detents: [.medium], commitTitle: "Save name", busy: busy,
+                          detents: [.medium, .large], commitTitle: "Save name", busy: busy,
                           commitIdentifier: "jobviews-rename-commit", commit: { save() }) {
             ThorbisSheetField(label: "Name", error: problem) {
                 TextField("Name", text: $name, prompt: .placeholder("View name"))

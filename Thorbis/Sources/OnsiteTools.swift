@@ -13,21 +13,24 @@ enum JobNotePostResult: Equatable {
     case saved
     /// No signal: kept in the outbox on this phone and sent in order later.
     case queued
+    /// An append may already be committed. Only a read can resolve it automatically.
+    case checking
     case failed(String)
 
     var message: String {
         switch self {
         case .saved: "Added to the job’s notes."
         case .queued: "Saved on this phone · sends when you’re back online."
+        case .checking: "Saved on this phone. Check delivery in Saved Work before adding it again."
         case .failed(let reason): reason
         }
     }
 
-    var succeeded: Bool { self == .saved || self == .queued }
+    var succeeded: Bool { self == .saved || self == .queued || self == .checking }
 }
 
-/// The job note path the job screen uses (`PaperJobDetailView.saveNote`): offline goes straight to
-/// the outbox; online posts `POST /v1/jobs/{id}/notes`; a dropped connection falls back to the outbox.
+/// The job screen, Field Mode, closeout, equipment scanner and checklist all
+/// prepare a durable note before the first request can leave this phone.
 @MainActor
 enum JobNotePoster {
     /// `POST /v1/jobs/{id}/notes` accepts 1–10000 UTF-16 units (docs/audits/field-contracts.md).
@@ -35,29 +38,59 @@ enum JobNotePoster {
 
     static func canPost(_ session: SessionController) -> Bool { session.can("job.note", feature: "jobs") }
 
-    static func post(_ body: String, jobID: String, api: APIClient, session: SessionController, outbox: FieldOutbox) async -> JobNotePostResult {
+    static func post(_ body: String, jobID: String, api: APIClient, session: SessionController, outbox: FieldOutbox,
+                     onSaved: (JobNoteRecord) -> Void = { _ in }) async -> JobNotePostResult {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed("There’s nothing to add yet.") }
         guard trimmed.utf16.count <= maxLength else { return .failed("This note is too long for one job note.") }
         guard canPost(session) else { return .failed("Your role can’t add notes to this job.") }
-        func queue(attemptedSince: Date?) -> JobNotePostResult {
-            outbox.enqueue(.note(.init(jobId: jobID, body: trimmed)), policyVersion: session.policyVersion ?? 0,
-                           attemptedSince: attemptedSince) == nil
-                ? .failed("This phone couldn’t keep the note. Try again.")
-                : .queued
+        guard !Task.isCancelled else { return .failed("The note wasn’t sent. Try again.") }
+        let read = SessionRead(session)
+        let changed = JobNotePostResult.failed("The workspace changed. Check the job before saving this note.")
+        guard read.isCurrent(session), let actor = session.user?.id, let organization = session.activeOrganization?.id,
+              let context = outbox.captureContext(matchingActorID: actor, organizationID: organization) else { return changed }
+        func current() -> Bool {
+            read.isCurrent(session) && canPost(session) &&
+                outbox.captureContext(matchingActorID: actor, organizationID: organization) == context
         }
-        if session.isOffline { return queue(attemptedSince: nil) }
-        let started = Date()
-        do {
-            _ = try await api.addFieldNote(jobID, body: trimmed)
-            return .saved
-        } catch is CancellationError {
-            return .failed("The note wasn’t sent. Try again.")
-        } catch {
-            // A timeout or a dropped connection may have reached the server, so the replay looks for
-            // the note from `started` on first. A send that never left the phone is just resent.
-            guard error.isConnectivityFailure else { return .failed(error.localizedDescription) }
-            return queue(attemptedSince: error.neverReachedServer ? nil : started)
+        // A repeated tap or a restored draft can arrive before reconciliation.
+        // Reuse the pending receipt only within this job and verified binding.
+        let payload = OutboxEntry.NotePayload(jobId: jobID, body: trimmed)
+        if let prior = outbox.pendingNotes(for: jobID).first(where: {
+            $0.actorId == actor && $0.organizationId == organization && $0.action == .note(payload)
+        }) {
+            guard prior.state == .pending else { return .failed("Review this note in Saved Work before trying again.") }
+            return prior.attempted == true ? .checking : .queued
+        }
+        let offline = session.isOffline || api.knownOffline
+        // Persist the unsent copy first. It can resume safely until we
+        // record the first attempt, then only a delivery check is safe.
+        guard let receipt = outbox.enqueue(.note(payload), policyVersion: session.policyVersion ?? 0,
+                                           requirePersistence: true, protectNoteRetry: true) else {
+            return .failed("This phone couldn’t keep the note. Free up space and try again.")
+        }
+        if offline { return .queued }
+        return await outbox.whileComposingNote(receipt) {
+            guard current(), outbox.prepareNoteAppend(receipt) else {
+                return current() ? .queued : changed
+            }
+            do {
+                let saved = try await api.addFieldNote(jobID, body: trimmed)
+                guard current() else { return changed }
+                guard receipt.confirmsNote(saved) else { return .checking }
+                outbox.dismiss(receipt)
+                onSaved(saved)
+                return .saved
+            } catch {
+                guard current() else { return changed }
+                if RetryKey<String>.isDefinite(error) || (error as? Problem)?.status == 429 {
+                    outbox.dismiss(receipt)
+                    return .failed(error.localizedDescription)
+                }
+                // iOS can even report a disconnected network after the server
+                // accepted the note. Keep it for explicit review in Saved Work.
+                return .checking
+            }
         }
     }
 }

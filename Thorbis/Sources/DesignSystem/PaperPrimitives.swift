@@ -24,7 +24,7 @@ extension Theme {
 
 // MARK: - Search and filter field
 
-/// The typed-in twin of `PaperSearchBar`: the same card well, magnifier and 16pt "Search or ask",
+/// The typed-in twin of `PaperSearchBar`: the same card well, magnifier and 16pt "Search",
 /// but the words are a real field that narrows the list under it (Paper 20E Estimates, 20F
 /// Invoices, 55 Team). With a `filter` it takes Paper 87A's measures (46 tall, 12 leading, the
 /// 40pt circle 6 from the right); alone it is 20E's 48-tall well.
@@ -37,7 +37,7 @@ struct PaperSearchInput<Filter: View>: View {
     @Binding var text: String
     /// Spoken name of the field ("Search estimates").
     let label: String
-    var placeholder = "Search or ask"
+    var placeholder = "Search"
     @ViewBuilder var filter: Filter
 
     private var hasFilter: Bool { Filter.self != EmptyView.self }
@@ -74,7 +74,7 @@ struct PaperSearchInput<Filter: View>: View {
 }
 
 extension PaperSearchInput where Filter == EmptyView {
-    init(text: Binding<String>, label: String, placeholder: String = "Search or ask") {
+    init(text: Binding<String>, label: String, placeholder: String = "Search") {
         self.init(text: text, label: label, placeholder: placeholder) { EmptyView() }
     }
 }
@@ -93,7 +93,7 @@ struct PaperFilterChip: Identifiable {
 
 /// The search field under the title. Card fill, radius 12 with a 1px rim, 48 tall, 12 in from the
 /// leading edge and 6 from the trailing one, 8 between its parts. The 18pt glass and the words
-/// ("Search or ask", 15 Regular muted) open Search; what narrows the list sits inside as chips; the 40pt filter circle trails. Give it `.paperCardMargin()` (16 from the screen edges).
+/// ("Search", 15 Regular muted) open Search; what narrows the list sits inside as chips; the 40pt filter circle trails. Give it `.paperCardMargin()` (16 from the screen edges).
 ///
 ///     PaperSearchBar(placeholder: "Search", chips: chips) {
 ///         Button { showFilters = true } label: { PaperFilterCircle(active: filtered) }
@@ -107,26 +107,34 @@ struct PaperSearchBar<Filter: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        HStack(spacing: 0) {
-            magnifier
-            // Chips and the words when they fit; otherwise the chips scroll and the glass searches.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    chipRow
-                    searchWords
-                }
-                ScrollView(.horizontal) { chipRow }
-                    .scrollIndicators(.hidden)
+        if search == nil && chips.isEmpty {
+            HStack {
+                Spacer(minLength: 0)
+                filter
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // The circle's 44pt target overhangs its 40pt face by 2, so 4 + 2 is Paper's 6.
-            filter.padding(.leading, 6)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        } else {
+            HStack(spacing: 0) {
+                magnifier
+                // Chips and the words when they fit; otherwise the chips scroll and the glass searches.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        chipRow
+                        searchWords
+                    }
+                    ScrollView(.horizontal) { chipRow }
+                        .scrollIndicators(.hidden)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // The circle's 44pt target overhangs its 40pt face by 2, so 4 + 2 is Paper's 6.
+                filter.padding(.leading, 6)
+            }
+            .padding(.leading, search == nil ? 12 : 0).padding(.trailing, 4)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Theme.panel, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
         }
-        .padding(.leading, search == nil ? 12 : 0).padding(.trailing, 4)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .background(Theme.panel, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
     }
 
     /// Without the shell's Search (the iPad layout), the field never pretends to search: no glass
@@ -154,11 +162,6 @@ struct PaperSearchBar<Filter: View>: View {
             }
             .buttonStyle(PressStyle())
             .accessibilityHidden(true)
-        } else if chips.isEmpty {
-            // iPad: the shell's bar searches, so this field only filters. Empty, it says so
-            // instead of sitting blank.
-            Text("No filters").font(Theme.font(16)).foregroundStyle(Theme.muted).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         } else {
             Spacer(minLength: 0)
         }
@@ -341,16 +344,22 @@ extension PaperCardLabel where Trailing == EmptyView {
     }
 }
 
+/// A panel groups related rows. A lone row keeps its full tap and swipe area on the canvas.
+enum PaperGroupFraming {
+    static func framed(rowCount: Int) -> Bool { rowCount > 1 }
+}
+
 /// One card of rows: the card fill, radius 14, clipped, 16 from the screen's edges. Rows pad themselves
 /// (16 leading and trailing, 10 above and below); that space is what tells them apart, never a line.
 struct PaperRowsCard<Content: View>: View {
+    var framed = true
     @ViewBuilder var content: Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: shape)
+            .background { if framed { shape.fill(Theme.panel) } }
             .clipShape(shape)
             .paperCardMargin()
     }
@@ -360,13 +369,13 @@ extension View {
     /// One row of a `PaperRowsCard` drawn on its own, for long lists: the rows sit directly in the
     /// page's lazy stack, so only the rows on screen are built. Same fill, radius and margin as
     /// the card; the first row carries the top corners and the last the bottom ones.
-    func paperRowsCardSlice(first: Bool, last: Bool) -> some View {
+    func paperRowsCardSlice(first: Bool, last: Bool, framed: Bool = true) -> some View {
         let r = Theme.cardRadius
         let shape = UnevenRoundedRectangle(topLeadingRadius: first ? r : 0, bottomLeadingRadius: last ? r : 0,
                                            bottomTrailingRadius: last ? r : 0, topTrailingRadius: first ? r : 0,
                                            style: .continuous)
         return frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: shape)
+            .background { if framed { shape.fill(Theme.panel) } }
             .clipShape(shape)
             .paperCardMargin()
     }
@@ -474,7 +483,7 @@ private struct PaperButtonFace: ViewModifier {
             } else {
                 let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
                 words
-                    .foregroundStyle(tone.type.opacity(isEnabled ? 1 : 0.5))
+                    .foregroundStyle(isEnabled ? tone.type : Theme.subtle)
                     .tint(tone.type)
                     .background(Theme.quietFill.opacity(isEnabled ? (pressed ? 0.7 : 1) : 0.6), in: shape)
                     .overlay(shape.strokeBorder(Theme.border.opacity(isEnabled ? 1 : 0.5), lineWidth: 1))
@@ -491,11 +500,13 @@ private struct PaperButtonFace: ViewModifier {
 /// changes, so a row of chips holds still as the choice moves.
 private struct ChoiceChipFace: ViewModifier {
     let isOn: Bool
+    let compact: Bool
     func body(content: Content) -> some View {
         content
             .font(Theme.font(13, weight: .medium))
             .foregroundStyle(isOn ? Theme.foreground : Theme.subtle)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, compact ? 8 : 12)
+            .frame(minWidth: compact ? 44 : nil)
             .frame(minHeight: PaperControl.chipHeight)
             .background(isOn ? Theme.chosen : Color.clear, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
@@ -515,7 +526,9 @@ extension View {
     }
 
     /// The one chip face (MA-10). A label only: the caller wraps it in a `Button` and marks it selected.
-    func choiceChip(isOn: Bool) -> some View { modifier(ChoiceChipFace(isOn: isOn)) }
+    func choiceChip(isOn: Bool, compact: Bool = false) -> some View {
+        modifier(ChoiceChipFace(isOn: isOn, compact: compact))
+    }
 }
 
 extension View {

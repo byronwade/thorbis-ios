@@ -15,7 +15,7 @@ struct LocalAgreementRecord: Codable, Identifiable, Equatable {
 
     init(id: String = UUID().uuidString, kind: Kind, name: String, customer: String,
          cadence: String, renewsOn: String? = nil, notes: String? = nil,
-         createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.kind = kind; self.name = name; self.customer = customer
         self.cadence = cadence; self.renewsOn = renewsOn; self.notes = notes; self.createdAt = createdAt
     }
@@ -33,7 +33,7 @@ struct LocalEquipmentRecord: Codable, Identifiable, Equatable {
 
     init(id: String = UUID().uuidString, name: String, brand: String? = nil,
          serial: String? = nil, site: String, installedYear: String? = nil,
-         notes: String? = nil, createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         notes: String? = nil, createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.name = name; self.brand = brand; self.serial = serial
         self.site = site; self.installedYear = installedYear; self.notes = notes; self.createdAt = createdAt
     }
@@ -47,7 +47,7 @@ struct LocalCrewRecord: Codable, Identifiable, Equatable {
     let createdAt: String
 
     init(id: String = UUID().uuidString, name: String, role: String,
-         phone: String? = nil, createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         phone: String? = nil, createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.name = name; self.role = role; self.phone = phone; self.createdAt = createdAt
     }
 }
@@ -78,7 +78,7 @@ struct LocalVehicleRecord: Codable, Identifiable, Equatable {
          purchasePrice: String? = nil, marketValue: String? = nil, purchaseDate: String? = nil,
          registrationDue: String? = nil, lastOilChange: String? = nil, nextOilChange: String? = nil,
          lastTireRotation: String? = nil, lastNewTires: String? = nil, lastRepair: String? = nil,
-         notes: String? = nil, createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         notes: String? = nil, createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id; self.name = name; self.model = model; self.plate = plate
         self.year = year; self.vin = vin; self.assignedTo = assignedTo; self.mileage = mileage
         self.purchasePrice = purchasePrice; self.marketValue = marketValue; self.purchaseDate = purchaseDate
@@ -127,7 +127,7 @@ final class LocalWorkspaceRecords {
         self.fileURL = try Self.partitionURL(actorID: actorID, organizationID: organizationID, directory: directory)
         if FileManager.default.fileExists(atPath: fileURL.path) {
             let data = try Data(contentsOf: fileURL)
-            self.book = try JSONDecoder().decode(LocalWorkspaceBook.self, from: data)
+            self.book = try ThorbisAPICoding.makeDecoder().decode(LocalWorkspaceBook.self, from: data)
         } else {
             self.book = LocalWorkspaceBook()
         }

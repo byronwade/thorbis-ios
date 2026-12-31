@@ -126,7 +126,7 @@ struct JobCustomerDocumentsView: View {
                         if canEditDetails { detailsRow }
                         if canViewEstimates { approveEstimates }
                     }
-                    .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
+                    .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16).padding(.bottom, 16)
                     // Paper 38B: the commit sits 10 above the hand-back pill, which is pinned below.
                     .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }
@@ -332,15 +332,14 @@ struct JobCustomerDocumentsView: View {
                                        detail: facts.detail, amount: facts.amount)
     }
 
-    /// Paper's invoice row: the job's name over "INV-002209 · $340.00 due", the total, a chevron.
+    /// Customer home invoice row: avoids repeating the amount next to the trailing total.
     private func invoiceRow(_ invoice: InvoiceRecord, fresh: Bool) -> CustomerHomeDocumentRow {
         let facts = JobDocumentRow(invoice: invoice, fresh: fresh, customerFacing: true)
-        let word = invoice.status == "issued" ? (facts.detail ?? "Unpaid") : invoice.status.statusLabel
         return CustomerHomeDocumentRow(title: invoice.isDeposit || jobTitle.isEmpty ? facts.title : jobTitle,
                                        reference: facts.reference,
-                                       word: fresh ? word : "Needs refresh",
+                                       word: facts.invoiceWord ?? invoice.status.statusLabel,
                                        tint: fresh ? StatusWord.documentTint(invoice.status) : nil,
-                                       amount: facts.amount)
+                                       detail: facts.invoiceOverviewDetail, amount: facts.amount)
     }
 
     /// Approving goes through the job's one multi-estimate review: select one or several, review,
@@ -470,6 +469,7 @@ struct JobCustomerDocumentsView: View {
     private func refresh() async {
         error = nil
         let generation = session.generation
+        // Job media is staff-only. A job match does not grant customer publication.
         if currentWorkspace && canViewEstimates {
             await documents.loadEstimates(scope: scope, api: api) {
                 session.generation == generation && currentWorkspace && canViewEstimates

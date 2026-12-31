@@ -24,7 +24,9 @@ extension PaperGlyph {
     static let acctTrash = PaperGlyph(box: 15, [.stroke("M2.5 4h10M5.8 4V2.8h3.4V4M4 4l.6 8.2a1.2 1.2 0 001.2 1.1h3.4a1.2 1.2 0 001.2-1.1L11 4M6.3 6.5v4M8.7 6.5v4", 1.3)])
 
     // 61 / 61N Business settings (20pt box drawn at 22, 1.6 stroke).
-    static let bizCompany = PaperGlyph(box: 20, [.rect(5, 3, 10, 14, rx: 1.5, 1.6), .stroke("M8.5 17V14H11.5V17", 1.6)])
+    static let bizCompany = PaperGlyph(box: 20, [.rect(4, 3, 12, 14, rx: 1.5, 1.6),
+                                                 .stroke("M8.5 17V13.5H11.5V17", 1.6),
+                                                 .stroke("M7.5 6.5H8.8M11.2 6.5H12.5M7.5 9.8H8.8M11.2 9.8H12.5", 1.5)])
     static let bizDrop = PaperGlyph(box: 20, [.stroke("M10 3L14.5 9C16 11.5 14.5 16.5 10 16.5C5.5 16.5 4 11.5 5.5 9L10 3Z", 1.6)])
     static let bizTag = PaperGlyph(box: 20, [.stroke("M3.5 4.5V10L10.5 17L17 10.5L10 3.5H4.5C4 3.5 3.5 4 3.5 4.5Z", 1.6)])
     static let bizPercent = PaperGlyph(box: 20, [.stroke("M5 15L15 5", 1.6), .circle(6, 6, 1.8, 1.6), .circle(14, 14, 1.8, 1.6)])
@@ -129,6 +131,7 @@ extension AccountRow where Trailing == EmptyView {
 struct AccountGroup<Content: View>: View {
     let title: String?
     var count: String? = nil
+    var framed = true
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -139,7 +142,7 @@ struct AccountGroup<Content: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.panel, in: shape)
+                .background { if framed { shape.fill(Theme.panel) } }
                 .clipShape(shape)
         }
     }

@@ -224,6 +224,13 @@ struct JobCloseoutView: View {
     /// The job's bill for Paper F5's Summary, sign-off and Collect (`loadBill`). Nil when this role
     /// can't see invoices or the job has none this phone has read.
     @State private var bill: InvoiceRecord?
+    @State private var showNoteSheet = false
+    @State private var draftNote = ""
+    @State private var noteBusy = false
+    @State private var noteError: String?
+    @State private var photoCapture: MediaCaptureRequest?
+    @State private var openPhotos = false
+    @State private var showSignSheet = false
     /// Paper F5 (field mode): a job under way wraps up under the visit's five steps, with the
     /// job in the bar. A finished job, and accessibility sizes, keep Paper 83's titled page.
     private var fieldMode: Bool {
@@ -368,8 +375,7 @@ struct JobCloseoutView: View {
                         let step = CloseoutNextStep(requirement)
                         if offset != asked.first?.offset { WellDivider(leading: PaperCardMetrics.inset + markWidth) }
                         let waiting = waitingSatisfies(requirement)
-                        let canRecover = !waiting && !session.isOffline && step?.buttonTitle != nil
-                            && (step?.capabilities.allSatisfy({ session.can($0, feature: "invoicing") }) ?? false)
+                        let canRecover = !waiting && canRecoverStep(step)
                         checklistLayout {
                             // The action stands in for "To do": one control at the edge, not a word and a button.
                             checklistRow(done: requirement.outcome != "blocked" || waiting, title: requirement.detail,
@@ -543,6 +549,16 @@ struct JobCloseoutView: View {
                     }
                 }
                 .background(Theme.canvas)
+            } else if !isCompleted, !allowsComplete, job != nil {
+                Text(!session.can("job.complete", feature: "jobs")
+                     ? "Ask your office to complete this job."
+                     : "Start the job before completing it.")
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.vertical, 12)
+                    .background(Theme.canvas)
             }
         }
         .toolbar { fieldToolbar }
@@ -560,7 +576,21 @@ struct JobCloseoutView: View {
         .onChange(of: outbox.syncGeneration) { _, _ in Task { await load() } }
         // Collecting from the checklist comes back here once it's paid, ready to complete.
         .thorbisDestination(item: $openInvoiceID) { InvoiceDetailView(id: $0, returnsWhenPaid: true).onDisappear { Task { await load() } } }
+        .thorbisDestination(isPresented: $openPhotos) { JobMediaView(jobID: jobID).onDisappear { Task { await load() } } }
         .thorbisDestination(isPresented: $openBilling) { BillingSchedulesView() }
+        .sheet(isPresented: $showNoteSheet) { SheetSurface { closeoutNoteSheet } }
+        .sheet(isPresented: $showSignSheet) { SheetSurface { closeoutSignSheet } }
+        .fullScreenCover(item: $photoCapture) { request in
+            MediaCaptureFlow(request: request, file: { data, tags, caption in
+                try saveCloseoutPhoto(data, tags: tags, caption: caption)
+            }, fileMarkup: { image, tags in
+                guard let data = JobMediaView.jpeg(image) else { throw MediaSelectionError.tooLarge }
+                try saveCloseoutPhoto(data, tags: tags, caption: "Marked up")
+            }, onStage: { _ in }, onClose: {
+                photoCapture = nil
+                Task { await load() }
+            })
+        }
         .sheet(item: $savedWorkScope) { value in SheetSurface { SavedWorkReviewView(scope: value) } }
         .onChange(of: savedWorkScope?.isCurrent(session: session, api: api, media: pendingMedia, outbox: outbox) ?? true) { _, valid in
             if !valid { savedWorkScope = nil }
@@ -946,10 +976,47 @@ struct JobCloseoutView: View {
         do { job = try await api.cancelFieldJob(jobID); await load(); await store.refresh(api) }
         catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
-    /// Recovery from the checklist itself, so the tech never has to hunt for the invoice.
+    private func canRecoverStep(_ step: CloseoutNextStep?) -> Bool {
+        guard let step, step.buttonTitle != nil else { return false }
+        switch step {
+        case .addNote: return session.can("job.note", feature: "jobs")
+        case .addPhoto: return session.can("job.edit", feature: "jobs")
+        case .collectSignature:
+            return !session.isOffline
+                && session.can("invoice.view", feature: "invoicing")
+                && session.can("invoice.edit", feature: "invoicing")
+                && (bill != nil || session.can("invoice.create", feature: "invoicing"))
+        case .createInvoice, .collectPayment, .openBilling, .recordUnpaid:
+            return !session.isOffline && step.capabilities.allSatisfy { session.can($0, feature: "invoicing") }
+        case .hint: return false
+        }
+    }
+
+    /// Recovery from the checklist itself, so the tech never has to hunt for the invoice, note or photo.
     private func recover(_ step: CloseoutNextStep) async {
         switch step {
         case .openBilling: openBilling = true
+        case .addNote:
+            draftNote = ""
+            noteError = nil
+            showNoteSheet = true
+        case .addPhoto:
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                photoCapture = MediaCaptureRequest(mode: .single, stage: "After")
+            } else {
+                openPhotos = true
+            }
+        case .collectSignature:
+            if bill != nil { showSignSheet = true; return }
+            busy = true
+            defer { busy = false }
+            do {
+                let invoice = try await api.ensureFieldCompletionInvoice(jobID)
+                bill = invoice
+                invoiceID = invoice.id
+                error = nil
+                showSignSheet = true
+            } catch is CancellationError {} catch { self.error = error.localizedDescription }
         case .createInvoice, .collectPayment, .recordUnpaid:
             busy = true
             defer { busy = false }
@@ -962,6 +1029,95 @@ struct JobCloseoutView: View {
                 await load()
             } catch is CancellationError {} catch { self.error = error.localizedDescription }
         case .hint: break
+        }
+    }
+
+    private func saveCloseoutPhoto(_ data: Data, tags: [String], caption: String?) throws {
+        guard let context = pendingMedia.captureContext else { throw MediaSelectionError.workspaceChanged }
+        guard !data.isEmpty, data.count <= 8 * 1024 * 1024 else { throw MediaSelectionError.tooLarge }
+        let capturedAt = Date()
+        let stamp = capturedAt.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
+        let name = (mediaStageWord(tags) ?? "photo").lowercased()
+        let media = PendingMedia(id: UUID().uuidString, jobID: jobID, filename: "\(name)-\(stamp).jpg", tags: tags,
+                                 capturedAt: capturedAt, kind: "photo", mime: "image/jpeg", caption: caption)
+        try pendingMedia.save(media, data: data, context: context)
+        Task { await pendingMedia.drain(api: api, jobID: jobID, canUpload: { session.can("job.edit", feature: "jobs") }) }
+    }
+
+    private var closeoutNoteSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                PaperSheetTitle(title: "Add job note")
+                wellField("What did you find or complete?", text: $draftNote)
+                    .disabled(noteBusy)
+                if let noteError { ErrorBanner(message: noteError) }
+                Spacer(minLength: 0)
+                PaperActionBar(title: "Save note", symbol: "checkmark", busy: noteBusy,
+                               disabled: draftNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || noteBusy) {
+                    Task { await saveCloseoutNote() }
+                }
+            }
+            .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 20).padding(.bottom, 12)
+            .background(Theme.canvas)
+            .toolbar {
+                ThorbisToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showNoteSheet = false }.disabled(noteBusy)
+                }
+            }
+        }
+        .interactiveDismissDisabled(noteBusy)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .thorbisSheetSurface()
+    }
+
+    private func saveCloseoutNote() async {
+        guard !noteBusy else { return }
+        noteBusy = true
+        noteError = nil
+        defer { noteBusy = false }
+        let result = await JobNotePoster.post(draftNote, jobID: jobID, api: api, session: session, outbox: outbox)
+        guard result.succeeded else {
+            noteError = result.message
+            return
+        }
+        draftNote = ""
+        showNoteSheet = false
+        await load()
+    }
+
+    @ViewBuilder private var closeoutSignSheet: some View {
+        if let bill, bill.status != "void", session.can("invoice.edit", feature: "invoicing") {
+            let total = paperLinesTotal(bill.lines)
+            let summaryLines = bill.lines.charges.map { line in
+                SignatureSummaryLine(id: line.id, title: line.description,
+                                     detail: line.quantity > 1 ? "\(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency))" : nil,
+                                     amount: JobInvoiceLineRows.amount(line).map { money($0, currency: line.unitPrice.currency) } ?? "—")
+            }
+            SignatureCaptureSheet(
+                title: total.map { "Sign for \(money($0, currency: bill.currency))" } ?? "Sign invoice",
+                summary: "By signing, \(signerName) authorizes the work and charges on this invoice.",
+                jobID: jobID, suggestedName: signerName == "Customer" ? "" : signerName,
+                heading: "Sign invoice", summaryTitle: "Invoice summary",
+                reference: "INV-\(RecordReference.tail(bill.id))",
+                lines: summaryLines,
+                totalText: total.map { money($0, currency: bill.currency) },
+                queueOffline: { png, assetID, signer, signedAt in
+                    outbox.enqueueSignature(png, payload: .init(jobId: jobID, invoiceId: bill.id,
+                                                                expectedLinesRevision: bill.linesRevision,
+                                                                signerName: signer, signedAt: signedAt,
+                                                                clientAssetId: assetID),
+                                            policyVersion: session.policyVersion ?? 0) != nil
+                }) { signature in
+                do {
+                    let updated = try await api.authorizeFieldInvoice(bill.id, expectedLinesRevision: bill.linesRevision, signature: signature)
+                    self.bill = updated
+                    await load()
+                    return nil
+                } catch {
+                    return error.isConnectivityFailure ? SignatureCaptureSheet.noSignal : error.localizedDescription
+                }
+            }
         }
     }
 
@@ -2187,7 +2343,7 @@ struct FollowUpBookingSheet: View {
         guard let (begins, ends) = window else { return }
         busy = true
         defer { busy = false }
-        let format = ISO8601DateFormatter()
+        let format = ThorbisAPICoding.makeISO8601Formatter()
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let request = FieldFollowUpBookingRequest(intentId: intentID,
                                                   requestedWindow: FieldAppointmentWindow(startsAt: format.string(from: begins), endsAt: format.string(from: ends)),

@@ -138,7 +138,7 @@ final class EstimateCatalogReviewUITests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
         }
         XCTAssertTrue(add.isHittable)
-        XCTAssertGreaterThanOrEqual(add.frame.height, 44)
+        assertMinimumTarget(add.frame)
         add.tap()
         let destination = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "To ", "Full system replacement")).firstMatch
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
@@ -238,7 +238,7 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         }
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         XCTAssertTrue(add.isHittable, "Shortcut frame: \(add.frame); app hierarchy: \(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(add.frame.height, 44)
+        assertMinimumTarget(add.frame)
         add.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "To ", "Full system replacement")).firstMatch.waitForExistence(timeout: 10))
     }
@@ -270,9 +270,9 @@ final class EstimateCatalogReviewUITests: XCTestCase {
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "new-estimate", "--paper-preview-catalog-pages"]
         app.launch()
         app.openPriceBook(from: app.buttons.matching(identifier: "estimate-add-item").firstMatch)
+        app.waitForPriceBookFocus()
         let search = app.waitForPriceBookSearch()
         XCTAssertTrue(search.exists)
-        app.waitForPriceBookFocus()
         search.typeText("Replace capacitor")
         let item = app.buttons["price-book-item-00000000-0000-4000-8000-000000009201"]
         XCTAssertTrue(item.waitForExistence(timeout: 15))

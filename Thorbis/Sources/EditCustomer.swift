@@ -538,29 +538,43 @@ struct EditCustomerSheet: View {
         _model = StateObject(wrappedValue: EditCustomerModel(customerID: customerID))
     }
 
+    @State private var confirmArchiveDiscard = false
+
     private var canEdit: Bool { session.can("customer.edit", feature: "core_crm") }
     private var canArchive: Bool { session.can("customer.archive", feature: "core_crm") }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                VStack(spacing: 12) { content }
-                    .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 32)
-                    .frame(maxWidth: .infinity)
+        NavigationStack {
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(spacing: 12) { content }
+                        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 32)
+                        .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .foregroundStyle(Theme.foreground)
+            .background(Theme.canvas)
+            .toolbar(.hidden, for: .navigationBar)
+            .keyboardDoneButton()
+            .navigationDestination(isPresented: $editingReferral) {
+                if let draft = Binding($model.draft) {
+                    ReferralSourceFormPage(value: draft.referralSource)
+                }
+            }
         }
-        .foregroundStyle(Theme.foreground)
-        .background(Theme.sidebar.ignoresSafeArea())
+        .paperPageGround()
         .thorbisSheetPresentation([.large])
         .interactiveDismissDisabled(model.saving || model.needsBillingCheck || model.draft?.hasChanges == true)
         .task { await model.load(api: api) }
-        .sheet(isPresented: $editingReferral) {
-            if let draft = Binding($model.draft) {
-                ReferralSourceSheet(value: draft.referralSource)
-            }
-        }
+        .thorbisConfirm("Discard changes and archive?",
+                        message: "Your unsaved edits won\u{2019}t be saved before opening Archive customer.",
+                        isPresented: $confirmArchiveDiscard,
+                        actions: [ThorbisConfirmAction("Discard and archive", role: .destructive) {
+                            dismiss()
+                            onArchive?()
+                        }])
     }
 
     // MARK: Header
@@ -602,12 +616,15 @@ struct EditCustomerSheet: View {
         card {
             field("Name", text: draft.name, example: "Danielle Marlowe", focus: .name, content: .name,
                   error: showErrors ? value.nameError : nil, identifier: "edit-customer-name")
+                .submitLabel(.next).onSubmit { focused = .phone }
             WellDivider(leading: 16)
             field("Mobile", text: draft.phone, example: "(916) 555-0148", focus: .phone, content: .telephoneNumber,
                   keyboard: .phonePad, error: showErrors ? value.phoneError : nil, identifier: "edit-customer-phone")
+                .submitLabel(.next).onSubmit { focused = .email }
             WellDivider(leading: 16)
             field("Email", text: draft.email, example: "danielle@example.com", focus: .email, content: .emailAddress,
                   keyboard: .emailAddress, error: showErrors ? value.emailError : nil, identifier: "edit-customer-email")
+                .submitLabel(.next).onSubmit { focused = .service }
         }
 
         card {
@@ -616,6 +633,12 @@ struct EditCustomerSheet: View {
                       focus: .service, content: .fullStreetAddress, axis: .vertical,
                       error: showErrors ? value.serviceAddressError : nil, identifier: "edit-customer-service-address",
                       padded: false)
+                    .submitLabel(value.offersBillingChoice && !value.billingSameAsService ? .next : (value.showsBusinessFields ? .next : .done))
+                    .onSubmit {
+                        if value.offersBillingChoice && !value.billingSameAsService { focused = .billing }
+                        else if value.showsBusinessFields { focused = .industry }
+                        else { focused = nil }
+                    }
                 PaperIcon(.formPin, size: 20, color: Theme.muted)
                     .frame(width: 20, height: 20).accessibilityHidden(true)
             }
@@ -701,8 +724,12 @@ struct EditCustomerSheet: View {
             }
             if let onArchive, canArchive, !value.original.archived {
                 Button {
-                    dismiss()
-                    onArchive()
+                    if value.hasChanges {
+                        confirmArchiveDiscard = true
+                    } else {
+                        dismiss()
+                        onArchive()
+                    }
                 } label: {
                     Text("Archive customer").font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.destructive)
                         .padding(.horizontal, 16).frame(minHeight: 44)
@@ -738,9 +765,11 @@ struct EditCustomerSheet: View {
         WellDivider(leading: 16)
         field("Industry", text: draft.industry, example: "Property management", focus: .industry,
               error: showErrors ? value.industryError : nil, identifier: "edit-customer-industry")
+            .submitLabel(.next).onSubmit { focused = .website }
         WellDivider(leading: 16)
         field("Website", text: draft.website, example: "blueridgediner.com", focus: .website, content: .URL, keyboard: .URL,
               error: showErrors ? value.websiteError : nil, identifier: "edit-customer-website")
+            .submitLabel(.next).onSubmit { focused = .credit }
         WellDivider(leading: 16)
         CustomerTermsRow(terms: draft.billingTerms)
         WellDivider(leading: 16)
@@ -752,6 +781,7 @@ struct EditCustomerSheet: View {
             WellDivider(leading: 16)
             field("Tax exemption certificate", text: draft.taxExemptId, example: "Certificate ID", focus: .exempt,
                   error: showErrors ? value.taxExemptIdError : nil, identifier: "edit-customer-tax-exempt-id")
+                .submitLabel(.done).onSubmit { focused = nil }
         }
     }
 
@@ -771,7 +801,7 @@ struct EditCustomerSheet: View {
                        axis: Axis = .horizontal, error: String? = nil, identifier: String,
                        padded: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            Text(label).font(Theme.font(13)).foregroundStyle(Theme.muted).accessibilityHidden(true)
             TextField("", text: text, prompt: .placeholder(example), axis: axis)
                 .font(Theme.font(17, weight: .medium))
                 .textContentType(content)
@@ -799,6 +829,45 @@ struct EditCustomerSheet: View {
             onSaved(saved)
             dismiss()
         }
+    }
+}
+
+struct ReferralSourceFormPage: View {
+    @Binding var value: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PaperPageTitle(title: "How they found us", subtitle: "Optional · up to 120 characters")
+            TextField("", text: $text, prompt: .placeholder("Neighbor referral"))
+                .font(Theme.font(16))
+                .textInputAutocapitalization(.sentences)
+                .submitLabel(.done)
+                .onSubmit { saveAndPop() }
+                .focused($focused)
+                .accessibilityLabel("How they found us")
+                .fieldWell()
+                .padding(.horizontal, PaperCardMetrics.margin)
+            Spacer(minLength: 0)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PaperActionBar(title: "Done") { saveAndPop() }
+        }
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.foreground)
+        .navigationBarTitleDisplayMode(.inline)
+        .thorbisBackButton()
+        .onAppear {
+            text = value
+            focused = true
+        }
+    }
+
+    private func saveAndPop() {
+        value = EditCustomerDraft.clean(text)
+        dismiss()
     }
 }
 
@@ -909,8 +978,7 @@ struct ArchiveCustomerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PaperHeader(title: "Archive customer", subtitle: customerName)
-                    .environment(\.paperMenuButton, false)
+                PaperPageTitle(title: "Archive customer", subtitle: customerName)
                 VStack(alignment: .leading, spacing: 12) {
                     PaperSection("Reason") {
                         VStack(alignment: .leading, spacing: 0) {
@@ -1047,7 +1115,9 @@ struct ArchivedCustomersView: View {
                 }
                 if shown.isEmpty {
                     ListRoomEmpty(symbol: "magnifyingglass", title: archived.isEmpty ? "No archived customers" : "No archived customers match",
-                                  message: archived.isEmpty ? "Customers you archive move here." : "Try a name, street or phone number.")
+                                  message: archived.isEmpty ? "Customers you archive move here." : "Try a name, street or phone number.",
+                                  actionTitle: archived.isEmpty ? nil : "Clear search",
+                                  action: { query = "" })
                         .padding(.top, 8)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
@@ -1073,29 +1143,9 @@ struct ArchivedCustomersView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// "Search archived" on the card, 46 tall, radius 14.
     private var searchField: some View {
-        HStack(spacing: 8) {
-            PaperIcon(.searchSmall, size: 18, color: Theme.muted).accessibilityHidden(true)
-            TextField("", text: $query, prompt: .placeholder("Search archived"))
-                .font(Theme.font(16)).foregroundStyle(Theme.foreground)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .frame(minHeight: 46)
-                .accessibilityLabel("Search archived")
-                .accessibilityIdentifier("archived-customers-search")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 48)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-        .padding(.horizontal, PaperCardMetrics.margin)
+        PaperSearchInput(text: $query, label: "Search archived", placeholder: "Search archived") { EmptyView() }
+            .paperCardMargin()
     }
 
     /// The name (16 Medium) over where they are (14 muted), opening the customer; Restore trails

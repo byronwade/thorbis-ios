@@ -56,6 +56,7 @@ struct NewCustomerSheet: View {
     @FocusState private var focused: Field?
     @State private var commitPressed = false
     @State private var keyboardShown = false
+    @State private var confirmDiscard = false
     /// The email is checked once they leave the field or press Save.
     @State private var emailChecked = false
 
@@ -77,6 +78,9 @@ struct NewCustomerSheet: View {
     /// A property and a contact are added to the saved customer, which takes the right to edit them.
     private var canAddDetails: Bool { session.can("customer.edit", feature: "core_crm") }
     private var hasAddress: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasTypedChanges: Bool {
+        !trimmedName.isEmpty || !phone.isEmpty || !email.isEmpty || !address.isEmpty || !gateCode.isEmpty || !accessNotes.isEmpty
+    }
     /// Saved, with nothing left that Try again could help.
     private var finished: Bool { missedPerson != nil && owed == nil }
 
@@ -217,17 +221,25 @@ struct NewCustomerSheet: View {
                 focused = nil
             }
             #endif
-            // MA-16: typed details aren't lost to a stray swipe; Cancel still leaves.
-            .interactiveDismissDisabled(busy || !trimmedName.isEmpty || !phone.isEmpty || !email.isEmpty || !address.isEmpty)
+            // MA-16: typed details aren't lost to a stray swipe; Cancel confirms when there are edits.
+            .interactiveDismissDisabled(busy || hasTypedChanges)
+            .thorbisConfirm("Discard new customer?",
+                            message: "The details you entered will not be saved.",
+                            isPresented: $confirmDiscard,
+                            cancelTitle: "Keep editing",
+                            actions: [ThorbisConfirmAction("Discard", role: .destructive) { dismiss() }])
     }
 
     /// Paper's title row: Cancel on a card pill, the title, Save customer on the brand pill.
     private func header(canCreate: Bool) -> some View {
         // Once the customer is saved without their property, the way out keeps them ("Close") and
         // the commit tries only the property again, or is gone when trying again can't help.
-        PaperTaskBar(title: "New customer", cancelTitle: owed == nil && savedEarlier == nil && missedPerson == nil ? "Cancel" : "Close", cancelDisabled: busy,
+        let unstarted = owed == nil && savedEarlier == nil && missedPerson == nil
+        return PaperTaskBar(title: "New customer", cancelTitle: unstarted ? "Cancel" : "Close", cancelDisabled: busy,
                      commit: savedEarlier != nil || owed?.retryable == false || finished ? nil : commitAction(canCreate: canCreate),
-                     onCancel: { dismiss() })
+                     onCancel: {
+                         if unstarted && hasTypedChanges { confirmDiscard = true } else { dismiss() }
+                     })
         // A title row is a bar: it stops growing at xLarge so the pills never break mid-word and
         // the title keeps its room. The form under it follows the reader's text size in full.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -331,10 +343,7 @@ struct NewCustomerSheet: View {
         let first = trimmedName.split(separator: " ").first.map(String.init)
         return VStack(spacing: 6) {
             Button { Task { await commit(thenBook: true) } } label: {
-                Text("Save and book a job").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .overlay(Capsule().strokeBorder(Theme.muted, lineWidth: 1))
-                    .contentShape(Capsule())
+                Text("Save and book a job").paperButton(.commit, tone: .quiet, fills: true)
             }
             .buttonStyle(PressStyle())
             .disabled(busy)
@@ -448,7 +457,7 @@ struct NewCustomerSheet: View {
                     .foregroundStyle(Theme.foreground)
                     .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
         }
         .padding(14)
         .panelBackground(cornerRadius: Theme.cardRadius)

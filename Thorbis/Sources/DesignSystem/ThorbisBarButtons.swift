@@ -96,6 +96,12 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 
     override open func viewDidLoad() {
         super.viewDidLoad()
+        // Never hijack Apple system navigation controllers (share/mail/photo/document pickers).
+        let className = NSStringFromClass(type(of: self))
+        let isSystemController = Bundle(for: type(of: self)) != Bundle.main
+            && !className.contains("SwiftUI")
+            && type(of: self) != UINavigationController.self
+        guard !isSystemController else { return }
         interactivePopGestureRecognizer?.delegate = self
         #if DEBUG
         interactivePopGestureRecognizer?.addTarget(self, action: #selector(thorbisPopProbe(_:)))
@@ -205,10 +211,13 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
         return viewControllers.count > 1 && transitionCoordinator == nil
     }
 
-    // Let the pop and a scroll view's own pan coexist, as the system back button allows.
+    // Let the pop and a scroll view's own pan coexist, except when drawing/freehand views own touch.
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === interactivePopGestureRecognizer
+        guard gestureRecognizer === interactivePopGestureRecognizer else { return false }
+        let otherView = other.view.map { NSStringFromClass(type(of: $0)) } ?? ""
+        if otherView.contains("PKCanvas") || otherView.contains("Drawing") { return false }
+        return other is UIPanGestureRecognizer
     }
 
     // A swipe that starts in the column's edge is the back swipe first: the content's own pans
@@ -252,10 +261,14 @@ struct ThorbisKeyboardDoneBar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .keyboard) {
             Spacer()
-            Button("Done", action: action)
-                .buttonStyle(ThorbisBarButtonStyle(prominent: true))
-                .accessibilityIdentifier("keyboard-done")
+            Self.button(action: action)
         }
+    }
+
+    static func button(action: @escaping () -> Void) -> some View {
+        Button("Done", action: action)
+            .buttonStyle(ThorbisBarButtonStyle(prominent: true))
+            .accessibilityIdentifier("keyboard-done")
     }
 }
 

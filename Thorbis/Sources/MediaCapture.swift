@@ -53,6 +53,7 @@ struct MediaCaptureFlow: View {
     @State private var held: Data?
     @State private var heldImage: UIImage?
     @State private var stage = "Before"
+    @State private var extraTags: Set<String> = []
     @State private var caption = ""
     @State private var error: String?
     @State private var filed = 0
@@ -84,7 +85,7 @@ struct MediaCaptureFlow: View {
             guard !started else { return }
             started = true
             stage = request.stage
-            burst.stage = "Other"
+            burst.stage = request.stage
             burst.onPhoto = { image in
                 guard let data = JobMediaView.jpeg(image) else { burst.problem = "That photo was too large to save."; return }
                 do {
@@ -149,6 +150,21 @@ struct MediaCaptureFlow: View {
                     }
                 }
                 .sensoryFeedback(.selection, trigger: stage)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["Issue", "Equipment", "Completed Work", "Material"], id: \.self) { tag in
+                            let selected = extraTags.contains(tag)
+                            Button {
+                                if selected { extraTags.remove(tag) } else { extraTags.insert(tag) }
+                            } label: {
+                                Text(tag).choiceChip(isOn: selected)
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("media-extra-tag-\(tag.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                        }
+                    }
+                }
                 commitRow
             }
             .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 8)
@@ -215,9 +231,14 @@ struct MediaCaptureFlow: View {
         }
         held = data
         heldImage = image
+        extraTags = []
         caption = ""
         error = nil
         phase = .review
+    }
+
+    private var selectedTags: [String] {
+        MediaStageChoice.tags(stage) + ["Issue", "Equipment", "Completed Work", "Material"].filter { extraTags.contains($0) }
     }
 
     /// Files the held photo with the stage and caption on screen. Returns false (and keeps the
@@ -227,7 +248,7 @@ struct MediaCaptureFlow: View {
         dictation.stop()
         let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try file(held, MediaStageChoice.tags(stage), trimmed.isEmpty ? nil : trimmed)
+            try file(held, selectedTags, trimmed.isEmpty ? nil : trimmed)
             self.held = nil
             filed += 1
             error = nil
@@ -243,12 +264,13 @@ struct MediaCaptureFlow: View {
         dictation.stop()
         held = nil
         heldImage = nil
+        extraTags = []
         if request.mode == .library { onClose() } else { phase = .camera }
     }
 
     /// Markup files the original first (with its stage and caption), then a marked-up copy.
     private func startMarkup(_ image: UIImage) {
-        let tags = MediaStageChoice.tags(stage)
+        let tags = selectedTags
         guard fileHeld() else { return }
         phase = .markup(image, tags)
     }

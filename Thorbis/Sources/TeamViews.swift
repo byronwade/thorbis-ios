@@ -308,8 +308,8 @@ struct TeamView: View {
                 // Screenshot only: the fixtures carry no pending invite.
                 openingInvite = invitations.first ?? TeamInvitation(
                     id: "preview-invite", email: "ana@wadesplumbing.com", role: "apprentice", status: "pending",
-                    createdAt: ISO8601DateFormatter().string(from: .now.addingTimeInterval(-86_400)),
-                    expiresAt: ISO8601DateFormatter().string(from: .now.addingTimeInterval(6 * 86_400)))
+                    createdAt: ThorbisAPICoding.makeISO8601Formatter().string(from: .now.addingTimeInterval(-86_400)),
+                    expiresAt: ThorbisAPICoding.makeISO8601Formatter().string(from: .now.addingTimeInterval(6 * 86_400)))
             }
             if PaperPreview.enabled, PaperPreview.screen == "member-offboard" { opening = members.first { !$0.member.isLegalOwner } }
             if PaperPreview.enabled, PaperPreview.screen == "member-access" { opening = members.first { !$0.member.isLegalOwner } }

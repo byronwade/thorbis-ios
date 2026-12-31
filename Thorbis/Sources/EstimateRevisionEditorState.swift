@@ -112,6 +112,44 @@ struct EstimateRevisionOptionDraft: Identifiable, Equatable {
     var lines: [EstimateRevisionLineDraft]
 }
 
+extension Array where Element == EstimateRevisionOptionDraft {
+    /// Number the whole set on a collision. Numbering just the duplicates could
+    /// generate a destination that matches a different, user-entered title.
+    var itemDestinations: [(title: String, subtitle: String?)] {
+        let names = enumerated().map { index, option in
+            let title = option.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? "Option \(index + 1)" : title
+        }
+        let keys = names.map { $0.folding(options: .caseInsensitive, locale: .current) }
+        let numberAll = Set(keys).count != count
+        return names.enumerated().map { index, name in
+            let number = "Option \(index + 1)"
+            if name == number { return (number, nil) }
+            return numberAll ? ("\(number) · \(name)", nil) : (name, number)
+        }
+    }
+
+    /// A copied option keeps the amounts it was given. Match existing packages by identity,
+    /// since removing a package or moving one must never change a neighbor's discount.
+    mutating func settlePercentDiscounts(after old: Self, storesGroups: Bool, memberPricing: MemberPricing?) {
+        for index in indices {
+            let id = self[index].id
+            guard let before = old.first(where: { $0.id == id }), before.lines != self[index].lines else { continue }
+            self[index].lines.settlePercentDiscounts(after: before.lines, storesGroups: storesGroups, memberPricing: memberPricing)
+        }
+    }
+
+    func awaitingMemberPrice(for customerID: String, pricedCustomerID: String?) -> Bool {
+        contains { $0.lines.awaitingMemberPrice(for: customerID, pricedCustomerID: pricedCustomerID) }
+    }
+
+    mutating func repricePercentDiscounts(from previous: MemberPricing?, to current: MemberPricing?, storesGroups: Bool) {
+        for index in indices {
+            self[index].lines.repricePercentDiscounts(from: previous, to: current, storesGroups: storesGroups)
+        }
+    }
+}
+
 struct EstimateRevisionEditorState: Equatable {
     private(set) var estimate: EstimateRecord
     var title: String
@@ -188,12 +226,7 @@ struct EstimateRevisionEditorState: Equatable {
     /// Percent discounts follow the work, in the shared lines and in each option on its own.
     mutating func settlePercentDiscounts(after old: EstimateRevisionEditorState, memberPricing: MemberPricing? = nil) {
         lines.settlePercentDiscounts(after: old.lines, storesGroups: storesLineGroups, memberPricing: memberPricing)
-        for index in options.indices {
-            let id = options[index].id
-            // A copied option starts with the exact amounts that were copied.
-            guard let before = old.options.first(where: { $0.id == id }) else { continue }
-            options[index].lines.settlePercentDiscounts(after: before.lines, storesGroups: storesLineGroups, memberPricing: memberPricing)
-        }
+        options.settlePercentDiscounts(after: old.options, storesGroups: storesLineGroups, memberPricing: memberPricing)
     }
 
     var hasCreditLines: Bool {

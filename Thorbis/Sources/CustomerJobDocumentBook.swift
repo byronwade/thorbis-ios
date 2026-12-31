@@ -149,10 +149,14 @@ struct CustomerJobDocumentBook: View {
         return "\(index + 1) of \(selection.ids.count)"
     }
 
+    // Leave a point for screen-pixel rounding when large text centers a
+    // button between pixels. The accessible frame must stay at least 56 pt.
+    private let pagingTarget: CGFloat = 57
+
     private var previousButton: some View {
         Button { move(selection.previous) } label: {
             Label("Previous", systemImage: "chevron.left")
-                .frame(minWidth: 56, minHeight: 56).contentShape(Rectangle())
+                .frame(minWidth: pagingTarget, minHeight: pagingTarget).contentShape(Rectangle())
         }
         .accessibilityLabel("Previous document").disabled(selection.previous == nil)
     }
@@ -160,7 +164,7 @@ struct CustomerJobDocumentBook: View {
     private var nextButton: some View {
         Button { move(selection.next) } label: {
             Label("Next", systemImage: "chevron.right")
-                .frame(minWidth: 56, minHeight: 56).contentShape(Rectangle())
+                .frame(minWidth: pagingTarget, minHeight: pagingTarget).contentShape(Rectangle())
         }
         .accessibilityLabel("Next document").disabled(selection.next == nil)
     }
@@ -174,7 +178,7 @@ struct CustomerJobDocumentBook: View {
                 Image(systemName: "chevron.down").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 56).contentShape(Rectangle())
+            .frame(minHeight: pagingTarget).contentShape(Rectangle())
         }
     }
 

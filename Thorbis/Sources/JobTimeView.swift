@@ -61,7 +61,7 @@ struct JobTimeView: View {
             let spans = JobTimeSpans.make(job, now: context.date)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    PaperPageTitle(title: "Time and profit", subtitle: subtitle(now: context.date), columnInset: PaperCardMetrics.margin)
+                    PaperPageTitle(title: "Job time", subtitle: subtitle(now: context.date), columnInset: PaperCardMetrics.margin)
                     if spans.total == nil {
                         Text("Time shows here once the drive or the work starts.")
                             .font(Theme.font(15)).foregroundStyle(Theme.muted)

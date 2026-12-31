@@ -20,7 +20,8 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(collect.isHittable)
         XCTAssertGreaterThanOrEqual(collect.frame.height, 44)
         collect.tap()
-        XCTAssertTrue(app.navigationBars["Collect payment"].waitForExistence(timeout: 15))
+        // At accessibility sizes the wrapping title moves into the scroll view.
+        XCTAssertTrue(app.staticTexts["Collect payment"].firstMatch.waitForExistence(timeout: 15))
         let identity = app.descendants(matching: .any)["collect-payment-invoice"]
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
         XCTAssertTrue(identity.label.contains("2209"), identity.label)
@@ -143,12 +144,37 @@ final class JobDocumentsUITests: XCTestCase {
         XCTAssertTrue(refresh.isHittable)
         XCTAssertTrue(row.isHittable)
         refresh.tap()
+        let resume = app.buttons["job-overview-resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
         expectation(for: NSPredicate(format: "enabled == false"), evaluatedWith: row)
         waitForExpectations(timeout: 10)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertFalse(app.staticTexts["invoice-detail-title"].waitForExistence(timeout: 2))
+        XCTAssertFalse(row.isEnabled, "The tap must land while the old read is still stale")
+        XCTAssertTrue(resume.isHittable)
+        resume.tap()
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: row)
         waitForExpectations(timeout: 20)
+        XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists, "A stale tap must not open after the reload")
+    }
+
+    func testMoneyWithoutAnInvoiceOffersReviewAndNoCollection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "job-invoice-empty"]
+        app.launch()
+        let create = app.buttons["job-create-invoice"]
+        XCTAssertTrue(create.waitForExistence(timeout: 20))
+        app.scrollClearOfFoot(create)
+        XCTAssertTrue(create.isHittable)
+        XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+        XCTAssertTrue(create.label.contains("Create invoice"), create.label)
+        XCTAssertTrue(create.label.contains("Review the invoice lines before sending"), create.label)
+        XCTAssertFalse(create.label.lowercased().contains("approved estimate"), create.label)
+        let collection = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "job-invoice-collect-"))
+        XCTAssertEqual(collection.count, 0, "No invoice has a balance to collect")
+        XCTAssertFalse(app.staticTexts["invoice-detail-title"].exists)
+        capture(app, "Money before the first invoice")
     }
 
     func testCreatingFirstInvoiceOpensTheReturnedDraftOnlyOnce() {
@@ -157,6 +183,9 @@ final class JobDocumentsUITests: XCTestCase {
         thorbisTapStableButton(app, "job-section-money")
         let create = app.buttons["job-create-invoice"]
         XCTAssertTrue(create.waitForExistence(timeout: 15))
+        // This control is available even when no approved estimate is on screen.
+        XCTAssertTrue(create.label.contains("Review the invoice lines before sending"), create.label)
+        XCTAssertFalse(create.label.lowercased().contains("approved estimate"), create.label)
         app.scrollClearOfFoot(create)
         create.doubleTap()
         let title = app.staticTexts["invoice-detail-title"]
@@ -648,6 +677,9 @@ final class JobDocumentsUITests: XCTestCase {
         let app = preview(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
                                   "-thorbis.appearance", "dark"])
         handToCustomer(app)
+        XCTAssertFalse(app.descendants(matching: .any)["customer-visit-photos"].exists,
+                       "Staff job media does not carry customer publication consent")
+        XCTAssertFalse(app.buttons["customer-see-job-photos"].exists)
         capture(app, "Accessible customer documents")
         let invoice = app.buttons["customer-invoice-\(invoiceA)"]
         reveal(invoice, in: app)
@@ -719,17 +751,12 @@ final class JobDocumentsUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        XCTAssertTrue(element.waitForExistence(timeout: 10))
-        let list = app.scrollViews["customer-job-documents-list"]
-        // Paper 38B: Customer view's home has no bar; the list starts under the status bar.
+        // A full-speed flick can skip the first invoice at the largest text size.
+        // Use the same slow, footer-aware reveal as the other handoff checks.
+        thorbisRevealInCustomerView(element, in: app)
         let bar = app.navigationBars["Customer view"]
         let top = bar.exists ? bar.frame.maxY : 0
         let bottom = app.buttons["Hand back to technician"].frame.minY
-        // Large cards can report hittable while their center is still behind the fixed footer.
-        for _ in 0..<10 {
-            if element.isHittable && element.frame.midY > top && element.frame.midY < bottom { break }
-            list.swipeUp()
-        }
         XCTAssertTrue(element.isHittable)
         XCTAssertGreaterThan(element.frame.midY, top)
         XCTAssertLessThan(element.frame.midY, bottom)

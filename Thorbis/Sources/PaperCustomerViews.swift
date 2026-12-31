@@ -56,7 +56,7 @@ struct CustomersView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The header's + (set by the phone shell). Without it (iPad) the floating New customer stays.
     @Environment(\.paperCreate) private var headerCreate
-    /// The phone shell's Search; the field hands over to it ("Search or ask").
+    /// The phone shell's Search; the field hands over to it ("Search").
     @Environment(\.paperSearch) private var openSearch
 
     private var scope: CustomerListScope { CustomerListScope(rawValue: selectedView) ?? .recent }
@@ -94,7 +94,7 @@ struct CustomersView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperHeader(title: "Customers", subtitle: recordsLoading && records.isEmpty ? "Loading…" : "\(PaperCount.text(active.count)) \(active.count == 1 ? "customer" : "customers") · \(PaperCount.text(activeJobs)) active \(activeJobs == 1 ? "job" : "jobs")", showsCreate: true)
-                // Paper 47: "Search or ask" on the card, the book's filter circle inside it.
+                // Paper 47: "Search" on the card, the book's filter circle inside it.
                 searchBar
                 // Owner 2026-11-21: the one filter row every list uses (search, then chips).
                 RecordFilterChips(chips: [.init(id: CustomerListScope.all.rawValue, title: "All"),
@@ -116,16 +116,18 @@ struct CustomersView: View {
                     // Clipped to the card, so a swiped row's Archive cell keeps the card's corners.
                     // Row by row in the lazy stack: one card of every customer built at once stalls
                     // a large book.
+                    let framed = PaperGroupFraming.framed(rowCount: section.1.count)
                     ForEach(Array(section.1.enumerated()), id: \.element.id) { rowIndex, customer in
                         VStack(alignment: .leading, spacing: 0) {
                             if rowIndex > 0 { WellDivider(leading: 16) }
-                            customerRow(customer, jobs: jobGroups.jobs(for: customer.id))
+                            customerRow(customer, jobs: jobGroups.jobs(for: customer.id), framed: framed)
                         }
-                        .paperRowsCardSlice(first: rowIndex == 0, last: rowIndex == section.1.count - 1)
+                        .paperRowsCardSlice(first: rowIndex == 0, last: rowIndex == section.1.count - 1, framed: framed)
                     }
                 }
                 if items.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recordsLoading {
-                    ListRoomEmpty(symbol: "magnifyingglass", title: "No customers match", message: "Try a name, street or phone number.")
+                    ListRoomEmpty(symbol: "magnifyingglass", title: "No customers match", message: "Try a name, street or phone number.",
+                                  actionTitle: "Clear search", action: { query = "" })
                 } else if items.isEmpty && !recordsLoading && error == nil && book.error == nil && store.error == nil {
                     if scope == .archived {
                         ListRoomEmpty(glyph: .person, title: "No archived customers", message: "Customers you archive move here.")
@@ -182,7 +184,7 @@ struct CustomersView: View {
             }
         }
     }
-    private func customerRow(_ customer: CustomerRecord, jobs: [Job]) -> some View {
+    private func customerRow(_ customer: CustomerRecord, jobs: [Job], framed: Bool) -> some View {
         let now = Date()
         let summaryJob = JobFiltering.customerJobSummary(jobs, customerID: customer.id, now: now)?.job
         let jobCount = jobs.count
@@ -211,11 +213,11 @@ struct CustomersView: View {
                                 (late ? "Late, " : "") + job.status.statusLabel + (visitWhen(job, now: now).map { ", \($0)" } ?? "")
                             },
                             jobs: "\(jobCount) \(jobCount == 1 ? "job" : "jobs")",
-                            word: summaryJob.map { late ? "Late" : $0.status.statusLabel },
+                            word: summaryJob.map { late ? "Visit late" : $0.status.statusLabel },
                             archived: customer.archived)
         }
         .buttonStyle(RowPressStyle())
-        .background(ThorbisPanelStyle())
+        .background { if framed { Rectangle().fill(Theme.panel) } }
         .accessibilityIdentifier("customer-row-\(customer.id)")
         .rowSwipeAccessibility(swipeActions)
         // MA-12: the common actions on long-press; each also exists on the customer.
@@ -250,11 +252,11 @@ struct CustomersView: View {
         return [street, customer.phone].compactMap { $0?.isEmpty == false ? $0 : nil }.first
     }
 
-    /// "Search or ask" on the card (46 tall, radius 14) with the book's filter circle inside it.
+    /// "Search" on the card (46 tall, radius 14) with the book's filter circle inside it.
     /// On the phone it hands over to Search; elsewhere it narrows this book.
     @ViewBuilder private var searchBar: some View {
         if openSearch != nil {
-            PaperSearchBar(placeholder: "Search or ask", chips: scopeChips) { filterMenu }
+            PaperSearchBar(placeholder: "Search", chips: scopeChips) { filterMenu }
                 .paperCardMargin()
         } else {
             localSearchBar
@@ -275,41 +277,15 @@ struct CustomersView: View {
         .accessibilityIdentifier("header-filter")
     }
 
-    /// Where the shell has no Search (iPad), the field narrows this book itself.
     private var localSearchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.muted).accessibilityHidden(true)
-            TextField("Search customers", text: $query, prompt: .placeholder("Search customers"))
-                .font(Theme.font(16)).foregroundStyle(Theme.foreground)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .frame(minHeight: 46)
-                .accessibilityIdentifier("customers-search")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
-                        .frame(width: 32, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Clear search")
-            }
-            filterMenu
-        }
-        .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: 48)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-        .padding(.horizontal, PaperCardMetrics.margin)
+        PaperSearchInput(text: $query, label: "Search customers", placeholder: "Search customers") { filterMenu }
+            .paperCardMargin()
     }
 
-    /// Recent and All customers narrow this book; archived customers have their own page
-    /// (Paper 48H), with Restore on each row.
+    /// Archived customers have their own page (Paper 48H), with Restore on each row.
+    /// All / Recent live in the chip row below search so there is one scope switcher (MA-05).
     private var filterItems: [ThorbisMenuItem] {
-        var menu: [ThorbisMenuItem] = []
-        for option in [CustomerListScope.recent, CustomerListScope.all] {
-            menu.append(ThorbisMenuItem(option.rawValue, isSelected: option == scope) { selectedView = option.rawValue })
-        }
-        menu.append(ThorbisMenuItem("Archived customers", icon: "archivebox") { showArchived = true })
-        return menu
+        [ThorbisMenuItem("Archived customers", icon: "archivebox") { showArchived = true }]
     }
 
     /// When the open visit is, in the same words as Jobs ("Today 4 p.m."), for booked work only.
@@ -326,7 +302,7 @@ struct CustomersView: View {
             newName = ""
             await store.refresh(api)
             await loadCustomers()
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch { self.error = error.plainMessage(subject: "Creating customer") }
     }
 
     private func loadCustomers() async {
@@ -485,7 +461,7 @@ final class CustomerBook: ObservableObject {
         } catch {
             guard read.mayPublish(session, latest: latest) else { return }
             if !error.isConnectivityFailure { rows = nil }
-            self.error = error.localizedDescription
+            self.error = error.plainMessage(subject: "Customers")
         }
     }
 
@@ -769,7 +745,7 @@ private struct CustomerDetailPage: View {
             if let part { moneyLeadsWithEstimates = part == .estimates }
             tab = part?.tab ?? "Overview"
             // Back from Equipment: the row's count and names follow what was added or removed.
-            if before == .equipment && part == nil {
+            if before == .equipment && part == nil && session.isFeatureOn(AlphaFeature.equipmentMemberships) {
                 Task { equipment = try? await api.customerEquipment(customer.id) }
             }
         }
@@ -898,6 +874,11 @@ private struct CustomerDetailPage: View {
                     if jobEmails != nil {
                         jobEmailsRow.frame(minHeight: 56).padding(.horizontal, PaperCardMetrics.inset)
                     }
+                    if session.isOffline {
+                        Text("Needs a connection to update preferences.")
+                            .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                            .padding(.horizontal, PaperCardMetrics.inset).padding(.bottom, 12)
+                    }
                 }
             }
         }
@@ -960,19 +941,22 @@ private struct CustomerDetailPage: View {
         // The order every record page links in (Jobs, Estimates, Invoices), then the place and
         // what is on it, the plan, the photos, and what was said.
         var rows = [CustomerHubRow(part: .jobs, subtitle: jobsSummary)]
-        if session.can("estimate.view", feature: "estimates") { rows.append(CustomerHubRow(part: .estimates, subtitle: nil)) }
-        if session.can("invoice.view", feature: "invoicing") { rows.append(CustomerHubRow(part: .money, subtitle: nil)) }
+        if session.can("estimate.view", feature: "estimates") { rows.append(CustomerHubRow(part: .estimates, subtitle: estimatesHubSummary)) }
+        if session.can("invoice.view", feature: "invoicing") { rows.append(CustomerHubRow(part: .money, subtitle: invoicesHubSummary)) }
         rows.append(CustomerHubRow(part: .property, subtitle: propertySummary))
         // Equipment and the plan are out of the alpha (BYR-2004) until the company has them.
         if session.isFeatureOn(AlphaFeature.equipmentMemberships) {
             rows += [CustomerHubRow(part: .equipment, subtitle: equipmentSummary),
                      CustomerHubRow(part: .membership, subtitle: membershipSummary)]
         }
-        rows.append(CustomerHubRow(part: .media, subtitle: nil))
-        if session.user?.id != nil && session.activeOrganization?.id != nil {
+        rows.append(CustomerHubRow(part: .media, subtitle: mediaHubSummary))
+        if session.user?.id != nil && session.activeOrganization?.id != nil && (InboxMessaging.on(session) || callsAvailable) {
             rows.append(CustomerHubRow(part: .comms, subtitle: commsSummary))
         }
-        if phoneNotes.isOpen || CustomerNoteRules.isShared(session) { rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary)) }
+        if CustomerNoteRules.isShared(session)
+            || (phoneNotes.isOpen && (session.isFeatureOn(AlphaFeature.deviceBooks) || !phoneNotes.notes(for: customer.id).isEmpty)) {
+            rows.append(CustomerHubRow(part: .notes, subtitle: notesSummary))
+        }
         return rows
     }
 
@@ -1007,6 +991,58 @@ private struct CustomerDetailPage: View {
         if part == .property && locations.count > 1 { return "Properties · \(locations.count)" }
         if part == .equipment, let count = equipment?.count, count > 0 { return "Equipment · \(count)" }
         return part.title
+    }
+
+    /// "1 open · $970.00" or "None yet" once money records load.
+    private var estimatesHubSummary: String? {
+        guard let scope = recordsScope, moneyRecordsPublishedScope == scope, let compiled = moneyRecords,
+              compiled.estimatesAccessible else { return nil }
+        let all = compiled.estimates.flatMap(\.items) + compiled.estimatesOffJob
+        guard !all.isEmpty else { return "None yet" }
+        let open = all.filter { !["approved", "declined"].contains($0.status) }
+        if !open.isEmpty {
+            let waiting = open.filter { $0.status == "sent" }
+            if !waiting.isEmpty {
+                var sum = 0
+                var valid = true
+                for est in waiting {
+                    if let amt = CustomerDocumentAmounts(lines: est.lines, currency: "USD")?.total {
+                        sum += amt
+                    } else if let low = est.options?.map(\.totalAmount).min() {
+                        sum += low
+                    } else { valid = false; break }
+                }
+                if valid { return "\(open.count) open · \(money(sum, currency: "USD"))" }
+            }
+            return "\(open.count) open"
+        }
+        return "\(all.count) \(all.count == 1 ? "estimate" : "estimates")"
+    }
+
+    /// "1 unpaid · $340.00 due", "All paid", or "None yet" once money records load.
+    private var invoicesHubSummary: String? {
+        guard let scope = recordsScope, moneyRecordsPublishedScope == scope, let compiled = moneyRecords,
+              compiled.invoicesAccessible else { return nil }
+        let all = billingInvoices(compiled)
+        guard !all.isEmpty else { return "None yet" }
+        let open = all.filter(\.isOpen)
+        if !open.isEmpty {
+            let due = open.compactMap(\.due).reduce(0, +)
+            return "\(open.count) unpaid · \(money(due, currency: open.first?.currency ?? "USD")) due"
+        }
+        return all.contains(where: { $0.status == "paid" }) ? "All paid" : "\(all.count) \(all.count == 1 ? "invoice" : "invoices")"
+    }
+
+    /// "4 photos · 1 file" or "None yet" once media records load.
+    private var mediaHubSummary: String? {
+        guard let scope = recordsScope, recordsPublishedScope == scope, let compiled = records else { return nil }
+        let photos = compiled.photoCount
+        let docs = compiled.documentCount
+        if photos == 0 && docs == 0 { return "None yet" }
+        var parts: [String] = []
+        if photos > 0 { parts.append("\(photos) \(photos == 1 ? "photo" : "photos")") }
+        if docs > 0 { parts.append("\(docs) \(docs == 1 ? "file" : "files")") }
+        return parts.joined(separator: " · ")
     }
 
     /// "Trane XR14 condenser · Rheem water heater": the first two things on file.
@@ -1162,16 +1198,10 @@ private struct CustomerDetailPage: View {
                 }
             }
         }
-        // Paper 85: "Book covered visit" is the plan page's commit, with the plan's menu beside it.
+        // Paper 85: "Book covered visit" is the plan page's commit (plan actions live top-right).
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if part == .membership, let plan, session.can("job.create", feature: "jobs"), !typeSize.isAccessibilitySize {
-                PaperActionBar(title: "Book covered visit", symbol: "calendar", identifier: "membership-book-visit") { showNewJob = true } secondary: {
-                    if canEdit {
-                        ThorbisMenu(items: planMenuItems(plan), accessibilityLabel: "More plan actions", arrowEdge: .bottom) {
-                            PaperCircleLabel(symbol: "ellipsis", size: 50, fill: Theme.card)
-                        }
-                    }
-                }
+                PaperActionBar(title: "Book covered visit", symbol: "calendar", identifier: "membership-book-visit") { showNewJob = true }
             }
         }
         .thorbisDestination(isPresented: $showRecentlyArchived) { RecentlyArchivedCustomersPage() }
@@ -1505,20 +1535,25 @@ private struct CustomerDetailPage: View {
         let pendingGrant = smsConsentChoice
         // Paper 48A: a switch like Emails. Flipping it asks first (the confirm below), because it
         // records what the customer said; the day it was recorded is read out with the switch.
-        return Toggle(isOn: Binding(get: { smsConsent?.decision == "grant" }, set: { next in smsConsentChoice = next })) {
-            // The recorded answer and its day stay visible: an off switch alone cannot tell
-            // "asked to stop" from "never asked".
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Texts").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                Text(smsConsentLabel).font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
+        return VStack(alignment: .leading, spacing: 2) {
+            Toggle(isOn: Binding(get: { smsConsent?.decision == "grant" }, set: { next in smsConsentChoice = next })) {
+                // The recorded answer and its day stay visible: an off switch alone cannot tell
+                // "asked to stop" from "never asked".
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Texts").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                    Text(smsConsentLabel).font(Theme.font(13)).foregroundStyle(Theme.subtleForeground)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Job texts")
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Job texts")
+            .tint(Theme.brand)
+            .disabled(!canEdit || session.isOffline)
+            .accessibilityValue(smsConsentLabel)
+            .accessibilityHint("Record what the customer said about job texts")
+            if let smsConsentError {
+                ProblemLine(message: smsConsentError)
+            }
         }
-        .tint(Theme.brand)
-        .disabled(!canEdit || session.isOffline)
-        .accessibilityValue(smsConsentLabel)
-        .accessibilityHint("Record what the customer said about job texts")
         .font(Theme.font(15))
         .frame(minHeight: 44)
         .thorbisConfirm(pendingGrant == true ? "Record that the customer agreed to job texts?" : "Record that the customer asked to stop job texts?",
@@ -1527,9 +1562,6 @@ private struct CustomerDetailPage: View {
                         actions: [ThorbisConfirmAction(pendingGrant == true ? "Customer agreed" : "Customer asked to stop") {
             if let grant = pendingGrant { Task { await recordSmsConsent(grant) } }
         }])
-        .overlay(alignment: .bottomTrailing) {
-            if let smsConsentError { Text(smsConsentError).font(Theme.font(12)).foregroundStyle(Theme.destructive).offset(y: 14) }
-        }
     }
 
     /// Job emails: booking, schedule and cancel emails to this customer. Texts and calls are separate.
@@ -1675,7 +1707,7 @@ private struct CustomerDetailPage: View {
                 .accessibilityElement(children: .combine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 0) {
+            HStack(spacing: 8) {
                 if let phone = contactDialable(contact), let call = URL(string: "tel:\(phone)"), let text = URL(string: "sms:\(phone)") {
                     PaperCircleButton(symbol: "phone", label: "Call \(contact.name)", size: 32) { openURL(call) }
                     PaperCircleButton(symbol: "message", label: "Text \(contact.name)", size: 32) { inboxText(text, name: contact.name, openURL: openURL) }
@@ -1728,8 +1760,8 @@ private struct CustomerDetailPage: View {
                                     if let parking = location.parking { detailRow("Parking", value: parking) }
                                     // A hazard on site reads in the warning tint, with its own glyph.
                                     if let dogs = location.dogOnSite { hazardRow("Dogs on site", value: dogs) }
-                                    Text(location.coordinates.map { String(format: "Map pin %.4f, %.4f", $0.latitude, $0.longitude) } ?? "No map pin")
-                                        .font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
+                                    Text(location.coordinates != nil ? "Pinned on map" : "No map pin")
+                                        .font(Theme.font(13)).foregroundStyle(Theme.muted)
                                 }
                                 if canEdit {
                                     ThorbisMenu(items: locationMenuItems(location),
@@ -1765,7 +1797,7 @@ private struct CustomerDetailPage: View {
             locationError = nil
         } catch is CancellationError {
         } catch {
-            locationError = error.localizedDescription
+            locationError = error.plainMessage(subject: "Removing location")
         }
     }
 
@@ -1779,7 +1811,7 @@ private struct CustomerDetailPage: View {
             contactMutationError = nil
         } catch is CancellationError {
         } catch {
-            contactMutationError = error.localizedDescription
+            contactMutationError = error.plainMessage(subject: "Updating contact")
         }
     }
 
@@ -1796,7 +1828,7 @@ private struct CustomerDetailPage: View {
             contactMutationError = nil
         } catch is CancellationError {
         } catch {
-            contactMutationError = error.localizedDescription
+            contactMutationError = error.plainMessage(subject: "Removing contact")
         }
     }
     /// The records compiled for this customer, once they belong to the current identity.
@@ -1966,13 +1998,21 @@ private struct CustomerDetailPage: View {
             }
         }
         if compiled.invoicesAccessible {
-            CustomerBalanceCard(balance: money(balance, currency: "USD"),
-                                line: open.isEmpty ? "Nothing owed" : open.count == 1 ? open[0].heading : "\(open.count) unpaid invoices",
-                                collectTitle: open.last.map { _ in "Collect \(summaryMoney(open.count == 1 ? balance : (open.last?.due ?? 0), currency: "USD"))" }) {
-                // The oldest unpaid invoice: payment is taken on the invoice itself.
-                if let first = open.last { openedRoute = .invoice(first.id) }
+            if !invoices.isEmpty {
+                let oldest = open.last
+                let collectTitle: String? = oldest.map { inv in
+                    open.count == 1
+                        ? "Collect \(money(balance, currency: "USD"))"
+                        : "Collect \(inv.reference) · \(money(inv.due ?? 0, currency: inv.currency))"
+                }
+                CustomerBalanceCard(balance: money(balance, currency: "USD"),
+                                    line: open.isEmpty ? "Nothing owed" : open.count == 1 ? open[0].heading : "\(open.count) unpaid invoices",
+                                    collectTitle: collectTitle) {
+                    // The oldest unpaid invoice: payment is taken on the invoice itself.
+                    if let first = open.last { openedRoute = .invoice(first.id) }
+                }
+                .padding(.top, 20)
             }
-            .padding(.top, 20)
             CustomerTabLabel(title: "Invoices") {
                 if invoices.count > 5 {
                     Button { withMotion { showsAllInvoices.toggle() } } label: {
@@ -2156,7 +2196,7 @@ private struct CustomerDetailPage: View {
         switch tab {
         case "Billing": await loadMoneyRecords()
         case "Jobs", "Media": await loadRecords()
-        default: break
+        default: await loadMoneyRecords()
         }
     }
 
@@ -2278,25 +2318,11 @@ private struct CustomerDetailPage: View {
         return true
     }
 
-    /// Paper 48G's chips: 36 tall pills (a 44pt target), the chosen one in the ink.
+    /// Filter chips for the activity timeline (menu at accessibility sizes via RecordFilterChips).
     private var activityChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(activityFilters, id: \.self) { name in
-                    activityChip(name)
-                }
-            }
-        }
-    }
-
-    private func activityChip(_ name: String) -> some View {
-        let selected = activityFilter == name
-        return Button { activityFilter = name } label: {
-            PaperChoiceChipLabel(title: name, isOn: selected)
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("customer-activity-filter-\(name.lowercased())")
+        RecordFilterChips(chips: activityFilters.map {
+            .init(id: $0, title: $0, identifier: "customer-activity-filter-\($0.lowercased())")
+        }, selection: $activityFilter, hint: "Filters customer activity", inset: 0)
     }
 
     /// The loaded history under the chosen chip, newest first, in "Today" and month groups.
@@ -2371,7 +2397,10 @@ private struct CustomerDetailPage: View {
                     .frame(width: 32, height: 32)
                     .background(mark.fill, in: Circle())
                     .accessibilityHidden(true)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                let line = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                line {
                     Text(event.summary).font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.foreground)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2408,7 +2437,10 @@ private struct CustomerDetailPage: View {
                     .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    let line = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                    line {
                         Text(title).font(Theme.font(15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.foreground)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2497,7 +2529,7 @@ private struct CustomerDetailPage: View {
         } catch is CancellationError {
         } catch {
             guard activityLoadGeneration == request else { return }
-            activityError = error.localizedDescription
+            activityError = error.plainMessage(subject: "Customer activity")
         }
     }
 

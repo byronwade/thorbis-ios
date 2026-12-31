@@ -150,7 +150,7 @@ final class OfficeSlotBookingAttemptTests: XCTestCase {
         a.settle(.noAnswer, label: label)
         _ = a.request(decisionVersion: 2, window: four)
         XCTAssertEqual(a.settle(.refused("appointment capacity is unavailable for this office review"), label: label),
-                       "Thorbis turned down this try: appointment capacity is unavailable for this office review. Your first try, for 2 PM, may still have gone through. Tap Book visit again to check.")
+                       "Thorbis turned down this try: appointment capacity is unavailable for this office review. Your first try, for 2 PM, may still have gone through. Use the original time and tap Book visit to check.")
         XCTAssertEqual(a.phase, .unconfirmed(first: two))
     }
 
@@ -173,7 +173,7 @@ final class OfficeSlotBookingAttemptTests: XCTestCase {
         return a
     }
     private var refusedWords: String {
-        "Thorbis turned down this try: \(jobChanged). Your first try, for 2 PM, may still have gone through. Tap Book visit again to check."
+        "Thorbis turned down this try: \(jobChanged). Your first try, for 2 PM, may still have gone through. Use the original time and tap Book visit to check."
     }
 
     func testARefusalWhileUnconfirmedNeedsOneCheckAndNothingElseDoes() {
@@ -324,10 +324,16 @@ final class OfficeSlotBookingAttemptTests: XCTestCase {
         XCTAssertEqual(plan.start, ISO8601DateFormatter().date(from: "2026-11-25T14:00:00Z"))
         XCTAssertEqual(plan.minutes, 120)
         XCTAssertEqual(again.sheetWords, OfficeSlotBookingAttempt.noAnswerMessage)
+        let original = try XCTUnwrap(again.firstAttemptPlan)
+        XCTAssertEqual(original.window, two)
+        XCTAssertEqual(original.start, plan.start)
+        XCTAssertEqual(original.minutes, plan.minutes)
         // So Book visit, untouched, sends exactly the first request: the same id and the same window.
         let window = try XCTUnwrap(OfficeSlotRules.plannedWindow(start: plan.start, minutes: plan.minutes))
         XCTAssertEqual(window, two)
         XCTAssertEqual(again.request(decisionVersion: 2, window: window), sent)
+        again.settle(.booked, label: label)
+        XCTAssertNil(again.firstAttemptPlan, "A confirmed visit no longer offers to restore the proposal")
     }
 
     func testTheFirstTrysTimeStaysAfterARefusalAndGoesOnceItIsSettled() {

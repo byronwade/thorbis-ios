@@ -32,9 +32,31 @@ struct SavedWorkScope: Identifiable, Equatable {
         isCurrent(session: session, api: api, media: media, outbox: outbox) && session.can("job.edit", feature: "jobs")
     }
 
+    /// A note author can verify their own uncertain append, even without
+    /// permission to edit a job. This never grants access to queue replay.
+    func canCheckNote(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> Bool {
+        guard isCurrent(session: session, api: api, media: media, outbox: outbox),
+              session.can("job.note", feature: "jobs") || session.can("job.edit", feature: "jobs"),
+              !outbox.isComposingNote(id),
+              let entry = outbox.entries.first(where: { $0.id == id && $0.actorId == actorID && $0.organizationId == organizationID }),
+              case .note = entry.action else { return false }
+        return entry.checksNoteOnly && entry.state == .pending
+    }
+
+    func checkNote(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) async {
+        await outbox.checkNoteDelivery(id, api: api) {
+            !session.isOffline && canCheckNote(id, session: session, api: api, media: media, outbox: outbox)
+        }
+    }
+
     /// The confirmation retains an ID only; the current refused or stuck row is fetched again.
     @discardableResult
     func discardCommand(_ id: String, session: SessionController, api: APIClient, media: PendingMediaStore, outbox: FieldOutbox) -> Bool {
+        if canCheckNote(id, session: session, api: api, media: media, outbox: outbox),
+           let entry = outbox.entries.first(where: { $0.id == id }) {
+            outbox.dismiss(entry)
+            return true
+        }
         guard let entry = reviewableCommand(id, session: session, api: api, media: media, outbox: outbox) else { return false }
         outbox.dismiss(entry)
         return true
@@ -53,6 +75,8 @@ struct SavedWorkScope: Identifiable, Equatable {
         guard canEdit(session: session, api: api, media: media, outbox: outbox),
               let entry = outbox.entries.first(where: { $0.id == id && $0.actorId == actorID && $0.organizationId == organizationID })
         else { return nil }
+        // These receipts use only the read-only check above, never the generic Retry action.
+        guard !entry.checksNoteOnly && !outbox.isComposingNote(id) else { return nil }
         if case .rejected = entry.state { return entry }
         return entry.stuckReason == nil ? nil : entry
     }
@@ -65,10 +89,17 @@ enum SavedWorkRowState: Equatable {
     case rejected(String), needsAttention(String)
     /// Still sending by itself, but it has not gone through for long; the reason says what holds it.
     case stuck(String)
+    /// A lost REST reply leaves a note on this phone until the owner checks it.
+    case unconfirmedNote(String)
+
+    var checksNoteOnly: Bool {
+        if case .unconfirmedNote = self { return true }
+        return false
+    }
 
     var needsReview: Bool {
         switch self {
-        case .rejected, .held, .needsChecking, .needsAttention, .stuck: true
+        case .rejected, .held, .needsChecking, .needsAttention, .stuck, .unconfirmedNote: true
         default: false
         }
     }
@@ -76,10 +107,10 @@ enum SavedWorkRowState: Equatable {
         if case .rejected = self { return true }
         return false
     }
-    /// The person can send it again now, or discard it.
+    /// The person can retry or verify the change, or discard it.
     var canRecover: Bool {
         switch self {
-        case .rejected, .stuck: true
+        case .rejected, .stuck, .unconfirmedNote: true
         default: false
         }
     }
@@ -89,14 +120,14 @@ enum SavedWorkRowState: Equatable {
         case .waitingToUpload: String(localized: "Waiting to upload")
         case .uploading: String(localized: "Uploading")
         case .held: String(localized: "On hold")
-        case .needsChecking: String(localized: "Needs checking")
+        case .needsChecking, .unconfirmedNote: String(localized: "Needs checking")
         case .rejected, .needsAttention: String(localized: "Needs attention")
         case .stuck: String(localized: "Not sent yet")
         }
     }
     var reason: String? {
         switch self {
-        case .rejected(let reason), .needsAttention(let reason), .stuck(let reason): reason
+        case .rejected(let reason), .needsAttention(let reason), .stuck(let reason), .unconfirmedNote(let reason): reason
         case .held: String(localized: "Waiting on an earlier refused change to this job.")
         case .needsChecking: String(localized: "This file will be checked before upload.")
         case .waitingForPhotos(let count): FieldOutbox.photoHoldWords(count)
@@ -140,7 +171,12 @@ struct SavedWorkSnapshot: Equatable {
             var photos: Int?
             if case .complete = entry.action { photos = photosToSend[entry.jobID] }
             let state: SavedWorkRowState = switch entry.state {
-            case .pending: entry.stuckReason.map(SavedWorkRowState.stuck) ?? photos.map(SavedWorkRowState.waitingForPhotos) ?? .waitingToSync
+            case .pending:
+                if let reason = entry.stuckReason {
+                    entry.checksNoteOnly ? .unconfirmedNote(reason) : .stuck(reason)
+                } else {
+                    photos.map(SavedWorkRowState.waitingForPhotos) ?? .waitingToSync
+                }
             case .rejected(let reason): .rejected(reason)
             case .held: .held
             }

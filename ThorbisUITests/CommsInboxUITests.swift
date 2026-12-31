@@ -205,14 +205,14 @@ final class CommsInboxUITests: XCTestCase {
         XCTAssertTrue(row(app, "inbox-local-t-preview-email").waitForExistence(timeout: 10), "The queued email is in Sent")
         XCTAssertTrue(row(app, callThread).waitForNonExistence(timeout: 10))
         XCTAssertFalse(app.buttons["inbox-filter-all"].isSelected, "No chip is lit while a \"…\" lens is on")
-        let clear = app.buttons["Sent filter"]
+        let clear = app.buttons["Clear filter Sent"]
         XCTAssertTrue(clear.exists); clear.tap()
         expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: app.buttons["inbox-filter-all"])
         waitForExpectations(timeout: 10)
         XCTAssertTrue(row(app, callThread).waitForExistence(timeout: 5))
         for lens in ["Needs reply", "Starred", "Archive", "Bin"] {
             more(app, lens)
-            XCTAssertTrue(app.buttons["\(lens) filter"].waitForExistence(timeout: 5), lens)
+            XCTAssertTrue(app.buttons["Clear filter \(lens)"].waitForExistence(timeout: 5), lens)
         }
     }
 
@@ -224,7 +224,9 @@ final class CommsInboxUITests: XCTestCase {
         let calls = pick(app, "calls")
         let thread = row(app, callThread)
         XCTAssertTrue(thread.waitForExistence(timeout: 15)); thread.tap()
-        XCTAssertTrue(app.staticTexts["Inbound"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // VoiceOver reads direction, timestamp and duration as one element.
+        let inbound = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Inbound, ")).firstMatch
+        XCTAssertTrue(inbound.waitForExistence(timeout: 10), app.debugDescription)
         let back = app.navigationBars.buttons.firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5)); back.tap()
         XCTAssertTrue(calls.waitForExistence(timeout: 10))
@@ -397,7 +399,9 @@ final class CommsInboxUITests: XCTestCase {
                        "Calls shows no job notices")
         attach(app, "Inbox calls")
         thread.tap()
-        XCTAssertTrue(app.staticTexts["Inbound"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // VoiceOver reads direction, timestamp and duration as one element.
+        let inbound = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Inbound, ")).firstMatch
+        XCTAssertTrue(inbound.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["inbox-play-00000000-0000-4000-8000-000000009702"].exists, "The answered call has a play control")
         XCTAssertTrue(app.buttons["inbox-link-job-00000000-0000-4000-8000-000000009702"].exists, "Office can change the linked job")
         attach(app, "Call thread")
@@ -619,6 +623,7 @@ final class CommsInboxUITests: XCTestCase {
         XCTAssertTrue(body.waitForExistence(timeout: 10))
         body.tap()
         body.typeText("Private unsaved details")
+        XCTAssertEqual(body.value as? String, "Private unsaved details")
         let invalidate = app.buttons["inbox-test-invalidate"]
         XCTAssertTrue(invalidate.exists)
         invalidate.tap()

@@ -13,7 +13,7 @@ enum PaperPreview {
 
     /// The Inbox preview's call log (GET /v1/calls items), newest first, relative to now.
     static func inboxCalls() -> [[String: Any]] {
-        func ago(_ minutes: Double) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutes * 60)) }
+        func ago(_ minutes: Double) -> String { ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-minutes * 60)) }
         let base = "00000000-0000-4000-8000-00000000"
         return [
             ["id": base + "9701", "direction": "inbound", "status": "missed", "lineId": "line-1", "callerNumber": "+15550100142",
@@ -283,7 +283,7 @@ enum PaperPreview {
     private static func changed<T: Codable>(_ value: T, _ fields: [String: Any]) -> T {
         var object = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as! [String: Any]
         fields.forEach { object[$0.key] = $0.value }
-        return try! JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: object))
+        return try! ThorbisAPICoding.makeDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: object))
     }
     /// Synthetic long lists for catalog-entry navigation checks; no writes or real records.
     private static func longCatalogLines(offset: Int = 0) -> [FieldLine] {
@@ -318,7 +318,7 @@ enum PaperPreview {
               ["ready", "expired"].contains(args[index + 1]) else { return nil }
         let offset: TimeInterval = args[index + 1] == "expired" ? -60 : 86_400
         return .init(url: "https://pay.example.invalid/preview-invoice",
-                     expiresAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(offset)))
+                     expiresAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(offset)))
     }
     static var isPaymentRefundPreview: Bool {
         ["invoice-payment-refund", "invoice-payment-refund-form", "invoice-payment-refund-confirmation", "invoice-payment-refund-pending", "invoice-payment-refund-reconciliation"].contains(screen)
@@ -328,7 +328,7 @@ enum PaperPreview {
     }
     static var estimate: EstimateRecord {
         let json = #"{"id":"00000000-0000-4000-8000-000000002218","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000412","createdByUserId":"00000000-0000-4000-8000-000000000001","status":"sent","currentRevisionNumber":2,"title":"AC repair and compressor replacement","lines":[{"id":"00000000-0000-4000-8000-000000009211","description":"Compressor diagnostic","quantity":1,"unitPrice":{"amount":12000,"currency":"USD"},"source":{"kind":"manual","addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z"}},{"id":"00000000-0000-4000-8000-000000009212","description":"Replace compressor","quantity":1,"unitPrice":{"amount":85000,"currency":"USD"},"source":{"kind":"price_book","priceBookItemId":"00000000-0000-4000-8000-000000009201","priceBookRevision":4,"originalDescription":"Replace compressor","originalUnitPrice":{"amount":85000,"currency":"USD"},"addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z","overriddenFields":[]}}],"options":[{"id":"00000000-0000-4000-8000-000000009213","title":"Full system replacement","description":"Includes new compressor and efficiency inspection","lines":[{"id":"00000000-0000-4000-8000-000000009214","description":"System replacement","quantity":1,"unitPrice":{"amount":225000,"currency":"USD"},"source":{"kind":"manual","addedByUserId":"00000000-0000-4000-8000-000000000001","capturedAt":"2026-07-18T12:00:00Z"}}],"totalAmount":225000,"currency":"USD"}],"createdAt":"2026-07-18T12:00:00Z","updatedAt":"2026-07-20T12:00:00Z","sentAt":"2026-07-20T12:00:00Z"}"#
-        let record = try! JSONDecoder().decode(EstimateRecord.self, from: Data(json.utf8))
+        let record = try! ThorbisAPICoding.makeDecoder().decode(EstimateRecord.self, from: Data(json.utf8))
         if ProcessInfo.processInfo.arguments.contains("--paper-preview-saved-credit") {
             // A historical fixed credit that differs from today's calculated percentage.
             let lines: [[String: Any]] = [
@@ -375,7 +375,15 @@ enum PaperPreview {
         func line(_ id: Int, _ text: String, _ quantity: Int, _ cents: Int, list: Int? = nil) -> FieldLine {
             FieldLine(id: String(format: "00000000-0000-4000-8000-0000000093%02d", id), description: text, quantity: quantity,
                       unitPrice: FieldMoney(amount: cents, currency: "USD"),
-                      source: list.map { FieldLineSource(kind: "price_book", originalUnitPrice: FieldMoney(amount: $0, currency: "USD")) })
+                      source: list.map {
+                          FieldLineSource(
+                              kind: "price_book",
+                              priceBookItemId: String(format: "00000000-0000-4000-8000-0000000095%02d", id),
+                              priceBookRevision: 1,
+                              originalDescription: text,
+                              originalUnitPrice: FieldMoney(amount: $0, currency: "USD")
+                          )
+                      })
         }
         func option(_ id: Int, _ title: String, _ text: String, _ lines: [FieldLine]) -> FieldEstimateOption {
             FieldEstimateOption(id: String(format: "00000000-0000-4000-8000-0000000094%02d", id), title: title, description: text, lines: lines,
@@ -390,12 +398,15 @@ enum PaperPreview {
         let replace = [line(6, "3-ton high-efficiency condenser matched to your existing furnace and coil.", 1, 690_000, list: 766_700),
                        line(7, "Installation and haul-away of the old unit, permit and an efficiency check after install.", 1, 220_000),
                        line(8, "Ten-year warranty registration with the manufacturer.", 1, 75_000)]
+        // Keep the price stress case on the issued-line path, with no override to its total.
+        let largeTotal = ProcessInfo.processInfo.arguments.contains("--paper-preview-option-large-total")
+        let firstLines = largeTotal ? [line(1, "Equipment service", 12_000, 9_999_999)] : repair
         let repairDescription = ProcessInfo.processInfo.arguments.contains("--paper-preview-option-long-description")
             ? "Replace the failed capacitor and clean the coil. We will protect the work area, check the electrical connections, clean both coils and test the system under normal conditions.\n\nFinal detail: we will explain the results and leave the work area clean."
             : "Replace the failed capacitor and clean the coil."
         return EstimateRecord(id: estimate.id, organizationId: estimate.organizationId, customerId: customerID, createdByUserId: estimate.createdByUserId,
                               locationId: nil, status: "sent", currentRevisionNumber: 2, title: "AC not cooling", lines: [],
-                              options: [option(1, "Repair", repairDescription, repair),
+                              options: [option(1, "Repair", largeTotal ? "Service all units." : repairDescription, firstLines),
                                         option(2, "Repair and protect", "The repair plus a surge protector and a one-year parts warranty.", better),
                                         option(3, "Replace", "A new high-efficiency unit with a ten-year warranty.", replace)],
                               createdAt: estimate.createdAt, updatedAt: estimate.updatedAt, sentAt: estimate.sentAt, approvedAt: nil, declinedAt: nil)
@@ -416,17 +427,17 @@ enum PaperPreview {
         var record = issuedInvoice
         guard onSiteDone else { return record }
         let json = #"{"id":"00000000-0000-4000-8000-000000009520","signerName":"Danielle Marlowe","signedAt":"2026-10-31T15:20:00Z","imageMediaId":"00000000-0000-4000-8000-000000009521","linesRevision":3}"#
-        record.customerAuthorization = try? JSONDecoder().decode(FieldSignatureRecord.self, from: Data(json.utf8))
+        record.customerAuthorization = try? ThorbisAPICoding.makeDecoder().decode(FieldSignatureRecord.self, from: Data(json.utf8))
         let paid = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as! [String: Any]
         var object = paid
         object["status"] = "paid"
         object["amountPaid"] = 34_000
         object["paidAt"] = "2026-10-31T15:22:00Z"
-        return try! JSONDecoder().decode(InvoiceRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        return try! ThorbisAPICoding.makeDecoder().decode(InvoiceRecord.self, from: JSONSerialization.data(withJSONObject: object))
     }
     static var invoice: InvoiceRecord {
         let json = #"{"id":"00000000-0000-4000-8000-000000002209","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000412","jobId":"00000000-0000-4000-8000-000000002214","createdByUserId":"00000000-0000-4000-8000-000000000001","locationId":null,"scheduleId":null,"origin":"job_completion","sourceOperationKey":"paper-preview-invoice","sourceEstimateId":null,"sourceEstimateRevisionNumber":null,"manualPhysicalServiceEvidence":null,"status":"draft","lines":[{"id":"00000000-0000-4000-8000-000000009101","description":"Compressor diagnostic","quantity":1,"unitPrice":{"amount":12000,"currency":"USD"},"source":{"kind":"manual"}},{"id":"00000000-0000-4000-8000-000000009102","description":"Refrigerant recharge","quantity":2,"unitPrice":{"amount":9000,"currency":"USD"},"source":{"kind":"manual"}},{"id":"00000000-0000-4000-8000-000000009103","description":"Trip fee","quantity":1,"unitPrice":{"amount":4000,"currency":"USD"},"source":{"kind":"manual"}}],"linesRevision":3,"amountPaid":0,"currency":"USD","issuedAt":null,"paidAt":null,"voidedAt":null,"createdAt":"2026-07-18T12:00:00Z","updatedAt":"2026-07-20T12:00:00Z"}"#
-        let record = try! JSONDecoder().decode(InvoiceRecord.self, from: Data(json.utf8))
+        let record = try! ThorbisAPICoding.makeDecoder().decode(InvoiceRecord.self, from: Data(json.utf8))
         guard ProcessInfo.processInfo.arguments.contains("--paper-preview-long-catalog-sections") ||
               ProcessInfo.processInfo.arguments.contains("--paper-preview-max-catalog-sections") else { return record }
         let lines = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(longCatalogLines()))
@@ -454,22 +465,22 @@ enum PaperPreview {
         if args.contains("--paper-preview-legacy-handoff-test") && !args.contains("--paper-preview-job-linked-invoice") {
             fixture = fixture.replacingOccurrences(of: "\"jobId\":\"00000000-0000-4000-8000-000000002214\"", with: "\"jobId\":null")
         }
-        return PaperPreviewProtocol.withAddedEstimate(try! JSONDecoder().decode(InvoiceRecord.self, from: Data(fixture.utf8)))
+        return PaperPreviewProtocol.withAddedEstimate(try! ThorbisAPICoding.makeDecoder().decode(InvoiceRecord.self, from: Data(fixture.utf8)))
     }
     /// The issued invoice with a condenser replacement on it, inside the lender's range.
     static var financingInvoice: InvoiceRecord {
         let json = String(decoding: try! JSONEncoder().encode(issuedInvoice), as: UTF8.self)
             .replacingOccurrences(of: #""amount":12000"#, with: #""amount":948000"#)
             .replacingOccurrences(of: "Compressor diagnostic", with: "Condenser replacement, 3 ton")
-        return try! JSONDecoder().decode(InvoiceRecord.self, from: Data(json.utf8))
+        return try! ThorbisAPICoding.makeDecoder().decode(InvoiceRecord.self, from: Data(json.utf8))
     }
     static var refundInvoice: InvoiceRecord {
         let json = #"{"id":"00000000-0000-4000-8000-000000002219","organizationId":"00000000-0000-4000-8000-000000000002","customerId":"00000000-0000-4000-8000-000000000412","jobId":"00000000-0000-4000-8000-000000002214","createdByUserId":"00000000-0000-4000-8000-000000000001","locationId":null,"scheduleId":null,"origin":"job_completion","sourceOperationKey":"paper-preview-refund-invoice","sourceEstimateId":null,"sourceEstimateRevisionNumber":null,"manualPhysicalServiceEvidence":null,"status":"paid","lines":[{"id":"00000000-0000-4000-8000-000000009111","description":"Compressor diagnostic","quantity":1,"unitPrice":{"amount":1500,"currency":"USD"},"source":{"kind":"manual"}},{"id":"00000000-0000-4000-8000-000000009112","description":"Refrigerant recharge","quantity":1,"unitPrice":{"amount":1000,"currency":"USD"},"source":{"kind":"manual"}}],"linesRevision":1,"amountPaid":2500,"currency":"USD","issuedAt":"2026-07-20T12:00:00Z","paidAt":"2026-07-20T12:10:00Z","voidedAt":null,"createdAt":"2026-07-20T12:00:00Z","updatedAt":"2026-07-20T12:10:00Z"}"#
-        return try! JSONDecoder().decode(InvoiceRecord.self, from: Data(json.utf8))
+        return try! ThorbisAPICoding.makeDecoder().decode(InvoiceRecord.self, from: Data(json.utf8))
     }
     static var refundPayment: FieldPaymentRecord {
         let json = #"{"id":"00000000-0000-4000-8000-000000002220","organizationId":"00000000-0000-4000-8000-000000000002","invoiceId":"00000000-0000-4000-8000-000000002219","amount":{"amount":2500,"currency":"USD"},"method":"card","status":"recorded","collectionEvidence":{"purpose":"physical_service","source":{"kind":"job","id":"00000000-0000-4000-8000-000000002214"}},"idempotencyKey":"paper-preview-refund-payment","recordedAt":"2026-07-20T12:10:00Z","refundedAmount":null,"netAmount":{"amount":2500,"currency":"USD"},"refundedAt":null}"#
-        return try! JSONDecoder().decode(FieldPaymentRecord.self, from: Data(json.utf8))
+        return try! ThorbisAPICoding.makeDecoder().decode(FieldPaymentRecord.self, from: Data(json.utf8))
     }
     @MainActor static func refundIntentStore(for payment: FieldPaymentRecord) -> PaymentRefundIntentStoring {
         PreviewRefundIntentStore.shared.configure(for: payment, screen: screen)
@@ -788,18 +799,26 @@ private final class PreviewRefundIntentStore: PaymentRefundIntentStoring {
 }
 
 struct PaperPreviewConnectionMenu: View {
-    var body: some View {
-        Menu("Sample connection") {
-            Button("Make sample estimate unavailable") { PaperPreviewProtocol.makeSampleEstimateUnavailable() }
-            Button("Restore sample connection") { PaperPreviewProtocol.restoreReviewConnection() }
-            if ProcessInfo.processInfo.arguments.contains("--paper-preview-documents-status-change") {
-                Button("Change sample document statuses") { PaperPreviewProtocol.changeSampleDocumentStatuses() }
-            }
+    private var actions: [ThorbisMenuItem] {
+        var items = [
+            ThorbisMenuItem("Make sample estimate unavailable") { PaperPreviewProtocol.makeSampleEstimateUnavailable() },
+            ThorbisMenuItem("Restore sample connection") { PaperPreviewProtocol.restoreReviewConnection() }
+        ]
+        if ProcessInfo.processInfo.arguments.contains("--paper-preview-documents-status-change") {
+            items.append(ThorbisMenuItem("Change sample document statuses") { PaperPreviewProtocol.changeSampleDocumentStatuses() })
         }
-        .font(.system(size: 17, weight: .medium))
-        .foregroundStyle(Color.orange)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(Color.black)
+        return items
+    }
+
+    var body: some View {
+        // Use the app's popover so the sample menu stays in the protected customer window.
+        ThorbisMenu(items: actions) {
+            Text("Sample connection")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color.orange)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.black)
+        }
     }
 }
 
@@ -916,7 +935,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         object["lines"] = lines
         object["linesRevision"] = invoice.linesRevision + 1
         guard let data = try? JSONSerialization.data(withJSONObject: object),
-              let changed = try? JSONDecoder().decode(InvoiceRecord.self, from: data) else { return invoice }
+              let changed = try? ThorbisAPICoding.makeDecoder().decode(InvoiceRecord.self, from: data) else { return invoice }
         return changed
     }
     /// `GET /v1/invoices/{id}/revisions` for the sample invoice: created, an estimate added (signed),
@@ -1215,8 +1234,8 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         let actor = PaperPreview.actorID
         let changedWorkspace = (PaperPreview.isSavedWorkPreview || PaperPreview.screen == "price-book") && scenario.lock.withLock { scenario.savedWorkWorkspaceChanged }
         let org = changedWorkspace ? "00000000-0000-4000-8000-000000000003" : PaperPreview.organizationID
-        let expiry = ISO8601DateFormatter().string(from: PaperPreview.isSavedWorkPreview && ProcessInfo.processInfo.arguments.contains("--paper-preview-saved-work-expiry") ? PaperPreview.savedWorkDeadline : Date().addingTimeInterval(86_400))
-        let now = ISO8601DateFormatter().string(from: Date())
+        let expiry = ThorbisAPICoding.makeISO8601Formatter().string(from: PaperPreview.isSavedWorkPreview && ProcessInfo.processInfo.arguments.contains("--paper-preview-saved-work-expiry") ? PaperPreview.savedWorkDeadline : Date().addingTimeInterval(86_400))
+        let now = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())
         // `--paper-preview-empty` answers the list reads before any screen-specific fixture.
         if PaperPreview.isEmptyWorkspace, path == "/v1/invoices" { return ["items": [Any]()] }
         if PaperPreview.isInvoiceRevisionsPreview, path == "/v1/invoices/\(PaperPreview.issuedInvoice.id)/revisions" {
@@ -1296,7 +1315,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             let photos: [String: Any] = ["requirement": "photos", "kind": "photos", "outcome": "satisfied",
                                          "detail": "2 of 2 photos added", "nextAction": NSNull(), "commercialSource": NSNull()]
             let notes: [String: Any] = ["requirement": "notes", "kind": "notes", "outcome": "blocked",
-                                        "detail": "Add a note about the work", "nextAction": "Add a note", "commercialSource": NSNull()]
+                                        "detail": "Add a note about the work", "nextAction": "add_job_note", "commercialSource": NSNull()]
             return ["policy": ["organizationId": org, "requireNotes": true, "requiredPhotoCount": 2,
                                "requiredChecks": [["key": "site-clean", "label": "Work area cleaned up", "kind": "acknowledgement", "allowUnpaidDisposition": NSNull()]],
                                "updatedByUserId": NSNull(), "updatedAt": NSNull()],
@@ -1520,13 +1539,13 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         }
         // A job's booking notices: the customer's email went out, the tech's in-app one did too.
         if path.hasPrefix("/v1/jobs/"), path.hasSuffix("/notices") {
-            let soon = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600))
-            let ago = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400))
+            let soon = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(3_600))
+            let ago = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-86_400))
             return ["admission": "recorded", "items": [
                 ["id": "n1", "role": "customer", "channel": "email", "status": "sent", "scheduledFor": soon, "currentCycle": true, "createdAt": ago],
                 ["id": "n2", "role": "technician", "channel": "in_app", "status": "sent", "scheduledFor": soon, "currentCycle": true, "createdAt": ago],
                 ["id": "n3", "role": "customer", "channel": "email", "stage": "en_route", "status": "missing_contact", "scheduledFor": soon, "currentCycle": true,
-                 "createdAt": ISO8601DateFormatter().string(from: Date())],
+                 "createdAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date())],
             ] as [[String: Any]]]
         }
         // A job's audit trail: who did what, and a move on the calendar that can still be undone.
@@ -1556,12 +1575,12 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         if path.hasPrefix("/v1/activity/") {
             return ["items": [
                 ["id": "a3", "action": "invoice.issued", "description": "Ramon Marlowe issued the invoice", "actorType": "user",
-                 "occurredAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3_600))],
+                 "occurredAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-3_600))],
                 ["id": "a2", "action": "invoice.lines_replaced", "description": "Ramon Marlowe changed 2 line items", "actorType": "user",
-                 "occurredAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-7_200)),
-                 "clientOccurredAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-9_000))],
+                 "occurredAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-7_200)),
+                 "clientOccurredAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-9_000))],
                 ["id": "a1", "action": "invoice.created", "description": "Invoice created from the job", "actorType": "system",
-                 "occurredAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90_000))],
+                 "occurredAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-90_000))],
             ] as [[String: Any]]]
         }
         // The company agreements book: one active maintenance plan and one cancelled membership.
@@ -1590,7 +1609,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         }
         // Company payments (payments.all): a card payment today, cash yesterday, one refunded.
         if path == "/v1/query", queryItems.contains(where: { $0.name == "resourceId" && $0.value == "payments" }) {
-            let day: (Double) -> String = { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-$0 * 86_400)) }
+            let day: (Double) -> String = { ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-$0 * 86_400)) }
             // Asked for some invoices only (a customer's page): the sample payments sit on one of them.
             if let filter = queryItems.first(where: { $0.name == "filter" })?.value, !filter.contains(PaperPreview.invoice.id.lowercased()) {
                 return ["resourceId": "payments", "items": [[String: Any]]()]
@@ -1617,7 +1636,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                                person("u3", "Luis Ortega", nil, 600_000), person("u4", "Ben Whitaker", nil, 600_000)]] as [String: Any]
         }
         if path == "/v1/reports/scorecard", PaperPreview.screen == "team-goals" {
-            let now = ISO8601DateFormatter().string(from: Date())
+            let now = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())
             let row: (String, Int, Int, Int) -> [String: Any] = { id, sold, jobs, goal in
                 ["userId": id, "sold": sold, "collected": sold, "invoices": jobs, "averageTicket": sold / max(1, jobs), "jobsDone": jobs,
                  "estimatesPresented": 4, "estimatesApproved": 2, "closeRateBps": 5000, "goal": goal]
@@ -1629,7 +1648,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         }
         // A week on the scorecard: most of the way to goal, with a short leaderboard.
         if path == "/v1/reports/scorecard" {
-            let now = ISO8601DateFormatter().string(from: Date())
+            let now = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())
             let me: [String: Any] = ["userId": "preview-user", "sold": 824_000, "collected": 611_500, "invoices": 9,
                                      "averageTicket": 67_900, "jobsDone": 11, "estimatesPresented": 7,
                                      "estimatesApproved": 4, "closeRateBps": 5714, "goal": 1_000_000]
@@ -1643,7 +1662,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         }
         // The notice delivery log: a booking email that went out, one held because email is off.
         if path == "/v1/notice-deliveries" {
-            let now = ISO8601DateFormatter().string(from: Date())
+            let now = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())
             return ["items": [
                 ["id": "d1", "role": "customer", "channel": "email", "status": "sent", "subject": "Your AC repair is booked for Thursday", "updatedAt": now],
                 ["id": "d2", "role": "technician", "channel": "in_app", "status": "sent", "subject": "New job: AC not cooling", "updatedAt": now],
@@ -1677,7 +1696,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                 ["id": "preview-notice-read", "jobId": PaperPreview.jobID, "title": "A visit was updated", "meta": "Water heater install", "at": now, "read": true]
             ]
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-inbox-day-groups") {
-                let older = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-172_800))
+                let older = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-172_800))
                 notices.append(["id": "preview-notice-older", "jobId": PaperPreview.jobID, "title": "An earlier visit", "meta": "Drain cleaning", "at": older, "read": true])
                 notices.append(["id": "preview-notice-unknown", "jobId": PaperPreview.jobID, "title": "A visit without a date", "meta": "Service visit", "read": false])
                 notices.append(["id": "preview-notice-invalid", "jobId": PaperPreview.jobID, "title": "A visit with an invalid date", "meta": "Service visit", "at": "not-a-date", "read": true])
@@ -1720,10 +1739,15 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     "requirements": ["eventuallyDueCount": 1, "currentlyDueCount": 2, "pastDueCount": 0]] as [String: Any]
         }
         if path == "/v1/reports/operations" {
+            let cal = Calendar.current
+            func ym(_ back: Int) -> String {
+                let d = cal.date(byAdding: .month, value: -back, to: Date()) ?? Date()
+                return String(format: "%04d-%02d", cal.component(.year, from: d), cal.component(.month, from: d))
+            }
             return ["freshness": "live", "generatedAt": now, "periodBasis": "utc-month", "reportVersion": 1, "truncated": false,
                     "estimates": ["drafts": 4, "presented": 31, "approved": 18, "declined": 6, "conversionBps": 5806],
                     "jobs": ["booked": 86, "completed": 71, "canceled": 3, "open": 12],
-                    "months": [["month": "2026-08", "booked": 74, "completed": 70], ["month": "2026-09", "booked": 81, "completed": 77], ["month": "2026-10", "booked": 86, "completed": 71]]] as [String: Any]
+                    "months": [["month": ym(2), "booked": 74, "completed": 70], ["month": ym(1), "booked": 81, "completed": 77], ["month": ym(0), "booked": 86, "completed": 71]]] as [String: Any]
         }
         if path == "/v1/reports/payment-activity" {
             return ["freshness": "live", "generatedAt": now, "periodBasis": "utc-month", "reportVersion": 1, "truncated": false,
@@ -1740,8 +1764,13 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                     "assignees": [], "backlog": ["unscheduledOpenJobs": 3, "overdueScheduledJobs": 1]] as [String: Any]
         }
         if path == "/v1/reports/revenue" {
-            let months = [("2026-05", 3_812_000, 3_540_000), ("2026-06", 4_105_000, 3_960_000), ("2026-07", 3_980_000, 4_020_000),
-                          ("2026-08", 4_612_000, 4_230_000), ("2026-09", 4_390_000, 4_480_000), ("2026-10", 4_892_000, 4_105_000)]
+            let cal = Calendar.current
+            func ym(_ back: Int) -> String {
+                let d = cal.date(byAdding: .month, value: -back, to: Date()) ?? Date()
+                return String(format: "%04d-%02d", cal.component(.year, from: d), cal.component(.month, from: d))
+            }
+            let months = [(ym(5), 3_812_000, 3_540_000), (ym(4), 4_105_000, 3_960_000), (ym(3), 3_980_000, 4_020_000),
+                          (ym(2), 4_612_000, 4_230_000), (ym(1), 4_390_000, 4_480_000), (ym(0), 4_892_000, 4_105_000)]
             return ["freshness": "live", "generatedAt": now, "periodBasis": "utc_month", "reportVersion": 1, "truncated": false,
                     "months": months.map { ["month": $0.0, "revenue": $0.1, "collected": $0.2] },
                     "receivable": ["openInvoices": 9, "balance": 733_000, "overdueInvoices": 2, "overdueBalance": 620_000]] as [String: Any]
@@ -1770,12 +1799,14 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         if path == "/v1/invoices" && PaperPreview.screen == "owner-home" { return ["items": ownerHomeInvoices()] }
         if path == "/v1/estimates" && PaperPreview.screen == "owner-home" {
             var waiting = (jsonObject(PaperPreview.estimate) as? [String: Any]) ?? [:]
-            waiting["sentAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10 * 86_400))
+            waiting["sentAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-10 * 86_400))
             var fresh = waiting
             fresh["id"] = "00000000-0000-4000-8000-000000002228"
             fresh["customerId"] = "00000000-0000-4000-8000-000000000416"
             fresh["title"] = "Ductless mini-split for the garage"
-            fresh["sentAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400))
+            fresh["status"] = "approved"
+            fresh["sentAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-86_400))
+            fresh["approvedAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-43_200))
             fresh["options"] = NSNull()
             return ["items": [waiting, fresh]]
         }
@@ -1839,10 +1870,13 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             if PaperPreview.isJobDocumentsPreview, scenario.lock.withLock({ scenario.invoiceEditRevoked }) { capabilities.removeAll { $0 == "invoice.edit" } }
             if PaperPreview.isJobDocumentsPreview, scenario.lock.withLock({ scenario.completionViewRevoked }) { capabilities.removeAll { $0 == "invoice.view" } }
             if PaperPreview.screen == "price-book", scenario.lock.withLock({ scenario.priceBookViewRevoked }) { capabilities.removeAll { $0 == "pricebook.view" } }
-            if PaperPreview.isPaymentCollectionPreview, !scenario.lock.withLock({ scenario.paymentPermissionRevoked }) {
+            if (PaperPreview.isPaymentCollectionPreview || PaperPreview.screen == "invoice-detail"), !scenario.lock.withLock({ scenario.paymentPermissionRevoked }) {
                 capabilities.append("invoice.payment.create")
             }
             if PaperPreview.isPaymentRefundPreview { capabilities.append("invoice.refund") }
+            if PaperPreview.screen == "schedule-unscheduled", PaperPreview.role == "office" {
+                capabilities.append("job.book.followup")
+            }
             if PaperPreview.screen == "team" { capabilities.append("organization.members.manage") }
             if PaperPreview.screen == "job-onsite" { capabilities += ["job.complete", "invoice.create"] }
             if ["job-invoice-empty", "billing-detail"].contains(PaperPreview.screen) { capabilities.append("invoice.create") }
@@ -1871,7 +1905,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             // Design previews show the places held out of the alpha too (BYR-2004).
             enabledFeatures += [AlphaFeature.equipmentMemberships, AlphaFeature.teamGoals, AlphaFeature.deviceBooks]
             if ProcessInfo.processInfo.arguments.contains("--paper-preview-estimate-group-feature") { enabledFeatures.append("estimate_line_groups") }
-            if PaperPreview.isPaymentRefundPreview || PaperPreview.isPaymentCollectionPreview || ["revenue", "owner-home", "payments-list"].contains(PaperPreview.screen) { enabledFeatures.append("payments") }
+            if PaperPreview.isPaymentRefundPreview || PaperPreview.isPaymentCollectionPreview || ["revenue", "owner-home", "payments-list", "invoice-detail"].contains(PaperPreview.screen) { enabledFeatures.append("payments") }
             if PaperPreview.screen.hasPrefix("billing") { enabledFeatures.append("progress_billing") }
             if ["notices", "inbox"].contains(PaperPreview.screen) { enabledFeatures.append("job_booking_notices") }
             if PaperPreview.screen == "inbox", !ProcessInfo.processInfo.arguments.contains("--paper-preview-inbox-no-calls") { enabledFeatures.append("call_recording") }
@@ -1914,7 +1948,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         case "/v1/estimates":
             // Sent ten days ago, so it shows under Needs attention.
             var waiting = (jsonObject(PaperPreview.estimate) as? [String: Any]) ?? [:]
-            waiting["sentAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10 * 86_400))
+            waiting["sentAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-10 * 86_400))
             return ["items": matchingCustomer(scaledDocuments([waiting]), queryItems: queryItems)]
         case "/v1/query":
             // Only the price book has sample rows below: a question about anything else has none.
@@ -2303,7 +2337,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                                     "label": ProcessInfo.processInfo.arguments.contains("--paper-preview-long-location-label")
                                         ? "Birch Community Hall North Building Utility Room and Accessible Service Entrance Near the West Courtyard"
                                         : "Home", "kind": "service", "address": address,
-                                    "notes": "Sample location for design preview",
+                                    "notes": "Gate code 4821# · Dog in backyard",
                                     "coordinates": previewCoordinates(customerID: id),
                                     "gateCode": "4821#", "alarmCode": "7350",
                                     "dogOnSite": "Rusty — friendly, stays in the back yard",
@@ -2366,7 +2400,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
     }
     private static func today(hour: Int, minute: Int) -> String {
         let date = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
-        return ISO8601DateFormatter().string(from: date)
+        return ThorbisAPICoding.makeISO8601Formatter().string(from: date)
     }
     private static func jobs() -> [[String: Any]] {
         let arguments = ProcessInfo.processInfo.arguments
@@ -2417,7 +2451,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             if PaperPreview.screen == "job-time" {
                 // Paper 21J: a 24 minute drive and 1 h 12 min on site so far.
                 let arrived = Date().addingTimeInterval(-72 * 60)
-                let formatter = ISO8601DateFormatter()
+                let formatter = ThorbisAPICoding.makeISO8601Formatter()
                 listed[index]["status"] = "in_progress"
                 listed[index]["enRouteAt"] = formatter.string(from: arrived.addingTimeInterval(-24 * 60))
                 listed[index]["arrivedAt"] = formatter.string(from: arrived)
@@ -2427,7 +2461,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             if PaperPreview.screen == "job-onsite" {
                 // Arrived 42 minutes ago, working since: the on-site clock reads from these taps.
                 let arrived = Date().addingTimeInterval(-42 * 60)
-                let formatter = ISO8601DateFormatter()
+                let formatter = ThorbisAPICoding.makeISO8601Formatter()
                 listed[index]["dispatchedAt"] = formatter.string(from: arrived.addingTimeInterval(-90 * 60))
                 listed[index]["enRouteAt"] = formatter.string(from: arrived.addingTimeInterval(-24 * 60))
                 listed[index]["arrivedAt"] = formatter.string(from: arrived)
@@ -2437,7 +2471,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             // `--paper-preview-field-step driving|arrived|working`: field mode's earlier steps (Paper F2 to F4).
             if let flag = arguments.firstIndex(of: "--paper-preview-field-step"), arguments.indices.contains(flag + 1) {
                 let now = Date()
-                let formatter = ISO8601DateFormatter()
+                let formatter = ThorbisAPICoding.makeISO8601Formatter()
                 let step = arguments[flag + 1]
                 listed[index]["dispatchedAt"] = formatter.string(from: now.addingTimeInterval(-60 * 60))
                 listed[index]["enRouteAt"] = formatter.string(from: now.addingTimeInterval(-24 * 60))
@@ -2463,7 +2497,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
             // `--paper-preview-old-visit`: the visit's taps happened 20 days ago (a job left on site
             // and never wrapped up), so timers and step times show how they read past a day.
             if arguments.contains("--paper-preview-old-visit") {
-                let formatter = ISO8601DateFormatter()
+                let formatter = ThorbisAPICoding.makeISO8601Formatter()
                 for key in ["dispatchedAt", "enRouteAt", "arrivedAt", "startedAt", "scheduledFor"] {
                     if let raw = listed[index][key] as? String, let date = formatter.date(from: raw) {
                         listed[index][key] = formatter.string(from: date.addingTimeInterval(-20 * 86_400))
@@ -2484,14 +2518,14 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                 case "00000000-0000-4000-8000-000000002224":
                     listed[index].removeValue(forKey: "assignedToUserId")
                     listed[index].removeValue(forKey: "scheduledFor")
-                    listed[index]["createdAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3 * 86_400))
+                    listed[index]["createdAt"] = ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-3 * 86_400))
                 default: break
                 }
             }
             listed.append(["id": "00000000-0000-4000-8000-000000002230", "organizationId": PaperPreview.organizationID,
                            "customerId": "00000000-0000-4000-8000-000000000413", "title": "Garbage disposal jammed", "status": "scheduled",
-                           "createdAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400)),
-                           "updatedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400)), "allowedTransitions": [String]()])
+                           "createdAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-86_400)),
+                           "updatedAt": ThorbisAPICoding.makeISO8601Formatter().string(from: Date().addingTimeInterval(-86_400)), "allowedTransitions": [String]()])
         }
         if PaperPreview.isPropertyHistoryPreview {
             if let index = listed.firstIndex(where: { ($0["id"] as? String) == PaperPreview.jobID }) {
@@ -2619,7 +2653,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
                         next["status"] = "scheduled"
                     } else {
                         let day = Date().addingTimeInterval(-Double(copy) * 86_400)
-                        next["scheduledFor"] = ISO8601DateFormatter().string(from: day)
+                        next["scheduledFor"] = ThorbisAPICoding.makeISO8601Formatter().string(from: day)
                         next["status"] = "completed"
                     }
                 }
@@ -2635,7 +2669,7 @@ final class PaperPreviewProtocol: URLProtocol, @unchecked Sendable {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "--paper-preview-scale"), args.indices.contains(index + 1),
               let copies = Int(args[index + 1]), copies > 1 else { return rows }
-        let stamp = ISO8601DateFormatter()
+        let stamp = ThorbisAPICoding.makeISO8601Formatter()
         return (0..<min(copies, 300)).flatMap { copy -> [[String: Any]] in
             guard copy > 0 else { return rows }
             let prefix = String(format: "%08x-", copy)

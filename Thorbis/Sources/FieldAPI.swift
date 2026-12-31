@@ -869,15 +869,17 @@ struct FieldEstimateCreate: Encodable {
     /// The job this estimate is being made from. A server that knows the field creates the
     /// estimate and adds it to the job in one step (which is what lets a technician create one);
     /// an older server ignores it and the follow-up link call does the adding. Left out of the
-    /// body when nil.
+    /// body when nil (and always nil when `options` is set; the server rejects both together).
     let jobId: String?
+    let options: [FieldEstimateOptionRequest]?
 
-    init(customerId: String, title: String, lines: [FieldEstimateLineInput], locationId: String? = nil, jobId: String? = nil) {
+    init(customerId: String, title: String, lines: [FieldEstimateLineInput], locationId: String? = nil, jobId: String? = nil, options: [FieldEstimateOptionRequest]? = nil) {
         self.customerId = customerId
         self.title = title
         self.lines = lines
         self.locationId = locationId
         self.jobId = jobId
+        self.options = options
     }
 
     /// The job to name in the create, or nil. Only for an estimate made from a job, for that
@@ -1194,6 +1196,12 @@ extension APIClient {
     func fieldNotes(_ jobID: String) async throws -> [JobNoteRecord] {
         let page: FieldPage<JobNoteRecord> = try await send("GET", fieldPath("/v1/jobs", id: jobID, suffix: "/notes"))
         return page.items
+    }
+
+    /// Reconciliation cannot infer absence from the first page of a busy job.
+    /// Ordinary detail reads stay bounded to their original page.
+    func fieldNotesForReconciliation(_ jobID: String, isCurrent: @MainActor () -> Bool) async throws -> [JobNoteRecord] {
+        try await allFieldPages(fieldPath("/v1/jobs", id: jobID, suffix: "/notes"), isCurrent: isCurrent)
     }
 
     func fieldPhotos(_ jobID: String) async throws -> [JobPhotoRecord] {

@@ -73,6 +73,12 @@ struct CustomerEquipmentSection: View {
     private func row(_ unit: EquipmentRecord) -> some View { EquipmentUnitRow(unit: unit, chevron: true) }
 
     private func load() async {
+        guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else {
+            items = []
+            available = false
+            error = nil
+            return
+        }
         if let jobID, let context = try? await JobServiceContextLoader.load(jobID, api: api) {
             items = context.equipmentRecords
             available = true
@@ -540,6 +546,12 @@ struct JobAddPlanSheet: View {
 extension CustomerMembershipSection {
 
     private func load() async {
+        guard session.isFeatureOn(AlphaFeature.equipmentMemberships) else {
+            memberships = []
+            plans = []
+            available = false
+            return
+        }
         if let jobID, let context = try? await JobServiceContextLoader.load(jobID, api: api) {
             memberships = context.memberships
             plans = []
@@ -841,9 +853,9 @@ struct CompanyEquipmentBook: View {
         let units = shown
         VStack(alignment: .leading, spacing: 0) {
             if let items, !items.isEmpty {
-                // Paper 86: "Search or ask" with the filter circle, the segments, then the units
+                // Paper 86: "Search" with the filter circle, the segments, then the units
                 // grouped on cards: the unit over whose it is, where, and when it went in.
-                PaperSearchBar(placeholder: "Search or ask") {
+                PaperSearchBar(placeholder: "Search") {
                     ThorbisMenu(items: [CompanyEquipmentBook.allFilter, CompanyEquipmentBook.warrantyFilter].map { name in
                         ThorbisMenuItem(name, isSelected: name == filter) { filter = name }
                     }, title: "Show", accessibilityLabel: "Filter equipment") {

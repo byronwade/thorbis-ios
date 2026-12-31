@@ -10,6 +10,7 @@ struct ScheduleMapView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var places: [String: ServiceLocationRecord] = [:]
+    @State private var failedCustomers = 0
     @State private var loaded = false
     /// iPad passes its sidebar selection so a row tap selects and centers the pin.
     var selection: Binding<String?>? = nil
@@ -93,7 +94,13 @@ struct ScheduleMapView: View {
             }
 
             let missing = loaded ? jobs.count - stops.count : 0
-            if missing > 0 {
+            if failedCustomers > 0 {
+                ErrorBanner(message: session.isOffline
+                            ? "Map addresses need a connection."
+                            : "Couldn't load addresses for \(failedCustomers) customer\(failedCustomers == 1 ? "" : "s").",
+                            action: .init(title: "Try again") { await loadPlaces() })
+                    .padding(.top, 10)
+            } else if missing > 0 {
                 Text("\(missing) job\(missing == 1 ? " has" : "s have") no mapped address yet.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, PaperCardMetrics.margin + 4).padding(.top, 10)
@@ -112,6 +119,8 @@ struct ScheduleMapView: View {
 
     /// Paper 80: the chosen stop is a 34pt brand circle with a heavy rim; the others are 28pt card
     /// circles with a strong hairline. Finished stops read quieter.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private func pin(_ stop: Stop, selected: Bool) -> some View {
         let done = stop.job.status == "completed"
         return Text("\(stop.number)")
@@ -121,7 +130,7 @@ struct ScheduleMapView: View {
             .background(Circle().fill(selected ? Theme.brandFill : Theme.card))
             .overlay(Circle().strokeBorder(selected ? Theme.foreground : Theme.border, lineWidth: selected ? 3 : 2))
             .shadow(color: .black.opacity(selected ? 0.25 : 0.18), radius: selected ? 5 : 4, y: selected ? 3 : 2)
-            .animation(.snappy, value: selected)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
             .accessibilityLabel("Stop \(stop.number), \(stop.job.title)")
     }
 
@@ -166,7 +175,10 @@ struct ScheduleMapView: View {
             let call = callURL(stop)
             let target = newJobTarget(stop)
             if route != nil || call != nil || target != nil {
-                HStack(spacing: 8) {
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                row {
                     if let route {
                         Button { openURL(route) } label: {
                             PaperPillLabel(title: "Start route", glyph: .navigate)
@@ -174,20 +186,22 @@ struct ScheduleMapView: View {
                         .buttonStyle(PressStyle())
                         .accessibilityLabel("Start route")
                         .accessibilityHint("Opens driving directions to stop \(stop.number) in Maps")
-                    } else {
+                    } else if !typeSize.isAccessibilitySize {
                         Spacer(minLength: 0)
                     }
-                    if let call {
-                        Button { openURL(call) } label: { cardCircle("phone") }
-                            .buttonStyle(PressStyle())
-                            .accessibilityLabel("Call \(customer)")
-                            .accessibilityIdentifier("schedule-map-call")
-                    }
-                    if let target {
-                        Button { newJobAt = target } label: { cardCircle("plus") }
-                            .buttonStyle(PressStyle())
-                            .accessibilityLabel("New job at this address")
-                            .accessibilityIdentifier("schedule-map-new-job")
+                    HStack(spacing: 8) {
+                        if let call {
+                            Button { openURL(call) } label: { cardCircle("phone") }
+                                .buttonStyle(PressStyle())
+                                .accessibilityLabel("Call \(customer)")
+                                .accessibilityIdentifier("schedule-map-call")
+                        }
+                        if let target {
+                            Button { newJobAt = target } label: { cardCircle("plus") }
+                                .buttonStyle(PressStyle())
+                                .accessibilityLabel("New job at this address")
+                                .accessibilityIdentifier("schedule-map-new-job")
+                        }
                     }
                 }
             }
@@ -245,7 +259,7 @@ struct ScheduleMapView: View {
     }
 
     private func center(on stop: Stop) {
-        withAnimation(.snappy) {
+        withMotion(.easeOut(duration: 0.2)) {
             position = .region(MKCoordinateRegion(center: stop.coordinate, latitudinalMeters: 1_500, longitudinalMeters: 1_500))
         }
     }
@@ -253,6 +267,7 @@ struct ScheduleMapView: View {
     /// One locations request per customer. Do not pin another site for a missing assignment.
     private func loadPlaces() async {
         places = [:]
+        failedCustomers = 0
         loaded = false
         guard session.can("customer.view", feature: "core_crm"), let organizationID = session.activeOrganization?.id else {
             loaded = true
@@ -263,22 +278,27 @@ struct ScheduleMapView: View {
         let client = api
         let maxConcurrency = 6
         var byCustomer: [String: [ServiceLocationRecord]] = [:]
-        await withTaskGroup(of: (String, [ServiceLocationRecord]).self) { group in
+        var failures = 0
+        await withTaskGroup(of: (String, [ServiceLocationRecord]?).self) { group in
             var next = 0
             while next < min(customerIDs.count, maxConcurrency) {
                 let customerID = customerIDs[next]
                 group.addTask {
-                    (customerID, (try? await client.fieldLocations(customerID)) ?? [])
+                    (customerID, try? await client.fieldLocations(customerID))
                 }
                 next += 1
             }
             while let (customerID, locations) = await group.next() {
                 guard !Task.isCancelled, request == placeKey else { group.cancelAll(); return }
-                byCustomer[customerID] = JobLocationPolicy.accountLocations(locations, customerID: customerID, organizationID: organizationID)
+                if let locations {
+                    byCustomer[customerID] = JobLocationPolicy.accountLocations(locations, customerID: customerID, organizationID: organizationID)
+                } else {
+                    failures += 1
+                }
                 if next < customerIDs.count {
                     let nextID = customerIDs[next]
                     group.addTask {
-                        (nextID, (try? await client.fieldLocations(nextID)) ?? [])
+                        (nextID, try? await client.fieldLocations(nextID))
                     }
                     next += 1
                 }
@@ -291,6 +311,7 @@ struct ScheduleMapView: View {
             if let place = JobLocationPolicy.serviceSite(for: job.locationId, in: options) { found[job.id] = place }
         }
         places = found
+        failedCustomers = failures
         loaded = true
         // A selection made before the stops were known (an iPad row tapped while loading,
         // or Map entered with a job already picked) centers once the pins exist.

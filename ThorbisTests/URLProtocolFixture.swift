@@ -123,7 +123,10 @@ final class URLProtocolFixture: URLProtocol, @unchecked Sendable {
                                        cachePolicy: request.cachePolicy)
         let reply = Self.storage.lock.withLock { () -> Reply in
             Self.storage.requests.append(recorded)
-            if let routes = Self.storage.routes { return routes[request.url?.path ?? ""] ?? Reply(599) }
+            if let routes = Self.storage.routes {
+                let path = request.url?.path ?? ""
+                return routes["\(request.httpMethod ?? "GET") \(path)"] ?? routes[path] ?? Reply(599)
+            }
             return Self.storage.replies.isEmpty ? Reply(599) : Self.storage.replies.removeFirst()
         }
         if let gate = reply.gate {

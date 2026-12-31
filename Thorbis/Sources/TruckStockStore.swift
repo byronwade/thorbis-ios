@@ -121,7 +121,7 @@ final class TruckStockStore {
         self.userID = userID.lowercased()
         self.fileURL = try Self.partitionURL(organizationID: organizationID, userID: userID, directory: directory)
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            self.book = try JSONDecoder().decode(TruckStockBook.self, from: Data(contentsOf: fileURL))
+            self.book = try ThorbisAPICoding.makeDecoder().decode(TruckStockBook.self, from: Data(contentsOf: fileURL))
         } else {
             self.book = TruckStockBook()
         }
@@ -174,7 +174,7 @@ final class TruckStockStore {
     nonisolated static func lowCount(organizationID: String, userID: String, directory: URL? = nil) -> Int {
         guard let url = try? partitionURL(organizationID: organizationID, userID: userID, directory: directory),
               let data = try? Data(contentsOf: url),
-              let book = try? JSONDecoder().decode(TruckStockBook.self, from: data) else { return 0 }
+              let book = try? ThorbisAPICoding.makeDecoder().decode(TruckStockBook.self, from: data) else { return 0 }
         return TruckStockRules.lowCount(book.items)
     }
 }

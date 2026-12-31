@@ -29,9 +29,9 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let close = app.buttons["Close line"].firstMatch
         reveal(close, in: app)
         close.tap()
-        let issue = app.buttons["Issue invoice"]
-        XCTAssertTrue(app.thorbisWaitToReach(issue, timeout: 5))
-        issue.tap()
+        let saveAndIssue = app.buttons["Save & issue · $460.00"]
+        XCTAssertTrue(app.thorbisWaitToReach(saveAndIssue, timeout: 5))
+        saveAndIssue.tap()
         let card = app.descendants(matching: .any).matching(identifier: "thorbis-confirm").firstMatch
         XCTAssertTrue(card.staticTexts["Issue invoice?"].waitForExistence(timeout: 5))
         let amount = card.staticTexts.matching(NSPredicate(format: "label CONTAINS '460.00'")).firstMatch
@@ -53,6 +53,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         XCTAssertTrue(review.waitForNonExistence(timeout: 5))
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
+        let issue = app.buttons["Issue invoice"]
         XCTAssertTrue(app.thorbisWaitToReach(issue, timeout: 5))
         issue.tap()
         XCTAssertTrue(card.staticTexts["Issue this invoice for $497.95?"].waitForExistence(timeout: 5))
@@ -139,9 +140,10 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(add.frame.height, 44)
         XCTAssertEqual(lineCount(app), 12)
         add.tap()
+        app.waitForPriceBookFocus()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Camera sewer inspection")
+        search.typeText("Camera sewer inspection")
         let item = app.buttons[itemID]
         XCTAssertTrue(item.waitForExistence(timeout: 10)); item.tap()
         app.buttons["price-book-done"].tap()
@@ -174,9 +176,10 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
         }
         XCTAssertTrue(reachable(), "Add item must be reachable above the lines"); add.tap()
+        app.waitForPriceBookFocus()
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap(); search.typeText("Camera sewer inspection")
+        search.typeText("Camera sewer inspection")
         let done = app.buttons["price-book-done"]
         // The commit rides up with the keyboard; on a slow run it is still moving when typing ends.
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -246,15 +249,52 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitForExistence(timeout: 10))
         let bar = app.buttons["Save draft"]
+        let keyboard = app.keyboards.firstMatch
+        func activeKeyboardDone() -> XCUIElement? {
+            guard keyboard.exists else { return nil }
+            let byID = app.buttons["keyboard-done"].firstMatch
+            if byID.exists { return byID }
+            let byLabel = app.buttons["Done"].firstMatch
+            return byLabel.exists ? byLabel : nil
+        }
+        func obstructionEdge() -> CGFloat? {
+            var edges: [CGFloat] = []
+            if bar.exists { edges.append(bar.frame.minY) }
+            if keyboard.exists {
+                edges.append(keyboard.frame.minY)
+                if let done = activeKeyboardDone() { edges.append(done.frame.minY) }
+            }
+            return edges.min()
+        }
         func clear() -> Bool {
             guard element.isHittable else { return false }
-            return !bar.exists || element.frame.maxY <= bar.frame.minY - 4
+            if keyboard.exists {
+                if element.frame.intersects(keyboard.frame) { return false }
+                if let done = activeKeyboardDone(), element.frame.intersects(done.frame) { return false }
+            }
+            guard let limit = obstructionEdge() else { return true }
+            return element.frame.maxY <= limit - 4
         }
         for _ in 0..<14 where !clear() {
             // A held drag has no momentum, so the control cannot be flung past the viewport.
-            let below = !bar.exists || element.frame.maxY > bar.frame.minY - 4
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.55 : 0.35))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.35 : 0.55)))
+            // Keep drags strictly inside the visible viewport above the keyboard/footer so they
+            // never land on or dismiss the keyboard.
+            let limit = obstructionEdge()
+            let below = limit.map { element.frame.maxY > $0 - 4 } ?? true
+            if let limit, keyboard.exists {
+                let bounds = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : app.frame
+                let top = bounds.minY + 120
+                let span = max(80, min(180, (limit - top) * 0.55))
+                let lowerY = max(top + span, limit - 24)
+                let upperY = max(top, lowerY - span)
+                let midX = bounds.midX
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                origin.withOffset(CGVector(dx: midX, dy: below ? lowerY : upperY))
+                    .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: midX, dy: below ? upperY : lowerY)))
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.55 : 0.35))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.35 : 0.55)))
+            }
         }
         XCTAssertTrue(clear(), app.debugDescription)
     }
@@ -323,7 +363,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "for 10", "2,450.00")).firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 5), "The closed line keeps the edited quantity")
         XCTAssertTrue(app.buttons["Save draft"].isHittable)
-        XCTAssertTrue(app.buttons["Issue invoice"].isHittable)
+        XCTAssertTrue(app.thorbisWaitToReach(app.buttons["Save & issue · $3,035.00"], timeout: 5))
     }
 
     func testClosingFocusedPriceKeepsAndFormatsTheEnteredAmount() {
@@ -353,7 +393,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         XCTAssertTrue(price.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Save draft"].isHittable)
-        XCTAssertTrue(app.buttons["Issue invoice"].isHittable)
+        XCTAssertTrue(app.thorbisWaitToReach(app.buttons["Save & issue · $232.50"], timeout: 5))
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Compressor diagnostic", "12.50")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
@@ -537,7 +577,7 @@ final class InvoiceCatalogQuickEditUITests: XCTestCase {
         let close = app.buttons["Close line"].firstMatch
         reveal(close, in: app)
         close.tap()
-        let save = app.buttons["Save draft"], issue = app.buttons["Issue invoice"]
+        let save = app.buttons["Save draft"], issue = app.buttons["Save & issue · $830.00"]
         XCTAssertTrue(save.isHittable)
         XCTAssertTrue(issue.isHittable)
         XCTAssertGreaterThan(save.frame.width, 300, "Save draft must have room for its full label")

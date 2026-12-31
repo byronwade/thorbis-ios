@@ -1,0 +1,27 @@
+{
+  "id": "2026-12-27-alpha-polish",
+  "date": "2026-12-27",
+  "highlights": [
+    {
+      "symbol": "slider.horizontal.3",
+      "title": "Cleaner menus and settings",
+      "detail": "Menus only show features turned on for your company, and notifications stay in one place."
+    },
+    {
+      "symbol": "creditcard",
+      "title": "Safer payment collection",
+      "detail": "Payment screens lock while charging and keep status checks ready if a card takes longer to record."
+    },
+    {
+      "symbol": "checkmark.shield",
+      "title": "Clearer estimate and invoice checks",
+      "detail": "Switching an estimate option asks for fresh approval, and unverified invoice totals never show as paid."
+    },
+    {
+      "symbol": "clock",
+      "title": "Easier running-late updates",
+      "detail": "Quick delay choices now stay readable side by side, and job time uses a clearer name."
+    }
+  ],
+  "fixes": 12
+}

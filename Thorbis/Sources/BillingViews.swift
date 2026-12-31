@@ -92,6 +92,15 @@ struct BillingSchedulesView: View {
     @State private var loading = true
     @State private var error: String?
 
+    /// Formats basis points without integer truncation (e.g. 250 -> "2.5", 200 -> "2").
+    static func formatBps(_ bps: Int) -> String {
+        let whole = bps / 100
+        let frac = abs(bps % 100)
+        if frac == 0 { return "\(whole)" }
+        let trimmed = String(format: "%02d", frac).replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+        return "\(whole).\(trimmed)"
+    }
+
     var body: some View {
         ScrollView {
             // v2 List room, as on Invoices and Estimates: the header, a 13 Medium label per status,
@@ -109,7 +118,7 @@ struct BillingSchedulesView: View {
                         ForEach(pair.1) { schedule in
                             NavigationLink(value: PaperRoute.billingSchedule(schedule.id)) {
                                 MoneyListRow(title: store.customerName(schedule.customerId),
-                                             subtitle: "SOV-\(RecordReference.tail(schedule.id))\(schedule.retainageRateBps > 0 ? " · \(schedule.retainageRateBps / 100)% retainage" : "")",
+                                             subtitle: "SOV-\(RecordReference.tail(schedule.id))\(schedule.retainageRateBps > 0 ? " · \(Self.formatBps(schedule.retainageRateBps))% retainage" : "")",
                                              status: schedule.status == "open" ? DocumentStatus(tone: .scheduled, word: "Open")
                                                                                : DocumentStatus(tone: .done, word: "Closed"),
                                              amount: money(schedule.total, currency: "USD"))

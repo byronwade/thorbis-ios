@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-27-app-wide-ux-polish",
+  "date": "2026-12-27",
+  "highlights": [
+    {
+      "symbol": "dollarsign.circle",
+      "title": "Clearer estimate and invoice totals",
+      "detail": "Amounts always show cents in aligned columns, including starting prices for multi-option estimates."
+    },
+    {
+      "symbol": "creditcard",
+      "title": "Smarter payment link handoff",
+      "detail": "Pick scan code or text pay link, and collect remaining balances after partial payments."
+    },
+    {
+      "symbol": "bubble.left.and.text.bubble.right",
+      "title": "In-place inbox search",
+      "detail": "Search calls, texts, email, and notices in Messages, with clear labels for items saved locally."
+    },
+    {
+      "symbol": "magnifyingglass",
+      "title": "Aligned search and price book",
+      "detail": "Search results line up neatly, repeat fewer names, and show when price book searches cover loaded pages."
+    },
+    {
+      "symbol": "calendar.badge.clock",
+      "title": "Cleaner schedule and dispatch",
+      "detail": "Active and late techs lead dispatch, addresses stay readable, and filters clear in one tap."
+    }
+  ],
+  "fixes": 14
+}

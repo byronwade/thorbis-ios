@@ -3,6 +3,27 @@ import XCTest
 /// One search (the drawer's), one create (the header's + menu), and Schedule straight from a row.
 @MainActor
 final class JobListSearchUITests: XCTestCase {
+    func testSavedViewsStayInReachBesideLargeScrollingJobFilters() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        let manage = app.buttons["jobviews-manage"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 20))
+        XCTAssertTrue(manage.isHittable, "Managing views shouldn't require finding the end of the list")
+        let all = app.buttons["jobviews-builtin-All jobs"]
+        all.tap()
+        XCTAssertTrue(all.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let chips = app.scrollViews["jobviews-chips"]
+        chips.swipeLeft()
+        XCTAssertTrue(manage.isHittable)
+        XCTAssertTrue(app.buttons["On hold"].exists)
+        manage.tap()
+        XCTAssertTrue(app.staticTexts["Saved views"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "jobviews-row-")).firstMatch.exists)
+    }
+
     func testBarSearchFindsJobsAndClosingRestoresTheBoard() {
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs"]
@@ -18,7 +39,7 @@ final class JobListSearchUITests: XCTestCase {
         // sheet has its own field. Both are `search-field` and take the typing straight away.
         let field = app.searchField
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        if !app.usesTabletLayout { XCTAssertEqual(field.placeholderValue, "Search or ask") }
+        if !app.usesTabletLayout { XCTAssertEqual(field.placeholderValue, "Search") }
         field.typeText("Kitchen")
         // Until the typing lands, both layouts show search's empty state (Recently viewed, Open
         // jobs), which lists both jobs; the first keyboard of a fresh simulator can deliver it
@@ -83,8 +104,10 @@ final class JobListSearchUITests: XCTestCase {
         XCTAssertTrue(customer.waitForExistence(timeout: 10))
         let commit = app.buttons["book-job-commit"]
         XCTAssertTrue(commit.exists)
-        // Paper 75: the commit is the header's arrow, above the caller.
-        XCTAssertLessThan(commit.frame.minY, customer.frame.minY)
+        // BookJobSheet keeps the action in a bottom inset below the caller field.
+        XCTAssertTrue(app.thorbisWaitToReach(commit, timeout: 5))
+        XCTAssertGreaterThanOrEqual(commit.frame.minY, customer.frame.maxY)
+        assertMinimumTarget(commit.frame)
         // Since #216 the commit is never pre-disabled ("Don't lock the commit"): pressed without a
         // caller it books nothing, stays on the sheet and says what is missing under the caller.
         commit.tap()
@@ -96,7 +119,102 @@ final class JobListSearchUITests: XCTestCase {
         XCTAssertTrue(commit.exists)
     }
 
+    func testOfficeFollowUpRestoresItsOriginalTimeWithoutBookingFromTheList() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule-unscheduled",
+                               "--paper-preview-role", "office", "--paper-preview-unconfirmed-follow-up"]
+        app.launch()
+        try XCTSkipIf(app.usesTabletLayout, "Follow-up review is in the phone Schedule list")
+        let open = app.buttons["slotqueue-schedule-00000000-0000-4000-8000-00000000b001"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        XCTAssertGreaterThanOrEqual(open.frame.height, 44)
+        XCTAssertTrue(app.staticTexts["Follow-ups to review"].exists)
+        XCTAssertTrue(app.staticTexts["Everyone · 2 jobs need a time"].exists)
+        XCTAssertTrue(app.staticTexts["Unscheduled jobs"].exists)
+        open.tap()
+        let original = app.buttons["slotqueue-length-60"]
+        let different = app.buttons["slotqueue-length-120"]
+        let book = app.buttons["slotqueue-book"]
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !original.isHittable { app.swipeUp() }
+        XCTAssertGreaterThanOrEqual(original.frame.height, 44)
+        original.tap()
+        book.tap()
+        let attempt = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "First attempt")).firstMatch
+        XCTAssertTrue(attempt.waitForExistence(timeout: 10))
+        XCTAssertTrue(original.isSelected)
+        let restore = app.buttons["slotqueue-restore"]
+        XCTAssertFalse(restore.exists)
+        for _ in 0..<4 where !different.isHittable { app.swipeUp() }
+        different.tap()
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !restore.isHittable { app.swipeDown() }
+        XCTAssertTrue(restore.isHittable)
+        XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
+        restore.tap()
+        XCTAssertTrue(original.isSelected)
+        XCTAssertFalse(restore.exists)
+        XCTAssertTrue(book.isEnabled)
+        let done = app.descendants(matching: .any)["slotqueue-done"]
+        XCTAssertFalse(done.exists)
+        book.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertFalse(open.exists)
+    }
+
+    func testNoVisitKeepsTheFollowUpOnTheJob() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule-unscheduled",
+                               "--paper-preview-role", "office"]
+        app.launch()
+        try XCTSkipIf(app.usesTabletLayout, "Follow-up review is in the phone Schedule list")
+        let open = app.buttons["slotqueue-schedule-00000000-0000-4000-8000-00000000b001"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        let close = app.buttons["slotqueue-no-visit"]
+        XCTAssertTrue(close.waitForExistence(timeout: 15))
+        for _ in 0..<4 where !close.isHittable { app.swipeUp() }
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        let message = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "the open follow-up")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["slotqueue-book"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["slotqueue-done"].exists)
+    }
+
+    func testFollowUpScheduleTargetsStayReachableAtLargestText() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule-unscheduled",
+                               "--paper-preview-role", "office", "-UIPreferredContentSizeCategoryName",
+                               "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        try XCTSkipIf(app.usesTabletLayout, "Follow-up review is in the phone Schedule list")
+        let open = app.buttons["slotqueue-schedule-00000000-0000-4000-8000-00000000b001"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        XCTAssertGreaterThanOrEqual(open.frame.height, 44)
+        open.tap()
+        let book = app.buttons["slotqueue-book"]
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        let chip = app.buttons["slotqueue-length-60"]
+        for _ in 0..<8 where !chip.isHittable { app.swipeUp() }
+        XCTAssertTrue(chip.isHittable)
+        XCTAssertGreaterThanOrEqual(chip.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(chip.frame.width, 44)
+        XCTAssertLessThanOrEqual(chip.frame.maxX, app.frame.maxX)
+        chip.tap()
+        XCTAssertTrue(chip.isSelected)
+        XCTAssertTrue(book.isHittable)
+        XCTAssertGreaterThanOrEqual(book.frame.height, 44)
+        XCTAssertFalse(app.buttons["slotqueue-restore"].exists)
+    }
+
     func testUnscheduledRowOpensScheduleSheetDirectly() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "schedule-unscheduled"]
         app.launch()
@@ -104,14 +222,20 @@ final class JobListSearchUITests: XCTestCase {
         // Jobs, whose rows carry the same Schedule button.
         if app.usesTabletLayout {
             app.openPlace("jobs")
-            let all = app.buttons["jobviews-builtin-All jobs"]
-            XCTAssertTrue(all.waitForExistence(timeout: 10))
+            // The jobs column appears while the sidebar is still sliding away.
+            // An unassigned visit is absent until the All jobs filter takes effect.
+            let all = thorbisStableButton(app, "jobviews-builtin-All jobs")
             XCTAssertTrue(app.thorbisWaitToReach(all, timeout: 10), "All jobs is not reachable")
             all.tap()
+            XCTAssertTrue(all.wait(for: \.isSelected, toEqual: true, timeout: 5), "All jobs must include unassigned visits")
         }
         let row = app.buttons["schedule-row-00000000-0000-4000-8000-000000002232"]
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         XCTAssertEqual(row.label, "Schedule Garbage disposal jammed — Alvarez")
+        // Accessibility can report 43.99999999999994 for a 44-point hit target.
+        // Allow only sub-nanopoint roundoff, well below a display pixel.
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44 - 1e-9)
+        XCTAssertFalse(app.buttons["slotqueue-schedule-00000000-0000-4000-8000-00000000b001"].exists)
         row.tap()
         XCTAssertTrue(app.buttons["Save schedule"].waitForExistence(timeout: 10))
     }

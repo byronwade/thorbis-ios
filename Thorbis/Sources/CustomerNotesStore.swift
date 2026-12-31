@@ -30,7 +30,7 @@ struct CustomerPhoneNote: Codable, Identifiable, Equatable {
     var editedAt: String?
 
     init(id: String = UUID().uuidString, customerID: String, body: String, authorID: String, authorName: String,
-         createdAt: String = ISO8601DateFormatter().string(from: Date()), editedAt: String? = nil) {
+         createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date()), editedAt: String? = nil) {
         self.id = id; self.customerID = customerID; self.body = body; self.authorID = authorID
         self.authorName = authorName; self.createdAt = createdAt; self.editedAt = editedAt
     }
@@ -137,7 +137,7 @@ final class CustomerNotesStore {
             .appendingPathComponent("CustomerNotes", isDirectory: true)
         fileURL = root.appendingPathComponent("\(name).json")
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            book = try JSONDecoder().decode(CustomerNotesBook.self, from: Data(contentsOf: fileURL))
+            book = try ThorbisAPICoding.makeDecoder().decode(CustomerNotesBook.self, from: Data(contentsOf: fileURL))
         } else {
             book = CustomerNotesBook()
         }
@@ -160,7 +160,7 @@ final class CustomerNotesStore {
         }
         let note = CustomerPhoneNote(customerID: customerID, body: text, authorID: authorID,
                                      authorName: authorName.trimmingCharacters(in: .whitespacesAndNewlines),
-                                     createdAt: ISO8601DateFormatter().string(from: now))
+                                     createdAt: ThorbisAPICoding.makeISO8601Formatter().string(from: now))
         var next = book
         next.notes.append(note)
         try commit(next)
@@ -179,7 +179,7 @@ final class CustomerNotesStore {
         var next = book
         if next.notes[index].body != text {
             next.notes[index].body = text
-            next.notes[index].editedAt = ISO8601DateFormatter().string(from: now)
+            next.notes[index].editedAt = ThorbisAPICoding.makeISO8601Formatter().string(from: now)
             try commit(next)
         }
         return next.notes[index]

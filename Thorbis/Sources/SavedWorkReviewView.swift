@@ -73,7 +73,8 @@ struct SavedWorkReviewView: View {
                             // Paper 73A/73B: the back circle alone at the leading edge; "Keep working"
                             // under the list is the other way out.
                             ThorbisToolbarItem(placement: .topBarLeading) {
-                                ThorbisBackButton(action: { close() }).accessibilityIdentifier("saved-work-done")
+                                PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.card) { close() }
+                                    .accessibilityIdentifier("saved-work-done")
                             }
                         }
                 }
@@ -86,7 +87,7 @@ struct SavedWorkReviewView: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
-        .thorbisSheetSurface()
+        .paperPageGround()
         .presentationDragIndicator(.visible)
         .onChange(of: current) { _, valid in if !valid { discardID = nil; close() } }
         .onChange(of: editable) { _, allowed in
@@ -115,20 +116,22 @@ struct SavedWorkReviewView: View {
 
     private var review: some View {
         let state = snapshot
-        let refused = rejectedCount(state)
+        let attention = state.attentionCount
         let total = state.totalCount
+        // An empty list can also mean a sync is finishing or storage could not be read.
+        let empty = !state.hasPendingWork && !busy
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                // Paper 73A / 73B: a 34 Bold heading and one 15 muted line that counts. Refused
-                // changes lead ("Needs your attention"); otherwise it is the outbox.
-                PaperPageTitle(title: refused > 0 ? "Needs your attention" : "Saved on this phone",
-                               subtitle: refused > 0 ? "\(refused) \(refused == 1 ? "change" : "changes") could not be saved"
+                // Paper 73A / 73B: a 34 Bold heading and one 15 muted line that counts. Items
+                // needing attention (refused, stuck, or failed media) lead.
+                PaperPageTitle(title: attention > 0 ? "Needs your attention" : "Saved on this phone",
+                               subtitle: attention > 0 ? "\(attention) \(attention == 1 ? "item needs" : "items need") attention"
                                    : (total > 0 ? "\(total) \(total == 1 ? "thing" : "things") waiting to send"
-                                                : "Review saved changes, photos and scans by job."),
+                                                : (empty ? nil : "Review saved changes, photos and scans by job.")),
                                columnInset: PaperCardMetrics.margin)
                     .padding(.bottom, 4)
-                if !pinsActions {
-                    actionButtons.padding(.top, 12)
+                if !pinsActions && !empty {
+                    actionButtons(showSync: true).padding(.top, 12)
                 }
                 Group {
                     if session.isOffline {
@@ -140,9 +143,17 @@ struct SavedWorkReviewView: View {
                             .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .padding(.top, 12)
                     } else if !editable {
-                        Text("You can review saved work. Your current access doesn't allow retrying or discarding changes.")
-                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                            .padding(.top, 12)
+                        Group {
+                            if state.groups.contains(where: { group in
+                                group.rows.contains { $0.state.checksNoteOnly && canRecover($0) }
+                            }) {
+                                Text("You can check or discard your own unconfirmed notes. Other changes are read-only.")
+                            } else {
+                                Text("You can review saved work. Your current access doesn't allow retrying or discarding changes.")
+                            }
+                        }
+                        .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                        .padding(.top, 12)
                     }
                     if let warning = outbox.storageWarning {
                         Label(warning, systemImage: "exclamationmark.triangle")
@@ -158,8 +169,14 @@ struct SavedWorkReviewView: View {
                     #endif
                 }
                 .padding(.horizontal, 4)
-                if state.groups.isEmpty {
-                    Text(state.isSending ? "Waiting for the current sync to finish." : "No pending items listed for this workspace.")
+                if empty {
+                    PaperEmptyState(symbol: "tray", title: "Nothing waiting to send",
+                                    message: "Changes, photos and scans saved for this workspace will appear here.",
+                                    prominent: true)
+                        .accessibilityIdentifier("saved-work-empty")
+                    if !pinsActions { actionButtons(showSync: false) }
+                } else if state.groups.isEmpty && busy {
+                    Text("Waiting for the current sync to finish.")
                         .font(Theme.font(15)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 4).padding(.top, 12)
                         .accessibilityIdentifier("saved-work-empty")
@@ -188,7 +205,7 @@ struct SavedWorkReviewView: View {
                 // Paper's footnote under the list. Left out while a payment recorded on this phone
                 // is still waiting here, so the line never contradicts the list above it.
                 if total > 0 && !hasQueuedPayment {
-                    Text(refused > 0 ? "Money never moves while you are offline." : "Payments are never taken while you are offline.")
+                    Text(attention > 0 ? "Money never moves while you are offline." : "Payments are never taken while you are offline.")
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).padding(.top, 12)
@@ -201,29 +218,37 @@ struct SavedWorkReviewView: View {
         .accessibilityValue("\(total) items listed")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if pinsActions {
-                actionButtons
+                actionButtons(showSync: !empty)
                     .paperActionBarGround(Theme.canvas, maxWidth: 720)
             }
         }
         .background(Theme.canvas).foregroundStyle(Theme.foreground)
     }
 
-    /// Paper 73B's two answers: "Send now" on the brand pill, "Keep working" on the fill pill under
-    /// it. Both 50 tall, 8 apart.
-    private var actionButtons: some View {
-        VStack(spacing: 8) {
-            Button { startSync() } label: {
-                ZStack {
-                    Text("Send now")
-                    if busy { HStack { ProgressView(); Spacer() } }
+    /// Paper 73B's two answers: "Send now" on the ink commit (when items exist), "Keep working" on the quiet pill under it.
+    private func actionButtons(showSync: Bool) -> some View {
+        let sendReason: String? = !editable ? "Your role can\u{2019}t retry saved changes."
+            : (session.isOffline ? "Sending needs signal." : nil)
+        return VStack(spacing: 8) {
+            if showSync {
+                Button { startSync() } label: {
+                    ZStack {
+                        Text("Send now")
+                        if busy { HStack { ProgressView(); Spacer() } }
+                    }
+                    .inkCommit()
                 }
-                .inkCommit()
+                .buttonStyle(PressStyle())
+                .disabled(!editable || session.isOffline || busy)
+                .accessibilityHint(sendReason ?? "")
+                .accessibilityIdentifier("saved-work-sync")
+                if let sendReason, !busy {
+                    Text(sendReason).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
             }
-            .buttonStyle(PressStyle())
-            .disabled(!editable || session.isOffline || busy)
-            .accessibilityIdentifier("saved-work-sync")
             Button { close() } label: {
-                Text("Keep working").paperButton(.commit, tone: .quiet, fills: true)
+                Text("Keep working").paperButton(.commit, tone: showSync ? .quiet : .ink, fills: true)
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("saved-work-keep-working")
@@ -304,7 +329,7 @@ struct SavedWorkReviewView: View {
                         HStack(spacing: 8) { recoveryButtons(row) }
                     }
                 }
-                .disabled(!editable || busy)
+                .disabled(!canRecover(row) || busy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,19 +352,42 @@ struct SavedWorkReviewView: View {
             .foregroundStyle(sending || noSignal ? Theme.foreground : Theme.muted)
     }
 
+    private func canRecover(_ row: SavedWorkRow) -> Bool {
+        if row.state.checksNoteOnly {
+            return scope.canCheckNote(row.originalID, session: session, api: api, media: media, outbox: outbox)
+        }
+        return editable
+    }
+
+    private func checkNote(_ id: String) {
+        guard !busy, !session.isOffline,
+              scope.canCheckNote(id, session: session, api: api, media: media, outbox: outbox) else { return }
+        let operation = UUID(); workID = operation
+        work = Task { @MainActor in
+            defer { finishWork(operation) }
+            await session.revalidate()
+            guard !Task.isCancelled else { return }
+            await scope.checkNote(id, session: session, api: api, media: media, outbox: outbox)
+        }
+    }
+
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.
     @ViewBuilder private func recoveryButtons(_ row: SavedWorkRow) -> some View {
-        Button { retryCommand(row.originalID) } label: {
-            Text("Retry").paperButton(.secondary, tone: .quiet)
+        Button {
+            if row.state.checksNoteOnly { checkNote(row.originalID) }
+            else { retryCommand(row.originalID) }
+        } label: {
+            Text(row.state.checksNoteOnly ? "Check again" : "Retry").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("Retry \(row.title)")
+        .accessibilityLabel(row.state.checksNoteOnly ? "Check delivery of \(row.title) again" : "Retry \(row.title)")
         .accessibilityIdentifier("saved-work-retry-\(row.originalID)")
-        Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
-            Text("Dismiss").paperButton(.secondary, tone: .quiet)
+        .disabled(row.state.checksNoteOnly && session.isOffline)
+        Button(role: .destructive) { if canRecover(row) { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
+            Text("Discard").paperButton(.secondary, tone: .dangerQuiet)
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("Dismiss \(row.title)")
+        .accessibilityLabel("Discard \(row.title)")
         .accessibilityIdentifier("saved-work-dismiss-\(row.originalID)")
     }
 

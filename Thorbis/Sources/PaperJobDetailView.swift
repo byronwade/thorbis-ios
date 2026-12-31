@@ -89,6 +89,7 @@ struct JobDetailView: View {
     @State private var previewPaymentRevalidated = false
     @State private var previewOverviewRechecked = false
     @State private var previewOverviewPaymentHold = false
+    @State private var previewOverviewReload: AsyncStream<Void>.Continuation?
     #endif
     @State private var showSchedule = false
     private var estimateRead: JobDocumentRead<EstimateRecord>? {
@@ -269,6 +270,11 @@ struct JobDetailView: View {
     @State private var showTime = false
     /// Paper F5: the tech moved on from Working to Wrap up without an estimate to approve first.
     @State private var wrapUpStageOpen = false
+    @State private var fieldPhotoCapture: MediaCaptureRequest?
+    @State private var showFieldNoteSheet = false
+    @State private var fieldNoteError: String?
+    @State private var fieldSignatureInvoice: InvoiceRecord?
+    @State private var fieldEditEstimate: EstimateRecord?
     /// The visit was under way on this screen, so a job paid and completed here stays on Paper F6
     /// "Paid" instead of dropping back to Job details.
     @State private var visitSeen = false
@@ -308,7 +314,7 @@ struct JobDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            OfflineBanner().padding(.top, 4)
+            if showsBack { OfflineBanner().padding(.top, 4) }
             SavedCopyNote(savedAt: api.savedCopyDate("/v1/jobs/\(jobId)"))
             // Offline, a load with no saved copy clears `error` (the banner above says so); what is
             // left is an action that needs a connection, which must say so rather than fail silently.
@@ -355,7 +361,7 @@ struct JobDetailView: View {
                         // Overview and 16 on Money and Activity (the tab bar keeps 6 of it).
                         .padding(.horizontal, 16)
                         .padding(.top, inField(job) ? 0 : selectedTab == "Overview" ? 8 : 10)
-                        .padding(.bottom, 28)
+                        .padding(.bottom, 40)
                     } header: {
                         // Pinned, the tabs keep the canvas behind them so rows never show through.
                         // Paper 23: Money is one page with no jump chips, so the header is the tabs alone.
@@ -373,6 +379,7 @@ struct JobDetailView: View {
                     // can reuse that view at the bottom of Overview instead of opening at the tabs.
                     .transition(.identity)
                     .id("\(selectedTab)-\(inField(job))")
+                    .scrollDismissesKeyboard(.interactively)
                     // A section opened while the tabs are pinned (the pinned tabs, or Open and See all
                     // far down the page) starts at its top, with the tabs still pinned.
                     .onChange(of: selectedTab) {
@@ -626,6 +633,10 @@ struct JobDetailView: View {
             dictation.stop()
             if voiceNoteDiscarded { note = voiceNoteBefore; return }
             guard dictation.problem != .denied else { return }
+            if inFieldNow {
+                if !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { showFieldNoteSheet = true }
+                return
+            }
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
                 if selectedTab == "Activity" { noteFocused = true }
@@ -706,8 +717,14 @@ struct JobDetailView: View {
             if PaperPreview.isJobDocumentsPreview,
                ProcessInfo.processInfo.arguments.contains("--paper-preview-overview-hold-reload"),
                let authority = overviewInvoicesAuthority, !authority.isCurrent(api: api, session: session) {
-                try? await Task.sleep(for: .seconds(5))
+                // Hold only this preview's reload until the test has tried the stale row.
+                // A fixed delay can end while the simulator is still delivering the tap.
+                let gate = AsyncStream<Void>.makeStream()
+                previewOverviewReload = gate.continuation
+                var release = gate.stream.makeAsyncIterator()
+                _ = await release.next()
                 guard !Task.isCancelled else { return }
+                previewOverviewReload = nil
             }
             #endif
             let authorityChanged = customerAuthorityID != customerAuthorityToken
@@ -839,6 +856,8 @@ struct JobDetailView: View {
             guard let selectedID, let invoice = invoices.first(where: { $0.id == selectedID }) else { return }
             Task { await loadInvoicePayments(for: invoice) }
         }
+        // The note row scrolls with Activity. Keep Done at the foot of the job while editing.
+        .keyboardDoneButton(enabled: noteFocused && selectedTab == "Activity" && !showsPhotos)
         .safeAreaInset(edge: .bottom) {
             Group {
             // Paper 21B: the composer leads Activity's page, so Activity keeps the job's bar like
@@ -1127,7 +1146,7 @@ struct JobDetailView: View {
         let status = shownStatus(job)
         if let step = JobFieldSteps.step(for: status) {
             guard step == 2 else { return step }
-            return fieldPaid ? 4 : fieldWrapsUp ? 3 : 2
+            return FieldVisitStage.resolve(paid: fieldPaid, wrapUpOpen: fieldWrapsUp).rawValue
         }
         if status == "completed", visitSeen, fieldPaid { return 4 }
         return startsVisit(job) ? 0 : nil
@@ -1282,7 +1301,7 @@ struct JobDetailView: View {
         }
         // Paper 21K's first card, in its order, wearing its glyphs.
         let glyphs: [String: PaperGlyph] = [
-            "Time and profit": .moreTime, "Save customer to contacts": .morePerson, "At this address": .moreEnvelope,
+            "Job time": .moreTime, "Save customer to contacts": .morePerson, "At this address": .moreEnvelope,
             "Measure with camera": .moreCamera, "Call the office": .morePhone, "Text the office": .moreBubble,
         ]
         for var item in deviceMenuItems(job) + reachMenuItems(job) {
@@ -1399,6 +1418,7 @@ struct JobDetailView: View {
             canShowEstimates: showEstimatesItem(job) != nil && canOpenCustomerView,
             canCreateInvoice: menuGroups(job).contains(where: { $0.contains(.billWithoutEstimate) }),
             canOpenInvoice: session.can("invoice.view", feature: "invoicing") && invoices.contains { $0.status != "void" },
+            canAddMaterial: canAddPart,
             canCollect: collect != nil || nextStepCollects,
             canAddMedia: session.can("job.edit", feature: "jobs"),
             canAddNote: session.can("job.note", feature: "jobs"),
@@ -1420,6 +1440,9 @@ struct JobDetailView: View {
             case .openInvoice:
                 return JobAddRow(id: "open-invoice", glyph: .addInvoice, title: "Invoice",
                                  subtitle: "Open this job\u{2019}s invoice") { withMotion(.snappy) { selectedTab = "Money" } }
+            case .material:
+                return JobAddRow(id: "material", glyph: .addInvoice, title: "Part or material",
+                                 subtitle: "Add from the price book or custom") { Task { await addPart() } }
             case .payment:
                 let step = collect ?? (nextStepCollects ? nextStep : nil)
                 let amount: String? = if case .collect(_, let due, let currency)? = step { money(due, currency: currency) } else { nil }
@@ -1482,7 +1505,7 @@ struct JobDetailView: View {
         var items: [ThorbisMenuItem] = []
         // Paper 21K leads with "Time and profit" (21J): the visit's drive and on-site time.
         if !inField(job) {
-            items.append(ThorbisMenuItem("Time and profit", icon: "calendar") { showTime = true })
+            items.append(ThorbisMenuItem("Job time", icon: "calendar") { showTime = true })
         }
         if customerContext(job) == contactsContext, contactsContext != nil,
            let record = customerRecord, record.id == job.customerId {
@@ -1640,7 +1663,12 @@ struct JobDetailView: View {
             // Paper F2 to F4: out on the visit, the five steps lead the screen (Overview only;
             // Paper 23, 24 and 21B draw Money and Activity without them).
             if showsSteps, let step = fieldStep(job) {
-                JobFieldSteps(current: step, allDone: step == 4)
+                let canToggleStage = onSiteWrapsUp && !fieldPaid
+                JobFieldSteps(current: step, allDone: step == 4,
+                              selectableSteps: canToggleStage ? [2, 3] : [],
+                              onSelectStep: canToggleStage ? { target in
+                                  withMotion(.snappy) { wrapUpStageOpen = (target == 3) }
+                              } : nil)
                     .padding(.horizontal, 16 - Theme.gutter)
                     .padding(.bottom, barTitle ? 0 : 16)
             }
@@ -1702,7 +1730,7 @@ struct JobDetailView: View {
             links.append(RelatedLink(id: "job-customer-link", title: customer.name, hint: "Opens the customer's profile") { openedCustomer = customer })
         } else if name != "Customer" {
             // No door without customer access; the name still says who the job is for.
-            links.append(RelatedLink(id: "job-customer-name", title: name, hint: "") {})
+            links.append(RelatedLink(id: "job-customer-name", title: name, hint: "", action: nil))
         }
         if session.can("estimate.view", feature: "estimates"), estimatesLoaded, !jobEstimates.isEmpty {
             if jobEstimates.count == 1, let estimate = jobEstimates.first, estimateRead?.freshIDs.contains(estimate.id) == true {
@@ -2045,8 +2073,8 @@ struct JobDetailView: View {
         // The one status badge every record header carries; a chevron when it opens the status sheet.
         // Its tap target reaches 44 without making the number's line taller.
         return RecordStatusBadge(word: statusWordText(job, queued: queued, now: now), tone: tone, opensMenu: showsMenu)
-            .padding(.vertical, 12).padding(.horizontal, 6).contentShape(Rectangle())
-            .padding(.vertical, -12).padding(.horizontal, -6)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
     }
 
     private func statusWordText(_ job: JobRecord, queued: String?, now: Date) -> String {
@@ -2267,7 +2295,7 @@ struct JobDetailView: View {
                     fieldPaidCommit
                 } else if workingBar {
                     if let step {
-                        if onSiteWrapsUp { workingCommitButton } else { fieldCommitButton(step) }
+                        if fieldWrapsUp { workingCommitButton } else { fieldCommitButton(step) }
                     }
                 } else if fieldBar {
                     if let step { fieldCommitButton(step) }
@@ -2363,24 +2391,19 @@ struct JobDetailView: View {
                 .disabled(busy || creatingInvoice)
                 .accessibilityHint("Opens the invoice to send instead of collecting now")
                 .accessibilityIdentifier("job-send-invoice")
-        } else if status == "in_progress", !fieldWrapsUp, session.can("job.complete", feature: "jobs") {
-            // Paper F4 "Mark done without estimate": straight to Wrap up, which holds the checks
-            // and Complete job.
-            Button { withMotion(.snappy) { wrapUpStageOpen = true } } label: { secondaryPill("Mark done without estimate") }
+        } else if status == "in_progress", !fieldWrapsUp, session.can("job.complete", feature: "jobs"), nextStep != .wrapUp {
+            // Moves explicitly to Wrap up when the tech is ready to finish (hidden when the primary commit already says Wrap up job).
+            Button { withMotion(.snappy) { wrapUpStageOpen = true } } label: { secondaryPill("Wrap up job") }
                 .buttonStyle(PressStyle())
-                .accessibilityHint("Moves on to Wrap up without showing the estimate")
+                .accessibilityHint("Moves on to Wrap up")
                 .accessibilityIdentifier("job-mark-done")
         }
     }
 
-    /// Paper F5 "Wrap up": working, with the estimate (when there is one) already answered, or the
-    /// tech having chosen to wrap up without one. Until then the step is Working (F4).
+    /// Paper F5 "Wrap up": opens only when the tech explicitly enters Wrap up (never auto-flipped
+    /// away from Working just because an estimate was approved).
     private var fieldWrapsUp: Bool {
-        guard onSiteWrapsUp else { return false }
-        if wrapUpStageOpen { return true }
-        let rows = wrapUpRows
-        guard let approval = rows.first(where: { $0.step == .approval }) else { return false }
-        return approval.done
+        onSiteWrapsUp && wrapUpStageOpen
     }
 
     /// Paper F4 "Show estimate to Danielle · $340.00": the words for a next step that hands the
@@ -2407,17 +2430,29 @@ struct JobDetailView: View {
         return money(total, currency: estimate.lines.first?.unitPrice.currency ?? "USD")
     }
 
-    /// The working commit's words. It names what its tap does when that is Paper's own step: the
-    /// estimate to show (F4) or the balance to collect (F5 "Collect $340.00"). Any other open row
-    /// keeps "Wrap up · 3 left".
+    /// The working commit's words. Names the exact single step when on Wrap up or when a clear
+    /// commercial action is next.
     private func workingCommitTitle(_ rows: [WrapUpRow]) -> String {
-        guard let next = WrapUpList.next(rows) else { return commitTitle(rows) }
-        if next.step == .approval, let title = estimateCommitTitle { return title }
-        if next.step == .payment, let bill = WrapUpList.billingInvoice(invoices), bill.status == "issued",
-           let due = TechJobFlow.due(bill), due > 0, session.can("invoice.payment.create", feature: "payments") {
-            return "Collect \(money(due, currency: bill.currency))"
+        guard let next = WrapUpList.next(rows) else { return canCompleteHere ? "Complete job" : "Wrap up job" }
+        switch next.step {
+        case .approval:
+            return estimateCommitTitle ?? next.title
+        case .payment:
+            let bill = WrapUpList.billingInvoice(invoices)
+            if let bill, bill.status == "issued",
+               let due = TechJobFlow.due(bill), due > 0, session.can("invoice.payment.create", feature: "payments") {
+                return "Collect \(money(due, currency: bill.currency))"
+            }
+            return bill?.status == "draft" ? "Review invoice" : "Collect payment"
+        case .signature:
+            return "Sign invoice"
+        case .beforePhotos, .afterPhotos:
+            return "Add photo"
+        case .diagnosisNote:
+            return "Add note"
+        case .server:
+            return fieldWrapsUp ? next.title : commitTitle(rows)
         }
-        return commitTitle(rows)
     }
 
     /// Paper F4's commit: full width, 60 tall, its words at 17 Semibold with no glyph. It walks the
@@ -2450,8 +2485,11 @@ struct JobDetailView: View {
     }
 
     /// Paper's field-mode second action: a 52pt pill on the field fill, 17 Semibold.
+    /// Solid canvas backing keeps scrolling content from bleeding behind floating pills.
     private func secondaryPill(_ title: String) -> some View {
-        Text(title).paperButton(.commit, tone: .quiet, fills: true)
+        Text(title)
+            .paperButton(.commit, tone: .quiet, fills: true)
+            .background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
     }
 
     /// One of the bar's card circles (camera, Call, Text, Directions). Paper draws three at 50pt;
@@ -2506,17 +2544,24 @@ struct JobDetailView: View {
     /// Paper F2 "I've arrived" and F3 "Start work": the field commit, full width, 60 tall, its words
     /// at 18 Semibold with no glyph. It runs the same next step as the bar's commit.
     private func fieldCommitButton(_ step: TechJobStep) -> some View {
-        Button { run(step) } label: {
+        let title: String = switch step {
+        case .showEstimate, .presentEstimates:
+            estimateCommitTitle ?? step.title(resuming: job?.status == "paused")
+        default:
+            step.title(resuming: job?.status == "paused")
+        }
+        return Button { run(step) } label: {
             HStack(spacing: 10) {
                 if busy || creatingInvoice { ProgressView() }
-                Text(step.title(resuming: job?.status == "paused"))
-                    .font(Theme.font(18, weight: .semibold))
+                Text(title)
+                    .font(Theme.font(17, weight: .medium)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
             .inkCommit(height: PaperControl.Size.field.height)
         }
         .buttonStyle(PressStyle())
         .disabled(busy || creatingInvoice)
+        .accessibilityLabel(title)
         .accessibilityIdentifier("job-next-step")
     }
 
@@ -2598,6 +2643,146 @@ struct JobDetailView: View {
                 guard canAddEstimatesToInvoice, let invoice = jobInvoiceForEstimates else { return }
                 await estimateAdder.loadBilled(invoiceID: invoice.id, api: api)
             }
+        Color.clear
+            .fullScreenCover(item: $fieldPhotoCapture) { request in
+                MediaCaptureFlow(request: request, file: { data, tags, caption in
+                    try saveFieldPhoto(data, tags: tags, caption: caption)
+                }, fileMarkup: { image, tags in
+                    guard let data = JobMediaView.jpeg(image) else { throw MediaSelectionError.tooLarge }
+                    try saveFieldPhoto(data, tags: tags, caption: "Marked up")
+                }, onStage: { _ in }, onClose: {
+                    fieldPhotoCapture = nil
+                    Task { await loadMediaCount(); await loadCloseout() }
+                })
+            }
+        Color.clear
+            .sheet(isPresented: $showFieldNoteSheet, onDismiss: { fieldNoteError = nil }) { SheetSurface { fieldNoteEditorSheet } }
+        Color.clear
+            .sheet(item: $fieldSignatureInvoice) { invoice in SheetSurface { fieldSignatureSheet(invoice) } }
+        Color.clear
+            .sheet(item: $fieldEditEstimate, onDismiss: {
+                if let job { Task { await loadJobEstimates(job); await loadCloseout() } }
+            }) { estimate in SheetSurface {
+                EstimateRevisionEditorView(estimate: estimate) { _ in }
+            } }
+    }
+
+    private var defaultFieldPhotoStage: String {
+        if wrapUpStageOpen || jobEstimates.contains(where: { $0.status == "approved" }) { return "After" }
+        if (stagedPhotoCount("Before") ?? 0) == 0 || job.map(shownStatus) == "arrived" { return "Before" }
+        return "Other"
+    }
+
+    private func openFieldCamera(stage: String?) {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            openPhotos()
+            return
+        }
+        fieldPhotoCapture = MediaCaptureRequest(mode: .single, stage: stage ?? defaultFieldPhotoStage)
+    }
+
+    private func saveFieldPhoto(_ data: Data, tags: [String], caption: String?) throws {
+        guard let context = pendingMedia.captureContext else { throw MediaSelectionError.workspaceChanged }
+        guard !data.isEmpty, data.count <= 8 * 1024 * 1024 else { throw MediaSelectionError.tooLarge }
+        let capturedAt = Date()
+        let stamp = capturedAt.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
+        let name = (mediaStageWord(tags) ?? "photo").lowercased()
+        let media = PendingMedia(id: UUID().uuidString, jobID: jobId, filename: "\(name)-\(stamp).jpg", tags: tags,
+                                 capturedAt: capturedAt, kind: "photo", mime: "image/jpeg", caption: caption)
+        try pendingMedia.save(media, data: data, context: context)
+        Task { await pendingMedia.drain(api: api, jobID: jobId, canUpload: { session.can("job.edit", feature: "jobs") }) }
+    }
+
+    private var fieldNoteEditorSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                PaperSheetTitle(title: "What you found")
+                TextField("Add a note or update…", text: $note, prompt: .placeholder("Add a note or update…"), axis: .vertical)
+                    .font(Theme.font(16))
+                    .lineLimit(3...8)
+                    .fieldWell()
+                    .disabled(busy)
+                QuickNotesRow { phrase in note = NoteDraftText.joined(note, phrase) }
+                    .disabled(busy)
+                if let fieldNoteError { ErrorBanner(message: fieldNoteError) }
+                Spacer(minLength: 0)
+                PaperActionBar(title: "Save note", symbol: "checkmark", busy: busy, disabled: !canSaveNote || busy) {
+                    Task {
+                        await saveNote()
+                        if fieldNoteError == nil && note.isEmpty { showFieldNoteSheet = false }
+                    }
+                }
+            }
+            .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 20).padding(.bottom, 12)
+            .background(Theme.canvas)
+            .toolbar {
+                ThorbisToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showFieldNoteSheet = false }.disabled(busy)
+                }
+            }
+        }
+        .interactiveDismissDisabled(busy)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .thorbisSheetSurface()
+    }
+
+    private func fieldSignatureSheet(_ bill: InvoiceRecord) -> some View {
+        let signer = job.map { store.customerName($0.customerId) } ?? "Customer"
+        let total = paperLinesTotal(bill.lines)
+        let summaryLines = bill.lines.charges.map { line in
+            SignatureSummaryLine(id: line.id, title: line.description,
+                                 detail: line.quantity > 1 ? "\(line.quantity) × \(money(line.unitPrice.amount, currency: line.unitPrice.currency))" : nil,
+                                 amount: JobInvoiceLineRows.amount(line).map { money($0, currency: line.unitPrice.currency) } ?? "—")
+        }
+        return SignatureCaptureSheet(
+            title: total.map { "Sign for \(money($0, currency: bill.currency))" } ?? "Sign invoice",
+            summary: "By signing, \(signer) authorizes the work and charges on this invoice.",
+            jobID: jobId, suggestedName: signer == "Customer" ? "" : signer,
+            heading: "Sign invoice", summaryTitle: "Invoice summary",
+            reference: jobInvoiceReference(bill.id),
+            lines: summaryLines,
+            totalText: total.map { money($0, currency: bill.currency) },
+            queueOffline: { png, assetID, signerName, signedAt in
+                outbox.enqueueSignature(png, payload: .init(jobId: jobId, invoiceId: bill.id,
+                                                            expectedLinesRevision: bill.linesRevision,
+                                                            signerName: signerName, signedAt: signedAt,
+                                                            clientAssetId: assetID),
+                                        policyVersion: session.policyVersion ?? 0) != nil
+            }) { signature in
+            do {
+                let updated = try await api.authorizeFieldInvoice(bill.id, expectedLinesRevision: bill.linesRevision, signature: signature)
+                updateInvoice(updated)
+                await loadCloseout()
+                return nil
+            } catch {
+                return error.isConnectivityFailure ? SignatureCaptureSheet.noSignal : error.localizedDescription
+            }
+        }
+    }
+
+    private func acknowledgeFieldCheck(_ key: String) async {
+        let label = closeout?.policy.requiredChecks.first { $0.key == key }?.label
+        if session.isOffline || !outbox.pending.filter({ $0.jobID == jobId }).isEmpty {
+            outbox.enqueue(.acknowledgeCheck(.init(jobId: jobId, checkKey: key)),
+                           policyVersion: session.policyVersion ?? 0, label: label)
+            await loadCloseout()
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await api.acknowledgeFieldCheck(jobId, checkKey: key)
+            await loadCloseout()
+        } catch is CancellationError {} catch {
+            if error.isConnectivityFailure {
+                outbox.enqueue(.acknowledgeCheck(.init(jobId: jobId, checkKey: key)),
+                               policyVersion: session.policyVersion ?? 0, label: label)
+                await loadCloseout()
+            } else {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     /// Whether "Reopen job" shows: a completed job, the flag on, and someone who may complete jobs.
@@ -2819,6 +3004,18 @@ struct JobDetailView: View {
         let bill = invoices.first(where: { $0.status == "draft" }) ?? WrapUpList.billingInvoice(invoices)
         let since = JobFiltering.date(job.arrivedAt) ?? JobFiltering.date(job.startedAt)
         VStack(alignment: .leading, spacing: 16) {
+            Button { withMotion(.snappy) { wrapUpStageOpen = false } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
+                    Text("Back to working").font(Theme.font(14, weight: .medium))
+                }
+                .foregroundStyle(Theme.muted)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .padding(.horizontal, 4)
+            .accessibilityIdentifier("job-back-to-working")
             if !open.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -2826,11 +3023,11 @@ struct JobDetailView: View {
                         Spacer(minLength: 8)
                         Text("\(open.count) left")
                     }
-                    .font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                    .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 4)
                     VStack(spacing: 0) {
                         ForEach(open, id: \.id) { row in
-                            Button { openWrapUpRow(row) } label: {
+                            Button { handleWrapUpAction(row) } label: {
                                 HStack(spacing: 12) {
                                     Circle().strokeBorder(Theme.borderStrong, lineWidth: 1.6).frame(width: 32, height: 32)
                                     HStack(spacing: 8) {
@@ -2838,9 +3035,7 @@ struct JobDetailView: View {
                                             .multilineTextAlignment(.leading)
                                             .fixedSize(horizontal: false, vertical: true)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                        if row.step == .afterPhotos || row.step == .beforePhotos {
-                                            Text("Add photo").paperButton(.card, tone: .quiet)
-                                        }
+                                        Text(wrapUpButtonLabel(row)).paperButton(.card, tone: .quiet)
                                     }
                                     .padding(.trailing, 12).padding(.vertical, 8)
                                     .frame(minHeight: 64)
@@ -2863,7 +3058,16 @@ struct JobDetailView: View {
                 PaperSectionLabel(title: "Summary", gap: 0)
                 VStack(spacing: 0) {
                     if session.can("invoice.view", feature: "invoicing"), let bill, let total = paperLinesTotal(bill.lines) {
-                        fieldSummaryRow("Parts and labor", value: money(total, currency: bill.currency))
+                        Button {
+                            if bill.status == "draft", session.can("invoice.edit", feature: "invoicing") {
+                                partsInvoice = bill
+                            } else {
+                                reviewInvoiceID = bill.id
+                            }
+                        } label: {
+                            fieldSummaryRow("Parts and labor", value: money(total, currency: bill.currency), interactive: true)
+                        }
+                        .buttonStyle(RowPressStyle())
                     }
                     if let since {
                         TimelineView(.everyMinute) { context in
@@ -2872,7 +3076,10 @@ struct JobDetailView: View {
                     }
                     if liveMediaCountContext != nil, liveMediaCountContext == mediaCountContext, mediaCount != nil {
                         let waiting = pendingMedia.items.filter { $0.jobID == jobId && $0.kind == "photo" && !$0.isSignature }.count
-                        fieldSummaryRow("Photos", value: "\(mediaPhotos.count + webPhotos.count + waiting)\(mediaHasMore ? "+" : "")")
+                        Button { openPhotos() } label: {
+                            fieldSummaryRow("Photos", value: "\(mediaPhotos.count + webPhotos.count + waiting)\(mediaHasMore ? "+" : "")", interactive: true)
+                        }
+                        .buttonStyle(RowPressStyle())
                     }
                 }
                 .panelBackground(cornerRadius: Theme.cardRadius)
@@ -2880,7 +3087,7 @@ struct JobDetailView: View {
             if let signature = rows.first(where: { $0.step == .signature }) {
                 VStack(alignment: .leading, spacing: 8) {
                     PaperSectionLabel(title: "Customer sign-off", gap: 0)
-                    Button { openWrapUpRow(signature) } label: {
+                    Button { handleWrapUpAction(signature) } label: {
                         VStack(spacing: 6) {
                             PaperIcon(.jobSignature, size: 28, color: signature.done ? Theme.statusDone : Theme.muted)
                             Text(signature.done ? "Signed" : "\(customerCallName(job)) signs here")
@@ -2896,26 +3103,91 @@ struct JobDetailView: View {
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel(signature.done ? "Customer signed" : "\(customerCallName(job)) signs here")
-                    .accessibilityHint("Opens the invoice for the customer's signature")
+                    .accessibilityHint("Opens signature capture for this invoice")
                     .accessibilityIdentifier("job-wrap-up-signature")
                 }
             }
+            Button { showWrapUp = true } label: {
+                HStack(spacing: 12) {
+                    Text("Send invoice or leave unpaid")
+                        .font(Theme.font(15, weight: .medium))
+                        .foregroundStyle(Theme.foreground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PaperChevron()
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .panelBackground(cornerRadius: Theme.cardRadius)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityIdentifier("job-wrap-up-unpaid")
         }
         // Paper F5: the first label sits 22 under the steps (the header leaves 14).
-        .padding(.top, 8)
+        .padding(.top, 4)
         .id("job-wrap-up")
     }
 
-    private func fieldSummaryRow(_ label: String, value: String) -> some View {
+    private func wrapUpButtonLabel(_ row: WrapUpRow) -> String {
+        switch row.step {
+        case .beforePhotos, .afterPhotos: return "Add photo"
+        case .diagnosisNote: return "Add note"
+        case .server(let item):
+            if item.kind == "acknowledgement" { return "Confirm" }
+            if item.nextAction == "add_job_note" { return "Add note" }
+            if item.nextAction == "add_job_photo" { return "Add photo" }
+            return "Open"
+        default: return "Open"
+        }
+    }
+
+    private func handleWrapUpAction(_ row: WrapUpRow) {
+        switch row.step {
+        case .beforePhotos: openFieldCamera(stage: "Before")
+        case .afterPhotos: openFieldCamera(stage: "After")
+        case .diagnosisNote: showFieldNoteSheet = true
+        case .signature:
+            let bill = invoices.first(where: { $0.status == "draft" }) ?? WrapUpList.billingInvoice(invoices)
+            if let bill {
+                if bill.status != "void", session.can("invoice.edit", feature: "invoicing") {
+                    fieldSignatureInvoice = bill
+                } else {
+                    documentInvoiceID = bill.id
+                }
+            } else {
+                Task {
+                    if let created = await createInvoice() {
+                        if created.status != "void", session.can("invoice.edit", feature: "invoicing") {
+                            fieldSignatureInvoice = created
+                        } else {
+                            documentInvoiceID = created.id
+                        }
+                    }
+                }
+            }
+        case .server(let item) where item.kind == "acknowledgement" && !item.done:
+            if let key = item.checkKey { Task { await acknowledgeFieldCheck(key) } } else { showWrapUp = true }
+        case .server(let item) where item.nextAction == "add_job_note":
+            showFieldNoteSheet = true
+        case .server(let item) where item.nextAction == "add_job_photo":
+            openFieldCamera(stage: "After")
+        default:
+            openWrapUpRow(row)
+        }
+    }
+
+    private func fieldSummaryRow(_ label: String, value: String, interactive: Bool = false) -> some View {
         HStack(spacing: 12) {
-            Text(label).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.muted)
+            Text(label).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(value).font(Theme.font(17, weight: .semibold)).foregroundStyle(Theme.foreground)
+            Text(value).font(Theme.font(17, weight: .medium)).monospacedDigit().foregroundStyle(Theme.foreground)
+            if interactive { PaperChevron() }
         }
         .padding(.trailing, 16).padding(.vertical, 8)
-        .frame(minHeight: 60)
+        .frame(minHeight: 56)
         .padding(.leading, 16)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
@@ -3031,22 +3303,62 @@ struct JobDetailView: View {
         }
     }
 
-    /// Paper 21: how to get in (the codes, under a key) and what to watch for (the site's notes,
-    /// under a warning triangle in the warning tone), each on one 16 Medium line.
+    /// JS-07: one fact per row — gate and alarm codes monospaced with copy, dog, parking, and
+    /// site notes as a warning row.
     @ViewBuilder private func accessCard(_ job: JobRecord) -> some View {
         if let banner = accessBanner(job) {
-            let codes = banner.headline
+            let facts = banner.facts.filter { $0.label != "Site notes" }
             let notes = banner.facts.filter { $0.label == "Site notes" }.map(\.value)
-            if !codes.isEmpty || !notes.isEmpty {
+            if !facts.isEmpty || !notes.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !codes.isEmpty { accessRow(.jobKey, text: codes, mark: Theme.muted) }
-                    ForEach(notes, id: \.self) { note in accessRow(.jobWarning, text: note, mark: Theme.warning) }
+                    ForEach(facts) { fact in
+                        accessFactRow(fact)
+                    }
+                    ForEach(notes, id: \.self) { note in
+                        accessRow(.jobWarning, text: note, mark: Theme.warning)
+                    }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 14)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .panelBackground(cornerRadius: Theme.cardRadius)
-                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("job-access-card")
+            }
+        }
+    }
+
+    private func accessFactRow(_ fact: JobPropertyHistory.Fact) -> some View {
+        let symbol: String = switch fact.label {
+        case "Gate code": "key"
+        case "Alarm code": "lock.shield"
+        case "Dog": "pawprint"
+        case "Parking": "car"
+        default: "info.circle"
+        }
+        return HStack(alignment: .center, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(fact.label).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.muted)
+                Text(fact.value)
+                    .font(fact.isCode ? Theme.monoFont(16, weight: .medium) : Theme.font(15, weight: .medium))
+                    .foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if fact.isCode {
+                Button { AccessCodeCopy.copy(fact.value) } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.foreground)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Copy \(fact.label.lowercased())")
             }
         }
     }
@@ -3219,58 +3531,62 @@ struct JobDetailView: View {
         return items
     }
 
-    /// Paper F2: one card while driving. "Call Danielle", one tap, then the codes for the door
-    /// behind a key ("Gate 4482# · key under mat"), split by a hairline that starts at the words.
+    /// While driving: 1-tap Call and Text for the customer, plus each access fact on its own row
+    /// with mono values and a copy button for codes (JS-07).
     @ViewBuilder private func drivingCallCard(_ job: JobRecord) -> some View {
-        let call = customerReach(job).call
+        let reach = customerReach(job)
         let access = accessBanner(job)
-        let codes = access?.headline ?? ""
-        if call != nil || !codes.isEmpty {
+        let facts = (access?.facts ?? []).filter { $0.label != "Site notes" }
+        if reach.call != nil || reach.text != nil || !facts.isEmpty {
             VStack(spacing: 0) {
-                if let call {
-                    Button { openURL(call) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "phone").font(.system(size: 18, weight: .regular)).foregroundStyle(Theme.foreground)
-                                .frame(width: 28)
-                                .accessibilityHidden(true)
-                            Text("Call \(customerCallName(job))").font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 8)
-                            PaperChevron()
-                                .accessibilityHidden(true)
+                if reach.call != nil || reach.text != nil {
+                    HStack(spacing: 8) {
+                        if let call = reach.call {
+                            Button { openURL(call) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "phone").font(.system(size: 16, weight: .regular))
+                                        .accessibilityHidden(true)
+                                    Text("Call \(customerCallName(job))").font(Theme.font(15, weight: .medium))
+                                        .lineLimit(1).minimumScaleFactor(0.8)
+                                }
+                                .foregroundStyle(Theme.foreground)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Call \(store.customerName(job.customerId))")
+                            .accessibilityIdentifier("job-driving-call")
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-                        .contentShape(Rectangle())
+                        if let text = reach.text {
+                            Button { inboxText(text, name: store.customerName(job.customerId), openURL: openURL) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "message").font(.system(size: 16, weight: .regular))
+                                        .accessibilityHidden(true)
+                                    Text("Text \(customerCallName(job))").font(Theme.font(15, weight: .medium))
+                                        .lineLimit(1).minimumScaleFactor(0.8)
+                                }
+                                .foregroundStyle(Theme.foreground)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel("Text \(store.customerName(job.customerId))")
+                            .accessibilityIdentifier("job-driving-text")
+                        }
                     }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityLabel("Call \(store.customerName(job.customerId))")
-                    .accessibilityIdentifier("job-driving-call")
+                    .padding(.horizontal, 12).padding(.vertical, 12)
                 }
-                if !codes.isEmpty {
-                    HStack(spacing: 12) {
-                        Image(systemName: "key").font(.system(size: 18, weight: .regular)).foregroundStyle(Theme.foreground)
-                            .frame(width: 28)
-                            .accessibilityHidden(true)
-                        Text(codes).font(Theme.font(17, weight: .medium)).monospacedDigit().foregroundStyle(Theme.foreground)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        ForEach((access?.facts ?? []).filter(\.isCode)) { fact in
-                            Button("Copy \(fact.label.lowercased())", systemImage: "doc.on.doc") { AccessCodeCopy.copy(fact.value) }
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint((access?.facts ?? []).contains(where: \.isCode) ? "Touch and hold to copy a code" : "")
-                    .accessibilityIdentifier("job-driving-access")
+                ForEach(facts) { fact in
+                    accessFactRow(fact)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 }
             }
             .panelBackground(cornerRadius: Theme.cardRadius)
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .accessibilityIdentifier("job-driving-access")
         }
     }
 
@@ -3328,7 +3644,7 @@ struct JobDetailView: View {
                             .accessibilityLabel(photo.caption ?? "Before photo")
                         }
                         if canAdd {
-                            Button { openCapture(.camera(stage: "Before")) } label: {
+                            Button { openFieldCamera(stage: "Before") } label: {
                                 VStack(spacing: 4) {
                                     Image(systemName: "plus").font(.system(size: 20, weight: .regular))
                                         .accessibilityHidden(true)
@@ -3604,7 +3920,91 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: 16) {
             onSiteTimerCard(job)
             captureTiles(job)
+            fieldDocumentsPanel(job)
             whatYouFound(job)
+        }
+    }
+
+    /// Live estimates & invoice summary right inside Field Mode Working so the tech sees status,
+    /// totals, and one-tap Show without leaving the visit flow.
+    @ViewBuilder private func fieldDocumentsPanel(_ job: JobRecord) -> some View {
+        let showEstimates = session.can("estimate.view", feature: "estimates") && !jobEstimates.isEmpty
+        let liveInvoices = session.can("invoice.view", feature: "invoicing") ? invoices.filter { $0.status != "void" } : []
+        if showEstimates || !liveInvoices.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                JobPanelLabel(title: "Estimates & invoice")
+                VStack(spacing: 0) {
+                    if showEstimates {
+                        ForEach(jobEstimates) { estimate in
+                            let tone = StatusWord.documentTone(estimate.status) ?? .unscheduled
+                            let hasOptions = !(estimate.options ?? []).isEmpty
+                            let amount: String = hasOptions ? "Options" : (paperLinesTotal(estimate.lines).map { money($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") } ?? "—")
+                            let canShow = TechJobFlow.canShow(estimate, can: techAbilities) && canOpenCustomerView
+                            HStack(spacing: 10) {
+                                Button { openEstimate = OpenedEstimate(id: estimate.id, present: false) } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(estimate.title)
+                                            .font(Theme.font(15, weight: .medium))
+                                            .foregroundStyle(Theme.foreground)
+                                            .lineLimit(1)
+                                        HStack(spacing: 6) {
+                                            StatusGlyph(tone: tone, label: "", size: 10).accessibilityHidden(true)
+                                            Text("\(estimate.status.statusLabel) \u{00B7} \(amount)")
+                                                .font(Theme.font(13)).monospacedDigit()
+                                                .foregroundStyle(Theme.muted)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressStyle())
+                                if canShow {
+                                    Button { openEstimate = OpenedEstimate(id: estimate.id, present: true) } label: {
+                                        Text("Show").paperButton(.compact, tone: .quiet)
+                                    }
+                                    .buttonStyle(PressStyle())
+                                    .accessibilityLabel("Show \(estimate.title) to customer")
+                                }
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .frame(minHeight: 54)
+                        }
+                    }
+                    ForEach(liveInvoices) { inv in
+                        let due = TechJobFlow.due(inv)
+                        let amount = inv.status == "draft" ? paperLinesTotal(inv.lines) : due
+                        let label = inv.status == "paid" || (inv.status == "issued" && due == 0)
+                            ? "Paid"
+                            : amount.map { money($0, currency: inv.currency) } ?? "—"
+                        let tone = StatusWord.documentTone(inv.status) ?? .unscheduled
+                        Button { reviewInvoiceID = inv.id } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(jobInvoiceReference(inv.id))
+                                        .font(Theme.font(15, weight: .medium)).monospacedDigit()
+                                        .foregroundStyle(Theme.foreground)
+                                    HStack(spacing: 6) {
+                                        StatusGlyph(tone: tone, label: "", size: 10).accessibilityHidden(true)
+                                        Text(inv.status.statusLabel)
+                                            .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(label)
+                                    .font(Theme.moneyFont(.line))
+                                    .foregroundStyle(Theme.foreground)
+                                PaperChevron()
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .frame(minHeight: 54)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RowPressStyle())
+                    }
+                }
+                .panelBackground(cornerRadius: Theme.cardRadius)
+            }
+            .accessibilityIdentifier("job-field-documents")
         }
     }
 
@@ -3671,7 +4071,7 @@ struct JobDetailView: View {
                 JobCaptureTile(title: "Photo", symbol: "camera", detail: photoTileDetail,
                                enabled: canCapture && UIImagePickerController.isSourceTypeAvailable(.camera),
                                hint: "Opens the camera and adds the photo to this job",
-                               identifier: "job-tool-photo") { openCapture(.camera(stage: nil)) }
+                               identifier: "job-tool-photo") { openFieldCamera(stage: defaultFieldPhotoStage) }
                 JobCaptureTile(title: "Voice note", symbol: "mic", detail: "Say what you found",
                                enabled: session.can("job.note", feature: "jobs"),
                                hint: "Opens the note and starts listening",
@@ -3769,21 +4169,23 @@ struct JobDetailView: View {
         }
     }
 
-    /// The Voice note tile: Activity's note field, already listening. What is heard only fills the
-    /// draft; saving still goes through the note's own Save.
+    /// The Voice note tile: keeps Field Mode open when listening on site, otherwise opens Activity's field.
     private func openVoiceNote() {
-        activityFilter = "All"
-        withMotion(.snappy) { selectedTab = "Activity" }
+        if !inFieldNow {
+            activityFilter = "All"
+            withMotion(.snappy) { selectedTab = "Activity" }
+        }
         Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            guard selectedTab == "Activity", !dictation.isListening else { return }
+            try? await Task.sleep(for: .milliseconds(inFieldNow ? 50 : 350))
+            guard !dictation.isListening, (inFieldNow || selectedTab == "Activity") else { return }
             // Paper F4A: the recording shows on its own sheet; the words still fill the note draft.
             voiceNoteBefore = note
             voiceNoteDiscarded = false
             voiceNoteStarted = Date()
             await dictation.start(draft: note, isOffline: session.isOffline) { note = $0 }
-            // No microphone or speech access: the note field says so and offers Settings.
+            // No microphone or speech access: open the note sheet / Activity so the user sees Settings.
             if dictation.isListening { showVoiceNote = true }
+            else if inFieldNow { showFieldNoteSheet = true }
         }
     }
 
@@ -3880,48 +4282,41 @@ struct JobDetailView: View {
         }
     }
 
-    /// Paper 21: one line of the job's bill. The line at 16 Medium over "2 × $185.00" at 14, its
-    /// amount on the right. One VoiceOver stop per line.
+    /// One line of the job's bill: clean tappable row with source, quantity × unit (or "each" at 1),
+    /// right-aligned tabular line total, and a subtle chevron when editable.
     private func lineItemRow(_ line: FieldLine, edit: (() -> Void)? = nil) -> some View {
-        // Paper 21: the line at 16 Medium over where it came from and its price each ("Price book ·
-        // $185.00"), then the quantity on a 44pt capsule between Remove and Add. Quantities are
-        // changed in the invoice's line editor, so the capsule opens it.
         let each = money(line.unitPrice.amount, currency: line.unitPrice.currency)
         let amount = JobInvoiceLineRows.amount(line).map { money($0, currency: line.unitPrice.currency) }
         let source = line.source?.priceBookItemId != nil ? "Price book" : "Custom"
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(line.description).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+        let detail = line.quantity == 1 ? "\(source) \u{00B7} \(each) each" : "\(source) \u{00B7} \(line.quantity) \u{00D7} \(each)"
+        let row = HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.description).font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(source) \u{00B7} \(each)").font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
+                Text(detail).font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(line.description), quantity \(line.quantity)\(amount.map { ", \($0)" } ?? "")")
+            Text(amount ?? "—")
+                .font(Theme.moneyFont(.line))
+                .foregroundStyle(Theme.foreground)
+            if edit != nil { PaperChevron() }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(line.description), quantity \(line.quantity)\(amount.map { ", \($0)" } ?? "")")
+
+        return Group {
             if let edit {
-                Button(action: edit) {
-                    HStack(spacing: 0) {
-                        PaperIcon(.jobTrash, size: 16, color: Theme.destructive).frame(width: 44, height: 44)
-                        Text("\(line.quantity)").font(Theme.font(15, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(Theme.foreground).frame(minWidth: 18)
-                        PaperIcon(.jobStepPlus, size: 14, color: Theme.foreground).frame(width: 44, height: 44)
-                    }
-                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Quantity \(line.quantity)")
-                .accessibilityHint("Opens the line editor to change or remove this line")
+                Button(action: edit) { row }
+                    .buttonStyle(RowPressStyle())
+                    .accessibilityHint("Opens the line editor to change or remove this line")
             } else {
-                Text("\(line.quantity)").font(Theme.font(15, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Theme.foreground)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityHidden(true)
+                row
             }
         }
-        .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Each wrap-up row goes where its fact is made; a done row opens it to look again.
@@ -3982,8 +4377,22 @@ struct JobDetailView: View {
     private func addPart() async {
         let live = invoices.filter { $0.status != "void" }
         if let draft = live.first(where: { $0.status == "draft" }) { partsInvoice = draft; return }
-        if let existing = live.first(where: { $0.origin == "job_completion" }) ?? live.first { documentInvoiceID = existing.id; return }
-        // No invoice yet: the job's completion draft, through the same idempotent command as Create invoice.
+        if let existing = live.first(where: { $0.origin == "job_completion" }) ?? live.first {
+            if InvoiceRevisionWords.linesEditable(status: existing.status, flagOn: session.isFeatureOn(InvoiceRevisionWords.flag)),
+               session.can("invoice.edit", feature: "invoicing") {
+                partsInvoice = existing
+            } else {
+                documentInvoiceID = existing.id
+            }
+            return
+        }
+        if session.can("estimate.create", feature: "estimates"),
+           session.can("estimate.view", feature: "estimates"),
+           let draftEstimate = jobEstimates.first(where: { $0.status == "draft" }) {
+            fieldEditEstimate = draftEstimate
+            return
+        }
+        // No invoice or draft estimate yet: the job's completion draft, through the same idempotent command as Create invoice.
         guard let created = await createInvoice() else { return }
         if created.status == "draft" { partsInvoice = created } else { documentInvoiceID = created.id }
     }
@@ -4044,7 +4453,8 @@ struct JobDetailView: View {
                 estimateSummaryCard.padding(.bottom, 14)
                 // Paper 23: "Estimates · 3" with a brand plus at its trailing edge (said "Add estimate").
                 JobPanelLabel(title: "Estimates", count: count > 1 ? "\(count)\(documents.canLoadMoreEstimates ? " loaded" : "")" : nil,
-                              actionTitle: session.can("estimate.create", feature: "estimates") ? (preparingEstimate ? "Preparing…" : "Add estimate") : nil, actionSymbol: "plus",
+                              actionTitle: session.can("estimate.create", feature: "estimates") ? (preparingEstimate ? "Preparing…" : "Add estimate") : nil,
+                              actionSymbol: "plus", actionTint: Theme.foreground,
                               actionIdentifier: "job-add-estimate", action: buildEstimate)
                 if estimatesPending {
                     SkeletonRows(count: 2, leading: false, inset: 0)
@@ -4056,7 +4466,7 @@ struct JobDetailView: View {
                 if let failure = estimateAdder.failure {
                     ErrorBanner(message: failure, outer: 0).accessibilityIdentifier("job-estimate-add-to-invoice-error")
                 }
-                if let error = documents.estimatePageError {
+                if let error = documents.estimatePageError, error != documentReadIssue {
                     // The shared banner, in place of a loose line and a bare text button.
                     ErrorBanner(message: error,
                                 action: !documents.canLoadMoreEstimates || documents.estimatePageNeedsRefresh
@@ -4244,8 +4654,13 @@ struct JobDetailView: View {
             if PaperPreview.isJobDocumentsPreview,
                ProcessInfo.processInfo.arguments.contains("--paper-preview-overview-hold-reload") {
                 // A revised authority: the cards go stale until the reload re-reads them.
-                Button("Preview revalidate") { Task { PaperPreviewProtocol.reviseSampleAuthority(); await session.revalidate() } }
-                    .accessibilityIdentifier("job-overview-revalidate")
+                if let gate = previewOverviewReload {
+                    Button("Finish preview reload") { gate.finish() }
+                        .accessibilityIdentifier("job-overview-resume")
+                } else {
+                    Button("Preview revalidate") { Task { PaperPreviewProtocol.reviseSampleAuthority(); await session.revalidate() } }
+                        .accessibilityIdentifier("job-overview-revalidate")
+                }
             }
             #endif
             if !session.can("invoice.view", feature: "invoicing") {
@@ -4260,7 +4675,7 @@ struct JobDetailView: View {
                             if session.can("invoice.create", feature: "invoicing") {
                                 Button { run(.createInvoice) } label: {
                                     PaperMenuRow(creatingInvoice ? "Creating…" : "Create invoice", symbol: "doc.plaintext",
-                                                 subtitle: "Lines come from the approved estimate; edit them before sending", filled: true)
+                                                 subtitle: "Review the invoice lines before sending", filled: true)
                                 }
                                 .buttonStyle(RowPressStyle())
                                 .accessibilityIdentifier("job-create-invoice")
@@ -4399,34 +4814,18 @@ struct JobDetailView: View {
         documents.replaceInvoice(updated)
     }
 
-    /// Paper 21B: the filters as one row of 40pt pills under the composer ("All", "Notes",
-    /// "Photos", "Status", "Money"). The chosen one sits on the brand surface in brand text at 14
-    /// Semibold; the rest on the card at 14 Medium. The row scrolls sideways when it can't fit.
+    /// Activity filters using the canonical RecordFilterChips control.
     private var activityFilterChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(activityFilters, id: \.self) { filter in
-                    activityFilterChip(filter)
-                }
-            }
-        }
-        .scrollClipDisabled()
-    }
-
-    private func activityFilterChip(_ filter: String) -> some View {
-        let isOn = filter == activityFilter
-        return Button { withMotion(.snappy) { activityFilter = filter } } label: {
-            PaperChoiceChipLabel(title: filter, isOn: isOn)
-                // Paper's pill is 40 tall; the tap target stays 44.
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        // Spoken as "Show notes": never the bare word a job section also carries ("Money").
-        .accessibilityLabel("Show \(filter.lowercased())")
-        .accessibilityHint("Filters this job's activity")
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("activity-filter-\(filter.lowercased())")
+        let selection = Binding<String>(
+            get: { activityFilter },
+            set: { next in withMotion(.snappy) { activityFilter = next } }
+        )
+        return RecordFilterChips(
+            chips: activityFilters.map { .init(id: $0, title: $0, identifier: "activity-filter-\($0.lowercased())") },
+            selection: selection,
+            hint: "Filters this job's activity",
+            inset: 0
+        )
     }
 
     /// Paper 21B Activity: the composer leads, the filter chips under it, then each day as a 13
@@ -4439,8 +4838,17 @@ struct JobDetailView: View {
                 activityFilterChips
             }
             if days.isEmpty {
-                PaperEmptyState(symbol: "clock", title: "No activity yet",
-                                message: "Status changes, notes and photos on this job show up here.")
+                if activityFilter != "All" {
+                    PaperEmptyState(symbol: "line.3.horizontal.decrease.circle",
+                                    title: "No \(activityFilter.lowercased()) yet",
+                                    message: "Nothing in \(activityFilter.lowercased()) has been added to this job.",
+                                    actionTitle: "Show all") {
+                        withMotion(.snappy) { activityFilter = "All" }
+                    }
+                } else {
+                    PaperEmptyState(symbol: "clock", title: "No activity yet",
+                                    message: "Status changes, notes and photos on this job show up here.")
+                }
             }
             ForEach(Array(days.enumerated()), id: \.element.day) { _, group in
                 VStack(alignment: .leading, spacing: 8) {
@@ -4561,6 +4969,7 @@ struct JobDetailView: View {
         // Paper 21B: the mark in a 32pt disc, what happened at 15 with its time at 13 on the same
         // line, then a note's words in a quiet bubble (radius 14) or the photos as 60pt tiles.
         let isNote = entry.subject.kind == "note"
+        let hasNavigableRow = !entry.photos.isEmpty || !entry.webPhotos.isEmpty || entry.opensOverview || ActivityDestinationMapping.destination(for: entry.subject) != nil
         return JobTimelineItem(kind: entry.subject.kind, title: entry.step ?? entry.title, pending: entry.id.hasPrefix("queued-"),
                                isFirst: isFirst, isLast: isLast, verticalPadding: 12, disc: true) {
             VStack(alignment: .leading, spacing: 8) {
@@ -4575,31 +4984,39 @@ struct JobDetailView: View {
                 }
                 .frame(minHeight: 32)
                 if let body = entry.body, !body.isEmpty {
-                    // Long notes fold to four lines with "More"; nothing is cut off for good.
+                    // Suppress nested "More" inside navigable rows to avoid competing button controls.
                     if isNote {
-                        ExpandableNoteText(text: body, lines: 4)
+                        ExpandableNoteText(text: body, lines: 4, allowsExpand: !hasNavigableRow)
                             .padding(.horizontal, 14).padding(.vertical, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     } else {
-                        ExpandableNoteText(text: body, lines: 4)
+                        ExpandableNoteText(text: body, lines: 4, allowsExpand: !hasNavigableRow)
                     }
                 }
                 if !entry.photos.isEmpty {
+                    let overflow = max(0, entry.photos.count - 3)
                     HStack(spacing: 8) {
-                        ForEach(entry.photos.prefix(3)) { photo in
+                        ForEach(Array(entry.photos.prefix(3).enumerated()), id: \.element.id) { index, photo in
                             Color.clear.frame(width: 60, height: 60)
                                 .overlay(MediaThumbnail(record: photo, authorizationEpoch: thumbnailEpoch))
+                                .overlay {
+                                    if index == 2 && overflow > 0 { ActivityPhotoOverflowBadge(extra: overflow) }
+                                }
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !entry.webPhotos.isEmpty {
+                    let overflow = max(0, entry.webPhotos.count - 3)
                     HStack(spacing: 8) {
-                        ForEach(entry.webPhotos.prefix(3)) { photo in
+                        ForEach(Array(entry.webPhotos.prefix(3).enumerated()), id: \.element.id) { index, photo in
                             Color.clear.frame(width: 60, height: 60)
                                 .overlay(LegacyCustomerThumbnail(record: photo, jobID: jobId))
+                                .overlay {
+                                    if index == 2 && overflow > 0 { ActivityPhotoOverflowBadge(extra: overflow) }
+                                }
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
@@ -4628,7 +5045,7 @@ struct JobDetailView: View {
         // surface, the field, a camera glyph, then the brand send circle. The mic keeps dictation
         // one tap away; the one-tap phrases show once the field is in use.
         return VStack(alignment: .leading, spacing: roomy ? 8 : 4) {
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Text(initials(session.user?.name ?? session.user?.email ?? "You"))
                     .font(Theme.font(12, weight: .medium))
                     .foregroundStyle(Theme.subtle)
@@ -4675,6 +5092,10 @@ struct JobDetailView: View {
             }
             .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 3)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+            if note.utf16.count > 10_000 {
+                FieldProblem(message: "Keep notes under 10,000 characters.")
+                    .padding(.horizontal, 4)
+            }
             if noteFocused || dictation.isListening || !note.isEmpty {
                 QuickNotesRow { phrase in note = NoteDraftText.joined(note, phrase) }
                     .disabled(dictation.isListening)
@@ -4719,6 +5140,20 @@ struct JobDetailView: View {
 
     private var canSaveNote: Bool {
         !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && note.utf16.count <= 10_000
+    }
+
+    private struct ActivityPhotoOverflowBadge: View {
+        let extra: Int
+        var body: some View {
+            ZStack {
+                Color.black.opacity(0.55)
+                Text("+\(extra)")
+                    .font(Theme.font(15, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .monospacedDigit()
+            }
+            .accessibilityLabel("\(extra) more photos")
+        }
     }
 
     private struct TimelineEntry: Identifiable {
@@ -4922,8 +5357,12 @@ struct JobDetailView: View {
         mediaLaunch = launch
     }
 
-    /// The toolkit's Note: Activity with the field focused, ready to type or dictate.
+    /// The toolkit's Note: stays in Field Mode when working the visit, otherwise focuses Activity's field.
     private func openNoteTool() {
+        if inFieldNow {
+            showFieldNoteSheet = true
+            return
+        }
         activityFilter = "All"
         withMotion(.snappy) { selectedTab = "Activity" }
         // From "Add to job" the sheet is still leaving and Activity's field is not on screen yet, so
@@ -5687,32 +6126,24 @@ struct JobDetailView: View {
         await store.refresh(api)
     }
     private func saveNote() async {
-        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if session.isOffline {
-            outbox.enqueue(.note(.init(jobId: jobId, body: trimmed)), policyVersion: session.policyVersion ?? 0)
-            note = ""
-            return
-        }
+        guard !busy else { return }
         busy = true
         defer { busy = false }
-        let started = Date()
-        do {
-            let saved = try await api.addFieldNote(jobId, body: note.trimmingCharacters(in: .whitespacesAndNewlines))
-            notes.append(saved)
-            note = ""
-            error = nil
-            await loadCloseout()
-        } catch is CancellationError {} catch {
-            if error.isConnectivityFailure {
-                // A timeout or a dropped connection may have reached the server, so the replay looks
-                // for the note from `started` on first. A send that never left the phone is just resent.
-                outbox.enqueue(.note(.init(jobId: jobId, body: trimmed)), policyVersion: session.policyVersion ?? 0,
-                               attemptedSince: error.neverReachedServer ? nil : started)
-                note = ""
-            } else {
-                self.error = error.localizedDescription
-            }
+        fieldNoteError = nil
+        let submitted = note
+        let read = SessionRead(session)
+        let result = await JobNotePoster.post(submitted, jobID: jobId, api: api, session: session, outbox: outbox) { saved in
+            if !notes.contains(where: { $0.id == saved.id }) { notes.append(saved) }
         }
+        guard read.isCurrent(session) else { return }
+        guard result.succeeded else {
+            if showFieldNoteSheet { fieldNoteError = result.message }
+            else { error = result.message }
+            return
+        }
+        if note == submitted { note = "" }
+        error = nil
+        if result == .saved { await loadCloseout() }
     }
 }
 

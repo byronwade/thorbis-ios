@@ -336,6 +336,14 @@ extension XCUIElement {
 }
 
 extension XCTestCase {
+    /// At a fractional origin XCTest can report a 44pt target as 43.99999999999994pt.
+    /// Allow one unit of rounding in each screen coordinate, far below one device pixel.
+    func assertMinimumTarget(_ frame: CGRect, points: CGFloat = 44,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThanOrEqual(frame.width + frame.maxX.ulp, points, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.height + frame.maxY.ulp, points, file: file, line: line)
+    }
+
     /// Skips a test of a phone-only control, saying why it has no iPad counterpart.
     /// Callable from `setUpWithError`, which XCTest runs on the main thread.
     nonisolated func skipOnTablet(because reason: String) throws {

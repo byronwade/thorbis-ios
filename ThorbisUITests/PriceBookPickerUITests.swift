@@ -244,7 +244,8 @@ final class PriceBookPickerUITests: XCTestCase {
 
     /// Paper 33: the invoice picker is one of Add materials' three ways in, and search stays with them.
     func testInvoicePickerShowsAddMaterialsSegments() {
-        let app = openPriceBook()
+        let app = launchInvoiceEditor(textSize: "UICTContentSizeCategoryL")
+        openPicker(in: app, addItem: "invoice-add-item")
         let search = app.textFields["invoice-catalog-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         for name in ["Scan", "Paste", "Price book"] {
@@ -252,6 +253,20 @@ final class PriceBookPickerUITests: XCTestCase {
             XCTAssertTrue(segment.waitForExistence(timeout: 5), "\(name) is one of the picker's segments")
         }
         XCTAssertTrue(app.buttons["price-book-done"].exists, "Showing the segments leaves the picker open")
+    }
+
+    func testInvoiceMaterialsChooserPreservesAllModesAtAccessibilityLarge() {
+        let app = launchInvoiceEditor(textSize: "UICTContentSizeCategoryAccessibilityL")
+        openPicker(in: app, addItem: "invoice-add-item")
+        let modes = app.buttons["Showing Price book"].firstMatch
+        XCTAssertTrue(modes.waitForExistence(timeout: 10))
+        app.waitForPriceBookFocus()
+        modes.tap()
+        for name in ["Scan", "Paste", "Price book"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 5), name)
+        }
+        app.buttons["Paste"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Showing Paste"].firstMatch.waitForExistence(timeout: 10))
     }
 
     func testInvoicePickerCanAddAnItemBeyondTheFirstFifty() {
@@ -321,7 +336,7 @@ final class PriceBookPickerUITests: XCTestCase {
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
         showMore(in: app)
         // The custom line leads the list: after expanding matches it is still there, at the top.
-        for _ in 0..<12 where !custom.isHittable { app.swipeDown() }
+        for _ in 0..<12 where !custom.isHittable { catalog(in: app).swipeDown() }
         XCTAssertTrue(custom.isHittable, "Custom lines stay at the top after expanding matches")
         custom.tap()
         XCTAssertTrue(search.waitForNonExistence(timeout: 5), "A custom line closes the picker")
@@ -344,23 +359,27 @@ final class PriceBookPickerUITests: XCTestCase {
         return app
     }
 
-    /// What to swipe to move through the picker: the screen on a phone; on iPad the picker's own
-    /// list, as the picker is a centred sheet over the editor sheet and the screen's middle is not
-    /// reliably its list.
+    /// Start inside the picker's scrolling list on both layouts. A window-centred
+    /// swipe can begin over the keyboard or Done bar when the sheet is compact.
     private func catalog(in app: XCUIApplication) -> XCUIElement {
-        guard app.usesTabletLayout else { return app }
         return app.scrollViews.containing(NSPredicate(format: "identifier BEGINSWITH %@", "price-book-item-")).firstMatch
     }
 
     private func showMore(in app: XCUIApplication) {
         let more = app.buttons["price-book-show-more"]
         XCTAssertTrue(more.waitForExistence(timeout: 10))
+        // The scroll view extends behind the keyboard. At 402 pt wide its
+        // center is below Done while typing, so a centered swipe misses it.
+        // Use the picker's keyboard control without clearing the query.
+        if app.buttons["price-book-keyboard"].firstMatch.label == "Hide keyboard" {
+            settleSearchFocus(in: app)
+        }
         let done = app.buttons["price-book-done"]
         for _ in 0..<20 {
             if more.isHittable, more.frame.maxY < done.frame.minY { break }
             catalog(in: app).swipeUp()
         }
-        XCTAssertTrue(more.isHittable)
+        XCTAssertTrue(more.isHittable, "Next items \(more.frame), list \(catalog(in: app).frame), Done \(done.frame)")
         XCTAssertLessThan(more.frame.maxY, done.frame.minY, "Next items must be visibly above the footer")
         more.tap()
     }
@@ -416,10 +435,11 @@ final class PriceBookPickerUITests: XCTestCase {
         return Int(header.label.components(separatedBy: "·").last?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
     }
 
-    private func launchInvoiceEditor() -> XCUIApplication {
+    private func launchInvoiceEditor(textSize: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--paper-preview", "--paper-preview-screen", "invoice-editor", "--paper-preview-catalog-pages"]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         XCTAssertTrue(app.staticTexts["Edit invoice"].waitForExistence(timeout: 20))
         return app

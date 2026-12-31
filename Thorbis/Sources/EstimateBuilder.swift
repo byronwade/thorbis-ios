@@ -535,6 +535,8 @@ struct PriceBookResultsList: View {
     let addCustomLine: ((String) -> Void)?
     let retry: () -> Void
     var showFavorites = true
+    /// The builder already supplies the field, query and page margins above these rows.
+    var inlineSearch = false
 
     @State private var pageOffset = 0
     @State private var partialPageAnchorID: String?
@@ -561,28 +563,37 @@ struct PriceBookResultsList: View {
                                  limit: PriceBookSearchIndex.resultLimit, offset: pageOffset)
             : PriceBookSearchPage(results: [], total: 0, offset: 0)
         let remaining = max(0, page.total - page.offset - page.results.count)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: inlineSearch ? 6 : 14) {
             if let addCustomLine {
-                PaperCard {
-                    Button { addCustomLine(trimmedQuery) } label: {
-                        HStack(spacing: 12) {
+                let custom = Button { addCustomLine(trimmedQuery) } label: {
+                    HStack(spacing: inlineSearch ? 8 : 12) {
+                        if inlineSearch {
+                            PaperIcon(.plusLight, size: 18, color: Theme.muted)
+                        } else {
                             PaperCircleLabel(symbol: "plus", size: 32)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Add a custom item")
-                                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                                if !trimmedQuery.isEmpty {
-                                    Text(trimmedQuery)
-                                        .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                                        .lineLimit(2)
-                                }
-                            }
-                            .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 10).frame(minHeight: 56).contentShape(Rectangle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Add a custom item")
+                                .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !inlineSearch && !trimmedQuery.isEmpty {
+                                Text(trimmedQuery)
+                                    .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("price-book-add-custom")
+                    .padding(.horizontal, inlineSearch ? 4 : 10)
+                    .frame(minHeight: inlineSearch ? 44 : 56).contentShape(Rectangle())
+                }
+                .buttonStyle(RowPressStyle())
+                .accessibilityIdentifier("price-book-add-custom")
+                if inlineSearch {
+                    custom.accessibilityLabel("Add a custom item").accessibilityValue(trimmedQuery)
+                } else {
+                    PaperCard { custom }
                 }
             }
             if canUsePriceBook, catalog.context == context, catalog.denialPersistenceFailure, !catalog.accessDenied {
@@ -625,7 +636,12 @@ struct PriceBookResultsList: View {
                 section("Recent") { ForEach(recent) { row(PriceBookSearchResult(item: $0, highlights: [])) } }
             }
             if !page.results.isEmpty {
-                section(trimmedQuery.isEmpty ? (favorites.isEmpty && recent.isEmpty ? nil : "Price book") : "Matches",
+                let heading: String? = if trimmedQuery.isEmpty {
+                    favorites.isEmpty && recent.isEmpty ? nil : "Price book"
+                } else {
+                    inlineSearch && page.total <= PriceBookSearchIndex.resultLimit ? nil : "Matches"
+                }
+                section(heading,
                         trailing: page.total > PriceBookSearchIndex.resultLimit
                             ? "\(page.offset + 1)–\(page.offset + page.results.count) of \(page.total)\(catalog.isPartial ? " loaded" : "")" : nil) {
                     if page.offset > 0 {
@@ -660,7 +676,8 @@ struct PriceBookResultsList: View {
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
             }
         }
-        .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 24)
+        .padding(.horizontal, inlineSearch ? 0 : PaperCardMetrics.margin)
+        .padding(.bottom, inlineSearch ? 0 : 24)
         .onAppear { resetPage() }
         .onChange(of: query) { _, _ in resetPage() }
         .onChange(of: kind) { _, _ in resetPage() }
@@ -747,7 +764,7 @@ struct PriceBookResultsList: View {
             .font(Theme.font(15, weight: .medium)).foregroundStyle(Theme.foreground)
             .padding(.horizontal, 14).frame(minHeight: 52).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowPressStyle())
         .accessibilityIdentifier(identifier)
     }
 
@@ -812,7 +829,7 @@ private struct PriceBookCatalogResultRow: View {
                         .foregroundStyle(favorite ? Theme.foreground : Theme.muted)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .accessibilityLabel(favorite ? "Remove \(item.description) from favourites" : "Add \(item.description) to favourites")
             }
             Button(action: addItem) {
@@ -824,7 +841,7 @@ private struct PriceBookCatalogResultRow: View {
                     Text("\(PriceBookKindFilter(rawValue: item.kind)?.singular ?? item.kind.capitalized) · \(item.unit)")
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                     Text(money(item.sellPrice.amount, currency: item.sellPrice.currency))
-                        .font(Theme.monoFont(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                        .moneyStyle(.row).foregroundStyle(Theme.foreground)
                     if let secondary = secondaryPrice {
                         Text(secondary).font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
                     }
@@ -833,7 +850,7 @@ private struct PriceBookCatalogResultRow: View {
                 .padding(.leading, toggleFavorite == nil ? 14 : 0)
                 .padding(.vertical, 8).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowPressStyle())
             // The compact add button below exposes the same complete information to VoiceOver.
             .accessibilityHidden(true)
             Button(action: addItem) {
@@ -848,7 +865,7 @@ private struct PriceBookCatalogResultRow: View {
                 }
                 .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel("Add \(item.description), \(PriceBookKindFilter(rawValue: item.kind)?.singular ?? item.kind.capitalized), \(item.unit), \(money(item.sellPrice.amount, currency: item.sellPrice.currency))\(secondaryPrice.map { ", \($0)" } ?? "")")
             .accessibilityIdentifier("price-book-item-\(item.id)")
             .accessibilityValue(quantity.map { "\($0) in draft" } ?? "Not added")
@@ -869,25 +886,29 @@ private struct PriceBookCatalogResultRow: View {
                         .foregroundStyle(favorite ? Theme.foreground : Theme.muted)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .accessibilityLabel(favorite ? "Remove \(item.description) from favourites" : "Add \(item.description) to favourites")
             }
             Button(action: addItem) {
                 HStack(alignment: .center, spacing: 10) {
-                    // Paper 33: the name (16 Medium) over "kind · unit · price" (14 muted), the "+" circle trailing.
+                    // Name (16 Medium) over "kind · unit" (14 muted), trailing price (.row ink) and "+" circle.
                     VStack(alignment: .leading, spacing: 1) {
                         Text(PriceBookResultsList.highlighted(item.description, result.highlights))
                             .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("\(PriceBookKindFilter(rawValue: item.kind)?.singular ?? item.kind.capitalized) · \(item.unit) · \(money(item.sellPrice.amount, currency: item.sellPrice.currency))")
-                            .font(Theme.font(14)).monospacedDigit().foregroundStyle(Theme.muted)
+                        Text("\(PriceBookKindFilter(rawValue: item.kind)?.singular ?? item.kind.capitalized) · \(item.unit)")
+                            .font(Theme.font(14)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         if let secondary = secondaryPrice {
                             Text(secondary).font(Theme.font(13)).monospacedDigit().foregroundStyle(Theme.muted)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(money(item.sellPrice.amount, currency: item.sellPrice.currency))
+                        .moneyStyle(.row)
+                        .foregroundStyle(Theme.foreground)
+                        .fixedSize()
                     ZStack(alignment: .topTrailing) {
                         PaperCircleLabel(symbol: "plus", size: 44, fill: quantity == nil ? Theme.fill : Theme.chosen)
                         if let quantity {
@@ -903,7 +924,7 @@ private struct PriceBookCatalogResultRow: View {
                 .padding(.leading, toggleFavorite == nil ? 16 : 0).padding(.trailing, 6).padding(.vertical, 8)
                 .frame(minHeight: 64).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowPressStyle())
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("price-book-item-\(item.id)")
             .accessibilityValue(quantity.map { "\($0) in draft" } ?? "Not added")
@@ -988,7 +1009,7 @@ struct BuilderLineRow: View {
             Text("Remove").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.destructive)
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private var closeLineButton: some View {
@@ -1026,6 +1047,13 @@ struct BuilderLineRow: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                              : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
+            if !stacked, dragPayload != nil {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+            }
             Button(action: toggle) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name.isEmpty ? "Describe this item" : name)
@@ -1045,7 +1073,7 @@ struct BuilderLineRow: View {
                 .padding(.vertical, 11)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowPressStyle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(summaryLabel)
             .accessibilityHint("Opens quantity, price and description")
@@ -1303,7 +1331,8 @@ struct EstimateLineGroupsEditor: View {
                 let groupLines = lines.lines(in: group)
                 if labelled, !groupLines.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(group.title).font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
+                        Text("\(group.title) \u{00B7} \(groupLines.count)").font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.muted)
+                            .monospacedDigit()
                         Spacer(minLength: 8)
                         Text(lines.subtotal(group).map { money($0, currency: "USD") } ?? "—")
                             .font(Theme.monoFont(13, weight: .medium)).foregroundStyle(Theme.muted)
@@ -1416,11 +1445,34 @@ struct EstimateLineGroupsEditor: View {
 
 // MARK: - Sections
 
-/// One section of the builder: its label ("Option 1 · Repair") above one panel that holds the
+/// The same option fields appear in creation and revision. The name is already the first
+/// editable line, so only the option number needs to appear above the card.
+struct EstimateOptionFields: View {
+    @Binding var option: EstimateRevisionOptionDraft
+    let namePrompt: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField(namePrompt, text: $option.title, prompt: .placeholder(namePrompt), axis: .vertical)
+                .font(Theme.font(17, weight: .medium))
+                .accessibilityLabel("Option package title")
+                .frame(minHeight: 44)
+            TextField("What this option includes", text: $option.description,
+                      prompt: .placeholder("What this option includes"), axis: .vertical)
+                .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                .accessibilityLabel("Option package description")
+                .frame(minHeight: 44)
+        }
+        .padding(.horizontal, 16)
+    }
+}
+
+/// One section of the builder: its label above one panel that holds the
 /// option's own fields, its lines, "Add item", the section total and, where the account may,
 /// "Add discount" under that total.
 struct EstimateBuilderSection<Header: View>: View {
     let label: String
+    var heading: String? = nil
     var caption: String? = nil
     @Binding var lines: [EstimateRevisionLineDraft]
     let disabled: Bool
@@ -1435,7 +1487,7 @@ struct EstimateBuilderSection<Header: View>: View {
     let addItem: () -> Void
     var addDiscount: (() -> Void)? = nil
     let removed: (EstimateRevisionLineDraft, Int) -> Void
-    /// Paper 35: "Add item" is its own field above the label and the lines card, with this note
+    /// Paper 35: "Add item" is its own field below the search and above the lines card, with this note
     /// on its trailing side ("Price book or custom"). Off, it is the last row inside the card.
     var addItemAbove = false
     var addItemNote: String? = nil
@@ -1465,6 +1517,27 @@ struct EstimateBuilderSection<Header: View>: View {
     var body: some View {
         if addItemAbove {
             VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(label).font(Theme.font(17, weight: .medium)).foregroundStyle(Theme.foreground)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Text("\(lines.count) item\(lines.count == 1 ? "" : "s")").font(Theme.font(13)).monospacedDigit()
+                        .foregroundStyle(Theme.muted)
+                    if !menuItems.isEmpty {
+                        ThorbisMenu(items: menuItems, title: label, accessibilityLabel: "Actions for \(label)") {
+                            Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .disabled(disabled)
+                    }
+                }
+                .padding(.horizontal, 4)
+                if let caption {
+                    Text(caption).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+                header
                 addItemField
                 if let addMaterials {
                     Button(action: addMaterials) {
@@ -1481,29 +1554,8 @@ struct EstimateBuilderSection<Header: View>: View {
                     .accessibilityIdentifier("estimate-add-materials")
                 }
                 if !lines.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 0)
-                        Text("\(lines.count) item\(lines.count == 1 ? "" : "s")").font(Theme.font(13)).monospacedDigit()
-                            .foregroundStyle(Theme.muted)
-                        if !menuItems.isEmpty {
-                            ThorbisMenu(items: menuItems, title: label, accessibilityLabel: "Actions for \(label)") {
-                                Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                                    .frame(width: 44, height: 32).contentShape(Rectangle())
-                            }
-                            .disabled(disabled)
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    if let caption {
-                        Text(caption).font(Theme.font(13)).foregroundStyle(Theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4)
-                    }
                     PaperCard {
                         VStack(alignment: .leading, spacing: 0) {
-                            header
                             EstimateLineGroupsEditor(lines: $lines, disabled: disabled, focus: focus,
                                                      expandedLine: $expandedLine, materialsSwitch: materialsSwitch,
                                                      lineActionsLeading: lineActionsLeading, removed: removed)
@@ -1524,10 +1576,15 @@ struct EstimateBuilderSection<Header: View>: View {
         Button(action: addItem) {
             HStack(spacing: 8) {
                 PaperIcon(.plusLight, size: 18, color: Theme.muted)
-                Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.muted)
+                Text("Add item").font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                 Spacer(minLength: 8)
-                if let addItemNote {
-                    Text(addItemNote).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(1)
+                if let addItemNote, !dynamicTypeSize.isAccessibilitySize {
+                    ViewThatFits(in: .horizontal) {
+                        Text(addItemNote).font(Theme.font(13)).foregroundStyle(Theme.muted).fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 14).frame(minHeight: 48)
@@ -1538,8 +1595,7 @@ struct EstimateBuilderSection<Header: View>: View {
         .buttonStyle(PressStyle())
         .disabled(disabled || lines.count >= [EstimateRevisionLineDraft].maximumLines)
         .accessibilityLabel("Add item")
-        .accessibilityValue(label)
-        .accessibilityHint("Opens the price book")
+        .accessibilityValue([label, addItemNote].compactMap { $0 }.joined(separator: " · "))
         .accessibilityIdentifier("estimate-add-item")
     }
 
@@ -1587,7 +1643,7 @@ struct EstimateBuilderSection<Header: View>: View {
                 .foregroundStyle(Theme.foreground)
                 .padding(.horizontal, 16).frame(minHeight: 48).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowPressStyle())
             .disabled(disabled)
             .accessibilityHint("Adds a credit line for a percent or an amount")
         }
@@ -1598,7 +1654,8 @@ struct EstimateBuilderSection<Header: View>: View {
     private var stackedSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
-                Text(label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                Text(heading ?? label).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                    .accessibilityLabel(label)
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -1607,8 +1664,9 @@ struct EstimateBuilderSection<Header: View>: View {
                 if !menuItems.isEmpty {
                     ThorbisMenu(items: menuItems, title: label, accessibilityLabel: "Actions for \(label)") {
                         Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                            .frame(width: 44, height: 32).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .padding(.vertical, -6)
                     .disabled(disabled)
                 }
             }
@@ -1636,7 +1694,7 @@ struct EstimateBuilderSection<Header: View>: View {
                         .foregroundStyle(Theme.foreground)
                         .padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowPressStyle())
                     .disabled(disabled || lines.count >= [EstimateRevisionLineDraft].maximumLines)
                     .accessibilityValue(label)
                     .accessibilityHint("Opens the price book")

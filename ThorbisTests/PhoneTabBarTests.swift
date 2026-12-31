@@ -12,20 +12,16 @@ final class PhoneTabBarTests: XCTestCase {
     }
 
     func testEachRoleGetsItsFourPlaces() {
-        XCTAssertEqual(PhoneTabs.tabs(role: .technician, opens: { _ in true }), [.schedule, .jobs, .customers, .inbox])
-        XCTAssertEqual(PhoneTabs.tabs(role: .office, opens: { _ in true }), [.schedule, .jobs, .customers, .inbox])
+        XCTAssertEqual(PhoneTabs.tabs(role: .technician, opens: { _ in true }), [.schedule, .jobs, .customers, .money])
+        XCTAssertEqual(PhoneTabs.tabs(role: .office, opens: { _ in true }), [.home, .schedule, .jobs, .customers])
         XCTAssertEqual(PhoneTabs.tabs(role: .owner, opens: { _ in true }), [.home, .schedule, .jobs, .money])
     }
 
     func testAPlaceThePersonCannotOpenIsFilledFromTheRolesNextMainPlace() {
-        // A technician without Messages: Time clock (next in Paper 29N's main rows) fills the gap.
-        XCTAssertEqual(PhoneTabs.tabs(role: .technician, opens: { $0 != .inbox }), [.schedule, .jobs, .customers, .timeClock])
-        // An owner without Money: Reports, then nothing else is missing.
-        XCTAssertEqual(PhoneTabs.tabs(role: .owner, opens: { $0 != .money }), [.home, .schedule, .jobs, .reports])
-        // Office never gets the Dashboard in the bar; it stays first in More.
-        let office = PhoneTabs.tabs(role: .office, opens: { $0 != .customers })
-        XCTAssertFalse(office.contains(.home))
-        XCTAssertEqual(office, [.schedule, .jobs, .inbox, .money])
+        XCTAssertEqual(PhoneTabs.tabs(role: .technician, opens: { $0 != .money }), [.schedule, .jobs, .customers])
+        XCTAssertEqual(PhoneTabs.tabs(role: .owner, opens: { $0 != .money }), [.home, .schedule, .jobs, .customers])
+        XCTAssertEqual(PhoneTabs.tabs(role: .office, opens: { $0 != .customers }), [.home, .schedule, .jobs, .money])
+        XCTAssertEqual(PhoneTabs.tabs(role: .office, opens: { $0 != .home }), [.schedule, .jobs, .customers, .money])
     }
 
     func testABarNeverListsAPlaceThatCannotOpenOrRepeatsOne() {
@@ -80,7 +76,7 @@ final class PhoneTabBarTests: XCTestCase {
         XCTAssertEqual(layout.hidden, [.reports])
         XCTAssertEqual(layout.navigationStyle, .sidebar)
         // The bar's places come from the role, never from an old saved tab list.
-        XCTAssertEqual(PhoneTabs.tabs(role: .technician, opens: { _ in true }), [.schedule, .jobs, .customers, .inbox])
+        XCTAssertEqual(PhoneTabs.tabs(role: .technician, opens: { _ in true }), [.schedule, .jobs, .customers, .money])
     }
 
     // The menu panel's bottom corners follow the screen's own curve, 8 in, so the phone's rounded

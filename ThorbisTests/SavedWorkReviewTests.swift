@@ -36,11 +36,11 @@ final class SavedWorkReviewTests: XCTestCase {
         .make(scope: try scope(mediaStore()), entries: entries, media: media, mediaErrors: errors, unverifiedMediaIDs: unverified,
               uploadingMediaID: uploading, commandsSyncing: syncing, jobs: [], listingWarning: warning, photosToSend: photosToSend)
     }
-    private func ready(expiry: Date? = nil) async -> (SessionController, APIClient, PendingMediaStore, FieldOutbox) {
+    private func ready(expiry: Date? = nil, capability: String = "job.edit") async -> (SessionController, APIClient, PendingMediaStore, FieldOutbox) {
         let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let deadline = expiry.map(formatter.string) ?? "2099-10-27T12:00:00Z"
         let sessionJSON = #"{"user":{"id":"\#(actor)","name":"Fixture"},"session":{"userId":"\#(actor)","activeOrganizationId":"\#(org)","expiresAt":"\#(deadline)"}}"#
-        let catalog = #"{"authority":{"actorId":"\#(actor)","organizationId":"\#(org)","policyVersion":1,"generation":"fixture"},"capabilities":["job.view","job.edit"],"resources":[],"views":[]}"#
+        let catalog = #"{"authority":{"actorId":"\#(actor)","organizationId":"\#(org)","policyVersion":1,"generation":"fixture"},"capabilities":["job.view","\#(capability)"],"resources":[],"views":[]}"#
         let features = #"{"organizationId":"\#(org)","evaluatedAt":"2026-10-29T00:00:00Z","features":{"jobs":{"enabled":true,"released":true,"entitled":true}}}"#
         let api = APIClient(session: URLProtocolFixture.session([.init(200, sessionJSON), .init(200, #"[{"id":"\#(org)","name":"Fixture workspace"}]"#), .init(200, catalog), .init(200, features)]), baseURL: owner.origin)
         let session = SessionController(api: api, defaults: UserDefaults(suiteName: UUID().uuidString)!)
@@ -55,6 +55,65 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(state.totalCount, 2)
         XCTAssertEqual(Set(state.groups.flatMap(\.rows).map(\.id)), ["command:33333333-3333-4333-8333-333333333333", "media:33333333-3333-4333-8333-333333333333"])
     }
+    func testUnconfirmedRESTNoteOffersACheckWithoutClaimingItWasNotSent() throws {
+        var note = command(itemID)
+        note.protectNoteRetry = true
+        note.attempted = true
+        note.restOnly = true
+        note.retry = OutboxRetry(at: Date())
+        note.matchingNoteSeen = true
+        let row = try XCTUnwrap(snapshot(entries: [note]).groups.first?.rows.first)
+        XCTAssertTrue(row.state.canRecover)
+        XCTAssertTrue(row.state.checksNoteOnly)
+        XCTAssertEqual(row.state.title, SavedWorkRowState.needsChecking.title)
+        XCTAssertTrue(row.state.reason?.contains("matching note") == true)
+        XCTAssertFalse(row.state.reason?.contains("Private note body") == true)
+    }
+    func testNoteAuthorCanCheckAndClearOnlyTheirOwnUnconfirmedCopy() async throws {
+        let (session, api, media, box) = await ready(capability: "job.note")
+        let scope = try XCTUnwrap(SavedWorkScope.capture(session: session, api: api, media: media, outbox: box))
+        XCTAssertFalse(scope.canEdit(session: session, api: api, media: media, outbox: box))
+        let receipt = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Valve")),
+            policyVersion: 1, attemptedSince: Date(), requirePersistence: true, protectNoteRetry: true))
+        let later = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Pump")),
+            policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
+        let other = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobB, body: "Keep")), policyVersion: 1))
+        box.markRejectedForTesting(other.id, reason: "Conflict")
+        URLProtocolFixture.setRoutes(["/v1/jobs/\(jobA)/notes": .init(200, #"{"items":[]}"#)])
+        await box.whileComposingNote(receipt) {
+            XCTAssertFalse(scope.discardCommand(receipt.id, session: session, api: api, media: media, outbox: box))
+            await scope.checkNote(receipt.id, session: session, api: api, media: media, outbox: box)
+        }
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+        XCTAssertFalse(scope.retryCommand(receipt.id, session: session, api: api, media: media, outbox: box))
+        await scope.checkNote(receipt.id, session: session, api: api, media: media, outbox: box)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertEqual(URLProtocolFixture.recorded.first?.url?.path, "/v1/jobs/\(jobA)/notes")
+        XCTAssertEqual(box.entries.first?.matchingNoteSeen, false)
+        for entry in [later, other] {
+            await scope.checkNote(entry.id, session: session, api: api, media: media, outbox: box)
+            XCTAssertFalse(scope.retryCommand(entry.id, session: session, api: api, media: media, outbox: box))
+            XCTAssertFalse(scope.discardCommand(entry.id, session: session, api: api, media: media, outbox: box))
+        }
+        XCTAssertTrue(scope.discardCommand(receipt.id, session: session, api: api, media: media, outbox: box))
+        XCTAssertEqual(box.entries.map(\.id), [later.id, other.id])
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+    }
+
+    func testRetiredNoteAuthorCannotCheckOrDiscardAnUnconfirmedCopy() async throws {
+        let (session, api, media, box) = await ready(capability: "job.note")
+        let scope = try XCTUnwrap(SavedWorkScope.capture(session: session, api: api, media: media, outbox: box))
+        let entry = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Keep")),
+            policyVersion: 1, attemptedSince: Date(), requirePersistence: true, protectNoteRetry: true))
+        box.bind(actorID: "other", organizationID: org)
+        box.bind(actorID: actor, organizationID: org)
+        URLProtocolFixture.setRoutes([:])
+        await scope.checkNote(entry.id, session: session, api: api, media: media, outbox: box)
+        XCTAssertFalse(scope.discardCommand(entry.id, session: session, api: api, media: media, outbox: box))
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+        XCTAssertEqual(box.entries.first?.id, entry.id)
+    }
+
     func testGroupOrderUsesOldestWorkAndStableTieBreak() throws {
         let state = try snapshot(entries: [command("z", date: 10), command("a", job: jobB, date: 5)], media: [photo(date: 10)])
         XCTAssertEqual(state.groups.map(\.jobID), [jobB, jobA])

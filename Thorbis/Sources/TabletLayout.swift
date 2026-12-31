@@ -172,6 +172,7 @@ struct TabletRoot: View {
     @EnvironmentObject private var layout: MenuLayout
     @EnvironmentObject private var outbox: FieldOutbox
     @EnvironmentObject private var pendingMedia: PendingMediaStore
+    @ObservedObject private var dayMoney = DayMoney.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var tab: TabletSection = .schedule
@@ -255,7 +256,7 @@ struct TabletRoot: View {
                 }
                 VStack(spacing: 0) {
                     if !inline { topBar(wide: geometry.size.width >= Self.inlineSidebarWidth) }
-                    columns(width: geometry.size.width - (inline ? Self.sidebarWidth : 0))
+                    columns(width: geometry.size.width - (inline ? Self.sidebarWidth : 0), inlineSidebar: inline)
                         .overlay(alignment: .leading) {
                             // As on the phone, a swipe from the left edge brings the sidebar in when it
                             // is hidden, on a column's first screen only: a pushed screen keeps the back
@@ -303,12 +304,12 @@ struct TabletRoot: View {
             let run = pendingCreate
             pendingCreate = nil
             run?()
-        }) { SheetSurface {
+        }) {
             ThorbisMenuCard(items: createChoices, title: "Create") { item in
                 pendingCreate = item.action
                 createMenuOpen = false
             }
-        } }
+        }
         #if DEBUG
         .modifier(PreviewSheets(invoiceEditor: $previewInvoiceEditor, invoiceDetail: $previewInvoiceDetail,
                                 estimateRevision: $previewEstimateRevision, newCustomer: $previewNewCustomer,
@@ -370,6 +371,9 @@ struct TabletRoot: View {
             if PaperPreview.enabled { applyPreview() }
             #endif
         }
+        .task(id: session.authorityRevision) {
+            await dayMoney.loadIfNeeded(api: api, session: session)
+        }
     }
 
     /// The left-edge swipe: far or fast enough to the right shows the sidebar (unfolds it when wide).
@@ -385,7 +389,7 @@ struct TabletRoot: View {
 
     // MARK: Columns
 
-    @ViewBuilder private func columns(width: CGFloat) -> some View {
+    @ViewBuilder private func columns(width: CGFloat, inlineSidebar: Bool) -> some View {
         // Board is full width only for someone who can assign; anyone else keeps the list column.
         let wideRange = Self.wideRanges.contains(scheduleRange)
             && (scheduleRange != "Board" || session.can("job.assign", feature: "jobs"))
@@ -394,7 +398,7 @@ struct TabletRoot: View {
             let listWidth: CGFloat = 332 + PaperTabletSchedule.margin * 2
             HStack(spacing: 0) {
                 NavigationStack {
-                    listColumn
+                    listColumn(inlineSidebar: inlineSidebar)
                         .environment(\.paperSplit, PaperSplitSelection(selectedID: picks[tab]?.id) { id, value in
                             picks[tab] = TabletPick(id: id, value: value)
                             path = NavigationPath()
@@ -424,12 +428,12 @@ struct TabletRoot: View {
         }
     }
 
-    @ViewBuilder private var listColumn: some View {
+    @ViewBuilder private func listColumn(inlineSidebar: Bool) -> some View {
         switch tab {
         case .schedule:
+            // Both inline sidebar and folded topBar already render Create (+) and Search.
             PaperTabletSchedule(range: $scheduleRange, selectedID: $scheduleSelection, addresses: addresses,
-                                newJob: canCreateJob ? { createJob = true } : nil,
-                                search: { search = true })
+                                newJob: nil, search: nil)
         case .jobs: JobsView()
         case .customers: CustomersView()
         case .place(let item): if let route = item.route { PaperRouteView(route: route) }
@@ -664,7 +668,7 @@ struct TabletRoot: View {
             let open = TodayNumbers.open(store.jobs)
             return PlaceCount.number(open, spoken: "\(open) open")
         case .money:
-            return PlaceCount.due(DayMoney.shared.totalDue)
+            return dayMoney.visibleTotal(in: session).flatMap { PlaceCount.due($0.amount, currency: $0.currency) }
         default: return nil
         }
     }
@@ -923,6 +927,7 @@ struct TabletSidebar: View {
             .buttonStyle(PressStyle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Settings, \(personName)")
+            .accessibilityIdentifier("sidebar-settings")
             .accessibilityAddTraits(.isButton)
             if notifications != nil || sections.places.contains(.inbox) {
                 Button {
@@ -935,13 +940,6 @@ struct TabletSidebar: View {
                 .accessibilityLabel("Notifications")
                 .accessibilityIdentifier("sidebar-notifications")
             }
-            Button(action: settings) {
-                Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(Theme.muted)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier("sidebar-settings")
         }
         .padding(.horizontal, 6).padding(.top, 12)
     }
@@ -1005,11 +1003,11 @@ struct TabletSearchField: View {
     let action: () -> Void
 
     var body: some View {
-        // Paper v2: "Search" (sidebar) / "Search or ask" (list column) on the card, radius 12, no rim.
+        // Paper v2: "Search" (sidebar) / "Search" (list column) on the card, radius 12, no rim.
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                Text(compact ? "Search or ask" : "Search").lineLimit(1)
+                Text(compact ? "Search" : "Search").lineLimit(1)
                 Spacer(minLength: 0)
             }
             .font(Theme.font(15))
@@ -1091,7 +1089,12 @@ struct TabletWeekBoard: View {
             // Paper's segments: the card track with the raised pill, as in the Today column.
             PaperTabs(options: PaperTabletSchedule.rangeOptions(board: session.can("job.assign", feature: "jobs")), selection: $range)
                 .frame(maxWidth: 480, alignment: .leading)
-                .padding(.bottom, 16)
+                .padding(.bottom, 12)
+            OfflineBanner().padding(.bottom, 4)
+            if let storeError = store.error {
+                ErrorBanner(message: storeError) { _ = await store.refresh(api) }
+                    .padding(.bottom, 8)
+            }
             GeometryReader { geometry in
                 let spacing: CGFloat = 10
                 let fit = (geometry.size.width - Theme.gutter * 2 - spacing * 6) / 7

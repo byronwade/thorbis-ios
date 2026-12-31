@@ -20,7 +20,7 @@ struct ThorbisToast: View {
                 if symbol.hasPrefix("checkmark") {
                     Image(systemName: "checkmark.circle.fill")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.white, Theme.statusDone)
+                        .foregroundStyle(Color.white, Theme.successFill)
                         .font(.system(size: 22, weight: .medium))
                 } else {
                     Image(systemName: symbol)

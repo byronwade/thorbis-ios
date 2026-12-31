@@ -197,15 +197,27 @@ struct RunningLateSheet: View {
 
     // MARK: How late
 
-    /// One row of four; one column at accessibility sizes so the words stay whole.
+    /// Use one row only when all four labels fit. A flexible, higher-priority
+    /// time picker used to squeeze the three presets down to their padding.
+    @ViewBuilder
     private var delayChips: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            ForEach(RunningLateChoice.quickSteps, id: \.self) { minutes in
-                chip(.minutes(minutes), label: "+\(minutes) min", symbol: nil)
+        if typeSize.isAccessibilitySize {
+            VStack(spacing: 8) { delayOptions(inRow: false) }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { delayOptions(inRow: true) }
+                VStack(spacing: 8) { delayOptions(inRow: false) }
             }
-            chip(.pickedTime, label: "Pick a time", symbol: "clock")
         }
+    }
+
+    @ViewBuilder
+    private func delayOptions(inRow: Bool) -> some View {
+        ForEach(RunningLateChoice.quickSteps, id: \.self) { minutes in
+            chip(.minutes(minutes), label: "+\(minutes) min", symbol: nil)
+        }
+        chip(.pickedTime, label: "Pick a time", symbol: "clock")
+            .fixedSize(horizontal: inRow, vertical: false)
     }
 
     private func chip(_ value: RunningLateChoice, label: String, symbol: String?) -> some View {
@@ -221,17 +233,16 @@ struct RunningLateSheet: View {
                 }
                 Text(label)
                     .font(Theme.font(symbol == nil ? 15 : 13, weight: .medium))
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .fixedSize()
             }
             .foregroundStyle(isOn ? Theme.foreground : Theme.subtle)
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
             .background(isOn ? Theme.chosen : Theme.field, in: shape)
             .overlay { shape.strokeBorder(isOn ? Theme.borderStrong : Theme.border, lineWidth: 1) }
             .contentShape(shape)
         }
         .buttonStyle(PressStyle())
-        .layoutPriority(symbol == nil ? 0 : 1)
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(value == .pickedTime ? "running-late-pick" : "running-late-\(label.filter(\.isNumber))")
     }

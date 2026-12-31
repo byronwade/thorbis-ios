@@ -403,7 +403,13 @@ struct WorkspaceGateView: View {
                                 if index > 0 { WellDivider(leading: PaperCardMetrics.inset + 40) }
                                 Button {
                                     opening = organization.id
-                                    Task { await session.selectOrganization(id: organization.id); opening = nil; dismiss() }
+                                    Task {
+                                        await session.selectOrganization(id: organization.id)
+                                        opening = nil
+                                        if session.activeOrganization?.id == organization.id {
+                                            dismiss()
+                                        }
+                                    }
                                 } label: {
                                     WorkspaceChoiceRow(title: organization.name, current: current) {
                                         if opening == organization.id {
@@ -1037,6 +1043,7 @@ struct CompanyDetailsForm: View {
                                     .buttonStyle(RowPressStyle())
                                     WellDivider(leading: PaperCardMetrics.inset + 38)
                                 }
+                                #if DEBUG
                                 NavigationLink { CompanyFeaturesView().thorbisBackButton() } label: {
                                     PaperListRow(leading: .icon("square.grid.2x2"), title: "Plan and features") {
                                         PaperChevron()
@@ -1044,6 +1051,7 @@ struct CompanyDetailsForm: View {
                                     }
                                 }
                                 .buttonStyle(RowPressStyle())
+                                #endif
                             }
                         }
                         .padding(.top, 22)
@@ -1345,11 +1353,11 @@ final class BusinessSetupModel: ObservableObject {
 
 }
 
-/// The owner's first-run checklist: up to four steps (the ones this role can do), each one tap
+/// The owner's optional checklist has up to four steps (the ones this role can do), each one tap
 /// away, each finished on the server. The steps sit on one white panel with their state as a
 /// word; the one ink commit is the next step, or "Start using Thorbis" once all are done.
 struct BusinessSetupView: View {
-    /// Presented as a sheet after a company is created; pushed from More otherwise.
+    /// The design preview presents the checklist as a sheet. Owners open Business settings from Menu.
     var presented = false
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
@@ -1369,7 +1377,7 @@ struct BusinessSetupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 // Paper 61N: "Business settings" in 34 Bold with the company under it, 20 from the
-                // edge. Right after a company is created it is still the setup checklist.
+                // edge. The standalone checklist remains available in the design preview.
                 VStack(alignment: .leading, spacing: 2) {
                     if presented { StepLabel(step: 3, of: 3).padding(.bottom, 4) }
                     Text(presented ? "Set up \(session.activeOrganization?.name ?? "your business")" : "Business settings")
@@ -1509,7 +1517,9 @@ struct BusinessSetupView: View {
             if OperatingFacts.offered(profile.profile) { rows.append(.hours) }
             if session.can("job.view", feature: "jobs") { rows.append(.checklists) }
             if MenuItem.notices.permitted(session) { rows.append(.notices) }
-            if editsSettings { rows.append(.workflows) }
+            if editsSettings && (session.isFeatureOn(AlphaFeature.jobTexts) || PushNotifications.receivesMorningDigest(session)) {
+                rows.append(.workflows)
+            }
             return rows
         }
         var team: [BusinessPlace] {
@@ -1594,7 +1604,7 @@ struct BusinessSetupView: View {
             NavigationLink(value: PaperRoute.notices) { placeLabel(.bizBell, "Notification rules", "Who hears about booked and changed jobs") }
                 .buttonStyle(RowPressStyle())
         case .workflows:
-            NavigationLink { WorkflowsView().thorbisBackButton() } label: { placeLabel(.bizWorkflows, "Workflows") }
+            NavigationLink { WorkflowsView().thorbisBackButton() } label: { placeLabel(.bizWorkflows, "Automatic updates") }
                 .buttonStyle(RowPressStyle())
                 .accessibilityIdentifier("settings-workflows")
         case .team:
@@ -1633,33 +1643,6 @@ struct BusinessSetupView: View {
         .buttonStyle(RowPressStyle())
         .accessibilityValue(!current ? "Checking" : (isDone ? "Done" : (isUnknown ? "Status unavailable" : "Not done")))
     }
-}
-
-/// Opens the setup checklist once, right after this phone created a company.
-private struct BusinessSetupPrompt: ViewModifier {
-    @EnvironmentObject private var session: SessionController
-    @EnvironmentObject private var whatsNew: WhatsNew
-    @State private var showing = false
-
-    func body(content: Content) -> some View {
-        content
-            .task(id: session.generation) {
-                guard session.startBusinessSetup, session.phase == .ready,
-                      session.can("organization.settings.edit") else { return }
-                // Reserve this launch before either presentation waits for the home screen.
-                whatsNew.deferForCompanySetup()
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled, session.consumeBusinessSetup() else { return }
-                showing = true
-            }
-            .fullScreenCover(isPresented: $showing) {
-                NavigationStack { SetupWizardView() }
-            }
-    }
-}
-
-extension View {
-    func businessSetupPrompt() -> some View { modifier(BusinessSetupPrompt()) }
 }
 
 #if DEBUG

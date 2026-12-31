@@ -195,6 +195,13 @@ struct EstimateRevisionEditorView: View {
                 FieldProblem(message: descriptionProblem)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.gutter)
+            } else if !canSave && !busy && canEdit && revisionReady && !editor.hasUnsupportedLineSources {
+                Text("Make a change to save.")
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.top, 6)
             }
             PaperActionBar(title: saveTitle, symbol: "doc.badge.plus", busy: busy, disabled: !canSave) {
                 Task { await save() }
@@ -279,15 +286,20 @@ struct EstimateRevisionEditorView: View {
         }
     }
 
-    /// Paper 35: "Revise estimate" at 34 Bold, "EST-001042 · Danielle Marlowe · Revision 2" under it,
-    /// the title field, then the status and customer pills.
+    /// Estimate heading: title, concise EST reference + customer subtitle, and editable name field.
     private var estimateHeading: some View {
         let customer = store.customerName(estimate.customerId)
-        let status = DocumentStatus(estimateStatus: editor.estimate.status)
         return VStack(alignment: .leading, spacing: 0) {
             PaperPageTitle(title: editingDraft ? "Edit estimate" : "Revise estimate",
-                           subtitle: "EST-\(RecordReference.tail(editor.estimate.id)) \u{00B7} \(customer) \u{00B7} Revision \(editor.estimate.currentRevisionNumber ?? 0) \u{00B7} \(editingDraft ? "Edit draft" : "New replacement draft")",
+                           subtitle: "EST-\(RecordReference.tail(editor.estimate.id)) \u{00B7} \(customer)",
                            columnInset: PaperCardMetrics.margin)
+            if !editingDraft {
+                Text("Replacing sent estimate")
+                    .font(Theme.font(13, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 6)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 // "Name", not "Title": it is what the customer reads beside the price.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -302,22 +314,6 @@ struct EstimateRevisionEditorView: View {
                     .fieldWell()
             }
             .padding(.top, 16)
-            // At accessibility sizes the customer drops under the status instead of wrapping beside it.
-            let statusLayout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-            statusLayout {
-                HStack(spacing: 6) {
-                    Circle().fill(status.tone.hue).frame(width: 7, height: 7).accessibilityHidden(true)
-                    Text(status.word).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle)
-                }
-                .factChip()
-                .accessibilityElement(children: .combine)
-                Text(customer)
-                    .font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
-                    .factChip()
-                    .accessibilityLabel("Customer \(customer)")
-            }
-            .padding(.top, 12)
         }
     }
 
@@ -388,7 +384,8 @@ struct EstimateRevisionEditorView: View {
         menu.append(ThorbisMenuItem("Remove option", icon: "trash", role: .destructive) { withAnimation { editor.removeOption(id: option.id) } })
         let disabled = sectionsDisabled || !optionsFeatureEnabled
         return EstimateBuilderSection(
-            label: label, lines: binding.lines, disabled: disabled, focus: $focus, expandedLine: $expandedLine,
+            label: label, heading: "Option \(index + 1)", lines: binding.lines,
+            disabled: disabled, focus: $focus, expandedLine: $expandedLine,
             totalLabel: "Option total", memberPricing: memberPricing, materialsSwitch: storesLineGroups,
             lineActionsLeading: keyboardUp, menuItems: menu,
             addItem: { picker = EstimateBuilderTarget(optionID: option.id) },
@@ -396,18 +393,8 @@ struct EstimateRevisionEditorView: View {
             removed: { line, lineIndex in withAnimation { removed = RemovedLine(line: line, index: lineIndex, optionID: option.id) } },
             salesTax: editor.salesTax(optionID: option.id)
         ) {
-            VStack(alignment: .leading, spacing: 0) {
-                TextField("Option name, like Repair", text: binding.title, prompt: .placeholder("Option name, like Repair"))
-                    .font(Theme.font(17, weight: .medium))
-                    .accessibilityLabel("Option package title")
-                    .frame(minHeight: 40)
-                TextField("What this option includes", text: binding.description, prompt: .placeholder("What this option includes"), axis: .vertical)
-                    .font(Theme.font(15)).lineLimit(1...)
-                    .foregroundStyle(Theme.muted)
-                    .accessibilityLabel("Option package description")
-            }
-            .disabled(disabled)
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
+            EstimateOptionFields(option: binding, namePrompt: "Option name, like Repair")
+                .disabled(disabled)
         }
         .id("option-\(option.id)")
     }

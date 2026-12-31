@@ -16,9 +16,17 @@ final class JobCommercialRecoveryTests: XCTestCase {
         XCTAssertEqual(CloseoutNextStep(requirement("record_unpaid_disposition"))?.buttonTitle, "Collect payment")
     }
 
-    func testEvidenceStepsAreWordsAndMachineCodesNeverShow() {
+    func testEvidenceStepsAreActionableAndMachineCodesNeverShow() {
+        XCTAssertEqual(CloseoutNextStep(requirement("add_job_note")), .addNote)
+        XCTAssertEqual(CloseoutNextStep(requirement("add_job_note"))?.buttonTitle, "Add note")
+        XCTAssertEqual(CloseoutNextStep(requirement("add_job_note"))?.capabilities, ["job.note"])
+        XCTAssertEqual(CloseoutNextStep(requirement("add_job_photo")), .addPhoto)
         XCTAssertEqual(CloseoutNextStep(requirement("add_job_photo"))?.detail, "Add photos on the job.")
-        XCTAssertNil(CloseoutNextStep(requirement("add_job_photo"))?.buttonTitle)
+        XCTAssertEqual(CloseoutNextStep(requirement("add_job_photo"))?.buttonTitle, "Add photo")
+        XCTAssertEqual(CloseoutNextStep(requirement("add_job_photo"))?.capabilities, ["job.edit"])
+        XCTAssertEqual(CloseoutNextStep(requirement("collect_customer_authorization")), .collectSignature)
+        XCTAssertEqual(CloseoutNextStep(requirement("collect_customer_authorization"))?.buttonTitle, "Sign")
+        XCTAssertEqual(CloseoutNextStep(requirement("collect_customer_authorization"))?.capabilities, ["invoice.view", "invoice.edit"])
         XCTAssertEqual(CloseoutNextStep(requirement("acknowledge_check:ladder"))?.detail, "Confirm it below.")
         XCTAssertNil(CloseoutNextStep(requirement("some_future_action")))
         XCTAssertNil(CloseoutNextStep(requirement("collect_payment", outcome: "satisfied")))

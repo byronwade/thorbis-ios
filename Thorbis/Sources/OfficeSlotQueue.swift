@@ -404,7 +404,15 @@ final class OfficeSlotQueue: ObservableObject {
     func book(_ review: OfficeSlotReview, request: OfficeSlotBookRequest, api: APIClient) async throws -> OfficeSlotWindow {
         let scope = identity
         #if DEBUG
-        if PaperPreview.enabled { reviews.removeAll { $0.id == review.id }; return request.plannedWindow }
+        if PaperPreview.enabled {
+            // Exercise the real unanswered-attempt path once, entirely within the preview.
+            if ProcessInfo.processInfo.arguments.contains("--paper-preview-unconfirmed-follow-up"),
+               bookingAttempts.attempt(for: review.id).phase == .fresh {
+                throw URLError(.networkConnectionLost)
+            }
+            reviews.removeAll { $0.id == review.id }
+            return request.plannedWindow
+        }
         #endif
         let booked = try await api.bookOfficeSlot(review.id, request: request)
         if scope == identity { reviews.removeAll { $0.id == review.id } }

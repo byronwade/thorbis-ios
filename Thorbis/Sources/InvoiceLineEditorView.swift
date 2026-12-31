@@ -50,9 +50,14 @@ struct InvoiceLineEditorView: View {
     private var revising: Bool { editor.isEditable && editor.invoice.status != "draft" }
     private var saveTitle: String { revising ? "Save changes" : "Save draft" }
 
-    /// An issued invoice takes typed lines only (the server refuses a new price book item on it).
+    /// Price Book catalog can be browsed on USD invoices; issued revisions copy picked items as custom lines.
+    private var canBrowsePriceBook: Bool {
+        session.can("pricebook.view", feature: "price_book") && invoice.currency == "USD"
+    }
+
+    /// An issued invoice takes typed lines only (the server refuses a new price book attachment on it).
     private var canUsePriceBook: Bool {
-        session.can("pricebook.view", feature: "price_book") && invoice.currency == "USD" && !revising
+        canBrowsePriceBook && !revising
     }
 
     private var canIssue: Bool {
@@ -123,11 +128,14 @@ struct InvoiceLineEditorView: View {
             openAddedLine()
             if reopenPriceBook { reopenPriceBook = false; showPriceBook = true }
         }) { SheetSurface {
-            AddMaterialsSheet(initialMode: materialsMode, canUsePriceBook: canUsePriceBook,
+            AddMaterialsSheet(initialMode: materialsMode, canUsePriceBook: canBrowsePriceBook,
                               unavailableReason: invoice.currency == "USD" ? nil : "Catalog selection requires a USD invoice.",
-                              addItem: addCatalogItem,
+                              notice: revising ? "Price book items are copied as custom lines on an issued invoice." : nil,
+                              addItem: revising ? copyCatalogItemAsManual : addCatalogItem,
                               refresh: { await refreshCatalog(force: $0) },
-                              openPriceBook: { reopenPriceBook = true })
+                              quantityInDraft: { editor.quantity(ofPriceBookItem: $0) },
+                              secondaryPriceText: { _ in nil },
+                              addCustomLine: addCustomLine)
             .environmentObject(session).environmentObject(api)
         } }
         .sheet(isPresented: $showPriceBook, onDismiss: {
@@ -136,13 +144,14 @@ struct InvoiceLineEditorView: View {
         }) { SheetSurface {
             PriceBookCartPicker(
                 destination: "INV-\(RecordReference.tail(invoice.id))",
-                canUsePriceBook: canUsePriceBook,
+                canUsePriceBook: canBrowsePriceBook,
                 unavailableReason: invoice.currency == "USD" ? nil : "Catalog selection requires a USD invoice.",
                 searchIdentifier: "invoice-catalog-search",
+                notice: revising ? "Price book items are copied as custom lines on an issued invoice." : nil,
                 quantityInDraft: { editor.quantity(ofPriceBookItem: $0) },
                 // The server never member prices an invoice line, so no member price is shown here.
                 secondaryPriceText: { _ in nil },
-                addItem: addCatalogItem,
+                addItem: revising ? copyCatalogItemAsManual : addCatalogItem,
                 addCustomLine: addCustomLine,
                 refresh: { await refreshCatalog(force: $0) },
                 materialModes: canUsePriceBook ? AddMaterialsMode.allCases.map { $0.title } : [],
@@ -194,16 +203,16 @@ struct InvoiceLineEditorView: View {
                     .accessibilityIdentifier("invoice-editor-revising-note")
             }
 
-            detailsCard
-
             // Paper 40: Add item as its own field, then "Line items" and the lines on one card.
             VStack(alignment: .leading, spacing: 10) {
                 Button { showPriceBook = true } label: {
                     HStack(spacing: 8) {
                         PaperIcon(.plusLight, size: 18, color: Theme.muted)
-                        Text("Add item").font(Theme.font(16)).foregroundStyle(Theme.muted)
+                        Text(revising && canBrowsePriceBook ? "Copy from price book" : "Add item")
+                            .font(Theme.font(16)).foregroundStyle(Theme.muted)
                         Spacer(minLength: 8)
-                        Text(canUsePriceBook ? "Price book or custom" : "Custom item").font(Theme.font(13))
+                        Text(canBrowsePriceBook ? (revising ? "Custom copy" : "Price book or custom") : "Custom item")
+                            .font(Theme.font(13))
                             .foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     .padding(.horizontal, 14).frame(minHeight: 48)
@@ -213,9 +222,15 @@ struct InvoiceLineEditorView: View {
                 }
                 .buttonStyle(PressStyle())
                 .disabled(linesDisabled || editor.lines.count >= 500)
-                .accessibilityLabel("Add item")
-                .accessibilityHint(canUsePriceBook ? "Opens the price book" : "Adds a custom line item")
+                .accessibilityLabel(revising && canBrowsePriceBook ? "Copy from price book" : "Add item")
+                .accessibilityHint(canBrowsePriceBook ? "Opens the price book" : "Adds a custom line item")
                 .accessibilityIdentifier("invoice-add-item")
+                if revising && canBrowsePriceBook {
+                    Text("Price book items are copied as custom lines on an issued invoice.")
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 4)
+                }
                 // Tests read the count after the "·", so the label keeps "Line items · N".
                 // Paper 40: "Line items" with the count on the trailing side; spoken (and read by tests) as one.
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -425,6 +440,10 @@ struct InvoiceLineEditorView: View {
     private var invoiceCommitButtons: some View {
         let accessible = dynamicTypeSize.isAccessibilitySize
         let layout = accessible ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
+        let issueTitle: String = {
+            if let total = editor.total { return "Save & issue · \(money(total, currency: invoice.currency))" }
+            return "Issue invoice"
+        }()
         return layout {
             if canIssue {
                 Button { Task { await submit(issuing: false) } } label: {
@@ -434,7 +453,7 @@ struct InvoiceLineEditorView: View {
                 }
                     .buttonStyle(PressStyle())
                     .disabled(busy || !canEdit || !editor.hasChanges || editor.hasUnsupportedLineSources)
-                PrimaryButton(title: "Issue invoice", busy: busy) { confirmIssue = true }
+                PrimaryButton(title: editor.hasChanges ? issueTitle : "Issue invoice", busy: busy) { confirmIssue = true }
                     .disabled(busy || !canEdit || editor.hasUnsupportedLineSources)
             } else {
                 PrimaryButton(title: saveTitle, busy: busy) { Task { await submit(issuing: false) } }
@@ -512,43 +531,46 @@ struct InvoiceLineEditorView: View {
         }
     }
 
+    /// Copies a price book item as a `.manual` custom line on an issued invoice revision so the
+    /// server never returns 409 invoice_revision_price_book_attachment_unsupported.
+    private func copyCatalogItemAsManual(_ item: PriceBookListItem) -> String? {
+        guard !busy, canEdit, !editor.hasUnsupportedLineSources, canBrowsePriceBook,
+              invoice.organizationId == catalogContext.organizationID,
+              catalog.context == catalogContext else { return "This invoice can't add items right now." }
+        guard editor.lines.count < 500 else { return InvoiceLineEditorError.tooManyLines.localizedDescription }
+        editor.lines.append(InvoiceLineDraft(
+            description: item.description,
+            quantity: "1",
+            unitPrice: InvoiceLineEditorState.priceText(item.sellPrice.amount),
+            unitLabel: item.unit,
+            source: .manual
+        ))
+        error = nil
+        return nil
+    }
+
     private func refreshCatalog(force: Bool = false) async {
-        guard canUsePriceBook else { return }
+        guard canBrowsePriceBook else { return }
         let expected = catalogContext
         await catalog.refresh(api: api, organizationID: expected.organizationID,
                               sessionGeneration: expected.sessionGeneration, authority: expected.authority, force: force)
     }
 
-    /// Paper 40: "INV-002209 · From EST-001042" (and the revision), then pills for the status, the
-    /// customer and the total. The bar keeps "Edit invoice" as the screen's title.
+    /// Concise heading with invoice ref, customer, and job in the subtitle (no decorative pills or redundant Details card).
     private var invoiceEditorHeading: some View {
-        let status = DocumentStatus(invoice: editor.invoice)
         let customer = store.customerName(invoice.customerId)
+        let job = editor.invoice.jobId.flatMap { id in store.jobs.first(where: { $0.id == id }) }
         let source: String? = invoice.sourceEstimateId.map { "From EST-\(RecordReference.tail($0))" }
-        let pieces: [String?] = ["INV-\(RecordReference.tail(invoice.id))", source,
-                                 "Revision \(editor.invoice.linesRevision)"]
-        let parts = pieces.compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 16) {
-            PaperPageTitle(title: "Edit invoice", subtitle: parts.joined(separator: " \u{00B7} "), columnInset: PaperCardMetrics.margin)
-            FlowRow(spacing: 8, lineSpacing: 8) {
-                headingPill(symbol: status.word == "Draft" ? "circle.dashed" : "circle", text: status.word)
-                    .accessibilityLabel("Status, \(status.word)")
-                HStack(spacing: 6) {
-                    Text(String(initials(customer).prefix(1))).font(Theme.font(12, weight: .medium)).foregroundStyle(Theme.subtle)
-                        .frame(width: 20, height: 20)
-                        .background(Theme.fill, in: Circle())
-                        .dynamicTypeSize(...DynamicTypeSize.large)
-                        .accessibilityHidden(true)
-                    Text(shortCustomer(customer)).font(Theme.font(14, weight: .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
-                }
-                .factChip(leading: 4)
-                .accessibilityElement(children: .combine)
-                if let total = editor.total {
-                    headingPill(symbol: nil, text: money(total, currency: invoice.currency))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let pieces: [String?] = [
+            "INV-\(RecordReference.tail(invoice.id))",
+            source,
+            customer,
+            job.map { "JOB-\(RecordReference.tail($0.id))" }
+        ]
+        return PaperPageTitle(title: "Edit invoice",
+                              subtitle: pieces.compactMap { $0 }.joined(separator: " \u{00B7} "),
+                              columnInset: PaperCardMetrics.margin)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Paper 40's pill names the customer "Danielle M.": the first name and the last initial.

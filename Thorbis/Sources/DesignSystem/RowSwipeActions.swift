@@ -272,7 +272,7 @@ private struct RowSwipeButton: View {
 
     private var fill: Color {
         switch action.tone {
-        case .ink: Theme.brand
+        case .ink: Theme.ink
         case .panel: Theme.fill
         case .status(let tone): tone.surface
         }
@@ -280,9 +280,9 @@ private struct RowSwipeButton: View {
 
     private var word: Color {
         switch action.tone {
-        case .ink: Color.white
+        case .ink: Theme.onInk
         case .panel: Theme.foreground
-        case .status(let tone): tone.text
+        case .status: Theme.foreground
         }
     }
 
@@ -346,17 +346,10 @@ private struct RowSwipeAccessibility: ViewModifier {
     let actions: [RowSwipeAction]
 
     func body(content: Content) -> some View {
-        switch actions.count {
-        case 0: content
-        case 1: content.accessibilityAction(named: name(0), actions[0].run)
-        case 2: content.accessibilityAction(named: name(0), actions[0].run).accessibilityAction(named: name(1), actions[1].run)
-        default:
-            content.accessibilityAction(named: name(0), actions[0].run).accessibilityAction(named: name(1), actions[1].run)
-                .accessibilityAction(named: name(2), actions[2].run)
+        actions.reduce(AnyView(content)) { view, action in
+            AnyView(view.accessibilityAction(named: Text(action.spokenName ?? action.title), action.run))
         }
     }
-
-    private func name(_ index: Int) -> Text { Text(actions[index].spokenName ?? actions[index].title) }
 }
 
 /// A sideways pan that leaves vertical scrolling and the screen's leading edge alone.

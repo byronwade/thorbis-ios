@@ -233,11 +233,14 @@ struct RootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Theme.canvas)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .thorbisStaffNoticesRead)) { _ in
+            Task { await refreshInboxDot() }
+        }
         .sheet(isPresented: $createMenuOpen, onDismiss: {
             let run = pendingCreate
             pendingCreate = nil
             run?()
-        }) { SheetSurface { createMenu } }
+        }) { createMenu }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
             keyboardShown = frame.height > 80
@@ -263,7 +266,7 @@ struct RootView: View {
             return .interpolatingSpring(mass: 1, stiffness: opening ? 260 : 320, damping: opening ? 27 : 34,
                                         initialVelocity: Double(max(-12, min(12, velocity))))
         }
-        return opening ? .spring(duration: 0.36, bounce: 0.14) : .spring(duration: 0.26, bounce: 0)
+        return opening ? .spring(duration: 0.3, bounce: 0) : .spring(duration: 0.26, bounce: 0)
     }
 
     /// The finger's speed at release as the spring wants it: points a second over the distance
@@ -311,7 +314,8 @@ struct RootView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { closeDrawer() }
                         .gesture(closeDrag(width: width))
-                        .accessibilityHidden(true)
+                        .accessibilityLabel("Close menu")
+                        .accessibilityAddTraits(.isButton)
                 }
             }
             .overlay(alignment: .leading) {
@@ -367,7 +371,10 @@ struct RootView: View {
             // Paper 77: the bell opens Notifications over the place showing. Without access to job
             // notices there is nothing to show there, so the bell keeps opening Messages.
             openNotifications: CommsInboxAccess(session).notices
-                ? { closeDrawer(thenRun: nil); openNotifications() } : nil
+                ? { closeDrawer(thenRun: nil); openNotifications() } : nil,
+            notificationsCount: showsInboxDot
+                ? ((inboxUnreadCount ?? 0) > 0 ? PlaceCount.badge(inboxUnreadCount ?? 0, spoken: "\(inboxUnreadCount ?? 0) unread") : .unread)
+                : nil
         )
         // VoiceOver: the drawer is a modal group while open; the escape gesture closes it. Closed, it
         // stays built under the card but is out of the accessibility tree: no modal trait to trap
@@ -605,7 +612,7 @@ struct RootView: View {
             }
             return .unread
         case .money:
-            return PlaceCount.due(dayMoney.totalDue)
+            return dayMoney.visibleTotal(in: session).flatMap { PlaceCount.due($0.amount, currency: $0.currency) }
         default: return nil
         }
     }
@@ -618,15 +625,11 @@ struct RootView: View {
 
     /// Inbox's dot, the drawer's only place dot: unread notices this person can open.
     private var showsInboxDot: Bool {
-        inboxUnread && MenuItem.inbox.permitted(session) && !layout.hidden.contains(.inbox)
+        inboxUnread && (CommsInboxAccess(session).notices || (MenuItem.inbox.permitted(session) && !menuHidden.contains(.inbox)))
     }
 
-    /// What is owed on issued invoices, for Money's count: read once per session, only for people
-    /// who may see invoices.
     private func refreshDayMoney() async {
-        guard MenuItem.money.permitted(session) else { return }
-        await DayMoney.shared.loadIfNeeded(api: api, organizationID: session.activeOrganization?.id,
-                                           identity: "\(session.user?.id ?? "")|\(session.activeOrganization?.id ?? "")|\(session.generation)")
+        await dayMoney.loadIfNeeded(api: api, session: session)
     }
 
     /// Asks the server whether Inbox holds unread notices, and how many when one page shows them all.
@@ -650,8 +653,12 @@ struct RootView: View {
     private var workspaceItems: [ThorbisMenuItem] {
         let businesses = session.organizations.map { organization in
             let current = organization.id == session.activeOrganization?.id
-            return ThorbisMenuItem(organization.name, icon: "building.2", isSelected: current) {
-                guard !current else { return }
+            let blockedOffline = !current && session.isOffline
+            return ThorbisMenuItem(organization.name, icon: "building.2",
+                                   subtitle: blockedOffline ? "Needs a connection" : nil,
+                                   isSelected: current,
+                                   isDisabled: blockedOffline) {
+                guard !current, !session.isOffline else { return }
                 closeDrawer()
                 Task { await session.selectOrganization(id: organization.id) }
             }
@@ -1441,8 +1448,13 @@ struct PaperRouteView: View {
     var body: some View {
         switch route {
         case .inbox:
-            CommsInboxView(access: CommsInboxAccess(session), actorID: session.user?.id,
-                           organizationID: session.activeOrganization?.id).id(session.generation)
+            // A saved route cannot expose communications after release access changes.
+            if MenuItem.inbox.permitted(session) {
+                CommsInboxView(access: CommsInboxAccess(session), actorID: session.user?.id,
+                               organizationID: session.activeOrganization?.id).id(session.generation)
+            } else {
+                NotificationsFeedView().id(session.generation)
+            }
         case .estimates: EstimatesView()
         case .invoices: InvoicesView()
         case .priceBook:
@@ -1450,20 +1462,30 @@ struct PaperRouteView: View {
         // Paper 59 / 54: Money is its own page; the reports are one row away (Paper 60).
         case .revenue: MoneyHomeView().id(session.generation)
         case .drafts:
-            if let actor = session.user?.id, let org = session.activeOrganization?.id {
+            if MenuItem.drafts.permitted(session), let actor = session.user?.id, let org = session.activeOrganization?.id {
                 InboxLocalDraftView(actorID: actor, organizationID: org)
+            } else {
+                NotificationsFeedView().id(session.generation)
             }
         case .closeout(let jobID): JobCloseoutView(jobID: jobID)
         case .team: TeamView()
         case .reports: ReportsSummaryView().id(session.generation)
-        case .scorecard: ScorecardView()
-        case .teamGoals: TeamGoalsView()
+        case .scorecard:
+            if session.isFeatureOn(AlphaFeature.teamGoals) { ScorecardView() }
+            else { AlphaFeatureUnavailableView(title: "Scorecard") }
+        case .teamGoals:
+            if session.isFeatureOn(AlphaFeature.teamGoals) { TeamGoalsView() }
+            else { AlphaFeatureUnavailableView(title: "Team goals") }
         case .filteredInvoices(let filter): InvoicesView(filter: filter)
         case .filteredEstimates(let filter): EstimatesView(filter: filter)
         case .filteredJobs(let filter): FilteredJobsView(filter: filter)
         case .assign(let jobID): JobAssignmentView(jobID: jobID)
-        case .billing: BillingSchedulesView()
-        case .billingSchedule(let id): BillingScheduleDetailView(scheduleID: id)
+        case .billing:
+            if session.can("invoice.view", feature: "progress_billing") { BillingSchedulesView() }
+            else { AlphaFeatureUnavailableView(title: "Billing schedules") }
+        case .billingSchedule(let id):
+            if session.can("invoice.view", feature: "progress_billing") { BillingScheduleDetailView(scheduleID: id) }
+            else { AlphaFeatureUnavailableView(title: "Billing schedules") }
         case .notices: NoticeSettingsView()
         case .notifications: NotificationsFeedView().id(session.generation)
         case .estimate(let id): EstimateDetailView(id: id)
@@ -1476,13 +1498,27 @@ struct PaperRouteView: View {
         case .homeList(let list): OwnerHomeListView(list: list)
         case .payments: PaymentsSetupView(showsPayouts: true)
         case .businessSetup: BusinessSetupView()
-        case .timeClock: TimeClockView().id(session.generation)
-        case .receipts: ReceiptsView().id(session.generation)
-        case .truckStock: TruckStockView().id(session.generation)
-        case .training: TrainingView().id(session.generation)
-        case .pipeline: PipelineView().id(session.generation)
-        case .vendors: VendorsAndOrdersView().id(session.generation)
-        case .marketing: MarketingView().id(session.generation)
+        case .timeClock:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { TimeClockView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Time clock") }
+        case .receipts:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { ReceiptsView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Receipts") }
+        case .truckStock:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { TruckStockView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Truck stock") }
+        case .training:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { TrainingView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Training") }
+        case .pipeline:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { PipelineView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Pipeline") }
+        case .vendors:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { VendorsAndOrdersView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Vendors and POs") }
+        case .marketing:
+            if session.isFeatureOn(AlphaFeature.deviceBooks) { MarketingView().id(session.generation) }
+            else { AlphaFeatureUnavailableView(title: "Marketing") }
         case .help: HelpView()
         case .companyDetails: CompanyDetailsView()
         case .properties: PropertiesView()
@@ -1494,10 +1530,33 @@ struct PaperRouteView: View {
         case .location(let customerID, let locationID): ServiceLocationDetailView(customerID: customerID, locationID: locationID)
         case .property(let id): PropertyPage(locationID: id)
         case .local(let section):
-            if let actor = session.user?.id, let org = session.activeOrganization?.id {
+            if let feature = section.requiredFeature, !session.isFeatureOn(feature) {
+                AlphaFeatureUnavailableView(title: section.title)
+            } else if let actor = session.user?.id, let org = session.activeOrganization?.id {
                 LocalWorkspaceView(section: section, actorID: actor, organizationID: org)
             }
         }
+    }
+}
+
+/// Fail-closed screen for direct routes whose feature is not enabled for this company.
+private struct AlphaFeatureUnavailableView: View {
+    let title: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PaperPageTitle(title: title, subtitle: "Not available for this company", columnInset: PaperCardMetrics.margin)
+                Text("This feature isn\u{2019}t enabled for your workspace right now.")
+                    .font(Theme.font(15)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, PaperCardMetrics.margin + 4)
+            }
+            .padding(.bottom, 32)
+        }
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.foreground)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

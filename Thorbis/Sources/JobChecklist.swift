@@ -47,7 +47,7 @@ enum JobChecklistStore {
 
     static func run(jobID: String, session: SessionController) -> ChecklistRun? {
         guard let slot = slot(jobID, session), let data = UserDefaults.standard.dictionary(forKey: key)?[slot] as? Data else { return nil }
-        return try? JSONDecoder().decode(ChecklistRun.self, from: data)
+        return try? ThorbisAPICoding.makeDecoder().decode(ChecklistRun.self, from: data)
     }
 
     static func save(_ run: ChecklistRun?, jobID: String, session: SessionController) {
@@ -61,7 +61,7 @@ enum JobChecklistStore {
     /// deletes them all.
     static func unsentSlots(defaults: UserDefaults = .standard) -> Set<String> {
         let filled = (defaults.dictionary(forKey: key) ?? [:]).filter { _, value in
-            guard let data = value as? Data, let run = try? JSONDecoder().decode(ChecklistRun.self, from: data) else { return false }
+            guard let data = value as? Data, let run = try? ThorbisAPICoding.makeDecoder().decode(ChecklistRun.self, from: data) else { return false }
             return !run.done.isEmpty || !run.photos.isEmpty ||
                 run.readings.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
@@ -200,7 +200,7 @@ struct JobChecklistSheet: View {
     /// "AC repair · 5 of 8 done" while a run is open; what to do otherwise.
     private var headerSubtitle: String {
         if let run, let template { return "\(template.title) · \(run.doneCount(template)) of \(template.items.count) done" }
-        return finished ? "Added to the job\u{2019}s notes" : "Choose a checklist for this job"
+        return finished ? "Added to the job\u{2019}s notes" : "Templates for this visit"
     }
 
     // MARK: Pick a template

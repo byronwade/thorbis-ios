@@ -2,11 +2,8 @@ import SwiftUI
 
 // MARK: - Where a place opens when the menu does not list it
 //
-// The menu lists Paper's rows for the role and nothing else (Navigation 29N / 57N / 58N). Every
-// other place still has a door: the screen Paper's Map says it belongs to (Estimates and Invoices
-// "from Money", My scorecard from Reports, Team and Notification rules in Business settings), and,
-// where Paper names no parent for this role, "Other places" in Settings. Search lists every place.
-// Pure, so "nothing is unreachable" is unit-tested per role.
+// Every permitted place has a primary route. Contextual shortcuts can also open those same
+// screens from a related record or collection. Search lists each permitted place once.
 
 /// The screen a place is reached from.
 enum PlaceDoor: String, Equatable, CaseIterable {
@@ -100,7 +97,16 @@ struct PlaceDoors {
             + LocalWorkspaceSection.allCases.map(DrawerSections.Entry.local)
     }
 
-    /// The places a screen lists because the menu does not.
+    /// Money keeps its document links even when the drawer also offers a shortcut.
+    func links(behind door: PlaceDoor) -> [DrawerSections.Entry] {
+        if door == .money {
+            let documents: [MenuItem] = [.estimates, .invoices, .billing, .attention]
+            return documents.filter(opens).map(DrawerSections.Entry.place)
+        }
+        return places(behind: door)
+    }
+
+    /// The primary route for each place stays unique.
     func places(behind door: PlaceDoor) -> [DrawerSections.Entry] {
         Self.everything.filter { self.door($0) == door }
     }
@@ -148,7 +154,7 @@ struct PlaceDoorRows: View {
     @EnvironmentObject private var session: SessionController
 
     var body: some View {
-        let entries = PlaceDoors(session: session).places(behind: door).filter { entry in
+        let entries = PlaceDoors(session: session).links(behind: door).filter { entry in
             if case .place(let item) = entry { return !except.contains(item) }
             return true
         }

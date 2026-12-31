@@ -169,20 +169,23 @@ struct CustomerFigureRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        layout {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(line).font(Theme.font(14)).foregroundStyle(lineColor)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let figure {
-                Text(figure).font(Theme.font(16, weight: figureWeight)).foregroundStyle(figureColor)
-                    .lineLimit(1).fixedSize()
-                    .frame(minWidth: typeSize.isAccessibilitySize ? 0 : 76, alignment: .trailing)
+                Text(figure).font(Theme.moneyFont(.row, regular: figureWeight == .regular)).foregroundStyle(figureColor)
+                    .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: !stacked, vertical: false)
+                    .frame(minWidth: stacked ? 0 : 76, alignment: stacked ? .leading : .trailing)
             }
         }
         .padding(.leading, 16).padding(.trailing, 16).padding(.vertical, 11)
@@ -265,8 +268,7 @@ struct CustomerBalanceCard: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Balance").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                Text(balance).font(Theme.font(34, weight: .bold)).tracking(-0.36).foregroundStyle(Theme.foreground)
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(balance).moneyStyle(.hero).foregroundStyle(Theme.foreground)
                 Text(line).font(Theme.font(14)).foregroundStyle(Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
             }

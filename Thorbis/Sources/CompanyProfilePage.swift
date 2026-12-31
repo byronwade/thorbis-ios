@@ -100,11 +100,14 @@ struct CompanyDetailsView: View {
                     }
                 }
             }
+            #if DEBUG
+            // Raw server feature keys stay hidden outside internal debug builds (BYR-2026).
             TeamCard {
                 NavigationLink { CompanyFeaturesView().thorbisBackButton() } label: { line("Plan and features", value: nil) }
                     .buttonStyle(RowPressStyle())
             }
             .padding(.top, 10)
+            #endif
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 16)
     }

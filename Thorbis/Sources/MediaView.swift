@@ -437,6 +437,14 @@ struct JobMediaView: View {
                 }
                 .accessibilityIdentifier("photo-filter-menu")
                 if counts.untagged > 0 || filter == .untagged { untaggedChip(counts.untagged) }
+                if !selecting && !befores.isEmpty && !afters.isEmpty {
+                    Button { showCompare = true } label: {
+                        Label("Compare", systemImage: "rectangle.split.2x1")
+                            .choiceChip(isOn: false)
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityIdentifier("job-media-compare-chip")
+                }
                 if !large { Spacer(minLength: 0) }
             }
         }
@@ -521,7 +529,7 @@ struct JobMediaView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(PressStyle())
-                    .accessibilityLabel("Scan")
+                    .accessibilityLabel(available.scan ? "Scan or add document" : "Add document")
                     .accessibilityHint(available.scan ? "Scan a paper document into a PDF." : "Choose a PDF to add.")
                     .accessibilityIdentifier("job-media-scan")
                 }
@@ -1581,7 +1589,7 @@ private struct MediaImportError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-private enum MediaSelectionError: LocalizedError {
+enum MediaSelectionError: LocalizedError {
     case tooLarge, unsupported, workspaceChanged
     var errorDescription: String? {
         switch self {

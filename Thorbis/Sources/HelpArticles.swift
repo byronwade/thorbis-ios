@@ -169,7 +169,7 @@ enum HelpCatalog {
                 HelpStep(symbol: "pencil", text: "To change a customer later, open them and choose Edit from the ••• menu."),
                 HelpStep(symbol: "archivebox", text: "Archive a customer you no longer work with, with a reason. Archived customers can be restored."),
             ],
-            note: "Marketing counts the How they found us answers to show where your customers come from.",
+            note: "Where they heard about you is saved with the customer record.",
             keywords: ["client", "contact", "edit", "archive", "referral", "lead source", "how they found us"],
             related: ["customer-import", "job-new"]),
         HelpArticle(

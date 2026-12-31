@@ -149,7 +149,8 @@ struct TimeClockEntryEditor: View {
                         // Paper 27B suggests a time from the last job; the phone has no such record,
                         // so this says plainly where the time came from.
                         HStack(alignment: .top, spacing: 10) {
-                            PaperIcon(.placeSpark, size: 18, color: Theme.ai).padding(.top, 1).accessibilityHidden(true)
+                            Image(systemName: "clock").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.muted)
+                                .padding(.top, 1).accessibilityHidden(true)
                             Text(existing?.openBreak != nil
                                  ? "Suggested from when your last break began. Change it to when you stopped."
                                  : "Suggested as 8 hours after you clocked in. Change it to when you stopped.")

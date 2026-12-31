@@ -105,7 +105,7 @@ enum ScorecardPeriod: String, CaseIterable, Codable {
 extension APIClient {
     func scorecard(_ period: ScorecardPeriod, now: Date = Date()) async throws -> Scorecard {
         let (from, to) = period.range(now: now)
-        let iso = ISO8601DateFormatter()
+        let iso = ThorbisAPICoding.makeISO8601Formatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var items = [
             URLQueryItem(name: "from", value: iso.string(from: from)),
@@ -117,30 +117,76 @@ extension APIClient {
 }
 
 /// TG-14: the last scorecard this phone loaded, per person, company and period, shown "As of"
-/// when offline. Never derived from queued changes.
+/// when offline. Never derived from queued changes. Production stores entries in protected
+/// Application Support files instead of UserDefaults; `init(defaults:)` remains for unit tests.
 struct ScorecardCache {
-    private let defaults: UserDefaults
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    private let defaults: UserDefaults?
+    private let directory: URL
+
+    init(directory: URL? = nil) {
+        self.defaults = nil
+        let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        self.directory = base.appendingPathComponent("ScorecardCache", isDirectory: true)
+    }
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        self.directory = base.appendingPathComponent("ScorecardCache", isDirectory: true)
+    }
 
     private struct Entry: Codable { let card: Scorecard; let savedAt: Date }
 
+    private static let keyPrefix = "thorbis.scorecard.v1."
+
     private func key(_ user: String, _ org: String, _ period: ScorecardPeriod) -> String {
-        "thorbis.scorecard.v1.\(org).\(user).\(period.rawValue)"
+        "\(Self.keyPrefix)\(org).\(user).\(period.rawValue)"
+    }
+
+    private func fileURL(_ user: String, _ org: String, _ period: ScorecardPeriod) -> URL {
+        let raw = "\(org)_\(user)_\(period.rawValue)"
+        let safe = raw.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return directory.appendingPathComponent("\(safe).json")
     }
 
     func save(_ card: Scorecard, user: String, org: String, period: ScorecardPeriod, at date: Date = Date()) {
         guard let data = try? JSONEncoder().encode(Entry(card: card, savedAt: date)) else { return }
-        defaults.set(data, forKey: key(user, org, period))
+        if let defaults {
+            defaults.set(data, forKey: key(user, org, period))
+            return
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: fileURL(user, org, period),
+                        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     func remove(user: String, org: String, period: ScorecardPeriod) {
-        defaults.removeObject(forKey: key(user, org, period))
+        if let defaults {
+            defaults.removeObject(forKey: key(user, org, period))
+            return
+        }
+        try? FileManager.default.removeItem(at: fileURL(user, org, period))
     }
 
     func load(user: String, org: String, period: ScorecardPeriod) -> (card: Scorecard, savedAt: Date)? {
-        guard let data = defaults.data(forKey: key(user, org, period)),
-              let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
+        let data: Data?
+        if let defaults {
+            data = defaults.data(forKey: key(user, org, period))
+        } else {
+            data = try? Data(contentsOf: fileURL(user, org, period))
+        }
+        guard let data, let entry = try? ThorbisAPICoding.makeDecoder().decode(Entry.self, from: data) else { return nil }
         return (entry.card, entry.savedAt)
+    }
+
+    /// Removes all cached scorecards from protected disk storage and any legacy UserDefaults keys.
+    static func clearAll(directory: URL? = nil, defaults: UserDefaults = .standard) {
+        let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("ScorecardCache", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
     }
 }
 

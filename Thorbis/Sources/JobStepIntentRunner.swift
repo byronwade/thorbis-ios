@@ -121,9 +121,12 @@ enum JobStepIntentRunner {
             refreshStore(api: api)
         case .pending?:
             break
-        case .rejected?, .held?:
+        case .rejected?:
             // The server refused it; the card goes back to the last confirmed step.
             if let previous { await show(previous.status, previous.since, false) }
+            throw Failure(message: "Open Thorbis to update this job — that step wasn\u{2019}t accepted.")
+        case .held?:
+            throw Failure(message: "This job update is waiting in Thorbis before it can be sent.")
         }
     }
 

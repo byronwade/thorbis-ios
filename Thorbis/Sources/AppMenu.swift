@@ -27,8 +27,8 @@ final class RecentItems: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.removeObject(forKey: "thorbis.recentItems.v1")
-        byOwner = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: [Item]].self, from: $0) } ?? [:]
-        searchesByOwner = defaults.data(forKey: searchKey).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
+        byOwner = defaults.data(forKey: key).flatMap { try? ThorbisAPICoding.makeDecoder().decode([String: [Item]].self, from: $0) } ?? [:]
+        searchesByOwner = defaults.data(forKey: searchKey).flatMap { try? ThorbisAPICoding.makeDecoder().decode([String: [String]].self, from: $0) } ?? [:]
     }
 
     /// Follows the session's verified identity, like the workspace cache, so a workspace switch

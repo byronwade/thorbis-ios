@@ -272,7 +272,7 @@ enum ChecklistDraftStore {
 
     private static func read<Value: Decodable>(_ key: String, _ slot: String, _ defaults: UserDefaults) -> Value? {
         guard let data = defaults.dictionary(forKey: key)?[slot] as? Data else { return nil }
-        return try? JSONDecoder().decode(Value.self, from: data)
+        return try? ThorbisAPICoding.makeDecoder().decode(Value.self, from: data)
     }
     private static func write<Value: Encodable>(_ value: Value?, _ key: String, _ slot: String, _ defaults: UserDefaults) {
         var all = defaults.dictionary(forKey: key) ?? [:]
@@ -954,12 +954,12 @@ final class JobChecklistModel: ObservableObject {
                     runs[index].answers.removeAll { $0.itemId == change.itemId }
                     runs[index].answers.append(ServerChecklistAnswer(itemId: change.itemId, done: change.done, value: change.value, answeredByUserId: me, answeredAt: nil))
                 }
-                if draft.finishing { runs[index].status = "completed"; runs[index].completedByUserId = me; runs[index].completedAt = ISO8601DateFormatter().string(from: Date()) }
+                if draft.finishing { runs[index].status = "completed"; runs[index].completedByUserId = me; runs[index].completedAt = ThorbisAPICoding.makeISO8601Formatter().string(from: Date()) }
                 drafts.removeAll { $0.runID == draft.runID }
             } else if draft.unsent.isEmpty {
                 runs.append(ServerChecklistRun(id: draft.runID, jobId: jobID, clientRunId: draft.runID, templateId: draft.templateID,
                                                templateRevision: draft.templateRevision, template: draft.template, answers: [], revision: 1,
-                                               status: "in_progress", startedByUserId: me, startedAt: ISO8601DateFormatter().string(from: Date())))
+                                               status: "in_progress", startedByUserId: me, startedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date())))
                 drafts.removeAll { $0.runID == draft.runID }
             }
         }

@@ -128,7 +128,7 @@ struct CustomerNotesSection: View {
                     }
                 }
             } accessory: {
-                if model.isOpen && !isShared {
+                if model.isOpen && !isShared && session.isFeatureOn(AlphaFeature.deviceBooks) {
                     LearnSectionAction(title: "Add", label: "Add a note about \(customerName)", identifier: "customer-notes-add") {
                         editing = CustomerNoteEditing(note: nil)
                     }

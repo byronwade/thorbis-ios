@@ -120,8 +120,8 @@ struct CustomerPickerSheet: View {
                     .frame(width: 40, height: 40)
                     .background(Theme.fill, in: Circle())
                     .accessibilityHidden(true)
-                Text(highlighted(customer.name))
-                    .font(Theme.font(16, weight: .medium)).foregroundStyle(Theme.foreground)
+                highlighted(customer.name)
+                    .foregroundStyle(Theme.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if chosen {
@@ -159,12 +159,9 @@ struct CustomerPickerSheet: View {
         .buttonStyle(PressStyle())
     }
 
-    private func highlighted(_ name: String) -> AttributedString {
-        var text = AttributedString(name)
-        if !trimmed.isEmpty, let range = text.range(of: trimmed, options: .caseInsensitive) {
-            text[range].font = Theme.font(16, weight: .bold)
-        }
-        return text
+    private func highlighted(_ name: String) -> Text {
+        PaperHighlight.text(name, words: trimmed.isEmpty ? [] : [trimmed], size: 15)
+            .font(Theme.font(15, weight: .medium))
     }
 }
 

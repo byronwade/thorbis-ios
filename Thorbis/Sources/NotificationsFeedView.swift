@@ -5,7 +5,20 @@ import SwiftUI
 /// the job. A row opens its job; the check circle marks the feed read.
 ///
 /// The same notices show in Messages under Job notices; this is the bell's own screen.
+extension Notification.Name {
+    static let thorbisStaffNoticesRead = Notification.Name("thorbis.staffNoticesRead")
+}
+
 struct NotificationsFeedView: View {
+    @EnvironmentObject private var session: SessionController
+
+    var body: some View {
+        // Rows and both cursors belong to the authority that received them.
+        NotificationsList().id(session.authorityRevision)
+    }
+}
+
+private struct NotificationsList: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @State private var notices: [StaffNotice] = []
@@ -15,12 +28,17 @@ struct NotificationsFeedView: View {
     @State private var loading = false
     @State private var loaded = false
     @State private var error: String?
+    @State private var refusal: NotificationsFeed.AccessIssue?
     @State private var filter = NotificationsFilter.all.rawValue
 
     /// The access Messages' Job notices section uses: job.view with job_booking_notices.
     private var available: Bool { CommsInboxAccess(session).notices }
+    private var accessIssue: NotificationsFeed.AccessIssue? {
+        if available { return refusal }
+        return session.can("job.view") ? .company : .role
+    }
     private var chosen: NotificationsFilter { NotificationsFilter(rawValue: filter) ?? .all }
-    private var canMarkRead: Bool { available && (unreadState == .present || readCursor != nil || NotificationsFeed.unreadCount(notices) > 0) }
+    private var canMarkRead: Bool { accessIssue == nil && (unreadState == .present || readCursor != nil || NotificationsFeed.unreadCount(notices) > 0) }
 
     var body: some View {
         let groups = NotificationsFeed.groups(notices, filter: chosen)
@@ -28,21 +46,18 @@ struct NotificationsFeedView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PaperPageTitle(title: "Notifications", subtitle: subtitle, titleIdentifier: "notifications-title", subtitleIdentifier: "notifications-subtitle")
                     .padding(.bottom, 14)
-                if !available {
-                    // Permission names what is missing (design.thorbis.com States).
-                    ListRoomEmpty(symbol: "lock", title: "Your role can\u{2019}t see notices", message: "Ask your office for access to job notices.")
-                } else {
-                    // Paper 77: "Search or ask" with the filter circle, then the segments 16 under it.
-                    PaperSearchBar(placeholder: "Search or ask") {
-                        ThorbisMenu(items: NotificationsFilter.allCases.map { item in
-                            ThorbisMenuItem(item.rawValue, isSelected: item == chosen) { filter = item.rawValue }
-                        }, title: "Show", accessibilityLabel: "Filter notifications") {
-                            PaperFilterCircle(active: chosen != .all)
-                        }
-                        .accessibilityValue(filter)
+                if let accessIssue {
+                    switch accessIssue {
+                    case .company:
+                        ListRoomEmpty(symbol: "bell.slash", title: "Notices aren’t available for this company",
+                                      message: "Open your schedule to check for job changes.")
+                    case .role:
+                        ListRoomEmpty(symbol: "lock", title: "Your role can’t see notices",
+                                      message: "Ask your office for access to job notices.")
                     }
-                    .paperCardMargin()
-                    PaperTabs(options: NotificationsFilter.allCases.map(\.rawValue), selection: $filter).padding(.top, 16)
+                } else {
+                    PaperTabs(options: NotificationsFilter.allCases.map(\.rawValue), selection: $filter)
+                    OfflineBanner().padding(.top, 12)
                     if let error { ErrorBanner(message: notices.isEmpty ? "Notices did not load. \(error)" : error) { await refresh() } }
                     if !loaded && notices.isEmpty && error == nil { ListRoomSkeleton(count: 6, threeLines: false) }
                     ForEach(groups) { group in
@@ -67,12 +82,17 @@ struct NotificationsFeedView: View {
                         .padding(.top, 12)
                         .accessibilityIdentifier("notifications-older")
                     }
-                    if groups.isEmpty && loaded && error == nil {
+                    if groups.isEmpty && NotificationsFeed.canShowEmpty(loaded: loaded, loading: loading, failed: error != nil,
+                                                                       hasMore: nextCursor != nil, unreadState: unreadState) {
                         if chosen == .unread && !notices.isEmpty {
-                            ListRoomEmpty(glyph: .bell, title: "No unread notices", message: "All shows every notice.")
+                            ListRoomEmpty(glyph: .bell, title: "No unread notices", message: "All shows every notice.",
+                                          actionTitle: "Show all", action: { filter = NotificationsFilter.all.rawValue })
                         } else {
                             ListRoomEmpty(glyph: .bell, title: "No notices yet", message: "New assignments and job changes land here.")
                         }
+                    } else if groups.isEmpty && loaded && !loading && error == nil && nextCursor == nil {
+                        ListRoomEmpty(glyph: .bell, title: unreadState == .present ? "Unread notices are waiting" : "Unread count unavailable",
+                                      message: "Pull down to check again.")
                     }
                 }
             }
@@ -100,7 +120,10 @@ struct NotificationsFeedView: View {
     }
 
     private var subtitle: String {
-        guard available else { return "Job updates" }
+        guard accessIssue == nil, error == nil else { return "Job updates" }
+        if loaded && nextCursor == nil && unreadState != .none && NotificationsFeed.unreadCount(notices) == 0 {
+            return "Job updates"
+        }
         return NotificationsFeed.subtitle(notices: notices, complete: loaded && nextCursor == nil,
                                           unreadState: unreadState, loading: loading)
     }
@@ -126,47 +149,66 @@ struct NotificationsFeedView: View {
         return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }
 
+    private func showFailure(_ failure: Error) {
+        guard let issue = NotificationsFeed.AccessIssue(failure) else {
+            error = failure.isConnectivityFailure ? "Notices need a connection." : failure.localizedDescription
+            return
+        }
+        // Never leave a previously disclosed page or a bulk-read continuation behind a refusal.
+        refusal = issue
+        notices = []
+        nextCursor = nil
+        readCursor = nil
+        unreadState = .unknown
+        loaded = false
+        error = nil
+    }
+
     private func refresh() async {
         guard available, !loading else { return }
         loading = true
-        defer { loading = false; loaded = true }
+        defer { loading = false }
         do {
             let page = try await api.staffNotices()
+            refusal = nil
+            loaded = true
             notices = NotificationsFeed.merged([], adding: page.items)
             nextCursor = page.nextCursor
             unreadState = page.unreadState
             error = nil
         } catch is CancellationError {
-        } catch { self.error = error.isConnectivityFailure ? "Notices need a connection." : error.localizedDescription }
+        } catch { showFailure(error) }
     }
 
     private func loadMore() async {
-        guard available, !loading, let cursor = nextCursor else { return }
+        guard accessIssue == nil, !loading, let cursor = nextCursor else { return }
         loading = true
         defer { loading = false }
         do {
             let page = try await api.staffNotices(cursor: cursor)
             guard page.nextCursor != cursor else {
-                throw Problem(title: "Notice pagination stopped", status: nil, detail: "The server repeated its cursor.")
+                self.error = "Couldn't load older notices. Try again."
+                return
             }
             notices = NotificationsFeed.merged(notices, adding: page.items)
             nextCursor = page.nextCursor
             unreadState = page.unreadState
             error = nil
         } catch is CancellationError {
-        } catch { self.error = error.localizedDescription }
+        } catch { showFailure(error) }
     }
 
     /// The server marks the feed read in batches; a second press continues a long feed.
     private func markRead() async {
-        guard available, !loading, let actorID = session.user?.id,
+        guard canMarkRead, !loading, let actorID = session.user?.id,
               let organizationID = session.activeOrganization?.id else { return }
         loading = true
         defer { loading = false }
         do {
             let result = try await api.markStaffNoticesRead(actorID: actorID, organizationID: organizationID, cursor: readCursor)
             guard result.nextCursor != readCursor || result.nextCursor == nil else {
-                throw Problem(title: "Notice acknowledgement stopped", status: nil, detail: "The server repeated its cursor.")
+                self.error = "Couldn't finish marking notices read. Try again."
+                return
             }
             readCursor = result.nextCursor
             let page = try await api.staffNotices()
@@ -174,11 +216,12 @@ struct NotificationsFeedView: View {
             nextCursor = page.nextCursor
             unreadState = page.unreadState
             error = nil
+            NotificationCenter.default.post(name: .thorbisStaffNoticesRead, object: nil)
         } catch is CancellationError {
         } catch let problem as Problem where problem.status == 409 && problem.code == "identity_changed" {
             // The session moved to another person or workspace before the server ran this, and it
             // marked nothing. The sweep's continuation belonged to the old identity: end it, no retry.
             readCursor = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { showFailure(error) }
     }
 }

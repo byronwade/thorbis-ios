@@ -76,7 +76,7 @@ final class SavedSignatureStore {
     init(actorID: String, directory: URL? = nil) throws {
         fileURL = try Self.fileURL(actorID: actorID, directory: directory)
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            signature = try JSONDecoder().decode(SavedSignature.self, from: Data(contentsOf: fileURL))
+            signature = try ThorbisAPICoding.makeDecoder().decode(SavedSignature.self, from: Data(contentsOf: fileURL))
         }
     }
 
@@ -89,7 +89,7 @@ final class SavedSignatureStore {
         }
         let next = SavedSignature(strokes: ink, padWidth: Double(padSize.width), padHeight: Double(padSize.height),
                                   signerName: signerName.trimmingCharacters(in: .whitespacesAndNewlines),
-                                  savedAt: ISO8601DateFormatter().string(from: now))
+                                  savedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: now))
         try LearnPartition.write(JSONEncoder().encode(next), to: fileURL)
         signature = next
         return next

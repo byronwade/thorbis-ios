@@ -387,7 +387,7 @@ final class TimeClockStore {
     init(userID: String, organizationID: String, directory: URL? = nil) throws {
         fileURL = try Self.partitionURL(userID: userID, organizationID: organizationID, directory: directory)
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            book = try JSONDecoder().decode(TimeClockBook.self, from: Data(contentsOf: fileURL))
+            book = try ThorbisAPICoding.makeDecoder().decode(TimeClockBook.self, from: Data(contentsOf: fileURL))
         } else {
             book = TimeClockBook()
         }

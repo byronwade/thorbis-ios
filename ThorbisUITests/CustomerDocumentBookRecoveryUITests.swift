@@ -41,6 +41,7 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
         XCTAssertTrue(draft.waitForExistence(timeout: 10))
         XCTAssertTrue(draft.label.contains("Amount needs verification"))
         XCTAssertFalse(draft.label.contains("$0.00"))
+        thorbisRevealInCustomerView(draft, in: app)
         draft.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002238"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
@@ -54,6 +55,7 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(estimate.waitForExistence(timeout: 10))
         XCTAssertTrue(estimate.label.contains("Amount needs verification"))
+        thorbisRevealInCustomerView(estimate, in: app)
         estimate.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
@@ -67,6 +69,7 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(estimate.waitForExistence(timeout: 10))
         XCTAssertTrue(estimate.label.contains("$0.00"))
+        thorbisRevealInCustomerView(estimate, in: app)
         estimate.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
@@ -77,7 +80,9 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
     func testEmptyIssuedRevisionWithMismatchedTotalCannotShowZeroOrOfferReview() {
         let app = launch(extra: "--paper-preview-job-estimate-empty-issued", additional: ["--paper-preview-job-estimate-empty-issued-mismatch"])
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
-        XCTAssertTrue(estimate.waitForExistence(timeout: 10)); estimate.tap()
+        XCTAssertTrue(estimate.waitForExistence(timeout: 10))
+        thorbisRevealInCustomerView(estimate, in: app)
+        estimate.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertTrue(page.staticTexts["These amounts couldn't be verified. Hand the device back to your technician."].waitForExistence(timeout: 15))
@@ -88,7 +93,9 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
     func testValidIssuedPackagesRemainAvailableForReview() {
         let app = launch(extra: "--paper-preview-job-estimate-multiple-options")
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
-        XCTAssertTrue(estimate.waitForExistence(timeout: 10)); estimate.tap()
+        XCTAssertTrue(estimate.waitForExistence(timeout: 10))
+        thorbisRevealInCustomerView(estimate, in: app)
+        estimate.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Review and sign"].waitForExistence(timeout: 15))
@@ -98,7 +105,9 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
     func testIssuedPackageWithMismatchedTotalCannotOfferReview() {
         let app = launch(extra: "--paper-preview-job-estimate-multiple-options", additional: ["--paper-preview-job-estimate-option-total-mismatch"])
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
-        XCTAssertTrue(estimate.waitForExistence(timeout: 10)); estimate.tap()
+        XCTAssertTrue(estimate.waitForExistence(timeout: 10))
+        thorbisRevealInCustomerView(estimate, in: app)
+        estimate.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertTrue(page.staticTexts["These amounts couldn't be verified. Hand the device back to your technician."].waitForExistence(timeout: 15))
@@ -108,7 +117,9 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
     func testEmptyIssuedPackageCannotOfferReview() {
         let app = launch(extra: "--paper-preview-job-estimate-multiple-options", additional: ["--paper-preview-job-estimate-option-empty"])
         let estimate = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002218"]
-        XCTAssertTrue(estimate.waitForExistence(timeout: 10)); estimate.tap()
+        XCTAssertTrue(estimate.waitForExistence(timeout: 10))
+        thorbisRevealInCustomerView(estimate, in: app)
+        estimate.tap()
         let page = app.scrollViews["customer-estimate-page-00000000-0000-4000-8000-000000002218"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         XCTAssertTrue(page.staticTexts["These amounts couldn't be verified. Hand the device back to your technician."].waitForExistence(timeout: 15))
@@ -119,6 +130,7 @@ final class CustomerDocumentBookRecoveryUITests: XCTestCase {
         let app = launch(extra: "--paper-preview-job-estimate-invalid-money")
         let draft = app.buttons["customer-estimate-00000000-0000-4000-8000-000000002238"]
         XCTAssertTrue(draft.waitForExistence(timeout: 10))
+        thorbisRevealInCustomerView(draft, in: app)
         draft.tap()
         let error = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "These amounts couldn’t be verified", "These amounts couldn't be verified")).firstMatch
         XCTAssertTrue(error.waitForExistence(timeout: 10), "Unchecked or unverifiable amounts must never reach the line card")

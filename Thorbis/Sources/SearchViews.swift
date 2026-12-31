@@ -141,7 +141,7 @@ struct SearchAction: Identifiable {
                                         run: settings))
         }
         actions += places.map { place in
-            SearchAction(id: "place-\(place.rawValue)", title: place.title, subtitle: place.subtitle ?? "Go to \(place.title)",
+            SearchAction(id: "place-\(place.rawValue)", title: place.navigationTitle, subtitle: place.subtitle ?? "Go to \(place.title)",
                          symbol: place.symbol, keywords: place.searchKeywords, run: { openPlace(place) })
         }
         actions += records.map { record in
@@ -300,6 +300,7 @@ struct SearchResultsBuilder {
     let canCustomers: Bool
     let canEstimates: Bool
     let canInvoices: Bool
+    var canBillingSchedules: Bool = true
 
     private func customerName(_ id: String?) -> String {
         guard canCustomers else { return "Customer" }
@@ -312,12 +313,23 @@ struct SearchResultsBuilder {
     func jobHit(_ job: Job) -> SearchHit {
         let place = street(job)
         let customer = customerName(job.customerId)
-        // Street first (BYR-1593): the problem follows; with no site the job title leads.
-        let subtitle = place == nil ? "\(customer) · \(job.shortRef)" : "\(job.title) · \(customer) · \(job.shortRef)"
+        let subtitle = Self.jobSubtitle(title: job.title, street: place, customer: customer, shortRef: job.shortRef)
         // The glyph carries the status (VoiceOver reads its word), like Linear's search.
         return SearchHit(id: "job:\(job.id)", title: place ?? job.title, subtitle: subtitle,
                          dimmed: ["completed", "canceled"].contains(job.status),
                          glyph: .job(status: job.status, hasTime: job.scheduledFor != nil), target: .open(.job(job)))
+    }
+
+    static func jobSubtitle(title: String, street: String?, customer: String, shortRef: String) -> String {
+        let lastWord = customer.split(whereSeparator: \.isWhitespace).last.map(String.init)
+        let repeatsCustomer = (lastWord?.count ?? 0) >= 3 && title.localizedCaseInsensitiveContains(lastWord!)
+        let parts: [String]
+        if street == nil {
+            parts = repeatsCustomer ? [shortRef] : [customer, shortRef]
+        } else {
+            parts = repeatsCustomer ? [title, shortRef] : [title, customer, shortRef]
+        }
+        return parts.joined(separator: " · ")
     }
 
     func customerHit(_ customer: Customer) -> SearchHit {
@@ -328,10 +340,22 @@ struct SearchResultsBuilder {
     }
 
     func estimateHit(_ estimate: EstimateRecord) -> SearchHit {
-        SearchHit(id: "estimate:\(estimate.id)", title: estimate.title,
+        let options = estimate.options ?? []
+        let amountText: String? = {
+            if estimate.lines.isEmpty && !options.isEmpty {
+                let totals = options.map(\.totalAmount)
+                guard let lowest = totals.min() else { return nil }
+                let currency = options.first?.currency ?? "USD"
+                return (options.count == 1 || totals.allSatisfy { $0 == lowest })
+                    ? money(lowest, currency: currency)
+                    : "From \(money(lowest, currency: currency))"
+            }
+            return paperLinesTotal(estimate.lines).map { money($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") }
+        }()
+        return SearchHit(id: "estimate:\(estimate.id)", title: estimate.title,
                   subtitle: "\(customerName(estimate.customerId)) · \(Self.estimateRef(estimate.id))",
                   status: StatusWord(documentStatus: estimate.status),
-                  amount: paperLinesTotal(estimate.lines).map { money($0, currency: estimate.lines.first?.unitPrice.currency ?? "USD") },
+                  amount: amountText,
                   glyph: SearchGlyph.document("estimate"), target: .open(.route(.estimate(estimate.id))))
     }
 
@@ -364,7 +388,7 @@ struct SearchResultsBuilder {
         case "customer": .open(.customer(Customer(id: result.entityId, name: result.title, archived: nil, createdAt: nil)))
         case "estimate": .open(.route(.estimate(result.entityId)))
         case "invoice": .open(.route(.invoice(result.entityId)))
-        case "billing_schedule": .open(.route(.billingSchedule(result.entityId)))
+        case "billing_schedule": canBillingSchedules ? .open(.route(.billingSchedule(result.entityId))) : .none
         default: Self.target(result.route)
         }
         return SearchHit(id: "\(result.resultType):\(result.entityId)", title: result.title, subtitle: result.subtitle,
@@ -735,7 +759,8 @@ private struct SearchScreen: View {
             phoneMatch: model.phoneMatch.flatMap { $0.query == terms.text ? $0.customer : nil },
             actions: actions,
             canJobs: session.can("job.view", feature: "jobs"), canCustomers: session.can("customer.view", feature: "core_crm"),
-            canEstimates: session.can("estimate.view", feature: "estimates"), canInvoices: session.can("invoice.view", feature: "invoicing")
+            canEstimates: session.can("estimate.view", feature: "estimates"), canInvoices: session.can("invoice.view", feature: "invoicing"),
+            canBillingSchedules: session.can("invoice.view", feature: "progress_billing")
         ).build()
     }
 
@@ -784,13 +809,13 @@ private struct SearchScreen: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
                     .foregroundStyle(model.query.isEmpty ? Theme.muted : Theme.foreground)
                     .accessibilityHidden(true)
-                SearchKeyField(text: $model.query, placeholder: "Jobs, customers, phone, invoice number",
+                SearchKeyField(text: $model.query, placeholder: "Search jobs, customers, addresses…",
                                focusOnAppear: !embedded, onSubmit: openSelected, onMove: move)
                     .frame(height: 44)
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Theme.muted)
-                            .frame(width: 40, height: 44).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Clear search")
@@ -918,7 +943,9 @@ private struct SearchScreen: View {
             .accessibilityLabel("Searching")
         } else if built.isEmpty {
             // design.thorbis.com States: say what found nothing and the next move.
-            ListRoomEmpty(symbol: "magnifyingglass", title: "No matches for \u{201C}\(terms.text)\u{201D}", message: "Try a street or a phone number.")
+            ListRoomEmpty(symbol: "magnifyingglass", title: "No matches for \u{201C}\(terms.text)\u{201D}",
+                          message: "Try a street or a phone number.",
+                          actionTitle: "Clear search") { model.query = "" }
         }
     }
 
@@ -961,14 +988,19 @@ private struct SearchScreen: View {
         }
     }
 
-    /// 16 to the row's edge, then its leading mark (40 or 22) and the 12 after it.
+    /// 16 to the row's edge, then the uniform 40pt leading lane and the 12 after it.
     private func dividerInset(_ hit: SearchHit) -> CGFloat {
         if typeSize.isAccessibilitySize { return 16 }
-        if hit.jobStatus != nil { return 46 }
-        if case .customer = hit.glyph { return 68 }
-        if case .icon = hit.glyph { return 50 }
-        if case .icon = hit.leading { return 50 }
+        if hasLeadingMark(hit) { return 68 }
         return 16
+    }
+
+    private func hasLeadingMark(_ hit: SearchHit) -> Bool {
+        if hit.jobStatus != nil { return true }
+        if case .customer = hit.glyph { return true }
+        if case .icon = hit.glyph { return true }
+        if case .icon = hit.leading { return true }
+        return false
     }
 
     private func visible(_ group: SearchGroup) -> [SearchHit] {
@@ -982,17 +1014,28 @@ private struct SearchScreen: View {
             session.can("estimate.view", feature: "estimates") && model.estimates == nil ? "estimates" : nil,
             session.can("invoice.view", feature: "invoicing") && model.invoices == nil ? "invoices" : nil,
         ].compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 2) {
-            Label(offline ? "Saved on this phone · no signal" : "Saved on this phone · company search is unavailable",
-                  systemImage: "iphone")
-                .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
-            if !missing.isEmpty {
-                Text("\(missing.joined(separator: " and ").prefix(1).uppercased() + missing.joined(separator: " and ").dropFirst()) aren't saved on this phone yet.")
-                    .font(Theme.font(13)).foregroundStyle(Theme.muted)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(offline ? "Saved on this phone · no signal" : "Saved on this phone · company search is unavailable",
+                      systemImage: "iphone")
+                    .font(Theme.font(13, weight: .medium)).foregroundStyle(Theme.foreground)
+                if !missing.isEmpty {
+                    Text("\(missing.joined(separator: " and ").prefix(1).uppercased() + missing.joined(separator: " and ").dropFirst()) aren't saved on this phone yet.")
+                        .font(Theme.font(13)).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            if model.serverFailed && !offline {
+                Button {
+                    Task { await model.runServer(terms.text, api: api, session: session) }
+                } label: {
+                    Text("Try again").paperButton(.secondary, tone: .quiet)
+                }
+                .buttonStyle(PressStyle())
             }
         }
         .padding(.horizontal, ListRoom.gutter).padding(.top, 8)
-        .accessibilityElement(children: .combine)
     }
 
     /// A result in the List room grammar: the street or name leads (15 Medium, the typed words
@@ -1028,7 +1071,7 @@ private struct SearchScreen: View {
             if hit.amount != nil || hit.status != nil {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 3) {
                     if let amount = hit.amount {
-                        Text(amount).font(Theme.font(14, weight: .medium)).monospacedDigit().foregroundStyle(Theme.foreground)
+                        Text(amount).moneyStyle(.row).foregroundStyle(Theme.foreground)
                     }
                     if let status = hit.status { status }
                 }
@@ -1043,9 +1086,11 @@ private struct SearchScreen: View {
             Group {
                 if case .none = hit.target {
                     label.opacity(0.6)
+                        .accessibilityElement(children: .combine)
                 } else {
                     Button { open(hit) } label: { label }
                         .buttonStyle(RowPressStyle())
+                        .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -1064,12 +1109,12 @@ private struct SearchScreen: View {
         .id(hit.id)
     }
 
-    /// Paper 76's leading lane: a customer's initials on a 40pt circle; a recent search or an
-    /// action keeps its small symbol in a 22pt column. Records otherwise lead with their words.
+    /// Paper 76's leading lane: a uniform 40pt column so job rings, avatars and symbols align.
     @ViewBuilder private func leadingMark(_ hit: SearchHit) -> some View {
         if let job = hit.jobStatus {
-            // Paper 76: a job leads with its status mark (18); VoiceOver hears the word.
+            // Paper 76: a job leads with its status mark (18) centred in the 40pt lane; VoiceOver hears the word.
             StatusGlyph(tone: StatusTone(jobStatus: job.status, hasTime: job.hasTime), label: job.status.statusLabel, size: 18)
+                .frame(width: 40, alignment: .center)
         } else if case .customer(let name) = hit.glyph {
             Text(Self.initials(name)).font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.foreground)
                 .lineLimit(1).minimumScaleFactor(0.7)
@@ -1079,10 +1124,10 @@ private struct SearchScreen: View {
                 .accessibilityHidden(true)
         } else if case .icon(let symbol) = hit.glyph {
             Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                .frame(width: 22).accessibilityHidden(true)
+                .frame(width: 40, alignment: .center).accessibilityHidden(true)
         } else if case .icon(let symbol) = hit.leading {
             Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                .frame(width: 22).accessibilityHidden(true)
+                .frame(width: 40, alignment: .center).accessibilityHidden(true)
         }
     }
 

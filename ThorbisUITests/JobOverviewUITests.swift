@@ -2,10 +2,103 @@ import XCTest
 
 @MainActor
 final class JobOverviewUITests: XCTestCase {
-    /// Waits until an Activity filter chip (`activity-filter-<name>`) reads as the chosen one.
-    private func waitForChosen(_ chip: XCUIElement, timeout: TimeInterval = 5) -> Bool {
-        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: chip)],
+    func testActivityDoneStaysAboveKeyboardWhenScrollingWithoutSavingNote() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "job-activity", "--paper-preview-large-activity"]
+        app.launch()
+        let note = app.descendants(matching: .any)["job-note-field"]
+        XCTAssertTrue(app.thorbisWaitToReach(note, timeout: 20))
+        note.tap()
+        let draft = "Check the rear vent"
+        note.typeText(draft)
+        let done = app.keyboardDoneButton
+        XCTAssertTrue(app.thorbisWaitToReach(done, timeout: 5))
+        XCTAssertTrue(app.keyboardShowing)
+        let before = done.frame
+        let originalY = note.frame.minY
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: note.frame.minX - 20, dy: before.minY - 20))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(note.frame.minY, originalY - 60, "The timeline must actually scroll")
+        XCTAssertTrue(app.keyboardShowing)
+        XCTAssertTrue(app.thorbisWaitToReach(done, timeout: 5))
+        XCTAssertEqual(done.frame.midY, before.midY, accuracy: 2, "Done stays with the keyboard")
+        done.tap()
+        XCTAssertTrue(app.waitForKeyboardToHide())
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(note.value as? String, draft)
+        XCTAssertTrue(app.buttons["job-note-save"].isEnabled, "Done must leave the note unsent")
+    }
+
+    /// Waits for the section or filter to report the new selection.
+    private func waitForChosen(_ button: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: button)],
                        timeout: timeout) == .completed
+    }
+
+    /// Paper 21R: the custom time choice must leave each quick delay visible and tappable.
+    func testRunningLateOffersThreeUsableDelaysAndACustomTime() {
+        continueAfterFailure = false
+        let app = preview("job-running-late")
+        let choices = ["10", "20", "30", "pick"].map { app.buttons["running-late-\($0)"] }
+        XCTAssertTrue(choices[1].waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForChosen(choices[1]))
+        for (button, label) in zip(choices, ["+10 min", "+20 min", "+30 min", "Pick a time"]) {
+            XCTAssertTrue(button.label.contains(label), button.label)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44, label)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, label)
+            XCTAssertTrue(button.isHittable, label)
+        }
+        if app.frame.width <= 430 && abs(choices[0].frame.midY - choices[3].frame.midY) < 1 {
+            // In a phone row the clock and its longer label need more than an equal quarter.
+            XCTAssertGreaterThan(choices[3].frame.width, choices[0].frame.width)
+        }
+        for button in [choices[0], choices[2], choices[3]] {
+            button.tap()
+            XCTAssertTrue(waitForChosen(button))
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["running-late-time"].waitForExistence(timeout: 5))
+        XCTAssertFalse(choices[2].isSelected)
+    }
+
+    func testRunningLateStacksChoicesAtAccessibilitySizes() {
+        continueAfterFailure = false
+        let app = preview("job-running-late", accessibleText: true)
+        let cancel = app.buttons["Cancel"]
+        let heading = app.staticTexts["Running late?"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertFalse(cancel.frame.intersects(heading.frame), "Cancel must not cover the sheet title")
+        var previousBottom: CGFloat = 0
+        for choice in ["10", "20", "30", "pick"] {
+            let button = app.buttons["running-late-\(choice)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            XCTAssertGreaterThanOrEqual(button.frame.minY, previousBottom)
+            XCTAssertGreaterThan(button.frame.width, app.frame.width / 2)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            previousBottom = button.frame.maxY
+        }
+        let custom = app.buttons["running-late-pick"]
+        // The disabled Send explanation wraps at this size. A fixed footer
+        // estimate can leave the choice behind it even when XCTest says hittable.
+        let send = app.buttons["running-late-send"]
+        XCTAssertTrue(send.exists)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<3 where custom.frame.maxY > send.frame.minY - 12 {
+            let start = origin.withOffset(CGVector(dx: app.frame.midX, dy: send.frame.minY - 64))
+            let distance = min(180, custom.frame.maxY - send.frame.minY + 92)
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertLessThanOrEqual(custom.frame.maxY, send.frame.minY)
+        XCTAssertGreaterThanOrEqual(custom.frame.minY, heading.frame.maxY)
+        XCTAssertTrue(custom.isHittable)
+        custom.tap()
+        XCTAssertTrue(waitForChosen(custom))
+        XCTAssertTrue(app.descendants(matching: .any)["running-late-time"].waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled, "A preview without a phone number must not offer to send")
     }
 
     /// Paper 21 and 21A: three sections (Overview, Money, Activity); photos are Activity's Photos
@@ -13,8 +106,8 @@ final class JobOverviewUITests: XCTestCase {
     func testPhotosAreOneChipFromActivityAndTheSectionsStayReachable() {
         continueAfterFailure = false
         let app = preview("job", working: true)
-        let money = app.buttons["job-section-money"]
-        XCTAssertTrue(money.waitForExistence(timeout: 15)); money.tap()
+        let money = thorbisTapStableButton(app, "job-section-money")
+        XCTAssertTrue(waitForChosen(money))
         XCTAssertFalse(app.buttons["job-section-photos"].exists, "Paper's job has three sections")
         for section in ["overview", "money", "activity"] {
             let button = app.buttons["job-section-\(section)"]
@@ -42,20 +135,29 @@ final class JobOverviewUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: money)], timeout: 5), .completed)
     }
 
+    /// At accessibility sizes RecordFilterChips presents a single Show menu.
+    private func activityFilterMenu(in app: XCUIApplication, selected: String,
+                                    file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let menu = app.buttons["record-filter-menu"]
+        if !app.thorbisWaitToReach(menu, timeout: 3) {
+            for _ in 0..<6 where !app.thorbisCanReach(menu) {
+                drag(app, up: true)
+            }
+        }
+        XCTAssertTrue(app.thorbisWaitToReach(menu, timeout: 5), file: file, line: line)
+        XCTAssertTrue(menu.wait(for: \.label, toEqual: "Show, " + selected, timeout: 5), menu.label, file: file, line: line)
+        return menu
+    }
+
     func testPhotosChipIsReachableAtLargeText() {
         continueAfterFailure = false
         let app = preview("job", accessibleText: true, working: true)
         let chooser = app.buttons["job-section-chooser"]
         XCTAssertTrue(chooser.waitForExistence(timeout: 15)); chooser.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "Activity", "job-section-chooser")).firstMatch.tap()
-        let photos = app.buttons["activity-filter-photos"]
-        // The job's own scroll view (on iPad the list column beside it comes first).
-        let content = app.usesTabletLayout ? app.scrollViews.containing(.button, identifier: "activity-filter-photos").firstMatch
-                                           : app.scrollViews.firstMatch
-        XCTAssertTrue(photos.waitForExistence(timeout: 10))
-        for _ in 0..<8 where !photos.isHittable { content.swipeUp() }
-        XCTAssertTrue(photos.isHittable); photos.tap()
-        XCTAssertTrue(waitForChosen(photos, timeout: 10))
+        activityFilterMenu(in: app, selected: "All").tap()
+        menuRow(app, "Photos").tap()
+        _ = activityFilterMenu(in: app, selected: "Photos")
         XCTAssertTrue(chooser.waitForExistence(timeout: 10))
         XCTAssertTrue(chooser.label.contains("Activity"), chooser.label)
         capture(app, name: "Job Photos large text chooser")
@@ -66,9 +168,9 @@ final class JobOverviewUITests: XCTestCase {
     func testReturningFromPhotosKeepsThePreviousActivityFilter() {
         continueAfterFailure = false
         let app = preview("job", working: true)
-        let activity = app.buttons["job-section-activity"]
-        XCTAssertTrue(activity.waitForExistence(timeout: 15)); activity.tap()
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: activity)], timeout: 5), .completed)
+        // The related documents can wrap to a second row while the job loads.
+        let activity = thorbisTapStableButton(app, "job-section-activity")
+        XCTAssertTrue(waitForChosen(activity))
         let notes = app.buttons["activity-filter-notes"]
         let photos = app.buttons["activity-filter-photos"]
         // The job's own scroll view (on iPad the list column beside it comes first).
@@ -82,8 +184,10 @@ final class JobOverviewUITests: XCTestCase {
         XCTAssertTrue(waitForChosen(photos))
         let money = app.buttons["job-section-money"]
         XCTAssertTrue(money.isHittable); money.tap()
+        XCTAssertTrue(waitForChosen(money))
         XCTAssertTrue(activity.isHittable)
         activity.tap()
+        XCTAssertTrue(waitForChosen(activity))
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForChosen(notes), "Activity reopens on the filter chosen before the photos")
     }
@@ -268,17 +372,13 @@ final class JobOverviewUITests: XCTestCase {
             XCTAssertLessThanOrEqual(activity.frame.maxX, app.frame.maxX)
             capture(app, name: accessible ? "Job tabs at large text" : "Job tabs on narrow phone")
             activity.tap()
-            // Paper 21B: Activity's filter chips, "All" first.
-            XCTAssertTrue(app.buttons["activity-filter-all"].waitForExistence(timeout: 10))
+            if accessible {
+                _ = activityFilterMenu(in: app, selected: "All")
+            } else {
+                XCTAssertTrue(waitForChosen(app.buttons["activity-filter-all"], timeout: 10))
+            }
             app.terminate()
         }
-    }
-
-    /// At a fractional origin XCTest can report a 44pt target as 43.99999999999997pt.
-    /// Allow one unit of rounding in the screen coordinates, far below one device pixel.
-    private func checkCustomerTarget(_ frame: CGRect, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertGreaterThanOrEqual(frame.width + frame.maxX.ulp, 44, file: file, line: line)
-        XCTAssertGreaterThanOrEqual(frame.height + frame.maxY.ulp, 44, file: file, line: line)
     }
 
     func testCustomerLinkIsComfortableAndOpensCustomerProfile() {
@@ -298,7 +398,7 @@ final class JobOverviewUITests: XCTestCase {
             if frame.minY <= barBottom { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
         }
         XCTAssertTrue(customer.isHittable)
-        checkCustomerTarget(customer.frame)
+        assertMinimumTarget(customer.frame)
         XCTAssertTrue(customer.label.contains("Danielle Marlowe"))
         customer.tap()
         XCTAssertTrue(app.buttons["Customer actions"].waitForExistence(timeout: 10))
@@ -316,7 +416,7 @@ final class JobOverviewUITests: XCTestCase {
         // Danielle Marlowe. Measure once this launch's customer list has put the short name in.
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "I"), object: customer)], timeout: 15), .completed,
                        customer.label)
-        checkCustomerTarget(customer.frame)
+        assertMinimumTarget(customer.frame)
     }
 
     func testJobOverviewKeepsVisitActionsBeforeCustomerDetails() {
@@ -438,7 +538,7 @@ final class JobOverviewUITests: XCTestCase {
         let more = app.buttons["Job actions"]
         XCTAssertTrue(more.waitForExistence(timeout: 15))
         more.tap()
-        for title in ["Share job", "Customer view", "Add to Calendar", "Copy job ID", "Time and profit", "At this address", "Wrap up,", "Reschedule"] {
+        for title in ["Share job", "Customer view", "Add to Calendar", "Copy job ID", "Job time", "At this address", "Wrap up,", "Reschedule"] {
             let action = button(startingWith: title, in: app)
             XCTAssertTrue(action.waitForExistence(timeout: 5), "Missing More row: \(title)")
             revealMenuRow(action, in: app)
@@ -477,7 +577,11 @@ final class JobOverviewUITests: XCTestCase {
         revealMenuRow(wrap, in: app)
         XCTAssertTrue(wrap.isHittable, "Wrap up must be in reach in the menu sheet")
         wrap.tap()
-        // Paper F5: a job under way wraps up under the visit's steps, its checklist titled "Finish checklist".
+        // The menu dismisses, then the visit pushes its next step. Check the destination
+        // before timing the checklist read so a slow push cannot masquerade as missing work.
+        let steps = app.otherElements["job-field-steps"]
+        XCTAssertTrue(steps.waitForExistence(timeout: 20), "Wrap up must open the visit steps")
+        XCTAssertEqual(steps.value as? String, "Wrap up, step 4 of 5")
         XCTAssertTrue(app.staticTexts["Finish checklist"].waitForExistence(timeout: 5))
     }
 
@@ -555,25 +659,15 @@ final class JobOverviewUITests: XCTestCase {
         XCTAssertTrue(chooser.label.contains("Overview") || chooser.label.contains("On site"), chooser.label)
         chooser.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "Activity", "job-section-chooser")).firstMatch.tap()
-        // Paper 21B: Activity's filters are a row of chips (`activity-filter-<name>`).
-        let photos = app.buttons["activity-filter-photos"]
-        let notes = app.buttons["activity-filter-notes"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 10))
-        for _ in 0..<5 where !photos.isHittable { content.swipeUp() }
-        XCTAssertTrue(photos.isHittable)
-        photos.tap()
-        XCTAssertTrue(waitForChosen(photos, timeout: 10))
+        activityFilterMenu(in: app, selected: "All").tap()
+        menuRow(app, "Photos").tap()
+        let photos = activityFilterMenu(in: app, selected: "Photos")
         XCTAssertTrue(chooser.waitForExistence(timeout: 10))
         XCTAssertTrue(chooser.isHittable, "The chooser must remain reachable on Photos")
         XCTAssertTrue(chooser.label.contains("Activity"), chooser.label)
-        XCTAssertTrue(notes.waitForExistence(timeout: 5))
-        for _ in 0..<5 where !notes.isHittable { content.swipeUp() }
-        XCTAssertTrue(notes.isHittable, "Photos must be able to switch back to notes")
-        notes.tap()
-        // Leaving Photos puts the job's header back above the feed, and the feed builds its rows as
-        // they scroll in: bring the chips back before reading which one is chosen.
-        for _ in 0..<6 where !notes.exists { content.swipeUp() }
-        XCTAssertTrue(waitForChosen(notes))
+        photos.tap()
+        menuRow(app, "Notes").tap()
+        _ = activityFilterMenu(in: app, selected: "Notes")
         // A note's row reads "Note · You"; an empty feed says so.
         let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Note")).firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 10) || app.staticTexts["No activity yet"].exists)

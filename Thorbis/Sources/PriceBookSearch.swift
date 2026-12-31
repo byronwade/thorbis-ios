@@ -400,7 +400,7 @@ struct PriceBookUsageStore {
 
     func load() -> [String: PriceBookUsage] {
         guard let data = defaults.data(forKey: key),
-              let usage = try? JSONDecoder().decode([String: PriceBookUsage].self, from: data) else { return [:] }
+              let usage = try? ThorbisAPICoding.makeDecoder().decode([String: PriceBookUsage].self, from: data) else { return [:] }
         return usage
     }
 
@@ -790,7 +790,7 @@ final class PriceBookCatalog: ObservableObject {
 
     private static func readCache(_ organizationID: String, origin: String, authority: PriceBookAuthority) -> [PriceBookListItem]? {
         guard let url = cacheURL(organizationID), let data = try? Data(contentsOf: url),
-              let cached = try? JSONDecoder().decode(CachedCatalog.self, from: data),
+              let cached = try? ThorbisAPICoding.makeDecoder().decode(CachedCatalog.self, from: data),
               cached.version == 2, cached.origin == origin, cached.actorID == authority.actorID,
               cached.policyVersion == authority.policyVersion, cached.generation == authority.generation else { return nil }
         return cached.items.map {
@@ -802,7 +802,7 @@ final class PriceBookCatalog: ObservableObject {
 
     private static func hasLegacyCache(_ organizationID: String) -> Bool {
         guard let url = cacheURL(organizationID), let data = try? Data(contentsOf: url) else { return false }
-        return (try? JSONDecoder().decode([CachedItem].self, from: data)) != nil ||
+        return (try? ThorbisAPICoding.makeDecoder().decode([CachedItem].self, from: data)) != nil ||
             (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["version"] as? Int == 1
     }
 

@@ -17,7 +17,7 @@ final class InvoicePaymentIntentStore {
         guard let data = defaults.data(forKey: key(organizationID: organizationID, invoiceID: invoiceID)) else {
             return nil
         }
-        return try? JSONDecoder().decode(FieldRecordPaymentRequest.self, from: data)
+        return try? ThorbisAPICoding.makeDecoder().decode(FieldRecordPaymentRequest.self, from: data)
     }
 
     @discardableResult
@@ -58,12 +58,14 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     private let intentStore: InvoicePaymentIntentStore
     private let makeIdempotencyKey: () -> String
     private var acceptedPaymentID: String?
+    private let tapReceiptDefaults: UserDefaults
     private var verifiedHistoryGeneration: UUID?
     private var invoiceReadScope: UUID
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(api: APIClient, invoiceID: String,
          intentStore: InvoicePaymentIntentStore = .shared,
+         tapReceiptDefaults: UserDefaults = .standard,
          makeIdempotencyKey: @escaping () -> String = { UUID().uuidString.lowercased() },
          expectedJobScope: JobDocumentScope? = nil) {
         self.api = api
@@ -71,6 +73,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
         self.invoiceID = invoiceID
         self.expectedJobScope = expectedJobScope
         self.intentStore = intentStore
+        self.tapReceiptDefaults = tapReceiptDefaults
         self.makeIdempotencyKey = makeIdempotencyKey
     }
 
@@ -144,7 +147,8 @@ final class InvoicePaymentCollectionModel: ObservableObject {
     /// receipt nor a zero invoice balance proves that this particular card was recorded.
     func hasRecordedCardPresentPayment(_ intent: CardPresentIntent) -> Bool {
         guard historyComplete, !isLoading, loadError == nil,
-              verifiedHistoryGeneration == api.requestGeneration, let invoice,
+              verifiedHistoryGeneration == api.requestGeneration, !offlineCopy,
+              invoiceReadScope == api.savedCopyScopeRevision, let invoice,
               paymentTotalCents == invoice.amountPaid,
               UUID(uuidString: intent.attemptId) != nil,
               intent.amount.amount > 0, intent.amount.currency == invoice.currency else { return false }
@@ -178,6 +182,10 @@ final class InvoicePaymentCollectionModel: ObservableObject {
         payments = []
         defer {
             isLoading = false
+            if historyComplete, !offlineCopy, let invoice {
+                TapToPayController.reconcile(invoiceID: invoiceID, organizationID: invoice.organizationId,
+                                             defaults: tapReceiptDefaults, recorded: hasRecordedCardPresentPayment)
+            }
             let waiters = loadWaiters
             loadWaiters.removeAll()
             waiters.forEach { $0.resume() }
@@ -364,7 +372,7 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             let accepted = try await api.recordFieldPayment(invoiceID, request: request)
             guard accepted.idempotencyKey == request.idempotencyKey else {
                 throw Problem(title: "Payment receipt did not match the recorded request", status: nil,
-                              detail: "Retry safely to retrieve the receipt for this payment intent.")
+                              detail: "Retry safely to retrieve the receipt for this payment request.")
             }
             acceptedPaymentID = accepted.id
             await load()
@@ -416,6 +424,7 @@ struct InvoicePaymentsSection: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var outbox: FieldOutbox
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedPayment: FieldPaymentRecord?
     @State private var didOpenRefundPreview = false
 
@@ -444,23 +453,30 @@ struct InvoicePaymentsSection: View {
                     .accessibilityElement(children: .combine)
                     if model.canOfferCollection, session.can("invoice.payment.create", feature: "payments") {
                         Button(action: onCollectPayment) {
-                            Text("Record payment").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.brandText)
+                            Text("Record payment").font(Theme.font(14, weight: .semibold)).foregroundStyle(Theme.foreground)
                                 .frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
                         .disabled(!model.canRecordPayment)
+                        .accessibilityHint(model.collectBlockedReason ?? "")
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                if let blocked = model.collectBlockedReason, model.canOfferCollection,
+                   session.can("invoice.payment.create", feature: "payments") {
+                    Text(blocked).font(Theme.font(13)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4).padding(.top, 6)
+                }
             } else {
                 SectionHeader(title: "Payments", count: model.payments.isEmpty ? nil : model.payments.count) {
                     if model.canOfferCollection, session.can("invoice.payment.create", feature: "payments") {
                         Button(action: onCollectPayment) {
                             Image(systemName: "plus")
                                 .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(Theme.brandText)
+                                .foregroundStyle(Theme.foreground)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -468,16 +484,15 @@ struct InvoicePaymentsSection: View {
                         .disabled(!model.canRecordPayment)
                         .padding(.vertical, -6)
                         .accessibilityLabel("Record payment")
+                        .accessibilityHint(model.collectBlockedReason ?? "")
                     }
                 }
                 .padding(.bottom, 2)
 
                 Well {
                     if let loadError = model.loadError {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ErrorBanner(message: loadError) { await model.load() }
-                        }
-                        .padding(15)
+                        ErrorBanner(message: loadError, action: .init(title: String(localized: "Try again"), run: { await model.load() }), outer: 0)
+                            .padding(12)
                     } else if model.isLoading && !model.historyComplete {
                         SkeletonRows(count: 2, leading: false, inset: 15)
                             .padding(.vertical, 8)
@@ -565,26 +580,32 @@ struct InvoicePaymentsSection: View {
 
     /// A cash or check payment taken on this phone and waiting to record: same row, no detail.
     private func waitingRow(_ waiting: OutboxEntry.PaymentPayload) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(waiting.method.capitalized) received")
                     .font(Theme.font(16, weight: .medium))
                     .foregroundStyle(Theme.foreground)
                 WaitingToSyncLabel(text: "Records when you're back online")
             }
-            Spacer(minLength: 8)
+            if !stacked { Spacer(minLength: 8) }
             Text(money(waiting.amountCents, currency: invoice.currency))
-                .font(Theme.rowAmountFont(16))
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .moneyStyle(.row)
                 .foregroundStyle(Theme.foreground)
         }
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
     /// Paper v2 row (16 Medium over 14 muted): the method and when on the left; the tabular amount over the status word on the right.
     private func paymentRow(_ payment: FieldPaymentRecord) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text(FieldPaymentMethod(rawValue: payment.method)?.displayName ?? payment.method.statusLabel)
                     .font(Theme.font(16, weight: .medium))
@@ -594,18 +615,18 @@ struct InvoicePaymentsSection: View {
                     .monospacedDigit()
                     .foregroundStyle(Theme.muted)
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 3) {
+            if !stacked { Spacer(minLength: 8) }
+            VStack(alignment: stacked ? .leading : .trailing, spacing: 3) {
                 let amount = payment.netAmount ?? payment.amount
                 Text(money(amount.amount, currency: amount.currency))
-                    .font(Theme.rowAmountFont(16))
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .moneyStyle(.row)
                     .foregroundStyle(Theme.foreground)
                 StatusLabel(tone: payment.status == .refunded || payment.isPartlyRefunded ? .cancelled : .done,
                             word: payment.statusWord(kept: "Received"), emphasis: .quiet)
             }
         }
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows payment details")
@@ -667,6 +688,7 @@ private struct InvoicePaymentDetailSheet: View {
     let onRefundCompleted: () async -> Void
     @StateObject private var refundModel: InvoicePaymentRefundModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmDiscard = false
     #if DEBUG
     @State private var previewRefundForm = false
@@ -709,8 +731,7 @@ private struct InvoicePaymentDetailSheet: View {
                             statusPill
                         }
                         Text(money(refundModel.payment.amount.amount, currency: refundModel.payment.amount.currency))
-                            .font(Theme.font(34, weight: .bold)).monospacedDigit().tracking(-1)
-                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .moneyStyle(.hero)
                         Text(headerLine)
                             .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -718,6 +739,7 @@ private struct InvoicePaymentDetailSheet: View {
                     .padding(.horizontal, 4).padding(.bottom, 4)
                     .accessibilityElement(children: .combine)
 
+                    let hasRefund = (refundModel.payment.refundedAmount ?? 0) > 0
                     PaperCard {
                         VStack(spacing: 0) {
                             detailRow("Method", methodName)
@@ -725,8 +747,10 @@ private struct InvoicePaymentDetailSheet: View {
                                 WellDivider(leading: 0)
                                 detailRow("Refunded", "\u{2212}\(money(refundedAmount, currency: refundModel.payment.amount.currency))")
                             }
-                            WellDivider(leading: 0)
-                            netRow
+                            if hasRefund {
+                                WellDivider(leading: 0)
+                                netRow
+                            }
                         }
                         .padding(.horizontal, PaperCardMetrics.inset)
                     }
@@ -768,7 +792,7 @@ private struct InvoicePaymentDetailSheet: View {
                     if let intent = refundModel.intent {
                         if intent.state == .draft {
                             if !canRefund || !refundModel.isIntentStoreReady {
-                                Text("A refund reason is saved, but the current workspace access or secure storage is unavailable.")
+                                Text("A refund reason is saved, but this phone couldn't save the refund key or your role can't refund right now.")
                                     .font(Theme.font(13))
                                     .foregroundStyle(Theme.muted)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -843,27 +867,35 @@ private struct InvoicePaymentDetailSheet: View {
 
     /// A Paper 39M card row: the label in 16 on the left, its value in 16 muted on the right, 52 tall.
     private func detailRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
             Text(label).font(Theme.font(16)).foregroundStyle(Theme.foreground)
-            Spacer(minLength: 8)
+            if !stacked { Spacer(minLength: 8) }
             Text(value).font(Theme.font(16)).monospacedDigit().foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.trailing)
+                .multilineTextAlignment(stacked ? .leading : .trailing)
         }
-        .frame(minHeight: 52)
+        .padding(.vertical, stacked ? 10 : 0)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    /// What was received after any refund: 16 Semibold against 16 Bold, green while money was kept.
+    /// What was received after any refund: 16 Semibold against 16 Bold in ink.
     private var netRow: some View {
         let net = refundModel.payment.netAmount ?? refundModel.payment.amount
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
             Text("Net").font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
-            Spacer(minLength: 8)
+            if !stacked { Spacer(minLength: 8) }
             Text(money(net.amount, currency: net.currency))
-                .font(Theme.font(16, weight: .bold)).monospacedDigit()
+                .moneyStyle(.row)
                 .foregroundStyle(Theme.foreground)
         }
-        .frame(minHeight: 52)
+        .padding(.vertical, stacked ? 10 : 0)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -958,6 +990,7 @@ private struct InvoicePaymentRefundForm: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .scrollDismissesKeyboard(.interactively)
+        .keyboardDoneButton()
         .safeAreaInset(edge: .bottom) {
             if showsReasonForm {
                 // Paper 39I: how long a card refund takes in 13 muted over the brand commit, its word
@@ -999,16 +1032,6 @@ private struct InvoicePaymentRefundForm: View {
         // Paper 39I: "Refund" as the large title. Refund issued (39S) has none: the check leads.
         .navigationTitle(model.didComplete ? "" : "Refund")
         .navigationBarTitleDisplayMode(model.didComplete ? .inline : .large)
-        .toolbar {
-            ThorbisToolbarItem(placement: .topBarTrailing) {
-                // Refund issued has its own brand Done under the page.
-                if !model.didComplete {
-                    Button("Done") { dismiss() }
-                        .frame(minWidth: 44, minHeight: 44)
-                        .disabled(model.isSubmitting)
-                }
-            }
-        }
         .interactiveDismissDisabled(model.isSubmitting)
         #if DEBUG
         .task {
@@ -1162,7 +1185,7 @@ private struct InvoicePaymentRefundForm: View {
                     Text("Refunded").foregroundStyle(Theme.subtle)
                     Spacer(minLength: 8)
                     Text("\u{2212}\(amountText)").font(Theme.font(15, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(Theme.destructive)
+                        .foregroundStyle(Theme.foreground)
                 }
             }
             .font(Theme.font(15))
@@ -1251,7 +1274,7 @@ private struct InvoicePaymentRefundStatusPanel: View {
         switch state {
         case .draft: "The reason is saved securely on this device."
         case .pending: "The refund has been accepted and is still processing. Check again to refresh its status."
-        case .reconciliationRequired: "Thorbis needs to reconcile the refund before it can be confirmed. Check again to refresh its status."
+        case .reconciliationRequired: "Thorbis needs to confirm the refund status before marking it complete. Check again to refresh its status."
         case .uncertain: "The last request didn\u{2019}t confirm whether the refund went through. Sending again uses the same reason, so Thorbis treats it as the same refund."
         }
     }
@@ -1320,7 +1343,11 @@ struct InvoicePaymentCollectionSheet: View {
             && (last == nil || last == .paymentLink)
         _option = State(initialValue: offlineOpening ? .cash : InvoiceCollectionOption.initial(
             pendingMethod: model.pendingRequest?.method, lastUsed: last))
-        _tapToPayController = StateObject(wrappedValue: TapToPayController(invoiceID: invoice.id))
+        _tapToPayController = StateObject(wrappedValue: TapToPayController(invoiceID: invoice.id, organizationID: invoice.organizationId))
+    }
+
+    private var isPaymentBusy: Bool {
+        isCreatingPayLink || model.isRecording || tapToPay?.busy == true
     }
 
     private var amountCents: Int? {
@@ -1342,6 +1369,13 @@ struct InvoicePaymentCollectionSheet: View {
                     // iPhone can take cards, the other ways as one card of rows, the receipt row, then
                     // the one brand commit. A record method (39H) shows its amount well inline.
                     VStack(alignment: .leading, spacing: 20) {
+                        if paid == nil && typeSize.isAccessibilitySize {
+                            Text("Collect payment")
+                                .font(Theme.heading(weight: .medium))
+                                .foregroundStyle(Theme.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                         amountHero
                         if showsTapToPayCard { tapToPayCard }
                         if hasLockedIntent || model.waitingForProjection {
@@ -1355,7 +1389,7 @@ struct InvoicePaymentCollectionSheet: View {
                             }
                         }
                         paymentOptions
-                        if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection { amountField.id("payment-amount") }
+                        if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection && !tapToPayController.blocksOtherMethods { amountField.id("payment-amount") }
                         receiptRow
                         if let payLinkError { ErrorBanner(message: payLinkError) }
                         if let paymentError = model.paymentError, !hasLockedIntent, !model.waitingForProjection {
@@ -1386,14 +1420,15 @@ struct InvoicePaymentCollectionSheet: View {
             .keyboardDoneButton()
             .background(Theme.canvas)
             .foregroundStyle(Theme.foreground)
-            .navigationTitle(paid == nil ? "Collect payment" : "")
+            .navigationTitle(paid == nil && !typeSize.isAccessibilitySize ? "Collect payment" : "")
             // Paper 39: "Collect payment" as the large title under the circle row. Paid (F6) has no
-            // title: the check and the amount lead.
-            .navigationBarTitleDisplayMode(paid == nil ? .large : .inline)
+            // title: the check and the amount lead. At AX sizes the title renders in the scroll view so it wraps.
+            .navigationBarTitleDisplayMode(paid == nil && !typeSize.isAccessibilitySize ? .large : .inline)
             .toolbar {
                 // Paper 39: the 44 back circle on the card tone at top left closes the sheet.
                 ThorbisToolbarItem(placement: .topBarLeading) {
                     PaperCircleButton(symbol: "xmark", label: "Close", size: 44, fill: Theme.card) { dismiss() }
+                        .disabled(isPaymentBusy)
                 }
             }
             .thorbisDestination(isPresented: $showPayLinkShare) {
@@ -1402,6 +1437,7 @@ struct InvoicePaymentCollectionSheet: View {
                     invoiceReference: invoiceReference, customerName: customerName, isCreating: isCreatingPayLink,
                     canCreate: session.can("invoice.payment.create", feature: "payments") && model.canRecordPayment && !isCreatingPayLink,
                     error: payLinkError,
+                    linkByText: linkByText,
                     onCreate: {
                         amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
                         Task { await createPayLink() }
@@ -1414,7 +1450,9 @@ struct InvoicePaymentCollectionSheet: View {
                             actions: [ThorbisConfirmAction(primaryTitle) { Task { await recordPayment() } }])
             .task {
                 // Open on the iPhone reader when this workspace and phone can take cards in person.
-                if tapToPayAvailable && model.pendingRequest == nil && !offline && !paymentWaiting
+                if tapToPayController.isRecordingPending {
+                    option = .tapToPay
+                } else if tapToPayAvailable && model.pendingRequest == nil && !offline && !paymentWaiting
                     && InvoiceCollectionOption.lastUsed == nil { option = .tapToPay }
                 await loadReceiptDestination()
 #if DEBUG
@@ -1434,6 +1472,7 @@ struct InvoicePaymentCollectionSheet: View {
 #endif
             }
         }
+        .interactiveDismissDisabled(isPaymentBusy)
     }
 
     /// Paper 39: "INV-002209 · customer" in 15 muted over the amount in the largest size, on
@@ -1445,16 +1484,23 @@ struct InvoicePaymentCollectionSheet: View {
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .accessibilityIdentifier("collect-payment-invoice")
             // MF-01: the amount being collected is the screen.
-            Text(money(amountCents ?? model.pendingRequest?.amount.amount ?? model.collectableCents ?? 0, currency: invoice.currency))
+            let knownBalance = model.historyComplete && model.loadError == nil
+            let heroAmount = knownBalance
+                ? (amountCents ?? model.pendingRequest?.amount.amount ?? model.collectableCents)
+                : model.pendingRequest?.amount.amount
+            Text(heroAmount.map { money($0, currency: invoice.currency) } ?? "—")
                 .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .contentTransition(.numericText())
-                .accessibilityLabel("Collecting \(money(amountCents ?? model.collectableCents ?? 0, currency: invoice.currency))")
+                .accessibilityLabel(heroAmount.map { "Collecting \(money($0, currency: invoice.currency))" } ?? "Checking balance due")
             // Only when collecting part of it (Paper 39T): what's due on the invoice, in 15 under the amount.
-            if amountCents != model.outstandingCents {
-                Text("of \(money(model.outstandingCents ?? 0, currency: invoice.currency)) due")
+            if !knownBalance {
+                Text(model.loadError == nil ? "Checking balance…" : "Couldn\u{2019}t verify balance")
+                    .font(Theme.font(15)).foregroundStyle(Theme.muted)
+            } else if amountCents != model.outstandingCents, let due = model.outstandingCents {
+                Text("of \(money(due, currency: invoice.currency)) due")
                     .font(Theme.font(15)).monospacedDigit().foregroundStyle(Theme.subtle)
-                        .accessibilityLabel("Balance due \(money(model.outstandingCents ?? 0, currency: invoice.currency))")
+                        .accessibilityLabel("Balance due \(money(due, currency: invoice.currency))")
             }
             if model.waitingCents > 0 {
                 // OF-08: what's waiting to record isn't paid yet, but it can't be collected twice.
@@ -1510,19 +1556,21 @@ struct InvoicePaymentCollectionSheet: View {
         }
     }
 
-    /// A Paper 39T amount chip ("Full $340.00", "Half $170.00"): 15 Semibold on a card pill, in the
-    /// brand tone while the field holds that amount. It fills the field; the commit still checks it.
+    /// Label-only amount quick-pick chip ("Full balance", "Half (50%)") so money never renders <15pt.
     private func amountChip(_ word: String, cents: Int) -> some View {
         let selected = amountCents == cents
+        let display = word == "Full" ? "Full balance" : "Half (50%)"
         return Button {
             amountText = paymentAmountText(cents)
             amountError = nil
         } label: {
-            Text("\(word) \(money(cents, currency: invoice.currency))")
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(display)
+                .lineLimit(1)
                 .choiceChip(isOn: selected)
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(display)
+        .accessibilityValue(money(cents, currency: invoice.currency))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1544,7 +1592,8 @@ struct InvoicePaymentCollectionSheet: View {
         case .preparing: "Getting ready…"
         case .waitingForCard: "Hold card near your phone"
         case .processing: "Processing…"
-        case .recording: "Approved · recording payment"
+        case .recording: "Checking payment status…"
+        case .recordingPending: "Payment status pending"
         case .paid: "Paid"
         case .unavailable: "Choose another payment method"
         default: "Tap to Pay on iPhone"
@@ -1561,19 +1610,16 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func charge() async {
-        let tapToPay = tapToPayController
-        // What the Charge button said, read before the invoice reloads with the payment in it.
-        let charging = min(model.collectableCents ?? 0, 1_000_000_000_000)
-        await tapToPay.charge(api: api) { [model] intent in
+        let read = SessionRead(session)
+        // The controller routes a pending charge to a read-only status check.
+        await tapToPayController.charge(api: api) { [model] intent in
             await model.load()
-            return model.hasRecordedCardPresentPayment(intent)
+            return read.isCurrent(session) && model.hasRecordedCardPresentPayment(intent)
         }
-        if tapToPay.phase == .paid {
-            InvoiceCollectionOption.lastUsed = nil
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            // Paper F6: Paid and the next stop, instead of closing.
-            paid = PaidSummary(amountCents: charging, method: "Card \u{00B7} Tap to Pay")
-        }
+        guard read.isCurrent(session), let amount = tapToPayController.verifiedAmount,
+              amount.currency == invoice.currency else { return }
+        InvoiceCollectionOption.lastUsed = nil
+        paid = PaidSummary(amountCents: amount.amount, method: "Card \u{00B7} Tap to Pay")
     }
 
     /// Paper 39: the Tap to Pay card leads when this iPhone can take cards in person. It is the
@@ -1635,7 +1681,7 @@ struct InvoicePaymentCollectionSheet: View {
     /// chosen method does.
     private var paymentOptions: some View {
         let locked = hasLockedIntent || model.waitingForProjection
-        let off = locked || !session.can("invoice.payment.create", feature: "payments") || !model.canRecordPayment
+        let off = locked || tapToPayController.blocksOtherMethods || !session.can("invoice.payment.create", feature: "payments") || !model.canRecordPayment
         // OF-09: card, link and Tap to Pay need signal; they also wait while cash or check is
         // still recording, since they charge the whole balance (OF-08).
         let needsSignalOff = off || offline
@@ -1650,7 +1696,6 @@ struct InvoicePaymentCollectionSheet: View {
                     option = .paymentLink
                     amountText = paymentAmountText(min(model.collectableCents ?? 0, 1_000_000_000_000))
                 }
-                .accessibilityLabel("Card · send payment link")
                 methodRow("Text a pay link", glyph: .payLink,
                           selected: option == .paymentLink && linkByText, busy: isCreatingPayLink && linkByText, off: linkOff, divider: true) {
                     linkByText = true
@@ -1777,14 +1822,19 @@ struct InvoicePaymentCollectionSheet: View {
 
     private var footer: some View {
         VStack(spacing: 6) {
-            if option == .tapToPay, case .failed(let message) = tapToPay?.phase {
+        if case .recordingPending(let message) = tapToPayController.phase {
+            Text(message)
+                .font(Theme.font(13))
+                .foregroundStyle(Theme.foreground)
+                .multilineTextAlignment(.center)
+        } else if option == .tapToPay, case .failed(let message) = tapToPay?.phase {
                 Text(message)
                     .font(Theme.font(13))
                     .foregroundStyle(Theme.foreground)
                     .multilineTextAlignment(.center)
             }
             // Paper 39H: a record method says it charges nothing, over the commit.
-            if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection {
+            if option.takesCustomAmount && !hasLockedIntent && !model.waitingForProjection && !tapToPayController.blocksOtherMethods {
                 Text("This does not charge the customer.")
                     .font(Theme.font(13)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
@@ -1811,15 +1861,19 @@ struct InvoicePaymentCollectionSheet: View {
         .background(Theme.canvas)
     }
 
+    static func payLinkCommitTitle(linkByText: Bool) -> String {
+        linkByText ? "Create & text pay link" : "Show scan code"
+    }
+
     private var primaryTitle: String {
-        if model.waitingForProjection { return "Check payment status" }
+        if model.waitingForProjection || tapToPay?.isRecordingPending == true { return "Check payment status" }
         if hasLockedIntent { return "Check payment status" }
         switch option {
         case .tapToPay:
             if case .failed = tapToPay?.phase { return "Try again" }
             return "Charge \(money(model.collectableCents ?? 0, currency: invoice.currency))"
         case .paymentLink:
-            return "Create payment link"
+            return Self.payLinkCommitTitle(linkByText: linkByText)
         case .cash:
             return amountCents.map { "Record \(money($0, currency: invoice.currency)) cash received" } ?? "Record cash received"
         case .check:
@@ -1835,6 +1889,9 @@ struct InvoicePaymentCollectionSheet: View {
     /// The amount is not a reason: it's checked when they press (design.thorbis.com "Don't lock the commit").
     private var blockedReason: String? {
         guard !canSubmit, !model.isRecording, !model.isLoading, !isCreatingPayLink, tapToPay?.busy != true else { return nil }
+        if tapToPayController.isRecordingPending {
+            return offline ? "Reconnect to check the card payment." : "Ask the office to check this payment."
+        }
         if !session.can("invoice.payment.create", feature: "payments") { return "Your role can't take payments. Ask your office." }
         if !model.canRecordPayment { return "This invoice can't take a payment right now." }
         if offline && option != .cash && option != .check { return "Without signal, record cash or check. They record when you're back online." }
@@ -1851,6 +1908,12 @@ struct InvoicePaymentCollectionSheet: View {
 
     private var canSubmit: Bool {
         guard !model.isRecording, !model.isLoading, !isCreatingPayLink else { return false }
+        if tapToPayController.blocksOtherMethods {
+            // The verified payment may have left a zero balance. Reconciliation
+            // is a read and must not depend on having another chargeable amount.
+            return tapToPayController.isRecordingPending && !offline &&
+                session.can("invoice.view", feature: "payments") && session.activeOrganization?.id == invoice.organizationId
+        }
         if model.waitingForProjection { return true }
         guard session.can("invoice.payment.create", feature: "payments"), model.canRecordPayment else { return false }
         if offline && option != .cash && option != .check { return false }
@@ -1889,6 +1952,12 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func submit() async {
+        guard canSubmit else { return }
+        // A persisted receipt wins over a remembered selection or a late tap.
+        if tapToPayController.isRecordingPending {
+            await charge()
+            return
+        }
         if model.waitingForProjection {
             await model.load()
             if !model.waitingForProjection { dismiss() }
@@ -1916,7 +1985,7 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func recordPayment() async {
-        guard let amountCents, let method = option.recordedMethod else { return }
+        guard !tapToPayController.blocksOtherMethods, let amountCents, let method = option.recordedMethod else { return }
         let waitingBefore = model.waitingCents
         let accepted = await model.record(amountCents: amountCents, method: method)
         if accepted {
@@ -1978,9 +2047,9 @@ struct InvoicePaymentCollectionSheet: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 4) {
-                    PaperIcon(.check, size: 30, color: Theme.success)
+                    PaperIcon(.check, size: 30, color: Theme.statusDone)
                         .frame(width: 72, height: 72)
-                        .background(Theme.statusDone.opacity(0.22), in: Circle())
+                        .background(Theme.fill, in: Circle())
                     Text(money(paid.amountCents, currency: invoice.currency))
                         .font(Theme.paymentAmountFont()).tracking(Theme.paymentAmountTracking)
                         .foregroundStyle(Theme.foreground)
@@ -2003,24 +2072,36 @@ struct InvoicePaymentCollectionSheet: View {
                 .padding(.top, 4)
                 // Paper 39A has no invoice card: the line above names the invoice. One stays only while
                 // a balance is still due, so a part payment never reads as settled.
-                if !settled { PaperSection(jobDone ? "Job closed" : "Invoice") {
-                    HStack(spacing: 12) {
-                        Text("Invoice \(invoiceReference)")
-                            .font(Theme.font(16, weight: .medium)).monospacedDigit()
-                            .foregroundStyle(Theme.foreground)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let balanceWord {
-                            Text(balanceWord)
-                                .font(Theme.font(17, weight: .semibold)).monospacedDigit()
+                if !settled {
+                    PaperSection(jobDone ? "Job closed" : "Invoice") {
+                        HStack(spacing: 12) {
+                            Text("Invoice \(invoiceReference)")
+                                .font(Theme.font(16, weight: .medium)).monospacedDigit()
                                 .foregroundStyle(Theme.foreground)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let balanceWord {
+                                Text(balanceWord)
+                                    .moneyStyle(.row)
+                                    .foregroundStyle(Theme.foreground)
+                            }
                         }
+                        .padding(.horizontal, PaperCardMetrics.inset)
+                        .frame(minHeight: 60)
+                        .accessibilityElement(children: .combine)
                     }
-                    .padding(.horizontal, PaperCardMetrics.inset)
-                    .frame(minHeight: 60)
-                    .accessibilityElement(children: .combine)
-                } }
+                    if let due = model.collectableCents, due > 0 {
+                        Button {
+                            amountText = paymentAmountText(due)
+                            self.paid = nil
+                        } label: {
+                            Text("Collect remaining \(money(due, currency: invoice.currency))")
+                                .paperButton(.secondary, tone: .quiet, fills: true)
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityIdentifier("payment-collect-remaining")
+                    }
+                }
                 // Paper 39A: where the receipt goes, when the customer has an email on file.
                 if let receiptDestination { paidReceiptCard(receiptDestination) }
                 // Paper 39A "While you are here": what the job screen can open next.
@@ -2107,7 +2188,7 @@ struct InvoicePaymentCollectionSheet: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(Theme.font(14, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(Theme.brandText)
+                .foregroundStyle(Theme.muted)
             Text(street ?? job.title)
                 .font(Theme.font(22, weight: .bold)).tracking(-0.2)
                 .foregroundStyle(Theme.foreground)
@@ -2123,11 +2204,14 @@ struct InvoicePaymentCollectionSheet: View {
         .accessibilityIdentifier("payment-next-stop")
     }
 
-    /// Paper F6's footer: the solid brand commit, 60 tall, "On my way to <street>", under a quiet
-    /// Done. Without a next stop (or a move the server allows) Done is the one commit.
+    /// Paper F6's footer: keep Finish job primary whenever the job is still open; offer "On my way"
+    /// to the next stop only once the job is completed (or when the opener has no finish action).
     private var paidFooter: some View {
-        VStack(spacing: 10) {
-            if let job = nextStop, canStartNextStop {
+        let jobDone = invoice.jobId.flatMap { id in store.jobs.first { $0.id == id } }?.status == "completed"
+        return VStack(spacing: 10) {
+            if onFinishJob != nil, !jobDone {
+                finishOrDoneButton
+            } else if let job = nextStop, canStartNextStop {
                 Button { dismiss() } label: { RimmedButtonLabel(title: "Done", symbol: "checkmark") }
                     .buttonStyle(PressStyle())
                     .disabled(startingNextStop)
@@ -2142,7 +2226,7 @@ struct InvoicePaymentCollectionSheet: View {
                         Text(onMyWayTitle(job))
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .paperButton(.field, tone: .ink, fills: true)
+                    .paperButton(.commit, tone: .ink, fills: true)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(startingNextStop)
@@ -2191,7 +2275,7 @@ struct InvoicePaymentCollectionSheet: View {
     }
 
     private func createPayLink() async {
-        guard session.can("invoice.payment.create", feature: "payments"),
+        guard !tapToPayController.blocksOtherMethods, session.can("invoice.payment.create", feature: "payments"),
               model.canRecordPayment, !paymentWaiting, model.outstandingCents == amountCents else { return }
         isCreatingPayLink = true
         defer { isCreatingPayLink = false }

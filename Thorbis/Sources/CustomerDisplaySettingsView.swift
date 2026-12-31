@@ -57,6 +57,7 @@ struct CustomerDisplaySettingsView: View {
     @State private var error: String?
 
     private var canEdit: Bool { session.can("organization.settings.edit") }
+    private var hasReviewRequests: Bool { canEdit && session.isFeatureOn(AlphaFeature.jobTexts) }
     private var hasNotices: Bool { MenuItem.notices.permitted(session) }
     private var facts: CustomerDisplayFacts {
         CustomerDisplayFacts(profile: profile, organizationName: session.activeOrganization?.name)
@@ -103,12 +104,14 @@ struct CustomerDisplaySettingsView: View {
             }
             .buttonStyle(RowPressStyle())
             .accessibilityIdentifier("customer-display-company")
-            divider
-            NavigationLink { ReviewRequestsView().thorbisBackButton() } label: {
-                row("star.bubble", "Review requests", facts.reviewSummary)
+            if hasReviewRequests {
+                divider
+                NavigationLink { ReviewRequestsView().thorbisBackButton() } label: {
+                    row("star.bubble", "Review requests", facts.reviewSummary)
+                }
+                .buttonStyle(RowPressStyle())
+                .accessibilityIdentifier("customer-display-reviews")
             }
-            .buttonStyle(RowPressStyle())
-            .accessibilityIdentifier("customer-display-reviews")
         }
         if hasNotices {
             if canEdit { divider }

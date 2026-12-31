@@ -43,7 +43,7 @@ final class ScopedRecordFavorites: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.byOwner = defaults.data(forKey: Self.storageKey)
-            .flatMap { try? JSONDecoder().decode([String: [Entry]].self, from: $0) } ?? [:]
+            .flatMap { try? ThorbisAPICoding.makeDecoder().decode([String: [Entry]].self, from: $0) } ?? [:]
     }
 
     /// The app's favorites live in the standard defaults. A UI test that has to carry a favorite

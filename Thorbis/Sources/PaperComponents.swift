@@ -202,6 +202,20 @@ struct PaperCircleLabel: View {
     }
 }
 
+extension View {
+    /// Indicate more choices at the trailing edge only while some remain offscreen.
+    func paperTrailingScrollFade(_ more: Binding<Bool>) -> some View {
+        onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 1
+        } action: { _, value in
+            more.wrappedValue = value
+        }
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0.88),
+                                     .init(color: more.wrappedValue ? .clear : .black, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
+    }
+}
+
 /// Segment tabs: quiet words on a track, the chosen one raised on its own tile.
 struct PaperTabs: View {
     let options: [String]
@@ -294,14 +308,7 @@ struct PaperTabs: View {
                             row(padding: explicitScrollControl ? 6 : 12).padding(.horizontal, Theme.gutter - 4)
                         }
                         .scrollIndicators(.hidden)
-                        .onScrollGeometryChange(for: Bool.self) { geometry in
-                            geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 1
-                        } action: { _, value in
-                            moreTrailing = value
-                        }
-                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.88),
-                                                     .init(color: moreTrailing ? .clear : .black, location: 1)],
-                                             startPoint: .leading, endPoint: .trailing))
+                        .paperTrailingScrollFade($moreTrailing)
                         .onChange(of: selection) { _, value in
                             withMotion(.easeOut(duration: 0.2)) { proxy.scrollTo(value, anchor: .center) }
                         }
@@ -756,6 +763,7 @@ struct OfflineBanner: View {
     @Environment(\.savedWorkReviewReturnToRoot) private var returnToReview
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var reviewScope: SavedWorkScope?
+    @State private var showSyncedBeat = false
 
     private var scope: SavedWorkScope? { .capture(session: session, api: api, media: media, outbox: outbox) }
     private var reviewIsCurrent: Bool { reviewScope?.isCurrent(session: session, api: api, media: media, outbox: outbox) ?? true }
@@ -766,7 +774,6 @@ struct OfflineBanner: View {
                      commandsSyncing: outbox.syncing, jobs: store.jobs, listingWarning: media.storageWarning ?? outbox.storageWarning)
     }
     var body: some View {
-        let waiting = outbox.waitingCount
         Group {
             if let state = snapshot, state.hasPendingWork {
                 Button {
@@ -783,11 +790,21 @@ struct OfflineBanner: View {
             } else if session.isOffline {
                 banner(symbol: "icloud.slash", tone: .warning,
                        text: "Offline · showing \(store.cachedAt.map { "work saved " + $0.formatted(.relative(presentation: .named)) } ?? "your last copy")", trailing: nil)
+            } else if showSyncedBeat {
+                banner(symbol: "checkmark.circle", tone: .success,
+                       text: String(localized: "Back online · all changes synced"), trailing: nil)
             }
         }
         .padding(.horizontal, PaperCardMetrics.margin).padding(.bottom, 10)
         .sheet(item: $reviewScope) { value in SheetSurface { SavedWorkReviewView(scope: value) } }
         .onChange(of: reviewIsCurrent) { _, valid in if !valid { reviewScope = nil } }
+        .task(id: outbox.lastSyncSent) {
+            guard outbox.lastSyncSent > 0, !session.isOffline, snapshot?.hasPendingWork != true else { return }
+            showSyncedBeat = true
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            showSyncedBeat = false
+        }
         #if DEBUG
         .task { await PaperPreview.activateSavedWorkScenario(session: session) }
         #endif
@@ -802,17 +819,26 @@ struct OfflineBanner: View {
     private func summary(_ state: SavedWorkSnapshot) -> String {
         if state.hasListingWarning { return String(localized: "Saved work needs checking") }
         if state.attentionCount > 0 { return String(localized: "Saved work needs attention") }
-        if session.isOffline { return String(localized: "Offline · changes save on this phone") }
+        if session.isOffline {
+            if let saved = store.cachedAt {
+                return String(localized: "Offline · saved \(saved.formatted(.relative(presentation: .named))) · changes save here")
+            }
+            return String(localized: "Offline · changes save on this phone")
+        }
         return state.isSending ? String(localized: "Back online · syncing changes…") : String(localized: "Saved on this phone")
     }
-    /// Paper 73 "3 queued", 74 "2 left"; a state that needs the person says how many items.
-    private func trailing(_ state: SavedWorkSnapshot) -> String {
-        if state.totalCount == 0 { return String(localized: "Review") }
-        if !needsAttention(state) {
-            if session.isOffline { return String(localized: "\(state.totalCount) queued") }
-            if state.isSending { return String(localized: "\(state.totalCount) left") }
+    /// OF-03: "3 waiting", "2 left"; a state that needs the person says how many items.
+    static func trailingText(totalCount: Int, needsAttention: Bool, isOffline: Bool, isSending: Bool) -> String {
+        if totalCount == 0 { return String(localized: "Review") }
+        if !needsAttention {
+            if isOffline { return String(localized: "\(totalCount) waiting") }
+            if isSending { return String(localized: "\(totalCount) left") }
         }
-        return state.totalCount == 1 ? String(localized: "1 item") : String(localized: "\(state.totalCount) items")
+        return totalCount == 1 ? String(localized: "1 item") : String(localized: "\(totalCount) items")
+    }
+    private func trailing(_ state: SavedWorkSnapshot) -> String {
+        Self.trailingText(totalCount: state.totalCount, needsAttention: needsAttention(state),
+                          isOffline: session.isOffline, isSending: state.isSending)
     }
     private func banner(symbol: String, tone: Tone, text: String, trailing: String?) -> some View {
         // The shared strip (`PaperBannerStrip`): the same grammar as every error banner.
@@ -882,21 +908,22 @@ struct FlowRow: Layout {
 }
 
 
-/// The keyboard's Done bar floats over the screen above the keyboard, outside the keyboard safe
-/// area, so a focused field or row could sit under it and swallow taps. While the keyboard is up,
-/// the content's safe area also clears the bar.
+/// Place Done in the inset it occupies. A separate keyboard toolbar can cover the editor's
+/// actions and report an invalid frame as the keyboard moves.
 private struct KeyboardDoneButton: ViewModifier {
+    let enabled: Bool
     @State private var keyboardShown = false
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                // The accessory pill is 44pt plus toolbar chrome; 52pt left it overlapping Save.
-                Color.clear.frame(height: keyboardShown ? 72 : 0).allowsHitTesting(false)
-            }
-            .toolbar {
-                ThorbisKeyboardDoneBar {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                if enabled && keyboardShown {
+                    ThorbisKeyboardDoneBar.button {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .padding(.horizontal, PaperCardMetrics.margin)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .trailing)
+                    .background(Theme.canvas)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
@@ -906,8 +933,8 @@ private struct KeyboardDoneButton: ViewModifier {
 
 extension View {
     /// Number pads have no return key: one Done above the keyboard (MA-16).
-    func keyboardDoneButton() -> some View {
-        modifier(KeyboardDoneButton())
+    func keyboardDoneButton(enabled: Bool = true) -> some View {
+        modifier(KeyboardDoneButton(enabled: enabled))
     }
 
     /// Cancel and swipe never throw away edits silently (MA-16, MA-17).
@@ -1516,6 +1543,7 @@ struct ExpandableNoteText: View {
     var lines = 4
     var size: CGFloat = 15
     var color: Color = Theme.subtle
+    var allowsExpand = true
     @State private var expanded = false
     @State private var shownHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
@@ -1540,7 +1568,7 @@ struct ExpandableNoteText: View {
                         .accessibilityHidden(true)
                 }
                 .accessibilityLabel(text)
-            if isLong || expanded {
+            if allowsExpand && (isLong || expanded) {
                 Button { withMotion(.snappy) { expanded.toggle() } } label: {
                     HStack(spacing: 4) {
                         Text(expanded ? "Less" : "More")

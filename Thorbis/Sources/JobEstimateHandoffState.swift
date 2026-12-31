@@ -140,7 +140,7 @@ final class CustomerEstimateHandoffContext: ObservableObject, Identifiable {
         guard current(), canApprove() else { return .notSubmitted }
         if signature == nil {
             guard let data = png() else { return .notSubmitted }
-            _ = try freezeSignature(signerName: signer, png: data, signedAt: signedAt ?? ISO8601DateFormatter().string(from: Date()))
+            _ = try freezeSignature(signerName: signer, png: data, signedAt: signedAt ?? ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
         }
         try await validate()
         if drawn {
@@ -326,7 +326,16 @@ final class JobEstimateHandoffModel: ObservableObject {
     var hasResults: Bool { contexts.values.contains { $0.outcome != nil || $0.running } }
     var approvedCount: Int { contexts.values.filter { $0.outcome?.isApproved == true }.count }
     var unknownCount: Int { contexts.values.filter { $0.outcome == .unknown }.count }
-    var resultContexts: [CustomerEstimateHandoffContext] { contexts.values.filter { $0.outcome != nil || $0.running }.sorted { $0.id < $1.id } }
+    // Presentation order only. The reviewed selection and signing sequence stay unchanged.
+    var resultContexts: [CustomerEstimateHandoffContext] {
+        func priority(_ context: CustomerEstimateHandoffContext) -> Int {
+            if context.outcome == .unknown { return 0 }
+            return context.outcome?.isApproved == true ? 2 : 1
+        }
+        return contexts.values.filter { $0.outcome != nil || $0.running }.sorted {
+            (priority($0), $0.id) < (priority($1), $1.id)
+        }
+    }
 
     init(job: JobRecord, customerName: String, documents: JobDocumentCollections, api: APIClient, session: SessionController) {
         self.scope = .init(jobID: job.id, organizationID: job.organizationId, customerID: job.customerId, originEstimateID: job.estimateId)
@@ -793,7 +802,7 @@ final class JobEstimateBatchApproval: ObservableObject {
     struct Capture: Equatable {
         let signerName: String; let png: Data
         /// When the customer signed, the same for every estimate however late its own approval runs.
-        var signedAt = ISO8601DateFormatter().string(from: Date())
+        var signedAt = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())
     }
 
     let order: [String]

@@ -32,7 +32,7 @@ final class CustomerViewUITests: XCTestCase {
         approve.tap()
         XCTAssertTrue(app.scrollViews["job-estimate-handoff"].waitForExistence(timeout: 10))
         capture(app, "Customer view estimates")
-        back(app)
+        backToVisit(app, from: "Estimates")
 
         // An invoice, with its own payments and balance.
         let invoice = app.buttons["customer-invoice-\(invoiceA)"]
@@ -42,7 +42,7 @@ final class CustomerViewUITests: XCTestCase {
         invoice.tap()
         XCTAssertTrue(app.navigationBars["INV-002209"].waitForExistence(timeout: 10))
         capture(app, "Customer view invoice")
-        back(app)
+        backToVisit(app, from: "INV-002209")
 
         // Your details: the customer's own self-edit.
         let details = revealCustomerDetails(in: app)
@@ -143,7 +143,7 @@ final class CustomerViewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Job actions"].exists && app.buttons["Job actions"].isHittable)
         XCTAssertFalse(app.buttons["Show customer"].exists && app.buttons["Show customer"].firstMatch.isHittable)
         // Back on the customer's home both estimates are listed together.
-        back(app)
+        backToVisit(app, from: "EST-002238")
         let estimates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "customer-estimate-"))
         XCTAssertGreaterThanOrEqual(estimates.count, 2, "Customer view lists every estimate on the job")
         capture(app, "Customer view from one of two estimates")
@@ -170,7 +170,7 @@ final class CustomerViewUITests: XCTestCase {
         let next = app.buttons["Next document"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5)); next.tap()
         XCTAssertTrue(app.navigationBars["EST-002238"].waitForExistence(timeout: 10), "The job's other estimate must be reachable")
-        back(app)
+        backToVisit(app, from: "EST-002238")
         let estimates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "customer-estimate-"))
         XCTAssertGreaterThanOrEqual(estimates.count, 2, "Customer view lists every estimate on the job")
         ownerExit(app)
@@ -251,11 +251,12 @@ final class CustomerViewUITests: XCTestCase {
         XCTFail("Customer view control must be hittable and clear of navigation and hand-back controls")
     }
 
-    private func back(_ app: XCUIApplication) {
-        let bar = app.navigationBars.firstMatch
-        let back = bar.buttons["Customer view"].exists ? bar.buttons["Customer view"] : bar.buttons.element(boundBy: 0)
+    private func backToVisit(_ app: XCUIApplication, from title: String, file: StaticString = #filePath, line: UInt = #line) {
+        // The staff window can still expose its navigation bar beneath the customer window.
+        let back = app.navigationBars[title].buttons["Back"]
+        XCTAssertTrue(app.thorbisWaitToReach(back, timeout: 10), file: file, line: line)
         back.tap()
-        XCTAssertTrue(app.staticTexts["customer-view-title"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["customer-view-title"].waitForExistence(timeout: 10), file: file, line: line)
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {

@@ -1,0 +1,32 @@
+{
+  "id": "2026-12-28-schedule-streets",
+  "date": "2026-12-28",
+  "fixes": 6,
+  "highlights": [
+    {
+      "symbol": "mappin.and.ellipse",
+      "title": "See the street at a glance",
+      "detail": "Today and the dispatch board put the street above the job details when an address is available."
+    },
+    {
+      "symbol": "car",
+      "title": "Keep your current drive in view",
+      "detail": "Tap On my way offline and Today shows the visit first, with a reminder that the update is waiting to sync."
+    },
+    {
+      "symbol": "tray",
+      "title": "Know when there’s nothing to send",
+      "detail": "Saved on this phone now shows a clear way back when there are no changes waiting to send."
+    },
+    {
+      "symbol": "calendar",
+      "title": "Check an unanswered booking",
+      "detail": "See the first time you tried and restore it before checking whether the visit was booked."
+    },
+    {
+      "symbol": "checkmark.circle",
+      "title": "See which estimates need a check",
+      "detail": "After an approval, estimates that need a check appear first and confirmed answers stay visible."
+    }
+  ]
+}

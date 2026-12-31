@@ -192,12 +192,11 @@ final class DrawerGearMenuUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Jobs"].waitForExistence(timeout: 10))
     }
 
-    /// The menu is Paper's rows for the role (office, 57N): no Estimates, Invoices or Message drafts
-    /// rows. Estimates and Invoices open from Money.
-    func testMenuListsPapersRowsAndMoneyOpensEstimates() {
+    /// Opening the same document from Menu or Money must land on the existing list.
+    func testMenuGroupsWorkAndMoneyAndKeepsDocumentShortcuts() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office"]
+        app.launchArguments = ["--paper-preview", "--paper-preview-screen", "jobs", "--paper-preview-role", "office", "--paper-preview-no-messaging"]
         app.launch()
         if app.usesTabletLayout { app.showSidebar() } else { app.openDrawer() }
         let prefix = app.usesTabletLayout ? "sidebar" : "drawer"
@@ -213,7 +212,14 @@ final class DrawerGearMenuUITests: XCTestCase {
         XCTAssertTrue(money.exists)
         XCTAssertLessThan(schedule.frame.minY, jobs.frame.minY)
         XCTAssertLessThan(jobs.frame.minY, money.frame.minY)
-        for gone in ["estimates", "invoices", "drafts", "billing", "attention", "scorecard", "local-team"] {
+        XCTAssertTrue(jobs.label.contains("Work"))
+        let estimatesRow = app.buttons["\(prefix)-estimates"]
+        let invoicesRow = app.buttons["\(prefix)-invoices"]
+        XCTAssertTrue(estimatesRow.exists)
+        XCTAssertTrue(invoicesRow.exists)
+        XCTAssertLessThan(money.frame.minY, estimatesRow.frame.minY)
+        XCTAssertLessThan(estimatesRow.frame.minY, invoicesRow.frame.minY)
+        for gone in ["inbox", "drafts", "attention", "scorecard", "local-team"] {
             XCTAssertFalse(app.buttons["\(prefix)-\(gone)"].exists, "\(gone) is not one of Paper's office rows")
         }
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

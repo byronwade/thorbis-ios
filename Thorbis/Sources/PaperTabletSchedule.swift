@@ -7,11 +7,12 @@ struct PaperTabletSchedule: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var session: SessionController
+    @EnvironmentObject private var outbox: FieldOutbox
     @Binding var range: String
     @Binding var selectedID: String?
     @ObservedObject var addresses: JobAddressBook
     let newJob: (() -> Void)?
-    /// Opens search everywhere (the column's "Search or ask" field). Nil hides the field.
+    /// Opens search everywhere (the column's "Search" field). Nil hides the field.
     var search: (() -> Void)? = nil
     /// The rows' swipes, as on the phone's Today: Call and Directions to the right, the next move to the left.
     @StateObject private var swipes = JobRowSwipeBook()
@@ -63,7 +64,7 @@ struct PaperTabletSchedule: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
                             .accessibilityHidden(true)
-                        Text("Search or ask").font(Theme.font(16)).lineLimit(1)
+                        Text("Search").font(Theme.font(16)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(Theme.muted)
@@ -85,6 +86,7 @@ struct PaperTabletSchedule: View {
                 .padding(.top, 12)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
+                    OfflineBanner()
                     if let error = store.error { ErrorBanner(message: error) }
                     if let problem = swipes.problem { ErrorBanner(message: problem) }
                     if !jobs.isEmpty {
@@ -131,8 +133,13 @@ struct PaperTabletSchedule: View {
         let street = addresses.street(job)
         let customer = store.customerName(job.customerId)
         let time = JobFiltering.date(job.scheduledFor)?.tradeTime ?? "No time"
-        let title = "\(job.title) \u{00B7} \(customer)"
-        let detail = [job.status.statusLabel, street].compactMap { $0 }.joined(separator: " · ")
+        let last = customer.split(separator: " ").last.map(String.init) ?? ""
+        let title = (!last.isEmpty && job.title.localizedCaseInsensitiveContains(last))
+            ? job.title : "\(job.title) \u{00B7} \(customer)"
+        let pendingStatus = outbox.pendingStatus(for: job.id)
+        let shownStatus = pendingStatus ?? job.status
+        let statusText = pendingStatus != nil ? "\(shownStatus.statusLabel) · waiting to sync" : shownStatus.statusLabel
+        let detail = [statusText, street].compactMap { $0 }.joined(separator: " · ")
         return JobSwipeRow(job: job, customer: customer, book: swipes, places: addresses) { actions in
             Button { selectedID = job.id } label: {
                 HStack(alignment: .center, spacing: 0) {
@@ -160,7 +167,7 @@ struct PaperTabletSchedule: View {
             }
             .buttonStyle(RowPressStyle())
             .jobContextMenu(job, customer: customer)
-            .accessibilityLabel("\(time), \(street ?? job.title), \(job.status.statusLabel)")
+            .accessibilityLabel("\(time), \(street ?? job.title), \(statusText)")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("today-row-\(job.id)")
             .rowSwipeAccessibility(actions)

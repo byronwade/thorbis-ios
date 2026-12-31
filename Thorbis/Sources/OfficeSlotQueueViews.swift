@@ -26,13 +26,14 @@ struct OfficeSlotQueueSection: View {
 }
 
 /// The rows (Paper 57F): what is needed in 16 Semibold, who and which job in 14 muted, what was
-/// asked for and why it is here in 13, and a 40pt Schedule pill.
+/// asked for and why it is here in 13, and a Schedule action with a 44pt target.
 struct OfficeSlotQueueList: View {
     @ObservedObject var queue: OfficeSlotQueue
     let roster: [String: String]
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var session: SessionController
     @EnvironmentObject private var store: Store
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var scheduling: OfficeSlotReview?
     /// What was just booked or closed, said under the heading until the next change.
     @State private var lastDone: String?
@@ -51,7 +52,7 @@ struct OfficeSlotQueueList: View {
             }
             if !queue.reviews.isEmpty || lastDone != nil {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Waiting for a slot").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Text("Follow-ups to review").font(Theme.font(13, weight: .semibold)).foregroundStyle(Theme.muted)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
                     Text("\(queue.reviews.count)").font(Theme.font(13)).foregroundStyle(Theme.muted)
@@ -108,7 +109,10 @@ struct OfficeSlotQueueList: View {
         let who = [customer(review), review.jobRef].compactMap { $0 }.joined(separator: " \u{00B7} ")
         let asked = OfficeSlotRules.windowLabel(review.requestedWindow).map { "Asked for \($0)" }
         let why = [asked, OfficeSlotRules.reasonLabel(review.reasonCode)].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        return HStack(alignment: .center, spacing: 12) {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(review.serviceNeed).font(Theme.font(16, weight: .semibold)).foregroundStyle(Theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
@@ -121,7 +125,8 @@ struct OfficeSlotQueueList: View {
             .accessibilityElement(children: .combine)
             Button { scheduling = review } label: {
                 // The same row action as the dispatch board's Assign / Schedule.
-                Text("Schedule").lineLimit(1).fixedSize().paperButton(.compact, tone: .quiet)
+                Text("Schedule").paperButton(.compact, tone: .quiet)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
             .disabled(session.isOffline)
@@ -178,9 +183,9 @@ struct OfficeSlotBookSheet: View {
     private var lengths: [Int] { (Self.lengths + [minutes]).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }.sorted() }
 
     var body: some View {
-        ThorbisModalSheet(title: "Schedule follow-up", subtitle: subtitle, closeLabel: "Cancel",
+        ThorbisModalSheet(title: "Schedule follow-up", subtitle: subtitle, closeLabel: attempt.isDone ? "Close" : "Cancel",
                           onClose: busy ? nil : { dismiss() }, detents: [.large],
-                          commitTitle: "Book visit", busy: busy,
+                          commitTitle: attempt.isDone ? nil : "Book visit", busy: busy,
                           commitDisabledReason: session.isOffline ? "Booking needs a connection." : nil,
                           commitIdentifier: "slotqueue-book", commit: { book() }) {
             if let problem { ErrorBanner(message: problem, outer: 0) }
@@ -194,21 +199,41 @@ struct OfficeSlotBookSheet: View {
                 fact("Technician", technician ?? (review.technicianId == session.user?.id ? "You" : "The technician it was asked for"))
                 WellDivider(leading: 16)
                 fact("Why it\u{2019}s here", OfficeSlotRules.reasonLabel(review.reasonCode))
+                if let first = attempt.firstAttemptPlan {
+                    WellDivider(leading: 16)
+                    fact("First attempt", Self.label(first.window))
+                }
+            }
+            if let first = attempt.firstAttemptPlan,
+               OfficeSlotRules.plannedWindow(start: start, minutes: minutes) != first.window {
+                Button {
+                    start = first.start
+                    minutes = first.minutes
+                } label: {
+                    Text("Restore original time").paperButton(.commit, tone: .quiet, fills: true)
+                }
+                .buttonStyle(PressStyle())
+                .disabled(busy)
+                .accessibilityHint("Restores the first start and length without booking a visit")
+                .accessibilityIdentifier("slotqueue-restore")
             }
             ThorbisSheetField(label: "Starts") {
                 DatePicker("Starts", selection: $start, displayedComponents: [.date, .hourAndMinute])
-                    .datePickerStyle(.compact)
+                    .datePickerStyle(.compact).labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .font(Theme.font(16)).foregroundStyle(Theme.foreground).tint(Theme.brand)
                     .padding(.horizontal, 16).frame(minHeight: 56)
                     .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                     .accessibilityIdentifier("slotqueue-start")
             }
+            .disabled(busy || attempt.isDone)
             ThorbisSheetField(label: "Length", help: "Ends \(end.formatted(date: .omitted, time: .shortened)). The technician\u{2019}s time is held for this long.") {
                 FlowRow(spacing: 8, lineSpacing: 8) {
                     ForEach(lengths, id: \.self) { length in
                         let on = length == minutes
                         Button { minutes = length } label: {
                             PaperChoiceChipLabel(title: Self.lengthLabel(length), isOn: on)
+                                .frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
                         .accessibilityAddTraits(on ? .isSelected : [])
@@ -216,22 +241,25 @@ struct OfficeSlotBookSheet: View {
                     }
                 }
             }
+            .disabled(busy || attempt.isDone)
             Text("Booking doesn\u{2019}t message the customer. Tell them the time yourself.")
                 .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
-            Button { confirmClose = true } label: {
-                Text("No visit needed").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.destructive)
-                    .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+            if !attempt.isDone {
+                Button { confirmClose = true } label: {
+                    Text("No visit needed").font(Theme.font(15, weight: .semibold)).foregroundStyle(Theme.destructive)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(!attempt.offersNoVisit(busy: busy, offline: session.isOffline))
+                .accessibilityHint("Closes this review without booking a visit. The follow-up stays open on the job.")
+                .accessibilityIdentifier("slotqueue-no-visit")
             }
-            .buttonStyle(PressStyle())
-            .disabled(!attempt.offersNoVisit(busy: busy, offline: session.isOffline))
-            .accessibilityHint("Closes this follow-up without booking a visit")
-            .accessibilityIdentifier("slotqueue-no-visit")
         }
         .interactiveDismissDisabled(busy)
         .thorbisConfirm("Close this follow-up?",
-                        message: "No visit is booked and it leaves the list. The reason is kept with the job\u{2019}s history.",
+                        message: "This leaves the list without booking a visit. The job keeps the reason and the open follow-up.",
                         isPresented: $confirmClose,
                         actions: OfficeSlotRules.noActionReasons.map { reason in
                             ThorbisConfirmAction(reason.title) { close(reason.code) }
@@ -342,7 +370,7 @@ struct OfficeSlotBookSheet: View {
             defer { busy = false }
             do {
                 try await queue.resolve(review, reasonCode: reasonCode, api: api)
-                onDone("Closed without a visit: \(review.serviceNeed)")
+                onDone("Closed without a visit: \(review.serviceNeed). \(OfficeSlotBookingAttempt.jobFollowUpStillOpen)")
                 dismiss()
             } catch {
                 // A close whose answer was lost may have landed; a refusal after it finds the row gone.

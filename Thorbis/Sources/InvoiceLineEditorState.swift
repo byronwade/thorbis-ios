@@ -372,7 +372,7 @@ struct InvoiceLineEditorState: Equatable {
         return amount
     }
 
-    private static func priceText(_ amount: Int) -> String {
+    static func priceText(_ amount: Int) -> String {
         let magnitude = amount.magnitude
         let cents = magnitude % 100
         let fraction = cents < 10 ? "0\(cents)" : String(cents)

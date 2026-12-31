@@ -37,7 +37,7 @@ final class KeychainPaymentRefundIntentStore: PaymentRefundIntentStoring {
         guard status == errSecSuccess, let data = result as? Data else {
             throw KeychainPaymentRefundIntentError.keychainStatus(status)
         }
-        do { return try JSONDecoder().decode(FieldPaymentRefundIntent.self, from: data) }
+        do { return try ThorbisAPICoding.makeDecoder().decode(FieldPaymentRefundIntent.self, from: data) }
         catch { throw KeychainPaymentRefundIntentError.invalidStoredIntent }
     }
 

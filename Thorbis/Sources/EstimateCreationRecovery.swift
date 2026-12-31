@@ -47,20 +47,39 @@ struct EstimateCreationRecovery {
     static func matchesSubmittedTerms(_ request: FieldEstimateCreate, created: EstimateRecord) -> Bool {
         let savedLines = created.lines.charges
         guard created.customerId == request.customerId, created.title == request.title,
-              created.status == "draft", (created.options ?? []).isEmpty,
+              created.status == "draft",
               savedLines.count == request.lines.count else { return false }
-        return zip(request.lines, savedLines).allSatisfy { requested, saved in
-            guard requested.description == saved.description, requested.quantity == saved.quantity,
-                  requested.unitPrice == saved.unitPrice || isMemberPriced(requested, saved: saved) else { return false }
-            if (requested.showToCustomer ?? true) != (saved.showToCustomer ?? true) { return false }
-            switch requested.source ?? .manual {
-            case .manual: return saved.source == nil || saved.source?.kind == "manual"
-            case let .priceBookSelection(id, revision):
-                return saved.source?.kind == "price_book" &&
-                    saved.source?.priceBookItemId?.lowercased() == id.lowercased() &&
-                    saved.source?.priceBookRevision == revision
-            case .unsupported: return false
-            }
+        let mainLinesMatch = zip(request.lines, savedLines).allSatisfy { requested, saved in
+            submittedLineMatches(requested, saved: saved)
+        }
+        guard mainLinesMatch else { return false }
+        guard let requestedOptions = request.options else {
+            return (created.options ?? []).isEmpty
+        }
+        guard let createdOptions = created.options, createdOptions.count == requestedOptions.count else {
+            return false
+        }
+        return zip(requestedOptions, createdOptions).allSatisfy { requested, saved in
+            let savedCharges = saved.lines.charges
+            guard requested.id.lowercased() == saved.id.lowercased(),
+                  requested.title == saved.title,
+                  requested.description == saved.description,
+                  savedCharges.count == requested.lines.count else { return false }
+            return zip(requested.lines, savedCharges).allSatisfy { submittedLineMatches($0, saved: $1) }
+        }
+    }
+
+    private static func submittedLineMatches(_ requested: FieldEstimateLineInput, saved: FieldLine) -> Bool {
+        guard requested.description == saved.description, requested.quantity == saved.quantity,
+              requested.unitPrice == saved.unitPrice || isMemberPriced(requested, saved: saved) else { return false }
+        if (requested.showToCustomer ?? true) != (saved.showToCustomer ?? true) { return false }
+        switch requested.source ?? .manual {
+        case .manual: return saved.source == nil || saved.source?.kind == "manual"
+        case let .priceBookSelection(id, revision):
+            return saved.source?.kind == "price_book" &&
+                saved.source?.priceBookItemId?.lowercased() == id.lowercased() &&
+                saved.source?.priceBookRevision == revision
+        case .unsupported: return false
         }
     }
 
@@ -78,13 +97,26 @@ struct EstimateCreationRecovery {
     enum GroupResult { case preserved, missing, conflicting }
 
     static func groupResult(_ request: FieldEstimateCreate, created: EstimateRecord) -> GroupResult {
-        let savedLines = created.lines.charges
-        guard request.lines.count == savedLines.count else { return .conflicting }
         var missing = false
-        for (requested, saved) in zip(request.lines, savedLines) {
-            guard let group = requested.group else { continue }
-            guard let actual = saved.group else { missing = true; continue }
-            if actual != group { return .conflicting }
+        func compatible(_ inputs: [FieldEstimateLineInput], _ savedLines: [FieldLine]) -> Bool {
+            let charges = savedLines.charges
+            guard inputs.count == charges.count else { return false }
+            for (requested, saved) in zip(inputs, charges) {
+                guard let group = requested.group else { continue }
+                guard let actual = saved.group else { missing = true; continue }
+                if actual != group { return false }
+            }
+            return true
+        }
+
+        // Top-level charges mirror the first option. The remaining options can have
+        // different groupings and must be checked before the customer sees them.
+        let requested = request.options ?? []
+        let saved = created.options ?? []
+        guard compatible(request.lines, created.lines), requested.count == saved.count else { return .conflicting }
+        for (input, option) in zip(requested, saved) {
+            guard input.id.lowercased() == option.id.lowercased(),
+                  compatible(input.lines, option.lines) else { return .conflicting }
         }
         return missing ? .missing : .preserved
     }

@@ -23,8 +23,10 @@ enum LocalWorkspaceSection: String, CaseIterable, Hashable {
 
     var requiredFeature: String? {
         switch self {
-        // Notes kept on this phone are out of the alpha (BYR-2004).
-        case .fleet, .equipment, .agreements, .team: AlphaFeature.deviceBooks
+        // Notes kept on this phone are out of the alpha (BYR-2004). Equipment and maintenance
+        // plans align with the web registry's `equipment_memberships` gate.
+        case .fleet, .team: AlphaFeature.deviceBooks
+        case .equipment, .agreements: AlphaFeature.equipmentMemberships
         }
     }
 
@@ -144,7 +146,7 @@ struct LocalWorkspaceDraft: Identifiable {
     var values: [String: String] = [:]
 
     init(id: String = UUID().uuidString,
-         createdAt: String = ISO8601DateFormatter().string(from: Date())) {
+         createdAt: String = ThorbisAPICoding.makeISO8601Formatter().string(from: Date())) {
         self.id = id
         self.createdAt = createdAt
     }

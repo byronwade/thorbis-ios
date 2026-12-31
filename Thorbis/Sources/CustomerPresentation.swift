@@ -8,18 +8,17 @@ import SwiftUI
 
 // MARK: - Sizes
 
-/// The customer screens' sizes. On the phone they are Paper's own (37, 38, 38A, 36: 15 quiet
-/// lines, 16 rows, 20 prices, the 34 Bold title, 50pt commits); iPad (regular width) keeps the
-/// CP-05 step up for a screen read at arm's length. Dynamic Type scales from these.
+/// The customer screens' sizes (CP-05: 17/20/24/34/56 floor on phone; stepped up on iPad).
+/// Dynamic Type scales from these.
 struct CustomerType {
     let regular: Bool
     init(_ sizeClass: UserInterfaceSizeClass?) { regular = sizeClass == .regular }
 
-    var small: CGFloat { regular ? 17 : 15 }
-    var body: CGFloat { regular ? 22 : 16 }
-    var heading: CGFloat { regular ? 28 : 20 }
+    var small: CGFloat { 17 }
+    var body: CGFloat { regular ? 22 : 20 }
+    var heading: CGFloat { regular ? 28 : 24 }
     var total: CGFloat { regular ? 40 : 34 }
-    var target: CGFloat { regular ? 56 : 50 }
+    var target: CGFloat { 56 }
 }
 
 // MARK: - Flow
@@ -68,13 +67,15 @@ struct CustomerEstimateFlow: Equatable {
         let what = selectedOption.map { "Approve \($0.title)" } ?? "Approve and sign"
         return total == nil ? what : "\(what) · \(totalText)"
     }
-    /// When the option's name doesn't fit on one line beside the amount, the commit drops the
-    /// name (it is the heading right above) instead of breaking over two lines.
-    var approveShortTitle: String { total == nil ? "Approve and sign" : "Approve · \(totalText)" }
     var signTitle: String { total == nil ? "Approve" : "Approve \(totalText)" }
 
     mutating func choose(_ optionID: String) { selectedOptionID = optionID }
-    mutating func review() { if canReview { step = .review } }
+    @discardableResult
+    mutating func review() -> Bool {
+        guard canReview else { return false }
+        step = .review
+        return true
+    }
     mutating func useIssuedRevision(_ revision: CustomerIssuedEstimateRevision) throws {
         try revision.validate(for: estimate)
         issuedRevision = revision
@@ -119,9 +120,14 @@ struct CustomerEstimatePresentation: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var flow: CustomerEstimateFlow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var choiceRequests = 0
+    @State private var pricesFitAcross = false
+    @AccessibilityFocusState private var focusedOptionID: String?
     @State private var confirmNotToday = false
     @State private var name: String
     @State private var strokes: [[CGPoint]] = []
+    @State private var signingTouchActive = false
     @State private var consentText: String?
     @State private var busy = false
     @State private var error: String?
@@ -129,6 +135,7 @@ struct CustomerEstimatePresentation: View {
     @State private var signedName = ""
     @State private var offer = FinancingOffer.off
     @State private var showTerms = false
+    @State private var inspectedOption: FieldEstimateOption?
     @State private var openingReview = false
     @State private var openingError: String?
     @State private var reviewGeneration: UUID?
@@ -184,6 +191,25 @@ struct CustomerEstimatePresentation: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            presentation
+                .onChange(of: choiceRequests) { _, _ in
+                    guard let first = flow.options.first, !flow.canReview else { return }
+                    proxy.scrollTo(first.id, anchor: .center)
+                    focusedOptionID = first.id
+                }
+                .onChange(of: flow.step) { _, step in
+                    if step == .choose, let selected = flow.selectedOptionID {
+                        proxy.scrollTo(selected, anchor: .center)
+                        focusedOptionID = selected
+                    } else {
+                        proxy.scrollTo("estimate-page-top", anchor: .top)
+                    }
+                }
+        }
+    }
+
+    private var presentation: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -222,6 +248,7 @@ struct CustomerEstimatePresentation: View {
                 .padding(.bottom, 24)
                 .frame(maxWidth: type.regular ? 1000 : .infinity, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                .id("estimate-page-top")
                 // At accessibility sizes a pinned bar would fill half the screen and hide the options,
                 // so the actions follow the content instead (as on the job screen).
                 if typeSize.isAccessibilitySize { bottomBar }
@@ -231,12 +258,49 @@ struct CustomerEstimatePresentation: View {
             if !typeSize.isAccessibilitySize { bottomBar }
         }
         .foregroundStyle(Theme.foreground)
-        .task(id: api.requestGeneration) {
+        .task(id: "\(api.requestGeneration.uuidString)|\(session.generation.uuidString)|\(session.phase == .ready)") {
             await openReview()
             if handoff != nil, handoff?.signature == nil, handoff?.outcome == nil, reviewReady { await startSigning() }
         }
-        .animation(.easeOut(duration: 0.2), value: flow.step)
-        .sheet(isPresented: $showTerms) { FinancingTermsSheet(offer: offer, type: type) }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: flow.step)
+        .scrollDisabled(signingTouchActive)
+        .onChange(of: flow.selectedOptionID) { _, _ in strokes = [] }
+        .sheet(isPresented: $showTerms) { SheetSurface { FinancingTermsSheet(offer: offer, type: type) } }
+        .sheet(item: $inspectedOption) { option in
+            SheetSurface {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text(option.title)
+                                .font(Theme.customerFont(type.heading, weight: .medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !option.description.isEmpty {
+                                Text(option.description)
+                                    .font(Theme.customerFont(type.body))
+                                    .foregroundStyle(Theme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let projected = customerEstimateProjection(option.lines, currency: option.currency) {
+                                let rows = customerSavingsRows(option.lines, currency: option.currency)
+                                    + [CustomerAmountRow(label: "Total", amount: money(option.totalAmount, currency: option.currency), emphasis: true)]
+                                CustomerIncludedLines(lines: projected, type: type, rows: rows)
+                            }
+                        }
+                        .padding(.horizontal, PaperCardMetrics.margin)
+                        .padding(.vertical, 20)
+                    }
+                    .background(Theme.canvas)
+                    .navigationTitle("What's included")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ThorbisToolbarItem(placement: .confirmationAction, customerFacing: true) {
+                            Button("Done") { inspectedOption = nil }
+                                .font(Theme.customerFont(17, weight: .medium))
+                        }
+                    }
+                }
+            }
+        }
         .task { await loadOffer() }
         .toolbar {
             // PresentDetail.dc.html: a round back circle opposite the lock. Only where this screen is
@@ -268,16 +332,24 @@ struct CustomerEstimatePresentation: View {
 
     private var chooseScreen: some View {
         VStack(alignment: .leading, spacing: 18) {
-            // Paper 38: "Choose your fix" over what the work is, then "Pick one repair" above the cards.
             header(eyebrow: flow.issuedRevision?.title ?? flow.estimate.title, title: "Choose your fix")
-            CustomerIncludedLabel(type: type, title: "Pick one repair")
+            if choiceRequests > 0 && !flow.canReview {
+                Text("Choose one option to review its details.")
+                    .font(Theme.customerFont(type.small)).foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
             let options = flow.options
-            if type.regular && options.count <= 3 {
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(options) { optionCard($0) }
-                }
-            } else {
-                VStack(spacing: 16) { ForEach(options) { optionCard($0) } }
+            let canCompareAcross = type.regular && !typeSize.isAccessibilitySize && (2...3).contains(options.count)
+            let layout = canCompareAcross && pricesFitAcross
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                : AnyLayout(VStackLayout(spacing: 16))
+            layout {
+                ForEach(options) { optionCard($0) }
+            }
+            .frame(maxWidth: .infinity)
+            .background {
+                if canCompareAcross { measureOptionPrices(options) }
             }
             if options.contains(where: { offer.example(for: $0.totalAmount) != nil }) { seeTerms }
         }
@@ -295,76 +367,104 @@ struct CustomerEstimatePresentation: View {
         }
     }
 
-    /// The whole card is the choice (F25): the option's name and price, then what it is.
-    /// Every line is shown on the next step ("Review <option>"), so the card carries no second link.
+    /// Measure only the text at its natural size. A single set of buttons keeps selection
+    /// and VoiceOver focus intact as an iPad window or the customer's text size changes.
+    private func measureOptionPrices(_ options: [FieldEstimateOption]) -> some View {
+        GeometryReader { available in
+            let width = available.size.width
+            let count = CGFloat(options.count)
+            ZStack {
+                ForEach(options) { option in
+                    Text(money(option.totalAmount, currency: option.currency))
+                }
+            }
+            .font(Theme.customerMonoFont(type.total, weight: .medium))
+            .tracking(-0.6)
+            .fixedSize()
+            .onGeometryChange(for: Bool.self) { text in
+                // Two 16pt card insets and a 16pt gutter between cards.
+                return (text.size.width.rounded(.up) + 32) * count + 16 * (count - 1) <= width
+            } action: { pricesFitAcross = $0 }
+            .hidden().accessibilityHidden(true)
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// One selection button owns the name, price and check. Reading the scope or inspecting
+    /// the line items never changes the customer's choice.
     private func optionCard(_ option: FieldEstimateOption) -> some View {
         let selected = flow.selectedOptionID == option.id
         let total = money(option.totalAmount, currency: option.currency)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
             Button { flow.choose(option.id) } label: {
-                // Paper 38: the option's name and its price on one line (both Bold), what it is under
-                // them in muted, then the "Choose this" pill ("In your cart" with a check once chosen).
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        // The name is the most-read thing after the price, so it is set as large as the price.
-                        Text(option.title).font(Theme.customerFont(type.heading, weight: .bold)).tracking(-0.2)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(option.title)
+                            .font(Theme.customerFont(type.heading, weight: .medium))
+                            .tracking(-0.2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(total)
-                            .font(Theme.customerFont(type.heading, weight: .bold)).monospacedDigit().tracking(-0.2)
-                            .minimumScaleFactor(0.6).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 24, weight: .regular))
+                            .foregroundStyle(selected ? Theme.ink : Theme.muted)
+                            .accessibilityHidden(true)
                     }
-                    if let saved = customerSavingsText(option.lines, currency: option.currency) {
-                        Text("Includes savings of \(saved)")
-                            .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
-                            .padding(.top, 6)
-                    }
-                    if let example = offer.example(for: option.totalAmount) {
-                        CustomerFinancingLine(example: example, type: type)
-                            .padding(.top, 6)
-                    }
+                    CustomerOptionPrice(total: total, selected: selected, type: type)
                 }
                 .foregroundStyle(Theme.foreground)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: type.target, alignment: .topLeading)
                 .padding(.horizontal, 16).padding(.top, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
-            .accessibilityElement(children: .ignore)
             .accessibilityLabel(selected ? "\(option.title), selected" : "Choose \(option.title)")
             .accessibilityValue("Total \(total)")
-            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-            // Paper 38: what the option is sits under its name, above the pill.
+            .accessibilityHint("Selects this option for review without approving it")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityFocused($focusedOptionID, equals: option.id)
+            .id(option.id)
+            if let saved = customerSavingsText(option.lines, currency: option.currency) {
+                Text("Includes savings of \(saved)")
+                    .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.top, 6)
+            }
+            if let example = offer.example(for: option.totalAmount) {
+                CustomerFinancingLine(example: example, type: type)
+                    .padding(.horizontal, 16).padding(.top, 6)
+            }
             if !option.description.isEmpty {
                 optionDescription(option)
                     .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 16)
-                    .padding(.top, 2)
+                    .padding(.top, 6)
             }
-            // The pill is the same choice as the card's words; VoiceOver hears the one above.
-            Button { flow.choose(option.id) } label: {
-                HStack(spacing: 6) {
-                    if selected { PaperIcon(.check, size: 16, color: Theme.foreground) }
-                    else { PaperIcon(.stepPlus, size: 14, color: Theme.foreground) }
-                    Text(selected ? "In your cart" : "Choose this")
-                        .font(Theme.customerFont(type.small, weight: .semibold))
+            if !option.lines.isEmpty {
+                Button { inspectedOption = option } label: {
+                    HStack(spacing: 6) {
+                        Text("See what's included")
+                            .font(Theme.customerFont(type.small, weight: .medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        PaperChevron()
+                    }
+                    .foregroundStyle(Theme.foreground)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: type.target, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(Theme.foreground)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(selected ? Theme.chosen : Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("See what's included in \(option.title)")
+                .accessibilityIdentifier("customer-option-included-\(option.id)")
             }
-            .buttonStyle(PressStyle())
-            .accessibilityHidden(true)
-            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 16)
         }
+        .padding(.bottom, option.lines.isEmpty ? 16 : 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Selection is the brand ring and the chosen pill; the screen's only fill is the commit (CP-07).
+        .background(selected ? Theme.chosen : Color.clear, in: shape)
         .panelBackground(cornerRadius: Theme.cardRadius)
-        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-            .strokeBorder(Theme.brand, lineWidth: selected ? 1.5 : 0))
-        .animation(.easeOut(duration: 0.15), value: selected)
+        .overlay(shape.strokeBorder(Theme.ink, lineWidth: selected ? 2 : 0).allowsHitTesting(false))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
     }
 
     @ViewBuilder private func optionDescription(_ option: FieldEstimateOption) -> some View {
@@ -392,10 +492,9 @@ struct CustomerEstimatePresentation: View {
     private var reviewScreen: some View {
         VStack(alignment: .leading, spacing: 20) {
             if let option = flow.selectedOption {
-                // Paper 38A "Your cart": what was chosen on its own row with Change, then every line.
                 let index = flow.options.firstIndex { $0.id == option.id }
-                header(eyebrow: "Option \((index ?? 0) + 1) of \(flow.options.count)", title: "Your cart")
-                cartRow(option)
+                header(eyebrow: "Option \((index ?? 0) + 1) of \(flow.options.count)", title: "Review your choice")
+                choiceSummary(option)
             } else {
                 // Paper 37: the business, who the estimate is for, its total as the hero, its number.
                 presentHero
@@ -453,37 +552,39 @@ struct CustomerEstimatePresentation: View {
         return "Estimate for \(first)"
     }
 
-    /// Paper 38A's cart row: the chosen option (16 Semibold over its muted description), its price,
-    /// and the "Change" pill that goes back to the options.
-    private func cartRow(_ option: FieldEstimateOption) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(option.title).font(Theme.customerFont(type.small, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                if !option.description.isEmpty {
-                    Text(option.description).font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
+    /// Keep the chosen scope readable at large sizes. The amount and Change action may wrap
+    /// onto a separate row, leaving the full card width for the description.
+    private func choiceSummary(_ option: FieldEstimateOption) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let title = Text(option.title).font(Theme.customerFont(type.heading, weight: .medium))
+            let amount = CustomerEstimateAmount(text: flow.totalText, size: type.body)
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        title.fixedSize()
+                        Spacer(minLength: 0)
+                        amount.fixedSize()
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    title.fixedSize(horizontal: false, vertical: true)
+                    amount
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(money(option.totalAmount, currency: option.currency))
-                .font(Theme.customerMonoFont(type.small, weight: .semibold))
-                .lineLimit(1).fixedSize()
+            if !option.description.isEmpty {
+                Text(option.description).font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button { flow.back() } label: {
-                Text("Change").font(Theme.customerFont(type.small, weight: .semibold))
-                    .foregroundStyle(Theme.foreground)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(Theme.quietFill, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                    .contentShape(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                Text("Change option").font(Theme.customerFont(type.small, weight: .medium))
+                    .foregroundStyle(Theme.brandText)
+                    .frame(maxWidth: .infinity, minHeight: type.target, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
             .disabled(actionBusy)
-            .accessibilityLabel("Change option")
         }
-        .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .panelBackground(cornerRadius: Theme.cardRadius)
     }
@@ -511,12 +612,12 @@ struct CustomerEstimatePresentation: View {
                         Button("Clear") { strokes = [] }
                             .font(Theme.customerFont(type.small, weight: .semibold))
                             .foregroundStyle(Theme.brandText)
-                            .frame(minWidth: type.target, minHeight: 44)
+                            .frame(minWidth: type.target, minHeight: type.target)
                     }
                 }
                 // Paper 38A: brand ink on the card, a hairline to sign on and the signer under it.
                 ZStack(alignment: .bottom) {
-                    SignaturePad(strokes: $strokes, ink: Theme.brand, surface: Theme.card)
+                    SignaturePad(strokes: $strokes, ink: Theme.brand, surface: Theme.card, onDrawing: { signingTouchActive = $0 })
                     CustomerSignatureGuide(name: name, showsHint: !SignatureInk.hasInk(strokes), type: type)
                 }
                 .frame(height: type.regular ? 260 : 220)
@@ -539,8 +640,7 @@ struct CustomerEstimatePresentation: View {
         VStack(alignment: .center, spacing: 18) {
             CustomerSuccessMark().padding(.top, 40)
             if flow.total != nil {
-                Text(flow.totalText).font(Theme.customerMonoFont(type.total, weight: .bold)).tracking(-1)
-                    .minimumScaleFactor(0.6).lineLimit(1)
+                CustomerEstimateAmount(text: flow.totalText, size: type.total, tracking: -1)
             }
             Text("Approved").font(Theme.customerFont(type.heading, weight: .bold)).accessibilityAddTraits(.isHeader)
             Text(doneSentence).font(Theme.customerFont(type.body)).multilineTextAlignment(.center)
@@ -591,17 +691,11 @@ struct CustomerEstimatePresentation: View {
             } else if flow.step == .done || reviewReady {
             switch flow.step {
             case .choose:
-                if typeSize.isAccessibilitySize {
-                    // The cart bar's three columns don't fit at accessibility sizes; the full-width commit does.
-                    CustomerPresentationCommit(title: flow.reviewTitle, enabled: flow.canReview, busy: false, type: type) { flow.review() }
-                } else {
-                    // Paper 38: the cart bar. What is chosen and its price, then "Review cart".
-                    CustomerCartBar(count: flow.selectedOption == nil ? 0 : 1,
-                                    totalText: flow.selectedOption == nil ? nil : flow.totalText,
-                                    detail: flow.selectedOption?.title ?? "Choose one to continue",
-                                    reviewLabel: flow.reviewTitle, enabled: flow.canReview, type: type) { flow.review() }
+                CustomerPresentationCommit(title: flow.reviewTitle, pricedAction: flow.canReview ? ("Review", flow.totalText) : nil,
+                                           enabled: true, busy: false, type: type) {
+                    if !flow.review() { choiceRequests += 1 }
                 }
-                // The disabled commit already reads "Choose an option", so no second line repeats it.
+                .accessibilityIdentifier("customer-review-choice")
                 if let error { hint(error, danger: true) }
                 CustomerQuietActions {
                     CustomerTextButton(title: "Not today", type: type) { confirmNotToday = true }
@@ -612,19 +706,19 @@ struct CustomerEstimatePresentation: View {
                     }
                 }
             case .review:
-                // Paper 37: one quiet line over the commit.
                 if !flow.hasOptions {
                     Text("Have a question? Ask your technician").font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 2)
                 }
-                CustomerPresentationCommit(title: flow.approveTitle, compactTitle: flow.approveShortTitle, enabled: verifiedCustomerLines != nil, busy: actionBusy, type: type) { Task { await startSigning() } }
+                CustomerPresentationCommit(title: flow.approveTitle, pricedAction: flow.total == nil ? nil : ("Approve", flow.totalText),
+                                           enabled: verifiedCustomerLines != nil, busy: actionBusy, type: type) { Task { await startSigning() } }
                     .accessibilityIdentifier("customer-estimate-approve")
                 if let error { hint(error, danger: true) }
-                // Paper 38A: "Keep shopping" goes back to the options; it sits right under the commit
-                // because the bar's trailing corner is the technician's lock.
                 CustomerQuietActions {
-                    if flow.hasOptions { CustomerTextButton(title: "Keep shopping", type: type) { flow.back() } }
+                    if flow.hasOptions && !showsBackCircle {
+                        CustomerTextButton(title: "Back to options", type: type) { flow.back() }
+                    }
                     CustomerTextButton(title: "Not today", type: type) { confirmNotToday = true }
                 }
                 if let returnToDocuments {
@@ -633,7 +727,8 @@ struct CustomerEstimatePresentation: View {
                 }
             case .sign:
                 let reason = customerSignatureHint(name: name, hasInk: SignatureInk.hasInk(strokes))
-                CustomerPresentationCommit(title: flow.signTitle, enabled: reason == nil || handoff?.signature != nil, busy: actionBusy, type: type) {
+                CustomerPresentationCommit(title: flow.signTitle, pricedAction: flow.total == nil ? nil : ("Approve", flow.totalText),
+                                           enabled: reason == nil || handoff?.signature != nil, busy: actionBusy, type: type) {
                     if let handoff { handoff.run { await approve() } } else { Task { await approve() } }
                 }
                 .accessibilityIdentifier(handoff == nil ? "customer-estimate-submit-approval" : "handoff-submit-approval")
@@ -721,7 +816,7 @@ struct CustomerEstimatePresentation: View {
     }
 
     private func openReview() async {
-        guard currentAuthority(), flow.estimate.status != "approved" else { return }
+        guard session.phase == .ready, currentAuthority(), flow.estimate.status != "approved" else { return }
         if let handoff {
             guard handoff.current() else { return }
             if handoff.signature != nil || handoff.outcome != nil || handoff.running {
@@ -821,7 +916,7 @@ struct CustomerEstimatePresentation: View {
                 let mediaID = try await uploadSignature(jobID: jobID)
                 try Task.checkCancellation()
                 guard currentAuthority(), generation == api.requestGeneration else { return }
-                let input = FieldSignatureInput(signerName: signer, signedAt: ISO8601DateFormatter().string(from: Date()), imageMediaId: mediaID)
+                let input = FieldSignatureInput(signerName: signer, signedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date()), imageMediaId: mediaID)
                 let approved = try await api.approveFieldEstimate(flow.estimate.id, revisionNumber: revision.revisionNumber, signature: input)
                 guard currentAuthority(), generation == api.requestGeneration else { return }
                 onApproved(approved)
@@ -958,6 +1053,7 @@ struct CustomerInvoicePresentation: View {
     @State private var signing = false
     @State private var name: String
     @State private var strokes: [[CGPoint]] = []
+    @State private var signingTouchActive = false
     @State private var busy = false
     @State private var error: String?
     @State private var signedBy: String?
@@ -982,9 +1078,16 @@ struct CustomerInvoicePresentation: View {
     }
 
     private var type: CustomerType { CustomerType(sizeClass) }
-    private var total: Int { paperLinesTotal(invoice.lines) ?? 0 }
-    private var due: Int { max(total - invoice.amountPaid, 0) }
-    private var dueText: String { money(due, currency: invoice.currency) }
+    private var verifiedAmounts: CustomerDocumentAmounts? {
+        CustomerDocumentAmounts(lines: invoice.lines, currency: invoice.currency, amountPaid: invoice.amountPaid)
+    }
+    private var total: Int? { verifiedAmounts?.total }
+    private var due: Int? {
+        guard let amounts = verifiedAmounts, invoice.status != "draft", invoice.status != "void" else { return nil }
+        return max(amounts.due, 0)
+    }
+    private var dueText: String { due.map { money($0, currency: invoice.currency) } ?? "Unavailable" }
+    private var amountsVerified: Bool { due != nil }
     private var authorized: Bool {
         signedBy != nil || (invoice.customerAuthorization.map { $0.linesRevision == invoice.linesRevision } ?? false)
     }
@@ -1001,23 +1104,24 @@ struct CustomerInvoicePresentation: View {
                 if typeSize.isAccessibilitySize { bottomBar }
             }
             .scrollDismissesKeyboard(.interactively)
+            .scrollDisabled(signingTouchActive)
             if !typeSize.isAccessibilitySize { bottomBar }
         }
         .foregroundStyle(Theme.foreground)
         .animation(.easeOut(duration: 0.2), value: payChoice)
-        .sheet(isPresented: $showTerms) { FinancingTermsSheet(offer: offer, type: type) }
+        .sheet(isPresented: $showTerms) { SheetSurface { FinancingTermsSheet(offer: offer, type: type) } }
         .task { await loadFinancing() }
     }
 
     /// The lender's example for the amount due, when the company finances it (CP-13, range rule).
     /// Nothing new to apply for while an application is still out with the lender.
     private var dueExample: FinancingExample? {
-        guard due > 0, !applications.contains(where: \.isOpen) else { return nil }
+        guard let due, due > 0, !applications.contains(where: \.isOpen) else { return nil }
         return offer.example(for: due)
     }
 
     /// The customer signs for the work before paying (the bottom bar's order).
-    private var needsSignature: Bool { canSign && !authorized && invoice.jobId != nil }
+    private var needsSignature: Bool { canSign && amountsVerified && !authorized && invoice.jobId != nil }
     private var latestApplication: FinancingApplication? { applications.first }
     private var financingStatus: String? { latestApplication.flatMap { FinancingWords.status($0, forCustomer: true) } }
 
@@ -1025,15 +1129,29 @@ struct CustomerInvoicePresentation: View {
         VStack(alignment: .leading, spacing: 20) {
             // Paper 38D: a centred hero. The quiet label, the amount in the largest Bold, who it's for.
             VStack(alignment: .center, spacing: 2) {
-                if due > 0 {
-                    Text("Amount due").font(Theme.customerFont(type.small, weight: .semibold)).foregroundStyle(Theme.muted)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(dueText).font(Theme.customerMonoFont(type.total + 8, weight: .bold)).tracking(-1)
-                        .minimumScaleFactor(0.6).lineLimit(1)
-                        .padding(.top, 6)
+                if let due {
+                    if due > 0 {
+                        Text("Amount due").font(Theme.customerFont(type.small, weight: .semibold)).foregroundStyle(Theme.muted)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(dueText).font(Theme.customerMonoFont(type.total + 8, weight: .bold)).tracking(-1)
+                            .minimumScaleFactor(0.6).lineLimit(1)
+                            .padding(.top, 6)
+                    } else if invoice.status == "paid", (verifiedAmounts?.paid ?? 0) > 0 {
+                        Text("Paid in full").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
+                            .accessibilityAddTraits(.isHeader)
+                    } else {
+                        Text("No balance due").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                 } else {
-                    Text("Paid in full").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
+                    Text(invoice.status == "void" ? "Voided invoice" : invoice.status == "draft" ? "Draft invoice" : "Amount unavailable")
+                        .font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6)
                         .accessibilityAddTraits(.isHeader)
+                    Text("Ask the technician for an updated invoice before signing or paying.")
+                        .font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
                 }
                 Text("Invoice for \(customerName)").font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
@@ -1219,7 +1337,8 @@ struct CustomerInvoicePresentation: View {
     private var signScreen: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Invoice · \(money(total, currency: invoice.currency))").font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
+                Text(total.map { "Invoice · \(money($0, currency: invoice.currency))" } ?? "Invoice")
+                    .font(Theme.customerFont(type.body)).foregroundStyle(Theme.muted)
                 Text("Sign for the work").font(Theme.customerFont(type.total, weight: .bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 4)
@@ -1234,7 +1353,7 @@ struct CustomerInvoicePresentation: View {
                 .accessibilityLabel("Your full name")
             // Paper 38A: brand ink on the card, a hairline to sign on and the signer under it.
             ZStack(alignment: .bottom) {
-                SignaturePad(strokes: $strokes, ink: Theme.brand, surface: Theme.card)
+                SignaturePad(strokes: $strokes, ink: Theme.brand, surface: Theme.card, onDrawing: { signingTouchActive = $0 })
                 CustomerSignatureGuide(name: name, showsHint: !SignatureInk.hasInk(strokes), type: type)
             }
             .frame(height: type.regular ? 260 : 220)
@@ -1278,15 +1397,15 @@ struct CustomerInvoicePresentation: View {
                 CustomerSecondaryButton(title: "Back", type: type) { payChoice = nil; otherPhone = nil; error = nil }
             } else if signing {
                 let reason = customerSignatureHint(name: name, hasInk: SignatureInk.hasInk(strokes))
-                CustomerPresentationCommit(title: "Sign for \(money(total, currency: invoice.currency))", enabled: reason == nil, busy: busy, type: type) {
+                CustomerPresentationCommit(title: total.map { "Sign for \(money($0, currency: invoice.currency))" } ?? "Amount unavailable", enabled: total != nil && amountsVerified && reason == nil, busy: busy, type: type) {
                     Task { await sign() }
                 }
                 if let reason { Text(reason).font(Theme.customerFont(type.small)).foregroundStyle(Theme.muted) }
                 CustomerSecondaryButton(title: "Back", type: type) { signing = false; error = nil }
-            } else if canSign && !authorized && invoice.jobId != nil {
+            } else if canSign && amountsVerified && !authorized && invoice.jobId != nil {
                 CustomerPresentationCommit(title: "Sign for the work", enabled: true, busy: false, type: type) { signing = true }
                 CustomerSecondaryButton(title: "Done", type: type) { onDone() }
-            } else if due > 0, dueExample != nil || onPay != nil {
+            } else if let due, due > 0, dueExample != nil || onPay != nil {
                 CustomerPresentationCommit(title: "Pay \(dueText)", enabled: true, busy: false, type: type) { pay() }
                 CustomerSecondaryButton(title: "Done", type: type) { onDone() }
             } else {
@@ -1310,7 +1429,7 @@ struct CustomerInvoicePresentation: View {
 
     private func loadFinancing() async {
         guard financing, currentAuthority() else { return }
-        if due > 0 {
+        if let due, due > 0 {
             offer = await api.financingOffer(amounts: [due])
             guard currentAuthority() else { return }
             if offer.available, opensPayChoice { pay() }
@@ -1326,7 +1445,7 @@ struct CustomerInvoicePresentation: View {
             reloadedInvoice = updated
             onSigned(updated)
             // The offer answered for the old balance; ask again for what the loan left.
-            offer = due > 0 ? await api.financingOffer(amounts: [due]) : .off
+            offer = (due ?? 0) > 0 ? await api.financingOffer(amounts: [due ?? 0]) : .off
         }
     }
 
@@ -1353,7 +1472,7 @@ struct CustomerInvoicePresentation: View {
 
     private func sign() async {
         let signer = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard currentAuthority(), let jobID = invoice.jobId, !signer.isEmpty, signer.count <= 120, SignatureInk.hasInk(strokes) else { return }
+        guard currentAuthority(), amountsVerified, let jobID = invoice.jobId, !signer.isEmpty, signer.count <= 120, SignatureInk.hasInk(strokes) else { return }
         busy = true
         defer { busy = false }
         error = nil
@@ -1366,7 +1485,7 @@ struct CustomerInvoicePresentation: View {
                 originalFilename: "signature.png", data: data, tags: ["signature"],
                 expectedOrganizationID: invoice.organizationId, currentAuthority: { currentAuthority() })
             guard currentAuthority() else { return }
-            let input = FieldSignatureInput(signerName: signer, signedAt: ISO8601DateFormatter().string(from: Date()), imageMediaId: asset.id)
+            let input = FieldSignatureInput(signerName: signer, signedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date()), imageMediaId: asset.id)
             let updated = try await api.authorizeFieldInvoice(invoice.id, expectedLinesRevision: invoice.linesRevision, signature: input)
             guard currentAuthority() else { return }
             onSigned(updated)
@@ -1403,6 +1522,54 @@ func customerSavingsRows(_ lines: [FieldLine], currency: String) -> [CustomerAmo
 }
 
 // MARK: - Shared pieces
+
+/// Preserve the full price when a comparison column is too narrow for the selection status.
+struct CustomerOptionPrice: View {
+    let total: String
+    let selected: Bool
+    let type: CustomerType
+
+    var body: some View {
+        let price = CustomerEstimateAmount(text: total, size: type.total, tracking: -0.6)
+        if selected {
+            let status = Text("Selected").font(Theme.customerFont(type.small, weight: .medium))
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    price.fixedSize()
+                    Spacer(minLength: 0)
+                    status.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    price
+                    status.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else {
+            price
+        }
+    }
+}
+
+/// Let the full amount scale with the customer's text setting. If even a full row is too
+/// narrow, try the standard amount size, then allow a smaller, wrapping total. No ellipsis.
+private struct CustomerEstimateAmount: View {
+    let text: String
+    let size: CGFloat
+    var tracking: CGFloat = 0
+
+    var body: some View {
+        let full = Text(text).font(Theme.customerMonoFont(size, weight: .medium))
+        ViewThatFits(in: .horizontal) {
+            full.fixedSize()
+            full.dynamicTypeSize(...DynamicTypeSize.accessibility1).fixedSize()
+            full.dynamicTypeSize(...DynamicTypeSize.large).fixedSize()
+            Text(text).font(Theme.customerMonoFont(min(size, 24), weight: .medium))
+                .dynamicTypeSize(...DynamicTypeSize.large)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .tracking(tracking)
+    }
+}
 
 struct CustomerAmountRow: Hashable {
     let label: String
@@ -1533,6 +1700,8 @@ struct CustomerPresentationCommit: View {
     let title: String
     /// A shorter label used only when `title` would not fit on one line.
     var compactTitle: String? = nil
+    /// Give the total its own row before the cents would wrap away from the dollar amount.
+    var pricedAction: (verb: String, amount: String)? = nil
     let enabled: Bool
     let busy: Bool
     let type: CustomerType
@@ -1542,23 +1711,34 @@ struct CustomerPresentationCommit: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 if busy { ProgressView() }
-                if let compactTitle {
+                if let pricedAction {
                     ViewThatFits(in: .horizontal) {
-                        Text(title).lineLimit(1)
-                        Text(compactTitle).lineLimit(2).minimumScaleFactor(0.8)
+                        Text(title).fixedSize()
+                        Text("\(pricedAction.verb) · \(pricedAction.amount)").fixedSize()
+                        VStack(spacing: 4) {
+                            Text(pricedAction.verb).fixedSize(horizontal: false, vertical: true)
+                            CustomerEstimateAmount(text: pricedAction.amount, size: type.total)
+                        }
+                        .padding(.vertical, 8)
                     }
-                    .font(Theme.customerFont(type.regular ? type.small : 16, weight: .semibold)).multilineTextAlignment(.center)
-                    .accessibilityLabel(title)
+                    .font(Theme.customerFont(20, weight: .medium)).multilineTextAlignment(.center)
+                } else if let compactTitle {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).fixedSize(horizontal: true, vertical: true)
+                        Text(compactTitle).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(Theme.customerFont(20, weight: .medium)).multilineTextAlignment(.center)
                 } else {
-                    Text(title).font(Theme.customerFont(type.regular ? type.small : 16, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-                        .minimumScaleFactor(0.8)
+                    Text(title).font(Theme.customerFont(20, weight: .medium)).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: type.regular ? CustomerModeStyle.regularCommitHeight : 50)
+            .frame(maxWidth: .infinity, minHeight: type.regular ? CustomerModeStyle.regularCommitHeight : 56)
             .padding(.horizontal, 16)
             .commitGround(enabled: enabled)
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(title)
         .disabled(!enabled || busy)
     }
 }
@@ -1740,13 +1920,19 @@ struct CustomerIncludedLines: View {
             }
             if !rows.isEmpty { WellDivider() }
             ForEach(rows, id: \.self) { row in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(row.label).font(Theme.customerFont(row.emphasis ? type.body : type.small, weight: row.emphasis ? .semibold : .regular))
-                        .foregroundStyle(row.emphasis ? Theme.foreground : Theme.muted)
-                    Spacer(minLength: 8)
-                    Text(row.amount)
-                        .font(Theme.customerFont(row.emphasis ? type.heading : type.small, weight: row.emphasis ? .bold : .medium)).monospacedDigit()
-                        .minimumScaleFactor(0.6).lineLimit(1)
+                let label = Text(row.label).font(Theme.customerFont(row.emphasis ? type.body : type.small, weight: row.emphasis ? .semibold : .regular))
+                    .foregroundStyle(row.emphasis ? Theme.foreground : Theme.muted)
+                let amount = CustomerEstimateAmount(text: row.amount, size: row.emphasis ? type.heading : type.small)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        label.fixedSize()
+                        Spacer(minLength: 8)
+                        amount.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        label.fixedSize(horizontal: false, vertical: true)
+                        amount.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
                 // On the same card as the lines, under one hairline: the total reads by size.
                 .padding(.horizontal, 16).padding(.top, row.emphasis ? 10 : 8).padding(.bottom, row.emphasis ? 16 : 8)
@@ -1772,8 +1958,8 @@ struct CustomerIncludedLines: View {
     }
 
     private func amount(_ line: FieldLine) -> some View {
-        Text(paperLinesTotal([line]).map { money($0, currency: line.unitPrice.currency) } ?? "Amount unavailable")
-            .font(Theme.customerFont(type.regular ? type.small : 16, weight: .medium))
+        CustomerEstimateAmount(text: paperLinesTotal([line]).map { money($0, currency: line.unitPrice.currency) } ?? "Amount unavailable",
+                               size: type.small)
     }
 }
 

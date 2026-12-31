@@ -145,7 +145,7 @@ enum CommsInboxMoreFilter: String, CaseIterable, Identifiable {
 /// Texts and email in the Inbox are kept on this phone and do not send, so they stay out of the
 /// app until the server can deliver them. The server switches them on with this feature key.
 enum InboxMessaging {
-    static let feature = "inbox_messaging"
+    static let feature = "communications_inbox"
     @MainActor static func on(_ session: SessionController) -> Bool {
         #if DEBUG
         // Design previews show the full Inbox; this flag shows what ships.
@@ -171,7 +171,8 @@ struct CommsInboxAccess: Equatable {
         self.calls = calls
     }
 
-    var visible: Bool { workspace || notices || calls }
+    /// General staff notices have a separate feed. They never unlock Messages.
+    var visible: Bool { workspace }
 
     var sections: [CommsInboxSection] {
         var sections: [CommsInboxSection] = [.all]

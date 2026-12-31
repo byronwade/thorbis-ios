@@ -63,7 +63,7 @@ final class CommsInboxModel: ObservableObject {
         } catch let problem as Problem where problem.status == 403 || problem.status == 404 {
             callsDenied = true
         } catch {
-            callsError = error.isConnectivityFailure ? "Calls need a connection." : error.localizedDescription
+            callsError = error.isConnectivityFailure ? "Calls need a connection." : error.plainMessage(subject: "calls")
         }
     }
 
@@ -74,14 +74,15 @@ final class CommsInboxModel: ObservableObject {
         do {
             let page = try await api.inboxCallLog(cursor: cursor)
             guard page.nextCursor != cursor else {
-                throw Problem(title: "Call pagination stopped", status: nil, detail: "The server repeated its cursor.")
+                callsError = "Couldn't load older calls. Try again."
+                return
             }
             let known = Set(calls.map(\.id))
             calls.append(contentsOf: page.items.filter { !known.contains($0.id) })
             callsCursor = page.nextCursor
             callsError = nil
         } catch is CancellationError {
-        } catch { callsError = error.localizedDescription }
+        } catch { callsError = error.plainMessage(subject: "older calls") }
     }
 
     func refreshNotices(api: APIClient) async {
@@ -95,7 +96,7 @@ final class CommsInboxModel: ObservableObject {
             unreadState = page.unreadState
             noticesError = nil
         } catch is CancellationError {
-        } catch { noticesError = error.localizedDescription }
+        } catch { noticesError = error.plainMessage(subject: "notices") }
     }
 
     func loadOlderNotices(api: APIClient) async {
@@ -105,14 +106,15 @@ final class CommsInboxModel: ObservableObject {
         do {
             let page = try await api.staffNotices(cursor: cursor)
             guard page.nextCursor != cursor else {
-                throw Problem(title: "Notice pagination stopped", status: nil, detail: "The server repeated its cursor.")
+                noticesError = "Couldn't load older notices. Try again."
+                return
             }
             notices.append(contentsOf: page.items)
             noticesCursor = page.nextCursor
             unreadState = page.unreadState
             noticesError = nil
         } catch is CancellationError {
-        } catch { noticesError = error.localizedDescription }
+        } catch { noticesError = error.plainMessage(subject: "older notices") }
     }
 
     /// The notices API marks the whole feed read in batches (POST /v1/staff/notices/read).
@@ -124,7 +126,8 @@ final class CommsInboxModel: ObservableObject {
         do {
             let result = try await api.markStaffNoticesRead(actorID: actorID, organizationID: organizationID, cursor: readCursor)
             guard result.nextCursor != readCursor || result.nextCursor == nil else {
-                throw Problem(title: "Notice acknowledgement stopped", status: nil, detail: "The server repeated its cursor.")
+                noticesError = "Couldn't mark older notices read. Try again."
+                return
             }
             readCursor = result.nextCursor
             let page = try await api.staffNotices()
@@ -137,7 +140,7 @@ final class CommsInboxModel: ObservableObject {
             // The session moved to another person or workspace before the server ran this, and it
             // marked nothing. The sweep's continuation belonged to the old identity: end it, no retry.
             readCursor = nil
-        } catch { noticesError = error.localizedDescription }
+        } catch { noticesError = error.plainMessage(subject: "notices") }
     }
 
     /// The call with its transcript (GET /v1/calls/{id}), read once per call.
@@ -176,6 +179,7 @@ struct CommsInboxView: View {
     @State private var chip: CommsInboxFilter
     /// A lens from the "…" menu; while set, no chip is lit.
     @State private var moreFilter: CommsInboxMoreFilter?
+    @State private var search = ""
     @State private var open: CommsOpen?
     @State private var openingJob: String?
     @State private var composing: CommsComposeKind?
@@ -216,13 +220,15 @@ struct CommsInboxView: View {
     var body: some View {
         // Read the store once per update: the whole list and its unread count come from one pass.
         let scope = scoped
+        let filtered = scope.filter { matchesQuickFilter($0) && matchesSearch($0) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header(unread: unreadSummary(scope))
-                content(scope.filter { matchesQuickFilter($0) })
+                content(filtered)
             }
             .padding(.bottom, 24)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.canvas)
         .foregroundStyle(Theme.foreground)
         .navigationTitle("")
@@ -269,40 +275,49 @@ struct CommsInboxView: View {
     private func header(unread: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             PaperPageTitle(title: "Messages", subtitle: unread ?? moreFilter?.title)
-            PaperSearchBar(placeholder: "Search or ask", chips: moreChips) { EmptyView() }
+            PaperSearchInput(text: $search, label: "Search messages", placeholder: "Search messages")
                 .paperCardMargin()
                 .padding(.top, 14)
+            if let moreFilter {
+                HStack(spacing: 8) {
+                    Button { choose(.all) } label: {
+                        HStack(spacing: 6) {
+                            Text(moreFilter.title).font(Theme.font(13, weight: .medium))
+                            PaperIcon(.close, size: 11, color: Theme.muted)
+                        }
+                        .foregroundStyle(Theme.foreground)
+                        .padding(.horizontal, 12).frame(minHeight: 36)
+                        .background(Theme.chosen, in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("Clear filter \(moreFilter.title)")
+                    .accessibilityIdentifier("inbox-more-\(moreFilter.rawValue)")
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, PaperCardMetrics.margin).padding(.top, 8)
+            }
             chipRow
                 .padding(.top, 14)
         }
     }
 
-    /// One row of chips, one on at a time; it scrolls sideways when large text needs the room.
+    /// One row of chips using the canonical RecordFilterChips control.
     private var chipRow: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(CommsInboxFilter.available(access)) { item in
-                        PaperChoiceChip(title: item.title, isOn: moreFilter == nil && chip == item) { choose(item) }
-                            .id(item)
-                            .accessibilityIdentifier("inbox-filter-\(item.rawValue)")
-                            .accessibilityHint("Shows \(item == .all ? "everything in Messages" : item.title.lowercased())")
-                    }
-                }
-                .padding(.horizontal, PaperCardMetrics.margin)
+        let options = CommsInboxFilter.available(access)
+        let selection = Binding<String>(
+            get: { moreFilter == nil ? chip.rawValue : "" },
+            set: { raw in
+                if let next = CommsInboxFilter(rawValue: raw) { choose(next) }
             }
-            .scrollClipDisabled()
-            // The chip that is on is always in sight, the last one included.
-            .onAppear { reader.scrollTo(chip) }
-            .onChange(of: chip) { _, next in withAnimation(.snappy) { reader.scrollTo(next) } }
-        }
+        )
+        return RecordFilterChips(
+            chips: options.map { .init(id: $0.rawValue, title: $0.title, identifier: "inbox-filter-\($0.rawValue)") },
+            selection: selection,
+            hint: "Filters Messages",
+            inset: PaperCardMetrics.margin
+        )
         .accessibilityIdentifier("inbox-filters")
-    }
-
-    /// The "…" lens, inside the search field as a chip whose × goes back to All.
-    private var moreChips: [PaperFilterChip] {
-        guard let moreFilter else { return [] }
-        return [PaperFilterChip(id: "inbox-more-\(moreFilter.rawValue)", title: moreFilter.title) { choose(.all) }]
     }
 
     /// The header's "…": marking the job notices read, then the rarer lenses the chips leave out.
@@ -377,9 +392,7 @@ struct CommsInboxView: View {
             ErrorBanner(message: error) { await model.refreshNotices(api: api) }
         }
         if local.storageBlocked {
-            Text("Inbox storage could not be confirmed. Reopen the app and check drafts before making changes.")
-                .font(Theme.font(13)).foregroundStyle(Theme.warning)
-                .fixedSize(horizontal: false, vertical: true)
+            ProblemLine(message: "Inbox storage could not be confirmed. Reopen the app and check drafts before making changes.")
                 .padding(.horizontal, Theme.gutter).padding(.top, 12)
         }
         if loading && list.isEmpty { ListRoomSkeleton(count: 6, threeLines: false) }
@@ -387,7 +400,7 @@ struct CommsInboxView: View {
         more
         if !loading && list.isEmpty { empty }
         if section.showsLocal && access.workspace {
-            Text(section == .email ? "No email provider is connected, so Send queues an email instead of sending it."
+            Text(section == .email ? "No email provider is connected, so Save to queue keeps an email on this device instead of sending it."
                                    : "Texts and email are kept on this device. Nothing sends until a provider is connected.")
                 .font(Theme.font(13)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -419,6 +432,22 @@ struct CommsInboxView: View {
         case (.starred, .calls(let thread)): local.callFlags[thread.id]?.starredAt != nil
         case (.starred, .local(let thread)): thread.flags.starredAt != nil
         case (.needsReply, .notice), (.starred, .notice): false
+        }
+    }
+
+    private func matchesSearch(_ item: CommsInboxItem) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        switch item {
+        case .calls(let thread):
+            return [thread.name, thread.displayNumber ?? "", thread.line(in: section)]
+                .contains { $0.localizedCaseInsensitiveContains(q) }
+        case .local(let thread):
+            return [thread.contactName, thread.phone ?? "", thread.email ?? "", thread.subject ?? "", thread.line(in: folder)]
+                .contains { $0.localizedCaseInsensitiveContains(q) }
+        case .notice(let notice):
+            return [notice.title, notice.meta]
+                .contains { $0.localizedCaseInsensitiveContains(q) }
         }
     }
 
@@ -578,7 +607,12 @@ struct CommsInboxView: View {
     /// Each empty view says why it is empty (web inbox ListEmpty, one reason each), with the
     /// chip's own glyph.
     @ViewBuilder private var empty: some View {
-        if section == .calls, model.callsDenied {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            ListRoomEmpty(symbol: "magnifyingglass", title: "No messages match \u{201C}\(q)\u{201D}",
+                          message: "Try a caller's name, phone number, or subject.",
+                          actionTitle: "Clear search") { search = "" }
+        } else if section == .calls, model.callsDenied {
             ListRoomEmpty(symbol: "lock", title: "Calls are for the office",
                           message: "The call log needs access to every customer. A call linked to your job shows on the job.")
         } else if section == .calls, model.callsError != nil {
@@ -807,7 +841,10 @@ struct CommsRowTitle: View {
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(stacked ? 2 : 1)
                 if let count, count > 1 {
-                    Text("\(count)").font(Theme.font(13)).foregroundStyle(Theme.muted)
+                    Text("\(count)").font(Theme.monoFont(12)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Theme.fill, in: Capsule())
+                        .accessibilityLabel("\(count) messages")
                 }
                 if starred {
                     Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warning)
@@ -862,7 +899,7 @@ struct CommsThreadRow: View {
                 Text(thread.line(in: section)).font(Theme.font(15))
                     .foregroundStyle(unread ? Theme.foreground : Theme.muted)
                     // The thread holds the rest; a long summary shouldn't fill the screen.
-                    .lineLimit(stacked ? 4 : 1)
+                    .lineLimit(stacked ? 4 : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -983,15 +1020,12 @@ struct CommsLocalRow: View {
             CommsRowTitle(name: thread.contactName, time: commsRowTime(thread.latestAt), unread: thread.unread,
                           count: email ? thread.messages.count : nil, starred: thread.flags.starredAt != nil)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                // Paper 49N: a text is its words alone; an email keeps its envelope so it reads apart.
-                if email {
-                    Image(systemName: "envelope").font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: email ? "envelope" : "bubble.left").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityHidden(true)
                 Text(thread.line(in: folder)).font(Theme.font(15))
                     .foregroundStyle(thread.unread ? Theme.foreground : Theme.muted)
-                    .lineLimit(stacked ? 4 : 1)
+                    .lineLimit(stacked ? 4 : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

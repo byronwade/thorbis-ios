@@ -264,7 +264,7 @@ struct SignatureCaptureSheet: View {
     /// allows it. Returns true when it was saved.
     private func saveForLater(key: String) -> Bool {
         guard let queueOffline, let png = SignatureInk.png(strokes) else { return false }
-        return queueOffline(png, key, trimmedName, ISO8601DateFormatter().string(from: Date()))
+        return queueOffline(png, key, trimmedName, ThorbisAPICoding.makeISO8601Formatter().string(from: Date()))
     }
 
     private func sign() async {
@@ -292,7 +292,7 @@ struct SignatureCaptureSheet: View {
                 uploaded = (key, mediaID)
             }
             let input = FieldSignatureInput(signerName: trimmedName,
-                                            signedAt: ISO8601DateFormatter().string(from: Date()), imageMediaId: mediaID)
+                                            signedAt: ThorbisAPICoding.makeISO8601Formatter().string(from: Date()), imageMediaId: mediaID)
             switch await submit(input) {
             case nil: dismiss()
             case Self.noSignal?:
