@@ -527,6 +527,26 @@ final class InvoicePaymentCollectionTests: XCTestCase {
         XCTAssertEqual(URLProtocolFixture.recorded.filter { $0.method == "POST" }.count, 0)
     }
 
+    func testRefusedPaymentHistoryLeavesTheInvoiceReadOnly() async {
+        for laterPage in [false, true] {
+            var replies: [URLProtocolFixture.Reply] = [.init(200, invoice())]
+            if laterPage { replies.append(.init(200, #"{"items":[],"nextCursor":"next"}"#)) }
+            replies.append(.init(403, #"{"title":"Forbidden","status":403}"#))
+            let client = APIClient(session: URLProtocolFixture.session(replies), baseURL: "https://app.thorbis.com")
+            let model = InvoicePaymentCollectionModel(api: client, invoiceID: invoiceID)
+            await model.load()
+            XCTAssertEqual(URLProtocolFixture.recorded.count, laterPage ? 3 : 2)
+            XCTAssertEqual(model.invoice?.id, invoiceID)
+            XCTAssertNotNil(model.loadError)
+            XCTAssertFalse(model.historyComplete)
+            XCTAssertFalse(model.offlineCopy)
+            XCTAssertFalse(model.canRecordPayment)
+            let recorded = await model.record(amountCents: 2500, method: .cash)
+            XCTAssertFalse(recorded)
+            XCTAssertFalse(URLProtocolFixture.recorded.contains { $0.method == "POST" })
+        }
+    }
+
     func testDeniedInvoiceRefreshStopsNewPaymentAttempts() async {
         let client = APIClient(session: URLProtocolFixture.session([
             .init(200, invoice()), .init(200, #"{"items":[]}"#),

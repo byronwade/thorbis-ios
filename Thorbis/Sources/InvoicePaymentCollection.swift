@@ -182,9 +182,11 @@ final class InvoicePaymentCollectionModel: ObservableObject {
             loadWaiters.removeAll()
             waiters.forEach { $0.resume() }
         }
+        var receivedInvoice = false
         do {
             try Task.checkCancellation()
             let loadedInvoice = try await api.fieldInvoice(invoiceID)
+            receivedInvoice = true
             try Task.checkCancellation()
             guard generation == api.requestGeneration, readScope == api.savedCopyScopeRevision else { throw CancellationError() }
             guard acceptInvoiceMutationResponse(loadedInvoice) else { return }
@@ -233,7 +235,9 @@ final class InvoicePaymentCollectionModel: ObservableObject {
                 payments = []
                 return
             }
-            if let status = (error as? Problem)?.status, [403, 404, 410].contains(status) {
+            // Payment history has its own feature gate. A refused page leaves the
+            // authorized invoice visible, with collection blocked by incomplete history.
+            if !receivedInvoice, let status = (error as? Problem)?.status, [403, 404, 410].contains(status) {
                 // Retire the displayed balance without deleting pending intents or queued work.
                 invoice = nil
                 offlineCopy = false
