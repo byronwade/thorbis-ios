@@ -55,6 +55,20 @@ final class SavedWorkReviewTests: XCTestCase {
         XCTAssertEqual(state.totalCount, 2)
         XCTAssertEqual(Set(state.groups.flatMap(\.rows).map(\.id)), ["command:33333333-3333-4333-8333-333333333333", "media:33333333-3333-4333-8333-333333333333"])
     }
+    func testUnconfirmedRESTNoteOffersACheckWithoutClaimingItWasNotSent() throws {
+        var note = command(itemID)
+        note.protectNoteRetry = true
+        note.attempted = true
+        note.restOnly = true
+        note.retry = OutboxRetry(at: Date())
+        note.matchingNoteSeen = true
+        let row = try XCTUnwrap(snapshot(entries: [note]).groups.first?.rows.first)
+        XCTAssertTrue(row.state.canRecover)
+        XCTAssertTrue(row.state.checksNoteOnly)
+        XCTAssertEqual(row.state.title, SavedWorkRowState.needsChecking.title)
+        XCTAssertTrue(row.state.reason?.contains("matching note") == true)
+        XCTAssertFalse(row.state.reason?.contains("Private note body") == true)
+    }
     func testGroupOrderUsesOldestWorkAndStableTieBreak() throws {
         let state = try snapshot(entries: [command("z", date: 10), command("a", job: jobB, date: 5)], media: [photo(date: 10)])
         XCTAssertEqual(state.groups.map(\.jobID), [jobB, jobA])

@@ -21,7 +21,7 @@ enum JobNotePostResult: Equatable {
         switch self {
         case .saved: "Added to the job’s notes."
         case .queued: "Saved on this phone · sends when you’re back online."
-        case .checking: "Saved on this phone. Checking whether the office received it."
+        case .checking: "Saved on this phone. Check delivery in Saved Work before adding it again."
         case .failed(let reason): reason
         }
     }
@@ -63,22 +63,21 @@ enum JobNotePoster {
             return prior.attempted == true ? .checking : .queued
         }
         let offline = session.isOffline || api.knownOffline
-        // Save an unsent copy first. If the phone stops during the initial
-        // read, the same receipt can resume safely on the next launch.
+        // Persist the unsent copy first. It can resume safely until we
+        // record the first attempt, then only a delivery check is safe.
         guard let receipt = outbox.enqueue(.note(payload), policyVersion: session.policyVersion ?? 0,
                                            requirePersistence: true, protectNoteRetry: true) else {
             return .failed("This phone couldn’t keep the note. Free up space and try again.")
         }
         if offline { return .queued }
         return await outbox.whileComposingNote(receipt) {
-            guard await outbox.prepareNoteAppend(receipt, api: api, current: current) else {
+            guard current(), outbox.prepareNoteAppend(receipt) else {
                 return current() ? .queued : changed
             }
             do {
                 let saved = try await api.addFieldNote(jobID, body: trimmed)
                 guard current() else { return changed }
-                guard saved.jobId == jobID, saved.organizationId == organization,
-                      saved.authorUserId == actor, saved.body == trimmed else { return .checking }
+                guard receipt.confirmsNote(saved) else { return .checking }
                 outbox.dismiss(receipt)
                 onSaved(saved)
                 return .saved
@@ -89,7 +88,7 @@ enum JobNotePoster {
                     return .failed(error.localizedDescription)
                 }
                 // iOS can even report a disconnected network after the server
-                // accepted the note. Only reconciliation may retire this attempt.
+                // accepted the note. Keep it for explicit review in Saved Work.
                 return .checking
             }
         }

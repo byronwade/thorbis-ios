@@ -62,7 +62,7 @@ final class SessionControllerTests: XCTestCase {
         XCTFail("Expected simultaneous requests for \(paths)")
     }
 
-    func testCloseoutReconcilesAnUnreadableSuccessOrCancelledResponseBeforePostingAgain() async throws {
+    func testCloseoutKeepsAnAmbiguousAttemptWhenAnotherDeviceSavesTheSameText() async throws {
         let writer = catalog.replacingOccurrences(of: "customer.view", with: "job.note")
         let (session, api) = controller([
             .init(200, activeSession), .init(200, oneOrganization), .init(200, writer), .init(200, readingFeatures)
@@ -94,20 +94,20 @@ final class SessionControllerTests: XCTestCase {
                 // A resync cannot retire the active append against the first
                 // identical text saved a moment ago, or race its POST.
                 await box.drain(api: api, useCommandEndpoint: true)
-                XCTAssertEqual(box.entries.first?.priorNoteIDs, Set([oldID]))
+                XCTAssertNil(box.entries.first?.matchingNoteSeen)
                 let reopened = FieldOutbox(directory: dir, defaults: isolatedDefaults())
                 reopened.bind(actorID: actor, organizationID: first)
                 XCTAssertEqual(reopened.entries.first?.protectNoteRetry, true)
                 XCTAssertEqual(reopened.entries.first?.attempted, true)
-                XCTAssertEqual(reopened.entries.first?.priorNoteIDs, Set([oldID]))
+                XCTAssertTrue(reopened.entries.first?.checksNoteOnly == true)
                 let retry = await JobNotePoster.post(body, jobID: job, api: api, session: session, outbox: reopened)
                 XCTAssertEqual(retry, .checking)
-                XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+                XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
                 send.cancel()
             }
             let result = await send.value
             XCTAssertEqual(result, .checking)
-            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
             let receipt = try XCTUnwrap(box.entries.first)
             XCTAssertNotNil(receipt.attemptedSince)
             XCTAssertEqual(receipt.protectNoteRetry, true)
@@ -122,6 +122,13 @@ final class SessionControllerTests: XCTestCase {
             URLProtocolFixture.setRoutes([path: .init(200, #"{"items":[\#(saved)]}"#)])
             await box.drain(api: api, useCommandEndpoint: true)
             XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+            XCTAssertEqual(box.entries.first?.id, receipt.id)
+            XCTAssertEqual(box.entries.first?.matchingNoteSeen, true)
+            XCTAssertEqual(box.lastSyncSent, 0)
+            let repeated = await JobNotePoster.post(body, jobID: job, api: api, session: session, outbox: box)
+            XCTAssertEqual(repeated, .checking)
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+            box.dismiss(receipt)
             XCTAssertTrue(box.entries.isEmpty)
         }
         URLProtocolFixture.setRoutes(["GET \(path)": .init(200, #"{"items":[]}"#),
@@ -166,7 +173,7 @@ final class SessionControllerTests: XCTestCase {
         URLProtocolFixture.setRoutes(["GET \(path)": .init(200, #"{"items":[]}"#), "POST \(path)": URLProtocolFixture.offline])
         let lost = await JobNotePoster.post("Replaced valve", jobID: job, api: api, session: session, outbox: box)
         XCTAssertEqual(lost, .checking)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
         URLProtocolFixture.setRoutes([path: .init(200, #"{"items":[]}"#)])
         await box.drain(api: api, useCommandEndpoint: false)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])

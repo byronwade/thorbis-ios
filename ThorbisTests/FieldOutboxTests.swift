@@ -361,11 +361,11 @@ final class FieldOutboxTests: XCTestCase {
             let reply = lost ? URLProtocolFixture.Reply(200, #"{"items":[]}"#)
                 : .init(201, noteJSON("Valve", at: Date()))
             let refusal = URLProtocolFixture.Reply(400, #"{"title":"Refused","status":400}"#)
-            let replies = lost ? [refusal, reply] : [refusal, .init(200, #"{"items":[]}"#), reply]
+            let replies = lost ? [refusal, reply] : [refusal, reply]
             await box.drain(api: api(replies), useCommandEndpoint: true, retryNow: true)
-            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), lost ? ["POST", "GET"] : ["POST", "GET", "POST"])
+            XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), lost ? ["POST", "GET"] : ["POST", "POST"])
             let path = "/v1/jobs/\(jobA)/notes"
-            XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, lost ? ["/v1/commands", path] : ["/v1/commands", path, path])
+            XCTAssertEqual(URLProtocolFixture.recorded.map { $0.url?.path }, ["/v1/commands", path])
             XCTAssertEqual(box.entries.isEmpty, !lost)
             if lost { box.dismiss(entry) }
         }
@@ -375,8 +375,8 @@ final class FieldOutboxTests: XCTestCase {
         let box = outbox()
         box.enqueue(.note(.init(jobId: jobA, body: "Fan checked")),
                     policyVersion: 1, requirePersistence: true, protectNoteRetry: true)
-        await box.drain(api: api([.init(200, #"{"items":[]}"#), URLProtocolFixture.offline]), useCommandEndpoint: false)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+        await box.drain(api: api([URLProtocolFixture.offline]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
         let reopened = outbox()
         await reopened.drain(api: api([.init(200, #"{"items":[]}"#)]), useCommandEndpoint: true, retryNow: true)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
@@ -387,8 +387,8 @@ final class FieldOutboxTests: XCTestCase {
         let box = outbox()
         let draft = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Tank fitted")),
             policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
-        await box.drain(api: api([.init(200, #"{"items":[]}"#), .init(201, "{}")]), useCommandEndpoint: false)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+        await box.drain(api: api([.init(201, "{}")]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
         let restored = outbox()
         XCTAssertEqual(restored.entries.first?.id, draft.id)
         XCTAssertEqual(restored.entries.first?.viaCommand, false)
@@ -398,7 +398,31 @@ final class FieldOutboxTests: XCTestCase {
         let saved = noteJSON("Tank fitted", at: Date())
         await restored.drain(api: api([.init(200, #"{"items":[\#(saved)]}"#)]), useCommandEndpoint: true, retryNow: true)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertEqual(restored.entries.first?.id, draft.id)
+        XCTAssertEqual(restored.entries.first?.matchingNoteSeen, true)
+        XCTAssertEqual(restored.lastSyncSent, 0)
+        // A second device can create that same row. Keep the receipt for
+        // manual verification without further automatic history downloads.
+        await restored.drain(api: api([]), useCommandEndpoint: false)
+        XCTAssertTrue(URLProtocolFixture.recorded.isEmpty)
+        restored.dismiss(draft)
         XCTAssertTrue(restored.entries.isEmpty)
+    }
+
+    func testWrongNoteInAnAppendResponseKeepsTheReceiptForReview() async throws {
+        let box = outbox()
+        let receipt = try XCTUnwrap(box.enqueue(.note(.init(jobId: jobA, body: "Valve")),
+            policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
+        let wrong = noteJSON("Valve", at: Date()).replacingOccurrences(of: jobA, with: jobB)
+        await box.drain(api: api([.init(201, wrong)]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
+        XCTAssertEqual(box.entries.first?.id, receipt.id)
+        XCTAssertEqual(box.entries.first?.checksNoteOnly, true)
+        await box.drain(api: api([.init(403, #"{"title":"No access","status":403}"#)]),
+                        useCommandEndpoint: true, retryNow: true)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
+        XCTAssertEqual(box.entries.first?.state, .pending)
+        XCTAssertNotNil(box.entries.first?.stuckReason)
     }
 
     func testUnconfirmedNoteLooksThroughCursorPagesWithoutPostingAcrossRelaunch() async throws {
@@ -406,13 +430,14 @@ final class FieldOutboxTests: XCTestCase {
         let started = Date()
         let draft = try XCTUnwrap(first.enqueue(.note(.init(jobId: jobA, body: "Seal")),
             policyVersion: 1, requirePersistence: true, protectNoteRetry: true))
-        await first.drain(api: api([.init(200, #"{"items":[]}"#), URLProtocolFixture.timedOut]), useCommandEndpoint: false)
-        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "POST"])
+        await first.drain(api: api([URLProtocolFixture.timedOut]), useCommandEndpoint: false)
+        XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["POST"])
         let saved = noteJSON("Seal", at: started)
         let wrong = saved.replacingOccurrences(of: jobA, with: jobB)
         await first.drain(api: api([.init(200, #"{"items":[\#(wrong)]}"#)]), useCommandEndpoint: false, retryNow: true)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET"])
         XCTAssertNotNil(first.entries.first?.stuckReason)
+        XCTAssertEqual(first.entries.first?.matchingNoteSeen, false)
         let reopened = outbox()
         XCTAssertEqual(reopened.entries.first?.id, draft.id)
         XCTAssertEqual(reopened.entries.first?.protectNoteRetry, true)
@@ -422,7 +447,10 @@ final class FieldOutboxTests: XCTestCase {
         ]), useCommandEndpoint: true, retryNow: true)
         XCTAssertEqual(URLProtocolFixture.recorded.map(\.method), ["GET", "GET"])
         XCTAssertTrue(URLProtocolFixture.recorded.last?.url?.query?.contains("cursor=next") == true)
-        XCTAssertTrue(reopened.entries.isEmpty)
+        XCTAssertEqual(reopened.entries.first?.id, draft.id)
+        XCTAssertEqual(reopened.entries.first?.matchingNoteSeen, true)
+        XCTAssertEqual(outbox().entries.first?.matchingNoteSeen, true)
+        XCTAssertEqual(reopened.lastSyncSent, 0)
     }
 
     func testUnconfirmedNoteDoesNotSendAgainAfterMissingOrRepeatedCursors() async throws {

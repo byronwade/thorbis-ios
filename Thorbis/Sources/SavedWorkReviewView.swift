@@ -347,10 +347,10 @@ struct SavedWorkReviewView: View {
     /// Paper 73A: the two answers as pills, the quieter one on the field fill.
     @ViewBuilder private func recoveryButtons(_ row: SavedWorkRow) -> some View {
         Button { retryCommand(row.originalID) } label: {
-            Text("Retry").paperButton(.secondary, tone: .quiet)
+            Text(row.state.checksNoteOnly ? "Check again" : "Retry").paperButton(.secondary, tone: .quiet)
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("Retry \(row.title)")
+        .accessibilityLabel(row.state.checksNoteOnly ? "Check delivery of \(row.title) again" : "Retry \(row.title)")
         .accessibilityIdentifier("saved-work-retry-\(row.originalID)")
         Button(role: .destructive) { if editable { discardID = DiscardRequest(id: row.originalID, refused: row.state.isRefused) } } label: {
             Text("Discard").paperButton(.secondary, tone: .dangerQuiet)

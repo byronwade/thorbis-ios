@@ -137,10 +137,10 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     /// dispatched note, but an empty read cannot authorize a second append.
     /// Optional so entries saved by older clients keep their recovery policy.
     var protectNoteRetry: Bool? = nil
-    /// Existing IDs for this author and text, observed before the REST append.
-    /// Nil means the read could not establish a baseline. Never infer success
-    /// from a matching string alone in that case.
-    var priorNoteIDs: Set<String>? = nil
+    /// A last live match helps the person check the job. It is not a delivery
+    /// receipt. Two phones for the same author can save identical notes.
+    var matchingNoteSeen: Bool? = nil
+    var checksNoteOnly: Bool { protectNoteRetry == true && attempted == true && restOnly == true }
     /// Set while the server keeps failing on this change (`OutboxRetry`). It still waits to send.
     var retry: OutboxRetry? = nil
     /// Set while a completion waits for its job's photos (`OutboxPhotoHold`).
@@ -152,7 +152,12 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
         guard state == .pending else { return nil }
         if photoHold?.needsPhotos == true { return OutboxPhotoHold.reason }
         if protectNoteRetry == true, attempted == true, retry != nil {
-            return "Checking whether the office received this note. Retry checks again without sending another copy. Verify the job before discarding it."
+            if !checksNoteOnly { return "This note is waiting for the office to confirm its original request." }
+            switch matchingNoteSeen {
+            case .some(true): return "A matching note is on the job. Check with the office before discarding this copy."
+            case .some(false): return "No matching note appeared at the last check. Check with the office before adding it again."
+            case nil: return "Delivery is uncertain. Check the job with the office before discarding this copy."
+            }
         }
         return retry.flatMap { $0.isLong ? $0.reason : nil }
     }
@@ -200,6 +205,13 @@ struct OutboxEntry: Codable, Identifiable, Equatable {
     }
 
     var viaCommand: Bool { command != nil && restOnly != true }
+
+    /// Only for the response to this entry's own append, never a list result.
+    func confirmsNote(_ saved: JobNoteRecord) -> Bool {
+        guard case .note(let payload) = action else { return false }
+        return !saved.id.isEmpty && saved.jobId == payload.jobId && saved.organizationId == organizationId &&
+            saved.authorUserId == actorId && saved.body == payload.body
+    }
 
     /// Payments and signatures have no other copy once their sheet closes, so they must reach disk.
     var isDurableOnly: Bool {
@@ -588,6 +600,7 @@ final class FieldOutbox: ObservableObject {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }), entries[index].state != .held else { return }
         entries[index].state = .pending
         entries[index].retry = nil
+        entries[index].matchingNoteSeen = nil
         release(jobID: entry.jobID)
         persist()
     }
@@ -729,6 +742,12 @@ final class FieldOutbox: ObservableObject {
         sending: while current(), let first = queue.first {
             var personAsked = retryNow
             if case .complete = first.action, askNow.contains(first.jobID) { personAsked = true }
+            // A live result is guidance for the owner, never proof of which
+            // phone posted it. Read it again only when the person asks.
+            if !personAsked, first.checksNoteOnly, first.matchingNoteSeen != nil {
+                heldJobs.insert(first.jobID)
+                continue
+            }
             if !personAsked, let retry = first.retry, !retry.isDue(at: clock()) { heldJobs.insert(first.jobID); continue }
             if waitsOnPhotos(first) {
                 // One that failed after it was let go has done its own wait already.
@@ -1053,14 +1072,26 @@ final class FieldOutbox: ObservableObject {
                 if entry.attempted == true {
                     let earlier = await noteExists(payload, entry: entry, api: api, current: current)
                     guard current() else { return .stop }
+                    if entry.protectNoteRetry == true {
+                        // REST has no attempt ID. Even a new live row can
+                        // belong to another device. Only a direct response,
+                        // an ID-correlated command or explicit review may
+                        // settle a protected note. A failed GET is not a
+                        // refusal of the earlier write.
+                        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return .stop }
+                        switch earlier {
+                        case .found: entries[index].matchingNoteSeen = true
+                        case .notFound: entries[index].matchingNoteSeen = false
+                        case .unknown, .failed, .refused: entries[index].matchingNoteSeen = nil
+                        }
+                        return .failed
+                    }
                     if let result = settle(entry, after: earlier) { return result }
-                    // The first POST may still be committing, even when the live
-                    // list was empty. Preserve the draft and back off. A manual
-                    // retry is also lookup-only, including after an app restart.
-                    if entry.protectNoteRetry == true { return .failed }
                 }
-                guard await prepareNoteAppend(entry, api: api, current: current) else { return .failed }
-                _ = try await api.addFieldNote(payload.jobId, body: payload.body)
+                guard markAttempted(entry.id) else { return .failed }
+                let saved = try await api.addFieldNote(payload.jobId, body: payload.body)
+                guard current() else { return .stop }
+                if entry.protectNoteRetry == true, !entry.confirmsNote(saved) { return .failed }
             case .acknowledgeCheck(let payload):
                 _ = try await api.acknowledgeFieldCheck(payload.jobId, checkKey: payload.checkKey)
             case .complete(let payload):
@@ -1146,45 +1177,21 @@ final class FieldOutbox: ObservableObject {
         return await perform()
     }
 
-    /// Capture only matching IDs. Reading a previous same-text note after a
-    /// lost reply cannot prove that this particular append reached the office.
-    func prepareNoteAppend(_ entry: OutboxEntry, api: APIClient, current: @MainActor () -> Bool) async -> Bool {
-        guard case .note(let payload) = entry.action, current(), !Task.isCancelled else { return false }
-        if entry.protectNoteRetry != true { return markAttempted(entry.id) }
-        let generation = api.requestGeneration
-        let scope = api.savedCopyScopeRevision
-        let records = try? await SavedCopies.$liveOnly.withValue(true) {
-            try await api.fieldNotesForReconciliation(payload.jobId, isCurrent: current)
-        }
-        guard current(), !Task.isCancelled, generation == api.requestGeneration,
-              scope == api.savedCopyScopeRevision,
+    /// Record the attempt on disk before the direct POST can leave the phone.
+    func prepareNoteAppend(_ entry: OutboxEntry) -> Bool {
+        guard case .note = entry.action, !Task.isCancelled,
               let queued = entries.first(where: { $0.id == entry.id }),
               queued.state == .pending, queued.attempted != true else { return false }
-        let existing: Set<String>?
-        if let records, api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil {
-            existing = Set(records.compactMap { row in
-                guard row.jobId == payload.jobId, row.organizationId == entry.organizationId,
-                      row.authorUserId == entry.actorId, row.body == payload.body else { return nil }
-                return row.id
-            })
-        } else {
-            // A separate read permission is not a prerequisite to write. If
-            // confirmation is lost we will need the office to verify it.
-            existing = nil
-        }
-        return markAttempted(entry.id, priorNoteIDs: existing)
+        return markAttempted(entry.id)
     }
 
     /// Marks a note or follow-up as about to be sent, keeping the start of its first such send.
     @discardableResult
-    private func markAttempted(_ id: String, priorNoteIDs: Set<String>? = nil) -> Bool {
+    private func markAttempted(_ id: String) -> Bool {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
         let before = entries[index]
         entries[index].attempted = true
-        if entries[index].protectNoteRetry == true {
-            entries[index].restOnly = true
-            entries[index].priorNoteIDs = priorNoteIDs
-        }
+        if entries[index].protectNoteRetry == true { entries[index].restOnly = true }
         if entries[index].attemptedSince == nil { entries[index].attemptedSince = Date() }
         if !persist(), before.protectNoteRetry == true {
             // The queue on disk must not show an unsent note after it was sent.
@@ -1230,7 +1237,7 @@ final class FieldOutbox: ObservableObject {
         return found ? .found : .notFound
     }
 
-    /// Only a live, matching note on this job and in this workspace counts.
+    /// Live evidence for manual checks. Only legacy entries infer delivery from a match.
     private func noteExists(_ payload: OutboxEntry.NotePayload, entry: OutboxEntry, api: APIClient,
                             current: @MainActor () -> Bool) async -> EarlierSend {
         let records: [JobNoteRecord]
@@ -1241,7 +1248,6 @@ final class FieldOutbox: ObservableObject {
         } catch { return EarlierSend(lookupError: error) }
         guard current(), api.savedCopyDate("/v1/jobs/\(payload.jobId)/notes") == nil else { return .unknown }
         let found = records.contains { record in
-            if entry.protectNoteRetry == true, entry.priorNoteIDs?.contains(record.id) != false { return false }
             return record.organizationId == entry.organizationId && record.jobId == payload.jobId &&
                 record.body == payload.body && record.authorUserId == entry.actorId &&
                 (JobFiltering.date(record.createdAt).map { $0 >= entry.lookupStart } ?? false)
