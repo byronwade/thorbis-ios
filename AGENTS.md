@@ -13,9 +13,11 @@ rules live here.
 - Auth: the Better Auth session cookie (`/api/auth/sign-in/email`). A release build talks only to
   `https://app.thorbis.com`. A debug build can be pointed at an API on a loopback address with
   `THORBIS_API_URL`; nothing else is accepted.
-- CI (`.github/workflows/ios.yml`) builds the app and runs the unit and UI tests on every pull
-  request. TestFlight builds come from the TestFlight workflow on GitHub's Macs, or from a Mac with
-  `scripts/testflight.sh`; README.md has both.
+- Remote CI (`.github/workflows/*`, `.depot/`, Dependabot) is permanently retired. Verify changes
+  locally on a Mac (`xcodegen`, `xcodebuild test`, plus `python3 -m unittest` on `scripts/tests/`,
+  `scripts/hidden_characters.py --check`, `scripts/ios_routes.py --check`,
+  `scripts/release_notes.py --check`, and `scripts/lint-stock-controls.sh`). TestFlight builds run
+  locally on a Mac with `scripts/testflight.sh`; README.md has the steps.
 
 ## App-wide golden rules — required for every change
 
