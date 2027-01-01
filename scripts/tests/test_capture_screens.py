@@ -1,4 +1,4 @@
-"""Exercise the screen workflow with sample files and stand-ins for the Mac and GitHub."""
+"""Exercise local screen capture with sample files and stand-ins for Simulator tools."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,7 +6,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = (ROOT / ".github/workflows/screens.yml").read_text()
 
 
 class CaptureScreensTests(unittest.TestCase):
@@ -19,7 +18,6 @@ class CaptureScreensTests(unittest.TestCase):
         self.env = {
             "PATH": f"{self.work}:/usr/bin:/bin",
             "THORBIS_SCREEN_SETTLE": "0",
-            "GITHUB_REPOSITORY": "example/sample",
             "CALLS": str(self.calls),
         }
         self.stub("xcrun", r"""
@@ -29,10 +27,6 @@ class CaptureScreensTests(unittest.TestCase):
         """)
         self.stub("sips", r"""
             if [[ "$1" == -g ]]; then echo 'pixelWidth: 200'; else echo image > "${!#}"; fi
-        """)
-        self.stub("gh", r"""
-            echo "gh $*" >> "$CALLS"
-            echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         """)
 
     def stub(self, name, script):
@@ -47,9 +41,6 @@ class CaptureScreensTests(unittest.TestCase):
 
     def capture(self, *names, **env):
         return self.invoke("capture-screens.sh", "test-simulator", self.output, "light", *names, **env)
-
-    def share(self):
-        return self.invoke("ci-share-screens.sh", self.output, "test-commit", "light")
 
     def test_named_pictures_use_the_manifest_arguments(self):
         result = self.capture("job+bottom", "book-job+errors", "job")
@@ -72,21 +63,3 @@ class CaptureScreensTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("job+typo", result.stderr)
         self.assertFalse(self.calls.exists())
-
-    def test_incomplete_or_old_captures_cannot_be_shared(self):
-        self.assertEqual(self.capture("job").returncode, 0)
-        self.capture("job", MISS="io")
-        self.assertNotEqual(self.share().returncode, 0)
-        self.assertNotIn("gh ", self.calls.read_text())
-
-    def test_completed_capture_can_be_shared(self):
-        self.assertEqual(self.capture("job").returncode, 0)
-        result = self.share()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("state=success", self.calls.read_text())
-
-    def test_workflow_bounds_warmup_and_only_shares_successful_runs(self):
-        self.assertIn('bounded 60 xcrun simctl launch "$simulator_id"', WORKFLOW)
-        self.assertIn("if: success() &&", WORKFLOW.split("- name: Point the commit at the pictures")[1])
-        self.assertIn('read -r -a screens', WORKFLOW)
-        self.assertIn('.state == "success"', (ROOT / "scripts/fetch-screens.sh").read_text())

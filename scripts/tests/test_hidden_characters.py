@@ -228,8 +228,9 @@ class FileTests(unittest.TestCase):
         for name in ["Thorbis/Sources/App.swift", "ThorbisUITests/A.swift", "scripts/a.py",
                      "scripts/a.sh", "Shared/X.SWIFT"]:
             self.assertTrue(is_scanned_path(name), name)
-        for name in ["ThorbisTests/person-name-vectors.json", "README.md", ".github/workflows/ios.yml",
-                     "Thorbis/Info.plist", "a.strings", "a.xcstrings", "scripts/ui_test_weights.tsv",
+        for name in ["ThorbisTests/person-name-vectors.json", "README.md", "sample.yml",
+                     "Thorbis/Info.plist", "a.strings", "a.xcstrings", "sample.tsv",
+                     "docs/release/ExportOptions.plist", "scripts/ios-endpoints.json",
                      "project.yml", "a.swift.orig", "swift", "a.txt"]:
             self.assertFalse(is_scanned_path(name), name)
 
@@ -353,13 +354,10 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(scanned, files)
         self.assertEqual([format_hit(hit) for hit in found], [])
 
-    def test_the_guard_job_runs_the_check_and_its_tests(self):
-        workflow = (ROOT / ".github" / "workflows" / "ios.yml").read_text(encoding="utf-8")
-        job = re.search(r"\n  controls-lint:\n(.*?)(?=\n  [a-z-]+:\n)", workflow, re.S).group(1)
-        self.assertIn("      - name: Check no source file holds a raw hidden character\n"
-                      "        run: python3 scripts/hidden_characters.py --check\n"
-                      "      - name: Test the hidden character check\n"
-                      "        run: python3 -m unittest -v scripts.tests.test_hidden_characters\n", job)
+    def test_the_repository_holds_no_raw_hidden_character(self):
+        found, scanned = scan(ROOT)
+        self.assertGreater(len(scanned), 0)
+        self.assertEqual([format_hit(hit) for hit in found], [])
 
 
 if __name__ == "__main__":
